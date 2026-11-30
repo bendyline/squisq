@@ -1,3 +1,18 @@
+## @bendyline/squisq-editor-react [2.14.5](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.14.4...@bendyline/squisq-editor-react@2.14.5) (2026-11-30)
+
+### Bug Fixes
+
+* Improve presentation AI and slide layouts ([#141](https://github.com/bendyline/squisq/issues/141)) ([9660078](https://github.com/bendyline/squisq/commit/9660078fd7937ceee2a54ad6469d9a0f3b701cab))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.5
+* **@bendyline/squisq-formats:** upgraded to 2.8.28
+* **@bendyline/squisq-grid-react:** upgraded to 2.11.55
+* **@bendyline/squisq-react:** upgraded to 2.12.39
+* **@bendyline/squisq-video-react:** upgraded to 2.5.42
+
 ## @bendyline/squisq-editor-react [2.14.4](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.14.3...@bendyline/squisq-editor-react@2.14.4) (2026-11-28)
 
 ### Bug Fixes
