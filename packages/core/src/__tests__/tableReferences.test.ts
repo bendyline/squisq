@@ -147,7 +147,8 @@ describe('dollar signs in tags', () => {
 
   it('reads a chart over a dollar column end to end', () => {
     const source = `## Q3 {#q3}\n\n| Region | Revenue ($) |\n| --- | --: |\n| A | $1,200 |\n| B | $900 |\n| C | $4,000 |\n\n## Chart {[barChart data=#q3 valueColumns="Revenue ($)" sort='"Revenue ($)":desc' unit=$]}\n`;
-    expect(blockById(source, 'chart').templateData?.rows?.[0]).toEqual(['C', '$4,000']);
+    const rows = blockById(source, 'chart').templateData?.rows as string[][] | undefined;
+    expect(rows?.[0]).toEqual(['C', '$4,000']);
   });
 
   it('leaves math outside a tag, and prose prices, as they were', () => {
