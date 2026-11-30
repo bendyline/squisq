@@ -133,7 +133,8 @@ describe('suggestPresentationDesign', () => {
     const { hints } = presentationDesignToChange(doc);
     const plan = createPresentationPlan(doc, hints);
     const context = presentationSuggestionContext(plan, presentationSections(doc), hints);
-    const [index, design] = [...context.designs.entries()].at(-1)!;
+    const entries = [...context.designs.entries()];
+    const [index, design] = entries[entries.length - 1];
     const block = hints.blocks.find((item) => item.slides?.includes(design))!;
     const hiddenSource = writePresentationHints(
       first.source,
