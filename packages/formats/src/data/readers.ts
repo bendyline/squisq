@@ -15,7 +15,7 @@ import type {
   DataSourceReadOptions,
   DataSourceTable,
 } from '@bendyline/squisq/doc';
-import { applyTableViewState, parseTableViewState } from '@bendyline/squisq/table';
+import { applyTableQuery, hasTableQuery } from '@bendyline/squisq/table';
 import type { ViewIssue } from '@bendyline/squisq/table';
 import { SIDECAR_CSV_LIMITS, parseCsv } from '../csv/index.js';
 import { xlsxToTables } from '../xlsx/import.js';
@@ -24,25 +24,35 @@ import { parseCellRef } from '../xlsx/cells.js';
 
 // ── Shared view-state application ────────────────────────────────────
 
+/** The read options as a table query: view state plus summary. */
+function queryOf(opts: DataSourceReadOptions) {
+  return { sort: opts.sort, filter: opts.filter, summarize: opts.summarize };
+}
+
 /**
- * Apply `sort`/`filter` params over the FULL body before windowing — the
- * resolver can't do it (readers window before it sees rows), so the view
- * lives here. Returns the (possibly re-ordered/filtered) body plus the
- * counts and issues the resolver reports.
+ * Apply the `sort`/`filter` and summary params over the FULL body before
+ * windowing — the resolver can't do it (readers window before it sees rows),
+ * so the query lives here. Returns the (possibly re-ordered, filtered or
+ * summarized) table plus the counts and issues the resolver reports. Without
+ * a summary this is exactly the view state the grid shows.
  */
 function applyViewParams(
   headers: string[],
   body: string[][],
   opts: DataSourceReadOptions,
-): { body: string[][]; unfilteredTotalRows?: number; viewIssues?: ViewIssue[] } {
-  if (!opts.sort && !opts.filter) return { body };
-  const { view, issues } = parseTableViewState(opts.sort, opts.filter, headers);
-  const applied = applyTableViewState(headers, body, view);
-  const filtered = applied.rows.length !== applied.unfilteredRowCount;
+): {
+  headers: string[];
+  body: string[][];
+  unfilteredTotalRows?: number;
+  viewIssues?: ViewIssue[];
+} {
+  if (!hasTableQuery(queryOf(opts))) return { headers, body };
+  const applied = applyTableQuery(headers, body, queryOf(opts));
   return {
+    headers: applied.headers,
     body: applied.rows,
-    ...(filtered ? { unfilteredTotalRows: applied.unfilteredRowCount } : {}),
-    ...(issues.length > 0 ? { viewIssues: issues } : {}),
+    ...(applied.filtered ? { unfilteredTotalRows: applied.unfilteredRowCount } : {}),
+    ...(applied.issues.length > 0 ? { viewIssues: applied.issues } : {}),
   };
 }
 
@@ -59,13 +69,14 @@ function csvToTable(rows: string[][], opts: DataSourceReadOptions): DataSourceTa
       ? pad(rows[0])
       : Array.from({ length: width }, (_, i) => columnLetter(i));
   const rawBody = (headerRow ? rows.slice(1) : rows).map(pad);
-  const { body, unfilteredTotalRows, viewIssues } = applyViewParams(headers, rawBody, opts);
+  const viewed = applyViewParams(headers, rawBody, opts);
+  const { body, unfilteredTotalRows, viewIssues } = viewed;
 
   return {
-    headers,
+    headers: viewed.headers,
     rows: body.slice(0, opts.maxRows),
     totalRows: body.length,
-    totalCols: width,
+    totalCols: viewed.headers.length,
     ...(unfilteredTotalRows !== undefined ? { unfilteredTotalRows } : {}),
     ...(viewIssues ? { viewIssues } : {}),
   };
@@ -162,13 +173,14 @@ export const xlsxDataReader: DataSourceReader = {
     const rawBody = demoteHeader
       ? [table.columns.map((c) => c.name), ...table.rows.map((row) => row.map(stringifyCell))]
       : table.rows.map((row) => row.map(stringifyCell));
-    const { body, unfilteredTotalRows, viewIssues } = applyViewParams(headers, rawBody, opts);
+    const viewed = applyViewParams(headers, rawBody, opts);
+    const { body, unfilteredTotalRows, viewIssues } = viewed;
 
     return {
-      headers,
+      headers: viewed.headers,
       rows: body.slice(0, opts.maxRows),
       totalRows: body.length,
-      totalCols: table.columns.length,
+      totalCols: viewed.headers.length,
       ...(unfilteredTotalRows !== undefined ? { unfilteredTotalRows } : {}),
       ...(viewIssues ? { viewIssues } : {}),
     };
@@ -214,9 +226,10 @@ export const parquetDataReader: DataSourceReader = {
     const totalRows = Number(metadata.num_rows);
     const columnNames = hyparquet.parquetSchema(metadata).children.map((c) => c.element.name);
 
-    // With view state active the whole file must be read (sorting a window
-    // would sort only the window); otherwise read just the preview rows.
-    const hasView = Boolean(opts.sort || opts.filter);
+    // With view state or a summary active the whole file must be read
+    // (sorting or grouping a window would see only the window); otherwise
+    // read just the preview rows.
+    const hasView = hasTableQuery(queryOf(opts));
     const rows: string[][] = [];
     await hyparquet.parquetRead({
       file: buffer,
@@ -230,13 +243,14 @@ export const parquetDataReader: DataSourceReader = {
       },
     });
 
-    const { body, unfilteredTotalRows, viewIssues } = applyViewParams(columnNames, rows, opts);
+    const viewed = applyViewParams(columnNames, rows, opts);
+    const { body, unfilteredTotalRows, viewIssues } = viewed;
 
     return {
-      headers: columnNames,
+      headers: viewed.headers,
       rows: body.slice(0, opts.maxRows),
       totalRows: hasView ? body.length : totalRows,
-      totalCols: columnNames.length,
+      totalCols: viewed.headers.length,
       ...(unfilteredTotalRows !== undefined ? { unfilteredTotalRows } : {}),
       ...(viewIssues ? { viewIssues } : {}),
     };

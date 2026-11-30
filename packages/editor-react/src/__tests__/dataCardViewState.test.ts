@@ -20,7 +20,7 @@ import {
   viewStateFromBinding,
   writeHeadingViewState,
 } from '../dataCard/viewStateBinding';
-import type { TableViewState } from '@bendyline/squisq/table';
+import { EMPTY_TABLE_VIEW_STATE, type TableViewState } from '@bendyline/squisq/table';
 
 const editors: Editor[] = [];
 
@@ -121,6 +121,22 @@ describe('readHeadingViewBinding', () => {
     );
     const binding = readHeadingViewBinding(editor, cardPosOf(editor), HREF);
     expect(binding.persisted).toBe(false);
+  });
+
+  it('is session-only on a summarized chart, whose sort names the summary', () => {
+    const editor = makeEditor(
+      [
+        `## By region {[barChart src=${HREF} groupBy=Region sort=Revenue:desc]}`,
+        '',
+        `[q3.csv](${HREF})`,
+      ].join('\n'),
+    );
+    const binding = readHeadingViewBinding(editor, cardPosOf(editor), HREF);
+    expect(binding.persisted).toBe(false);
+    expect(writeHeadingViewState(editor, cardPosOf(editor), HREF, EMPTY_TABLE_VIEW_STATE)).toBe(
+      false,
+    );
+    expect(emit(editor)).toContain('sort=Revenue:desc');
   });
 });
 

@@ -255,8 +255,24 @@ export {
 } from './promoteBodyAnnotation.js';
 // The chart engine's table → series projection: null is "not chartable",
 // the case the chart templates render as ordinary content.
-export { buildChartData, normalizeChartTable } from './templates/chart/parse.js';
+export {
+  buildChartData,
+  isNumericColumn,
+  normalizeChartTable,
+  parseCellNumber,
+  resolveColumnRef,
+} from './templates/chart/parse.js';
+// How a chart writes a number with its `unit`, for text that quotes the chart.
+export { formatChartDataValue, formatChartValue } from './templates/chart/scale.js';
 export type { ChartData, ChartTableData } from './templates/chart/types.js';
+// A table-fed block that plots a table written in another section.
+export {
+  TABLE_INDEX_PARAM,
+  TABLE_REFERENCE_PARAM,
+  blockTables,
+  parseTableReference,
+  resolveTableReferences,
+} from './tableReferences.js';
 export { validateMarkdownSource, validateMarkdownDoc } from './validate.js';
 export type { ValidateOptions, MarkdownValidationResult } from './validate.js';
 export { fallbackBlockLayers } from './templates/fallbackBlock.js';

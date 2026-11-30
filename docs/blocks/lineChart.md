@@ -41,8 +41,8 @@ line, use [Area Chart](areaChart.md).
 - **Numbers** — cells can carry currency symbols, thousands separators, a percent sign, or
   accounting parentheses. A cell that isn't a number, such as `—`, breaks the line there.
 - **Heading** — the chart's title.
-- **Other text** — not drawn on the slide or in page view. It stays in your document, so Word
-  and PDF exports, which show the table itself, keep it.
+- **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
+  chart, so a caption or the point the chart makes belongs here.
 
 The value axis fits the data, so it doesn't have to start at zero. Each point gets a dot when
 there are 30 rows or fewer.
@@ -115,8 +115,9 @@ template-params
 - `labelColumn` and `valueColumns` accept header names (any capitalization) or column positions
   counted from 0. Separate several with commas, and quote the list when a name contains a
   space: `valueColumns="Weekday riders,Weekend riders"`.
-- `unit` adds a space and the unit after every tick and value label (`60 °F`).
-- Axis ticks and value labels shorten thousands and millions: `612,000` shows as `612K`.
+- `unit` adds a space and the unit after every tick and value label (`60 °F`); a currency
+  symbol such as `$` goes before the number, and `%` right after it.
+- Axis ticks and value labels shorten thousands, millions and billions: `612,000` shows as `612K`.
 - `stacked` doesn't apply to lines.
 
 ## Tips

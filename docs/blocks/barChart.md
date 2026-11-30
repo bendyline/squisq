@@ -32,8 +32,8 @@ bottom, [Column Chart](columnChart.md) reads more naturally; for parts of a whol
   accounting parentheses: `$48,200`, `12%`, and `(300)` all read as numbers. A cell that isn't a
   number, such as `—` or `n/a`, leaves a gap. Suffixes like `5K` aren't read.
 - **Heading** — the chart's title.
-- **Other text** — not drawn on the slide or in page view. It stays in your document, so Word
-  and PDF exports, which show the table itself, keep it.
+- **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
+  chart, so a caption or the point the chart makes belongs here.
 
 If the section has no table, or no column of numbers, it renders as a plain
 [Content](content.md) slide instead.
@@ -102,18 +102,21 @@ template-params
 - The legend appears on its own when there are two or more series. `showLegend=true` adds one
   for a single series; `showLegend=false` hides it.
 - Value labels aren't printed on stacked bars.
-- Axis ticks and value labels shorten thousands and millions: `48,200` shows as `48K`.
+- Axis ticks and value labels shorten thousands, millions and billions: `48,200` shows as `48K`.
 - `src` reads the data from a file beside the document instead of a table in the body. See
   [data files](../guide/data-and-charts.md#data-files).
+- `data=#id` draws the table of another section, which stays where it is, and `groupBy`,
+  `aggregate` and `limit` turn many rows into a few bars. See
+  [charting a table from another section](../guide/data-and-charts.md#charting-a-table-from-another-section)
+  and [summaries](../guide/data-and-charts.md#summaries).
 
 ## Tips
 
 - **Sort the rows.** Bars are drawn in table order, top to bottom. Sorting largest first makes
   the ranking obvious.
 - **Keep labels short.** Long category names get a wide label column, which narrows the bars.
-- **Watch the unit.** `unit` adds a space and the unit after every number (`31 min`), so it
-  suits words and symbols that follow a number. For money, put the symbol in the column header
-  instead.
+- **Watch the unit.** `unit` adds a space and the unit after every number (`31 min`). A currency
+  symbol goes before the number instead (`unit=$` gives `$48K`), and `%` right after it.
 - **Show the numbers too.** `showTable=true` draws the source table under the chart, handy when
   readers need exact values.
 

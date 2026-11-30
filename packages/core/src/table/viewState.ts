@@ -65,7 +65,13 @@ export interface TableViewState {
 }
 
 export interface ViewIssue {
-  code: 'data-view-unknown-column' | 'data-view-invalid';
+  code:
+    | 'data-view-unknown-column'
+    | 'data-view-invalid'
+    /** A summary param (`bucket`, `aggregate`, `limit`, …) that could not be read. */
+    | 'data-summarize-invalid'
+    /** Rows a summary had to leave out, such as rows with no date to bucket. */
+    | 'data-summarize-dropped';
   message: string;
 }
 

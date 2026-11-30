@@ -64,24 +64,85 @@ export function niceTicks(min: number, max: number, targetCount = 5): NiceTicks 
   return { ticks, niceMin, niceMax, step };
 }
 
+/** Currency symbols written before the number, as people write money. */
+const CURRENCY_UNITS = new Set(['$', '€', '£', '¥', '₹', '₩', '₽', '₺', '₪', '฿']);
+
+/** Scales a currency unit can carry: `$K` is thousands of dollars. */
+const CURRENCY_SCALES: Readonly<Record<string, number>> = {
+  k: 1e3,
+  thousand: 1e3,
+  thousands: 1e3,
+  m: 1e6,
+  mn: 1e6,
+  mm: 1e6,
+  million: 1e6,
+  millions: 1e6,
+  b: 1e9,
+  bn: 1e9,
+  billion: 1e9,
+  billions: 1e9,
+};
+
+interface ChartUnit {
+  /** A currency symbol written before the number, or ''. */
+  readonly currency: string;
+  /** What one unit of the data is worth: 1000 for `$K`. */
+  readonly scale: number;
+  /** Anything else, written after the number. */
+  readonly suffix: string;
+}
+
 /**
- * Format a value for tick/value labels: K/M suffixes for large magnitudes
+ * Read a `unit` param. A currency symbol goes before the number; with a
+ * scale (`$K`, `€M`, `$ bn`) the data is in thousands, millions or billions,
+ * so 4,210 `$K` reads `$4.2M` rather than a misleading `$4.2K`. A scale
+ * without a currency (`M`, `m`) is left as written: it could be metres.
+ */
+function parseUnit(unit: string | undefined): ChartUnit {
+  const trimmed = unit?.trim() ?? '';
+  const currency = [...trimmed][0] ?? '';
+  if (CURRENCY_UNITS.has(currency)) {
+    const rest = trimmed.slice(currency.length).trim().toLowerCase();
+    if (!rest) return { currency, scale: 1, suffix: '' };
+    const scale = CURRENCY_SCALES[rest];
+    if (scale) return { currency, scale, suffix: '' };
+  }
+  return { currency: '', scale: 1, suffix: trimmed };
+}
+
+/**
+ * Put a unit on a formatted magnitude the way it is written: a currency
+ * symbol before the number (`-$4.2K`), a percent sign straight after it
+ * (`45%`), any other unit after a space (`42 km`).
+ */
+function withUnit(sign: string, magnitude: string, unit: ChartUnit): string {
+  if (unit.currency) return `${sign}${unit.currency}${magnitude}`;
+  if (!unit.suffix) return `${sign}${magnitude}`;
+  if (unit.suffix === '%') return `${sign}${magnitude}%`;
+  return `${sign}${magnitude} ${unit.suffix}`;
+}
+
+/**
+ * Format a value for tick/value labels: K/M/B suffixes for large magnitudes
  * (generalized from comparisonBar's formatter, sign-aware), locale
- * grouping otherwise, optional unit suffix.
+ * grouping otherwise, optional unit.
  */
 export function formatChartValue(value: number, unit?: string): string {
   if (!Number.isFinite(value)) return '—';
+  const parsed = parseUnit(unit);
   const sign = value < 0 ? '-' : '';
-  const abs = Math.abs(value);
+  const abs = Math.abs(value) * parsed.scale;
   let text: string;
-  if (abs >= 1_000_000) {
-    text = `${sign}${trimTrailingZero((abs / 1_000_000).toFixed(1))}M`;
+  if (abs >= 1_000_000_000) {
+    text = `${trimTrailingZero((abs / 1_000_000_000).toFixed(1))}B`;
+  } else if (abs >= 1_000_000) {
+    text = `${trimTrailingZero((abs / 1_000_000).toFixed(1))}M`;
   } else if (abs >= 1_000) {
-    text = `${sign}${trimTrailingZero((abs / 1_000).toFixed(abs >= 10_000 ? 0 : 1))}K`;
+    text = `${trimTrailingZero((abs / 1_000).toFixed(abs >= 10_000 ? 0 : 1))}K`;
   } else {
-    text = `${sign}${abs.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+    text = abs.toLocaleString('en-US', { maximumFractionDigits: 2 });
   }
-  return unit ? `${text} ${unit}` : text;
+  return withUnit(sign, text, parsed);
 }
 
 /**
@@ -91,10 +152,15 @@ export function formatChartValue(value: number, unit?: string): string {
  * 2,050 says two different bars are equal.
  */
 export function formatChartDataValue(value: number, unit?: string): string {
-  if (!Number.isFinite(value) || Math.abs(value) >= 10_000) return formatChartValue(value, unit);
+  const parsed = parseUnit(unit);
+  if (!Number.isFinite(value) || Math.abs(value) * parsed.scale >= 10_000) {
+    return formatChartValue(value, unit);
+  }
   const sign = value < 0 ? '-' : '';
-  const text = `${sign}${Math.abs(value).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
-  return unit ? `${text} ${unit}` : text;
+  const text = (Math.abs(value) * parsed.scale).toLocaleString('en-US', {
+    maximumFractionDigits: 2,
+  });
+  return withUnit(sign, text, parsed);
 }
 
 function trimTrailingZero(text: string): string {

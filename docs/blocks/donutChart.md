@@ -32,8 +32,8 @@ percentages printed on the ring matter more than the wedge shapes.
 - **Slices** — sized by each value's share of the total, so the values don't need to add up
   to 100. Zero, negative, and non-numeric values are left out.
 - **Heading** — the chart's title.
-- **Other text** — not drawn on the slide or in page view. It stays in your document, so Word
-  and PDF exports, which show the table itself, keep it.
+- **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
+  chart, so a caption or the point the chart makes belongs here.
 
 If the section has no table, no column of numbers, or no positive value, it renders as a plain
 [Content](content.md) slide instead.

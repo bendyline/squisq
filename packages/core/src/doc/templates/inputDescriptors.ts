@@ -165,17 +165,52 @@ function DATA_SRC_DESCRIPTORS(): readonly TemplateInputDescriptor[] {
     // Written by `resolveDataReferences` onto templateData (totalRows/totalCols/
     // previewRows/truncated) — declared so resolved docs don't lint as unknown.
     { key: 'srcStats', description: 'Preview stats recorded by data-reference resolution' },
-    // Non-destructive view state over the src data (see @bendyline/squisq/table
-    // for the grammar) — applied by the readers before windowing, so previews
-    // and exports show the author's curated view.
+    // A table written in another section of the document (tableReferences.ts).
+    {
+      key: 'data',
+      description: 'The section whose table supplies the data, by id',
+      valueHint: "'#section-id'",
+    },
+    {
+      key: 'table',
+      description: 'Which table of that section, counting from 1',
+      coerce: 'number',
+    },
+    // Non-destructive view state over the src data or referenced table (see
+    // @bendyline/squisq/table for the grammar) — applied before windowing, so
+    // previews and exports show the author's curated view.
     {
       key: 'sort',
-      description: "Sort order over src data: 'Col:desc,Other' (quote names containing , or :)",
+      description:
+        "Sort order over src or referenced data: 'Col:desc,Other' (quote names containing , or :)",
     },
     {
       key: 'filter',
       description:
-        "Row filter over src data: 'Col=value;Other>=10' (ops = != > < >= <= ~ !~; AND only)",
+        "Row filter over src or referenced data: 'Col=value;Other>=10' (ops = != > < >= <= ~ !~; AND only)",
+    },
+    // A summary of the rows (`summarize.ts`): one row per group or period.
+    { key: 'groupBy', description: 'Column to group rows by: one output row per value' },
+    {
+      key: 'bucket',
+      description: 'Group a date column by period instead of exact value',
+      values: ['year', 'quarter', 'month', 'week', 'day'],
+    },
+    {
+      key: 'aggregate',
+      description: 'How grouped values combine (default sum)',
+      values: ['sum', 'mean', 'count', 'min', 'max', 'median'],
+    },
+    { key: 'limit', description: 'Keep the first N rows, after any sort', coerce: 'number' },
+    {
+      key: 'other',
+      description: 'Roll the rows past limit into one "Other" row (sum and count)',
+      coerce: 'boolean',
+    },
+    {
+      key: 'sample',
+      description: 'Keep N rows spread evenly through the data (no groupBy)',
+      coerce: 'number',
     },
   ];
 }
@@ -374,6 +409,12 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     // container data file; `sheet`/`anchor`/`headerRow` above double as the
     // in-workbook address when src names an .xlsx.
     ...DATA_SRC_DESCRIPTORS(),
+    {
+      key: 'valueColumns',
+      description: 'Columns a groupBy summary aggregates',
+      coerce: 'stringList',
+      valueHint: 'comma-separated header names or 0-based indexes',
+    },
   ],
   barChart: CHART_DESCRIPTORS([STACKED_DESCRIPTOR]),
   columnChart: CHART_DESCRIPTORS([STACKED_DESCRIPTOR]),

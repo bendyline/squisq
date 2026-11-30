@@ -52,6 +52,7 @@ import {
   TABLE_FED_TEMPLATES,
 } from './templates/index.js';
 import { isDataFence, parseDataFence, findFirstTable, extractTableData } from './structuredData.js';
+import { resolveTableReferences } from './tableReferences.js';
 import { extractMediaFromContents, isMediaAnnotationName } from './mediaAnnotations.js';
 import { extractTemplateBlocksFromContents } from './annotationBlocks.js';
 import { detectPromotableBodyAnnotation } from './promoteBodyAnnotation.js';
@@ -663,6 +664,10 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   for (const block of contentBlocks) {
     applyStructuredData(block, diagnostics);
   }
+  // A chart or data table may plot a table written in another section
+  // (`{[barChart data=#q3-results]}`). Resolved after every block's own
+  // structured data, so a block with its own table keeps it.
+  resolveTableReferences(contentBlocks, diagnostics);
 
   // Explicitly diagram-annotated blocks whose body is a single eligible
   // ASCII-art fence get nodes/edges derived from it — no detection

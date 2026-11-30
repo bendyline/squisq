@@ -15,6 +15,11 @@
 
 import type { Doc, Block, DocDiagnostic } from '../schemas/Doc.js';
 import type { ContentContainer } from '../storage/ContentContainer.js';
+import {
+  summarizeParamsFrom,
+  tableQueryKey,
+  type TableSummarizeParams,
+} from '../table/summarize.js';
 import { TABLE_FED_TEMPLATES, resolveTemplateName } from './templates/templateNames.js';
 
 // ── Conventions ──────────────────────────────────────────────────────
@@ -88,6 +93,13 @@ export interface DataSourceReadOptions {
    */
   sort?: string;
   filter?: string;
+  /**
+   * Raw summary params (`groupBy`, `aggregate`, `bucket`, `limit`, …; see
+   * `@bendyline/squisq/table`). Readers run the whole query with
+   * `applyTableQuery` over the full body before windowing, so a file of
+   * individual rows previews as its summary. A summary replaces the headers.
+   */
+  summarize?: TableSummarizeParams;
 }
 
 /**
@@ -241,12 +253,14 @@ export async function resolveDataReferences(
         ? parsedPreviewRows
         : maxPreviewRows;
 
+    const summarize = summarizeParamsFrom(overrides);
     const readOpts: DataSourceReadOptions = {
       ...(overrides.sheet ? { sheet: overrides.sheet } : {}),
       ...(overrides.anchor ? { anchor: overrides.anchor } : {}),
       ...(overrides.headerRow !== undefined ? { headerRow: overrides.headerRow !== 'false' } : {}),
       ...(overrides.sort ? { sort: overrides.sort } : {}),
       ...(overrides.filter ? { filter: overrides.filter } : {}),
+      ...(summarize ? { summarize } : {}),
       maxRows,
     };
     let table: DataSourceTable;
@@ -261,6 +275,7 @@ export async function resolveDataReferences(
         String(readOpts.headerRow ?? ''),
         readOpts.sort ?? '',
         readOpts.filter ?? '',
+        tableQueryKey({ summarize: readOpts.summarize }),
         String(maxRows),
       ].join('\u0000');
       let pending = options.tableCache?.get(cacheKey);

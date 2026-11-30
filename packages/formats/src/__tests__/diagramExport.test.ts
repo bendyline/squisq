@@ -229,6 +229,46 @@ describe('rasterizeDiagrams', () => {
       const roster = top[6];
       expect(roster.type === 'heading' && roster.templateAnnotation?.template).toBe('barChart');
     });
+
+    const REFERENCED = [
+      '## Q3 results {#q3}',
+      '',
+      '| Region | Revenue | Staff |',
+      '| --- | --: | --: |',
+      '| North | $4,200 | 31 |',
+      '| South | $900 | 24 |',
+      '| East | $1,500 | 12 |',
+      '',
+      '### North leads {[barChart data=#q3 valueColumns=Revenue sort=Revenue:desc limit=2]}',
+      '',
+      'North brought in the most.',
+      '',
+    ].join('\n');
+
+    it("draws a chart of another section's table from that table's rows", () => {
+      const [chart] = findDiagrams(parseMarkdown(REFERENCED)).filter(
+        (diagram) => diagram.kind === 'chart',
+      );
+      expect(chart?.alt).toBe('North leads: bar chart of Revenue by Region');
+      // The rows already sorted and limited; the query params are gone.
+      expect(chart?.markdown).toContain('{[barChart valueColumns=Revenue]}');
+      expect(chart?.markdown).toMatch(/North[^\n]*\n[^\n]*East/u);
+      expect(chart?.markdown).not.toContain('South');
+    });
+
+    it('puts the picture after the heading and leaves the table where it is', async () => {
+      const result = await rasterizeDiagrams(parseMarkdown(REFERENCED), picture, {
+        kinds: ['chart'],
+      });
+      expect(result.images.size).toBe(1);
+      expect(result.markdownDoc.children.map((node) => node.type)).toEqual([
+        'heading',
+        'table', // the data, in its own section
+        'heading',
+        'paragraph', // the picture
+        'paragraph', // the caption
+      ]);
+    });
   });
 
   it('pictures only the kinds asked for', async () => {

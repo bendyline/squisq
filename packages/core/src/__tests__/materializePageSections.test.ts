@@ -131,6 +131,42 @@ describe('section extractor coverage', () => {
     expect(materializePageSection(emptyDoc.blocks[0]).section.kind).toBe('canvas-embed');
   });
 
+  it("keeps a chart's caption below it, but not its data or a data file's link", () => {
+    const doc = markdownToDoc(
+      parseMarkdown(
+        [
+          '## Q3 {#q3}',
+          '',
+          '| Region | Revenue |',
+          '| --- | --: |',
+          '| North | 4 |',
+          '| South | 2 |',
+          '',
+          '## North leads {[barChart data=#q3]}',
+          '',
+          'North brought in twice what South did.',
+          '',
+          '## From a file {[barChart src=r_files/data/a.csv]}',
+          '',
+          '| Region | Revenue |',
+          '| --- | --: |',
+          '| A | 1 |',
+          '| B | 2 |',
+          '',
+          '[a.csv](r_files/data/a.csv)',
+        ].join('\n'),
+      ),
+      { generateCoverBlock: false },
+    );
+    const referenced = materializePageSection(doc.blocks[1]!).section;
+    expect(referenced.kind).toBe('canvas-embed');
+    expect(referenced.slots.richContent?.text).toBe('North brought in twice what South did.');
+
+    const fromFile = materializePageSection(doc.blocks[2]!).section;
+    expect(fromFile.kind).toBe('canvas-embed');
+    expect(fromFile.slots.richContent).toBeUndefined();
+  });
+
   it('shows a template with nothing to draw as prose, never an empty frame or sample data', () => {
     const body = 'Markdown is portable, while visual editors are immediate.';
     for (const template of [

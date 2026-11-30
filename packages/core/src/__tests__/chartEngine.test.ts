@@ -227,6 +227,30 @@ describe('formatChartValue', () => {
     expect(formatChartValue(42, 'km')).toBe('42 km');
     expect(formatChartValue(Number.NaN)).toBe('—');
   });
+
+  it('uses B for billions rather than thousands of millions', () => {
+    expect(formatChartValue(1_500_000_000)).toBe('1.5B');
+    expect(formatChartValue(-2_000_000_000)).toBe('-2B');
+    expect(formatChartValue(999_000_000)).toBe('999M');
+  });
+
+  it('writes a currency before the number and a percent sign after it', () => {
+    expect(formatChartValue(4_200, '$')).toBe('$4.2K');
+    expect(formatChartValue(-1_200, '€')).toBe('-€1.2K');
+    expect(formatChartValue(45, '%')).toBe('45%');
+    expect(formatChartValue(12, ' kt ')).toBe('12 kt');
+  });
+
+  it('reads a scaled currency as thousands, millions or billions of it', () => {
+    // 4,210 thousand dollars is $4.2M, never "4.2K $K".
+    expect(formatChartValue(4_210, '$K')).toBe('$4.2M');
+    expect(formatChartValue(5.6, '$M')).toBe('$5.6M');
+    expect(formatChartValue(2.5, '€ bn')).toBe('€2.5B');
+    expect(formatChartValue(0, '$K')).toBe('$0');
+    // A scale without a currency stays a unit: "m" may be metres.
+    expect(formatChartValue(12, 'm')).toBe('12 m');
+    expect(formatChartValue(3_500, 'M')).toBe('3.5K M');
+  });
 });
 
 describe('formatChartDataValue', () => {
@@ -239,6 +263,10 @@ describe('formatChartDataValue', () => {
     expect(formatChartDataValue(25_000)).toBe('25K');
     expect(formatChartDataValue(1_500_000)).toBe('1.5M');
     expect(formatChartDataValue(Number.NaN)).toBe('—');
+    expect(formatChartDataValue(1_320, '$')).toBe('$1,320');
+    expect(formatChartDataValue(38.5, '%')).toBe('38.5%');
+    expect(formatChartDataValue(4.2, '$M')).toBe('$4.2M');
+    expect(formatChartDataValue(4.2, '$K')).toBe('$4,200');
   });
 });
 
