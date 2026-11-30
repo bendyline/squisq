@@ -84,6 +84,12 @@ export interface NarrationTimingGenerator {
   method: NarrationTimingMethod;
   /** Speaking rate the take was paced at, when the producer has one. */
   baseWpm?: number;
+  /**
+   * The synthesized voice that spoke the take (`method: 'tts'`), as the host
+   * names it, so a host can tell whether a take was made with the voice it
+   * would use now.
+   */
+  voice?: string;
 }
 
 export interface BuildNarrationTimingOptions {
@@ -107,10 +113,12 @@ export function resolveNarrationTimingGenerator(
   options?: BuildNarrationTimingOptions,
 ): NarrationTimingGenerator {
   const baseWpm = options?.generator?.baseWpm ?? options?.baseWpm;
+  const voice = options?.generator?.voice;
   return {
     name: options?.generator?.name ?? 'squisq-teleprompter',
     method: options?.generator?.method ?? 'dsp-align',
     ...(baseWpm !== undefined ? { baseWpm } : {}),
+    ...(voice ? { voice } : {}),
   };
 }
 

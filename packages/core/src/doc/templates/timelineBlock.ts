@@ -188,16 +188,31 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
   // the title to the top and spreading the tracks over everything below it
   // left a single track floating in the lower half of the frame.
   const trackCount = Math.max(1, tracks.length);
+  // Callout type is capped so it stays in proportion to a small box. The cap
+  // follows the short side of a full frame, but a box that is short only
+  // because it is wide — a timeline drawn beneath a slide's points has the
+  // full width and a third of the height — is capped by its width instead,
+  // then fitted to the room beside its axis below. Shrinking with the short
+  // side set its labels at 7–10 px in a 1080p video.
   const viewportScale = Math.min(viewport.width, viewport.height) / 1080;
+  const widthScale = viewport.width / 1080;
+  const wideBox = viewport.width >= viewport.height * 2.2;
+  const capEventFontSize = wideBox
+    ? Math.max(28 * viewportScale, Math.min(28, 28 * widthScale))
+    : 28 * viewportScale;
+  const capDescriptionFontSize = wideBox
+    ? Math.max(20 * viewportScale, Math.min(20, 20 * widthScale))
+    : 20 * viewportScale;
   const calloutExtent =
     78 +
-    Math.min(baseEventFontSize, 28 * viewportScale) * 1.4 +
-    Math.min(baseDescriptionFontSize, 20 * viewportScale) * 1.4 * 2 +
+    Math.min(baseEventFontSize, capEventFontSize) * 1.4 +
+    Math.min(baseDescriptionFontSize, capDescriptionFontSize) * 1.4 * 2 +
     28;
   const naturalBand = calloutExtent * 2 + 24;
   const titleBlock = input.title ? titleFontSize * 1.3 + 40 : 0;
   const maxTracksHeight = viewport.height * 0.82 - titleBlock;
   const trackBand = Math.max(120, Math.min(naturalBand, maxTracksHeight / trackCount));
+  const stemLength = Math.min(78, Math.max(34, trackBand * 0.2));
   const groupHeight = titleBlock + trackBand * trackCount;
   const groupTop = Math.max(viewport.height * 0.06, (viewport.height - groupHeight) / 2);
   const contentTop = groupTop + titleBlock;
@@ -277,10 +292,20 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
   );
   // Theme font scaling intentionally grows in portrait, but timeline cards
   // get narrower there. Cap callout typography against the physical viewport
-  // so labels wrap instead of degenerating to a few characters per line.
-  const minViewportScale = Math.min(viewport.width, viewport.height) / 1080;
-  const eventFontSize = Math.min(baseEventFontSize, 28 * minViewportScale);
-  const descriptionFontSize = Math.min(baseDescriptionFontSize, 20 * minViewportScale);
+  // so labels wrap instead of degenerating to a few characters per line. A
+  // short, wide box (see `capEventFontSize`) is fitted instead: past the stem,
+  // half a track band holds a label line and a description line and a half,
+  // about 3.6 times the label size at these proportions. (Room for two full
+  // description lines left a one-line description at 12 px in a 1080p video.)
+  const fittedEventFontSize = Math.max(0, trackBand / 2 - stemLength - 12) / 3.6;
+  const eventFontSize = Math.min(
+    baseEventFontSize,
+    Math.max(28 * viewportScale, Math.min(capEventFontSize, fittedEventFontSize)),
+  );
+  const descriptionFontSize = Math.min(
+    baseDescriptionFontSize,
+    Math.max(20 * viewportScale, Math.min(capDescriptionFontSize, (fittedEventFontSize * 20) / 28)),
+  );
   const trackMarkerRadii = tracks.map((track) => {
     const positions = track.events.map((event) => clamp01(event.position)).sort((a, b) => a - b);
     let minGapPx = Number.POSITIVE_INFINITY;
@@ -474,8 +499,6 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
       });
     }
   });
-
-  const stemLength = Math.min(78, Math.max(34, trackBand * 0.2));
 
   for (const point of eventPoints) {
     const { event, trackIndex, eventIndex, x, y } = point;

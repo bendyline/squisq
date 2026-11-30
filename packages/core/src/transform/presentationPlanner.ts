@@ -81,7 +81,13 @@ function stagePoint(sentence: string, word: (text: string) => string = pointText
 const DEFINES =
   /^(?:the |an? )?((?:[\p{Lu}][\p{L}'’-]*|[\p{Ll}][\p{L}'’-]*)(?: [\p{L}'’()-]+){0,3}?) (?:is|are|was|were) (?:an? |the )?(.{12,})$/u;
 const PRONOUN =
-  /^(?:it|its|this|that|these|those|there|they|their|he|his|she|her|we|our|you|your|i|my|which|one|each|some|to|so|but|and|or|what|why|how|when|where|who|whose|whatever|while|although|though|if|because|since|as|every|all|most|many|any|no|both|even|only|just)$/iu;
+  /^(?:it|its|this|that|these|those|there|they|their|he|his|she|her|we|our|you|your|i|my|which|one|each|some|to|so|but|and|or|what|why|how|when|where|who|whose|whatever|while|although|though|if|because|since|as|once|after|before|until|unless|whenever|wherever|whether|every|all|most|many|any|no|both|even|only|just)$/iu;
+/**
+ * What a subject is said to be, when it is a word and then a new clause
+ * ("are shared, so clean them") rather than a description ("are proteins
+ * produced by…"): labelled, it would read "Tools: shared, so clean them".
+ */
+const RUN_ON = /^[\p{L}'’-]+,\s/u;
 /** A subject that is a clause of its own ("History shows that vaccines"), not a term. */
 const CLAUSE = /\s(?:that|which|who|whose)\s/iu;
 /** A card's text: a defining sentence labelled by its subject, otherwise the sentence. */
@@ -98,6 +104,7 @@ function labelledPoint(
     !clauses &&
     !PRONOUN.test(match[1]!.split(' ')[0]!) &&
     !CLAUSE.test(match[1]!) &&
+    !RUN_ON.test(match[2]!) &&
     // What it is said to be would read as a second label ("a contract: a plain…").
     !/:\s/u.test(match[2]!)
   ) {

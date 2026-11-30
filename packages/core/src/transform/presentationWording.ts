@@ -27,7 +27,7 @@ import {
   presentationStoryboardPrompt,
   presentationStoryboardRequest,
   presentationStoryboardTokens,
-  presentationUsesStoryboard,
+  presentationStoryboardWindows,
   readPresentationSlideReply,
   readPresentationStoryboardReply,
   type PresentationAuthorFormat,
@@ -73,6 +73,11 @@ export type PresentationModel = (
 
 export interface WordPresentationOptions {
   signal?: AbortSignal;
+  /**
+   * Slides to leave as they are, by index: ones the author worded. They are
+   * not sent, not storyboarded, and have no outcome.
+   */
+  skip?: readonly number[];
   /** `completed` slides have resolved and a request for the next one is about to start. */
   onProgress?: (completed: number, total: number) => void;
   /**
@@ -158,15 +163,19 @@ export async function wordPresentationPlan(
   // before it has no slide, and a hidden slide is not shown, so none has an
   // outcome. A passage too long for a small model, or one that addresses the
   // model, keeps its automatic slide without being sent.
+  const skipped = new Set(options.skip ?? []);
   const considered = plan.beats.flatMap((beat, index) =>
-    presentationBeatIsWorded(beat) ? [index] : [],
+    presentationBeatIsWorded(beat) && !skipped.has(index) ? [index] : [],
   );
-  const asked = presentationSlidesToWord(plan);
-  // A deck of a few slides plans its layouts together first; a short one, or
-  // one too long for a small model to see at once, varies slide by slide.
-  const planned = presentationUsesStoryboard(asked)
-    ? await storyboard(model, plan, asked, signal)
-    : new Map<number, PresentationLayout>();
+  const asked = presentationSlidesToWord(plan).filter((index) => !skipped.has(index));
+  // A deck plans its layouts together first, a long one in windows a small
+  // model can see at once; a deck too short to plan varies slide by slide.
+  const planned = new Map<number, PresentationLayout>();
+  for (const window of presentationStoryboardWindows(asked)) {
+    signal?.throwIfAborted();
+    for (const [index, layout] of await storyboard(model, plan, window, signal))
+      planned.set(index, layout);
+  }
   for (const index of plan.beats.keys()) {
     signal?.throwIfAborted();
     options.onProgress?.(index, plan.beats.length);

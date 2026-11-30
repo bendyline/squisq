@@ -18,6 +18,11 @@ export interface SuggestSlidesOptions {
   /** Aborted when the author presses Stop or leaves the designer. */
   signal: AbortSignal;
   /**
+   * Slides the author worded, by index. Their wording stays, so a host passes
+   * these on to `wordPresentationPlan` and they are not sent.
+   */
+  skip?: readonly number[];
+  /**
    * `completed` slides have resolved and a request for the next one is about
    * to start. Until the first call the designer says it is planning.
    */

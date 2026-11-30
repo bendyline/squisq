@@ -276,12 +276,26 @@ export function presentationSlidesToWord(plan: PresentationPlan): number[] {
   });
 }
 
+/**
+ * The slides storyboarded together, in windows a small model can see at
+ * once: none for a deck too short to plan, one up to the limit, and for a
+ * longer deck consecutive windows of nearly equal size. A long document then
+ * still varies by design, window by window, instead of falling back to
+ * choosing each slide's layout from the few before it.
+ */
+export function presentationStoryboardWindows(asked: readonly number[]): number[][] {
+  const { storyboardMinimum, storyboardLimit } = PRESENTATION_AUTHOR_LIMITS;
+  if (asked.length < storyboardMinimum) return [];
+  const size = Math.ceil(asked.length / Math.ceil(asked.length / storyboardLimit));
+  const windows: number[][] = [];
+  for (let start = 0; start < asked.length; start += size)
+    windows.push(asked.slice(start, start + size));
+  return windows;
+}
+
 /** Whether a deck with these slides to word is storyboarded first. */
 export function presentationUsesStoryboard(asked: readonly number[]): boolean {
-  return (
-    asked.length >= PRESENTATION_AUTHOR_LIMITS.storyboardMinimum &&
-    asked.length <= PRESENTATION_AUTHOR_LIMITS.storyboardLimit
-  );
+  return presentationStoryboardWindows(asked).length > 0;
 }
 
 /** The opening of a passage, cut at a word. */
