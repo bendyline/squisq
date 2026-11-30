@@ -58,6 +58,13 @@ describe('grounding', () => {
     expect(isGroundedParaphrase('Founded by Spanish missionaries', source)).toBe(false);
     expect(isGroundedParaphrase('Founded in 1876', source)).toBe(false);
     expect(isGroundedParaphrase('Then', source)).toBe(true);
+    // A number that labels an item may stand for the ordinal the source uses.
+    const bays = 'Add green and brown waste to the first bay. The second bay heats up.';
+    expect(isGroundedParaphrase('Bay 1: Add green and brown waste', bays)).toBe(true);
+    expect(isGroundedParaphrase('Bay 2 — heats up', bays)).toBe(true);
+    expect(isGroundedParaphrase('Bay 3: heats up', bays)).toBe(false);
+    expect(isGroundedParaphrase('Bay 1: 1 million tons of waste', bays)).toBe(false);
+    expect(isGroundedParaphrase('Waste: 1 bay', bays)).toBe(false);
     expect(distinctiveStems('The writing of their stories')).toEqual(['writ', 'stor']);
     // An em dash separates words; a hyphen joins a compound.
     expect(distinctiveStems('they might be right—teams rocking')).toEqual([

@@ -62,6 +62,14 @@ describe('narration sidecar v3', () => {
       });
     });
 
+    it('records and round-trips the voice that spoke a synthesized take', () => {
+      const tts = buildNarrationTimingJson(script, alignment, take.durationSec, {
+        generator: { name: 'docblocks-kokoro', method: 'tts', voice: 'af_heart' },
+      });
+      expect(tts.generator).toEqual({ name: 'docblocks-kokoro', method: 'tts', voice: 'af_heart' });
+      expect(parseNarrationTimingJson(JSON.stringify(tts))?.generator?.voice).toBe('af_heart');
+    });
+
     it("prefers the override's baseWpm and falls back to the option's", () => {
       expect(
         resolveNarrationTimingGenerator({

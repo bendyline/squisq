@@ -35,6 +35,7 @@ import {
   presentationSlidesToWord,
   presentationStoryboardPrompt,
   presentationStoryboardRequest,
+  presentationStoryboardWindows,
   presentationUsesStoryboard,
   readPresentationSlideReply,
   readPresentationStoryboardReply,
@@ -178,7 +179,16 @@ describe('what a model is asked', () => {
     const asked = presentationSlidesToWord(plan);
     expect(presentationUsesStoryboard(asked)).toBe(true);
     expect(presentationUsesStoryboard([0, 1])).toBe(false);
-    expect(presentationUsesStoryboard(Array.from({ length: 17 }, (_, i) => i))).toBe(false);
+    // A longer deck is planned in windows of at most 16, of nearly equal size.
+    const long = Array.from({ length: 17 }, (_, i) => i);
+    expect(presentationUsesStoryboard(long)).toBe(true);
+    expect(presentationStoryboardWindows(long).map((window) => window.length)).toEqual([9, 8]);
+    expect(presentationStoryboardWindows(long).flat()).toEqual(long);
+    expect(
+      presentationStoryboardWindows(Array.from({ length: 16 }, (_, i) => i)).map(
+        (window) => window.length,
+      ),
+    ).toEqual([16]);
     const sent = JSON.parse(presentationStoryboardRequest(plan, asked)) as {
       slides: Array<{ n: number; passage: string; now: string }>;
     };

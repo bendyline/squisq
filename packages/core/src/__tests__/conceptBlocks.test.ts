@@ -234,6 +234,28 @@ describe('dynamic slides drawn as concepts', () => {
     ]);
   });
 
+  it('labels only sentences that define a term, not clauses shaped like one', () => {
+    const tools = markdownToDoc(
+      parseMarkdown(
+        [
+          '# The Garden Shed',
+          '',
+          'The shed is where the shared tools live.',
+          '',
+          '## Looking After the Tools',
+          '',
+          'Tools are shared, so clean the soil off before you hang them back on the wall. Once the first bay is full, the compost team turns it into the second bay. Compost is the dark material that feeds next year’s soil.',
+        ].join('\n'),
+      ),
+    );
+    const points = createPresentationPlan(tools, hints).beats.flatMap((beat) => beat.points);
+    expect(points).toContain(
+      'Tools are shared, so clean the soil off before you hang them back on the wall.',
+    );
+    expect(points.some((point) => point.startsWith('Tools:'))).toBe(false);
+    expect(points.some((point) => point.startsWith('Once the first bay:'))).toBe(false);
+  });
+
   it('reveals each idea as the narration reaches its sentence', () => {
     const plan = createPresentationPlan(doc, hints);
     const compiled = compilePresentationPlan(doc, plan);

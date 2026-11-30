@@ -55,6 +55,8 @@ export {
 export * from './presentationHints.js';
 export * from './presentationHintsDoc.js';
 export * from './presentationHintsSource.js';
+// AI suggestions saved as slide designs, and the whole wording run without the designer.
+export * from './presentationSuggest.js';
 
 export * from './grounding.js';
 // The protocol a model follows to word a deck: prompts, reply shapes, and the gates on a reply.

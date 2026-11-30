@@ -83,3 +83,44 @@ describe('timeline horizontal lockup', () => {
     expect(Math.abs(track.x - (viewport.width - (track.x + track.width)))).toBeLessThan(1);
   });
 });
+
+describe('timeline callout type in a slide feature box', () => {
+  const sizes = (layers: Layer[]) => {
+    const font = (prefix: string) =>
+      layers
+        .filter((layer) => layer.id.startsWith(prefix))
+        .map(
+          (layer) => (layer as { content: { style: { fontSize: number } } }).content.style.fontSize,
+        );
+    return {
+      events: font('timeline-event-label-'),
+      descriptions: font('timeline-event-description-'),
+    };
+  };
+  const at = (width: number, height: number) =>
+    timelineBlock(
+      { ...tonga, title: undefined },
+      createTemplateContext(resolveTheme('standard'), 0, 1, { width, height, name: 'box' }),
+    );
+
+  it('sizes labels to the room beside the axis, not to the short side', () => {
+    // A timeline drawn beneath a slide's points: full width, a third of the height.
+    const layers = at(1650, 410);
+    const { events, descriptions } = sizes(layers);
+    // Shrinking with the short side set these at about 10 and 7.6 px.
+    expect(Math.min(...events)).toBeGreaterThanOrEqual(18);
+    expect(Math.min(...descriptions)).toBeGreaterThanOrEqual(13);
+    // Every callout stays inside the box.
+    for (const layer of layers.filter((item) => item.id.startsWith('timeline-event-'))) {
+      const y = (layer.position as { y: number }).y;
+      expect(y).toBeGreaterThan(0);
+      expect(y).toBeLessThan(410);
+    }
+  });
+
+  it('keeps full frames and small 16:9 boxes as they were', () => {
+    expect(sizes(at(1920, 1080)).events.every((size) => size <= 28)).toBe(true);
+    // 28 × (540 / 1080): a scaled-down frame keeps its proportions.
+    expect(sizes(at(960, 540)).events.every((size) => Math.abs(size - 14) < 0.01)).toBe(true);
+  });
+});

@@ -176,6 +176,34 @@ export interface ParaphraseOptions {
   minShare?: number;
 }
 
+const ORDINAL_WORDS = [
+  'first',
+  'second',
+  'third',
+  'fourth',
+  'fifth',
+  'sixth',
+  'seventh',
+  'eighth',
+  'ninth',
+  'tenth',
+];
+/** A number that numbers a labelled item: "Bay 1: …", "Step 2 — …". */
+const LABEL_NUMBER = /^\s*(?:[\p{L}][\p{L}'’-]*\s+){1,2}(\d{1,2})(?=\s*[:—–-]\s)/u;
+
+/**
+ * The text without the number that labels it, when the source states that
+ * number as an ordinal: "Bay 1: add green waste" for "add green waste to the
+ * first bay". Only that one number is excused; any other must be stated.
+ */
+function withoutStatedLabelNumber(text: string, source: string): string {
+  const label = LABEL_NUMBER.exec(text);
+  const ordinal = label ? ORDINAL_WORDS[Number(label[1]) - 1] : undefined;
+  if (!label || !ordinal || !new RegExp(`\\b${ordinal}\\b`, 'iu').test(source)) return text;
+  const end = label.index + label[0].length;
+  return `${text.slice(0, end - label[1]!.length)}${text.slice(end)}`;
+}
+
 /**
  * Whether a short paraphrase (a label, a point, a list item) is grounded:
  * every number it shows is stated in the source, and at least `minShare` of
@@ -187,7 +215,7 @@ export function isGroundedParaphrase(
   source: string,
   options: ParaphraseOptions = {},
 ): boolean {
-  if (ungroundedNumber(text, source) !== undefined) return false;
+  if (ungroundedNumber(withoutStatedLabelNumber(text, source), source) !== undefined) return false;
   const stems = new Set(distinctiveStems(source));
   const words = distinctiveStems(text);
   const minShare = options.minShare ?? 2 / 3;

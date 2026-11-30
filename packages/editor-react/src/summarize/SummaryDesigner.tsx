@@ -44,19 +44,19 @@ import { VIEWPORT_PRESETS, type Doc } from '@bendyline/squisq/schemas';
 import {
   bindPresentationDesigns,
   compilePresentationPlan,
-  createPresentationPlan,
   createPresentationPlanReport,
-  defaultPresentationHints,
-  parsePresentationHints,
+  presentationAuthoredSlides,
+  presentationDesignToChange,
   presentationSections,
   presentationSlideCounts,
+  presentationSuggestionFor,
   presentationHintUsage,
-  presentationHintsForPlan,
   readPresentationHints,
   removeSummaryBlocks,
   resetPresentationHints,
   slideHintHasWording,
   withBlockHint,
+  withPresentationSuggestions,
   withSlideHint,
   writePresentationHints,
   PRESENTATION_DENSITIES,
@@ -67,14 +67,13 @@ import {
   AUTHORED_PRESENTATION_LAYOUT,
   FEATURE_PRESENTATION_LAYOUT,
   isSummaryPresentationLayout,
-  presentationBeatExtras,
   presentationBeatIsSlide,
   presentationLayoutNeeds,
   presentationPassageKey,
   presentationSlideKey,
   presentationSlideStarts,
   withPresentationDensity,
-  withSlideStarts,
+  type PresentationSuggestion,
   type PresentationHints,
   type PresentationHintIssue,
   type PresentationRollup,
@@ -147,59 +146,6 @@ interface SuggestionProgress {
 }
 function sectionAt(sections: Sections, offset: number) {
   return sections.find((item) => offset >= item.sourceStart && offset < item.sourceEnd);
-}
-/** One AI suggestion as a slide design, or null when the design could not hold it. */
-function suggestedSlide(item: PresentationBeat): PresentationSlideHint | null {
-  if (!isSummaryPresentationLayout(item.layout)) return null;
-  const slide: PresentationSlideHint = {
-    origin: 'ai',
-    layout: item.layout,
-    headline: item.headline,
-    points: [...item.points],
-    // A hub's centre and a matrix's axes are part of the suggestion.
-    ...presentationBeatExtras(item.layout, item),
-  };
-  const valid = parsePresentationHints({
-    ...defaultPresentationHints(),
-    blocks: [{ blockId: 'x', slides: [slide] }],
-  });
-  return valid ? slide : null;
-}
-/** An accepted AI suggestion: the slide it is for, and its design. */
-interface Suggestion {
-  blockId: string;
-  /** The slide's passage key now. */
-  passage: string;
-  /** Where the slide begins in its section (`PresentationSlideHint.at`). */
-  at?: number;
-  /** The summary the slide has now, when it is keyed to an older passage. */
-  replaces?: string;
-  slide: PresentationSlideHint;
-}
-/** Store accepted suggestions, each keyed to the passage it summarizes and the
- * place its slide begins, so it stays with that slide when the text changes.
- * A slide you worded yourself keeps your wording; a hidden slide stays hidden. */
-function withSuggestions(
-  current: PresentationHints,
-  suggestions: readonly Suggestion[],
-): PresentationHints {
-  let next = current;
-  for (const { blockId, passage, at, replaces, slide } of suggestions) {
-    const slides = next.blocks.find((block) => block.blockId === blockId)?.slides;
-    const existing =
-      slides?.find((entry) => entry.passage === passage) ??
-      (replaces ? slides?.find((entry) => entry.passage === replaces) : undefined);
-    if (existing && !existing.origin && slideHintHasWording(existing)) continue;
-    // The slide's older summary gives way to the new one, keyed as it is now.
-    if (existing && existing.passage !== passage)
-      next = withSlideHint(next, blockId, existing.passage, null);
-    next = withSlideHint(next, blockId, passage, {
-      ...slide,
-      ...(at !== undefined ? { at } : {}),
-      ...(existing?.hidden ? { hidden: true as const } : {}),
-    });
-  }
-  return next;
 }
 /**
  * A slide design that reads back as written. A hidden slide's summary whose
@@ -290,11 +236,11 @@ export function SummaryDesigner({
   const parsed = useMemo(() => markdownToDoc(parseMarkdown(markdownSource)), [markdownSource]);
   const read = useMemo(() => readPresentationHints(parsed), [parsed]);
   /** AI suggestions accepted but not yet written: they are saved in batches. */
-  const batch = useBatchedSave<Suggestion>((pending) =>
-    commit((design) => withSuggestions(design, pending)),
+  const batch = useBatchedSave<PresentationSuggestion>((pending) =>
+    commit((design) => withPresentationSuggestions(design, pending)),
   );
   const hints = useMemo(
-    () => withSuggestions(read.hints, batch.pending),
+    () => withPresentationSuggestions(read.hints, batch.pending),
     [read.hints, batch.pending],
   );
   const [error, setError] = useState<string | null>(null);
@@ -306,32 +252,12 @@ export function SummaryDesigner({
   const commit = (change: (design: PresentationHints) => PresentationHints): void => {
     if (readOnly) return;
     const source = sourceRef.current;
-    const doc = markdownToDoc(parseMarkdown(source));
-    const current = readPresentationHints(doc);
-    let base = current.hints;
-    if (current.format === 'legacy') {
-      try {
-        base = presentationHintsForPlan(
-          doc,
-          current.hints,
-          createPresentationPlan(doc, current.hints),
-        );
-      } catch {
-        base = {
-          ...defaultPresentationHints(),
-          density: base.density,
-          inbetweens: base.inbetweens,
-        };
-      }
-      setNotice('Slide summaries are now saved in the document, under each section.');
-    }
     // Summaries saved before they recorded where their slide begins learn it
     // now, while they still match their slide, so text edits keep them there.
-    try {
-      base = withSlideStarts(createPresentationPlan(doc, base), presentationSections(doc), base);
-    } catch {
-      // No deck to match them with (no text, or too many slides): they wait.
-    }
+    const { hints: base, converted } = presentationDesignToChange(
+      markdownToDoc(parseMarkdown(source)),
+    );
+    if (converted) setNotice('Slide summaries are now saved in the document, under each section.');
     const written = writePresentationHints(source, change(base));
     if (written.result !== source) {
       sourceRef.current = written.result;
@@ -489,6 +415,10 @@ export function SummaryDesigner({
   const slideStarts = useMemo(
     () => (plan ? presentationSlideStarts(plan, sections) : []),
     [plan, sections],
+  );
+  const suggestionContext = useMemo(
+    () => (plan ? { plan, sections, designs, slideStarts } : null),
+    [plan, sections, designs, slideStarts],
   );
   // AI wording a legacy design keeps, keyed by the passage it summarizes.
   const legacyAi = useMemo(() => {
@@ -866,7 +796,7 @@ export function SummaryDesigner({
     });
   };
   const suggest = async () => {
-    if (!assistant || !plan || controller.current || readOnly) return;
+    if (!assistant || !plan || !suggestionContext || controller.current || readOnly) return;
     const run = new AbortController();
     controller.current = run;
     follow.current = true;
@@ -892,30 +822,19 @@ export function SummaryDesigner({
           });
           if (next && follow.current) setSelectedSourceStart(next.sourceStart);
         },
+        // Slides you worded keep your wording, so the model is not asked about them.
+        skip: presentationAuthoredSlides(suggestionContext, hints),
         // Each accepted slide reaches the list, the preview and the document as
         // soon as it resolves, so stopping early keeps everything so far.
         onBeat: (index, item) => {
           // A suggestion the design could not hold (no section of its own, or
           // wording past the limits) keeps the automatic slide.
-          const parent = item && sectionAt(sections, item.sourceStart);
-          const slide = item && suggestedSlide(item);
-          if (!item || !parent || !slide) {
+          const suggestion = item && presentationSuggestionFor(suggestionContext, index, item);
+          if (!suggestion) {
             outcome.retained++;
             return;
           }
           outcome.refined++;
-          // Keyed to the slide as it is now; the summary it had, keyed to an
-          // older passage, gives way to it.
-          const passage = presentationSlideKey(plan, index);
-          const had = designs.get(index)?.passage;
-          const at = slideStarts[index];
-          const suggestion: Suggestion = {
-            blockId: parent.blockId,
-            passage,
-            ...(at !== undefined ? { at } : {}),
-            ...(had !== undefined && had !== passage ? { replaces: had } : {}),
-            slide,
-          };
           // Saved in batches: each save rewrites the document and is an undo step.
           batch.add(suggestion);
         },

@@ -337,6 +337,41 @@ describe('wordPresentationPlan', () => {
     ).toBe(true);
   });
 
+  it('plans a long deck’s layouts in windows a small model can see at once', async () => {
+    const sections = Array.from(
+      { length: 20 },
+      (_, index) =>
+        `## Topic ${String(index + 1)}\n\nThis topic explains part ${String(index + 1)} of the plan in one plain sentence.`,
+    );
+    const source = createPresentationPlan(
+      markdownToDoc(
+        parseMarkdown(`# A long plan\n\nAn opening line for the plan.\n\n${sections.join('\n\n')}`),
+      ),
+      { ...defaultPresentationHints(), density: 'section' },
+    );
+    expect(source.beats.length).toBeGreaterThan(16);
+    const api = fake((request) => {
+      if (request.kind !== 'storyboard') return echo()(request);
+      const board = JSON.parse(request.user) as { slides: unknown[] };
+      return JSON.stringify({ layouts: board.slides.map(() => 'statement') });
+    });
+    await wordPresentationPlan(source, api.model);
+    const boards = api.requests.filter((request) => request.kind === 'storyboard');
+    expect(boards).toHaveLength(2);
+    const sizes = boards.map(
+      (request) => (JSON.parse(request.user) as { slides: unknown[] }).slides.length,
+    );
+    expect(sizes.every((size) => size <= 16)).toBe(true);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(source.beats.length);
+    // Every slide is worded with the layout its window planned.
+    const slides = api.requests.filter((request) => request.kind === 'slide');
+    expect(
+      slides.every(
+        (request) => (JSON.parse(request.user) as { planned?: string }).planned === 'statement',
+      ),
+    ).toBe(true);
+  });
+
   it('words the slides anyway when the storyboard request fails', async () => {
     const source = createPresentationPlan(
       markdownToDoc(
