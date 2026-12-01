@@ -37,8 +37,8 @@ color. For several series that cross each other often, a plain line chart stays 
   accounting parentheses. A cell that isn't a number, such as `—`, breaks the line and its fill
   there.
 - **Heading** — the chart's title.
-- **Other text** — not drawn on the slide or in page view. It stays in your document, so Word
-  and PDF exports, which show the table itself, keep it.
+- **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
+  chart, so a caption or the point the chart makes belongs here.
 
 Unlike a line chart, the value axis always includes zero, so the filled areas are true to size.
 

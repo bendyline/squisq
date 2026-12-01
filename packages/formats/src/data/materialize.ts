@@ -14,6 +14,7 @@ import {
   type DataSourceReadOptions,
   type DataSourceTable,
 } from '@bendyline/squisq/doc';
+import { summarizeParamsFrom, tableQueryKey } from '@bendyline/squisq/table';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import type {
   MarkdownBlockNode,
@@ -112,15 +113,18 @@ export async function materializeDataReferences(
         : previewRows > 0
           ? previewRows
           : options.maxRows;
+    const summarize = summarizeParamsFrom(params);
     const readOptions: DataSourceReadOptions = {
       maxRows,
       ...(params?.sheet ? { sheet: params.sheet } : {}),
       ...(params?.anchor ? { anchor: params.anchor } : {}),
       ...(params?.headerRow !== undefined ? { headerRow: params.headerRow !== 'false' } : {}),
-      // Exports honor the author's curated view: the sort/filter params
-      // shape the embedded full table exactly as they shape previews.
+      // Exports honor the author's curated view: the sort/filter and summary
+      // params shape the embedded table exactly as they shape previews, so a
+      // chart of "revenue by region" exports its summary, not every order.
       ...(params?.sort ? { sort: params.sort } : {}),
       ...(params?.filter ? { filter: params.filter } : {}),
+      ...(summarize ? { summarize } : {}),
     };
     const cacheKey = [
       src,
@@ -129,6 +133,7 @@ export async function materializeDataReferences(
       String(readOptions.headerRow ?? ''),
       readOptions.sort ?? '',
       readOptions.filter ?? '',
+      tableQueryKey({ summarize }),
       String(maxRows),
     ].join('\u0000');
     let pending = options.tableCache?.get(cacheKey);

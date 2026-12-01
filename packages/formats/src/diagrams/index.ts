@@ -21,7 +21,9 @@
  *   `svg` map of PNG fallbacks the Office exporters place beside the vector.
  * - chart heading blocks (`{[barChart]}`, `{[pieChart]}`, …) whose first
  *   table is chartable: the picture replaces the table, as the player shows
- *   the chart alone (the table stays beneath it with `showTable`).
+ *   the chart alone (the table stays beneath it with `showTable`). A chart of
+ *   another section's table (`data=#id`) is drawn from that table's rows,
+ *   and its picture goes after its heading; the table itself stays put.
  *
  * `docToPptx` keeps drawings, timelines, ASCII diagrams and charts as native
  * shapes; for it, use the returned `mermaid` map as its `diagramImages` option.
@@ -46,6 +48,9 @@ import {
 import {
   TABLE_FED_TEMPLATES,
   buildChartData,
+  flattenBlocks,
+  markdownToDoc,
+  parseTableReference,
   detectAsciiDiagram,
   detectAsciiTimeline,
   detectTree,
@@ -201,8 +206,64 @@ interface FoundDiagram {
   readonly containerEnd?: number;
   /** The fence node, for fence kinds. */
   readonly fence?: MarkdownCodeBlock;
-  /** For charts: top-level indexes of the heading and the table it plots. */
+  /**
+   * For charts: top-level indexes of the heading and the table it plots.
+   * `tableIndex` is -1 for a chart of a table in another section
+   * (`data=#id`): that table stays where it is, and the picture goes
+   * straight after the heading.
+   */
   readonly chart?: { headingIndex: number; tableIndex: number; keepTable: boolean };
+}
+
+interface TableCells {
+  readonly headers: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+
+/** The rows of every chart in `doc` that plots another section's table, by heading. */
+type ReferencedTables = (heading: MarkdownHeading) => TableCells | null;
+
+/**
+ * Resolve the document's table references once, the way every projection
+ * does (`markdownToDoc`), and look them up by heading node. Lazy: a document
+ * with no `data=` chart is never parsed again.
+ */
+function referencedTables(doc: MarkdownDocument): ReferencedTables {
+  let byHeading: Map<MarkdownHeading, TableCells> | null = null;
+  return (heading) => {
+    if (!byHeading) {
+      byHeading = new Map();
+      const parsed = markdownToDoc(doc, { generateCoverBlock: false });
+      for (const block of flattenBlocks(parsed.blocks)) {
+        const headers = block.templateData?.headers;
+        const rows = block.templateData?.rows;
+        if (
+          block.sourceHeading &&
+          parseTableReference(block.templateOverrides?.data) &&
+          Array.isArray(headers) &&
+          Array.isArray(rows)
+        ) {
+          byHeading.set(block.sourceHeading, {
+            headers: headers as string[],
+            rows: rows as string[][],
+          });
+        }
+      }
+    }
+    return byHeading.get(heading) ?? null;
+  };
+}
+
+/** A Markdown table of `cells`, header row first. */
+function tableNode(cells: TableCells): MarkdownTable {
+  const row = (values: readonly string[]) => ({
+    type: 'tableRow' as const,
+    children: values.map((value) => ({
+      type: 'tableCell' as const,
+      children: value ? [{ type: 'text' as const, value }] : [],
+    })),
+  });
+  return { type: 'table', children: [row(cells.headers), ...cells.rows.map(row)] };
 }
 
 /** A table's cells as text, header row first. */
@@ -222,7 +283,11 @@ function listParam(value: string | undefined): string[] | undefined {
   return entries && entries.length > 0 ? entries : undefined;
 }
 
-/** Chart-block params that are not about drawing the chart. */
+/**
+ * Chart-block params that are not about drawing the chart: where the rows
+ * come from and how they were chosen. The picture's table is already those
+ * rows, so applying them again would sort, filter or summarize twice.
+ */
 const NON_CHART_PARAMS = new Set([
   'showTable',
   'src',
@@ -233,6 +298,14 @@ const NON_CHART_PARAMS = new Set([
   'previewRows',
   'sort',
   'filter',
+  'data',
+  'table',
+  'groupBy',
+  'bucket',
+  'aggregate',
+  'limit',
+  'other',
+  'sample',
 ]);
 
 function isTruthyParam(value: string | undefined): boolean {
@@ -244,11 +317,16 @@ function isTruthyParam(value: string | undefined): boolean {
  * engine can plot — the same test that decides whether the player draws a
  * chart or falls back to showing the block as content.
  */
-function findChart(children: readonly MarkdownNode[], index: number): FoundDiagram | null {
+function findChart(
+  children: readonly MarkdownNode[],
+  index: number,
+  referenced: ReferencedTables,
+): FoundDiagram | null {
   const heading = children[index] as MarkdownHeading;
   const requested = heading.templateAnnotation?.template;
   const template = requested ? resolveTemplateName(requested) : '';
   if (!TABLE_FED_TEMPLATES.has(template) || template === 'dataTable') return null;
+  const params = heading.templateAnnotation?.params ?? {};
   let tableIndex = -1;
   for (let at = index + 1; at < children.length; at++) {
     const node = children[at] as MarkdownNode;
@@ -258,9 +336,11 @@ function findChart(children: readonly MarkdownNode[], index: number): FoundDiagr
       break;
     }
   }
-  if (tableIndex < 0) return null;
-  const table = children[tableIndex] as MarkdownTable;
-  const params = heading.templateAnnotation?.params ?? {};
+  // A section's own table is its data; without one, a `data=#id` reference
+  // supplies the rows of a table that stays in its own section.
+  const cells = tableIndex < 0 && parseTableReference(params.data) ? referenced(heading) : null;
+  if (tableIndex < 0 && !cells) return null;
+  const table = cells ? tableNode(cells) : (children[tableIndex] as MarkdownTable);
   const data = buildChartData(tableText(table), {
     labelColumn: params.labelColumn,
     valueColumns: listParam(params.valueColumns),
@@ -283,7 +363,7 @@ function findChart(children: readonly MarkdownNode[], index: number): FoundDiagr
     data.labelHeader ? ` by ${data.labelHeader}` : ''
   }`;
   return {
-    chart: { headingIndex: index, tableIndex, keepTable: isTruthyParam(showTable) },
+    chart: { headingIndex: index, tableIndex, keepTable: !cells && isTruthyParam(showTable) },
     diagram: {
       kind: 'chart',
       markdown: stringifyMarkdown({ type: 'document', children: [chartHeading, table] }).trim(),
@@ -297,6 +377,7 @@ function findChart(children: readonly MarkdownNode[], index: number): FoundDiagr
 function findInDocument(doc: MarkdownDocument): FoundDiagram[] {
   const found: FoundDiagram[] = [];
   const children = doc.children;
+  const referenced = referencedTables(doc);
   const walk = (nodes: readonly MarkdownNode[]): void => {
     for (const node of nodes) {
       if (node.type === 'code') {
@@ -327,7 +408,7 @@ function findInDocument(doc: MarkdownDocument): FoundDiagram[] {
     const node = children[index] as MarkdownNode;
     const template = containerTemplateOf(node);
     if (!template) {
-      const chart = node.type === 'heading' ? findChart(children, index) : null;
+      const chart = node.type === 'heading' ? findChart(children, index, referenced) : null;
       if (chart) found.push(chart);
       walk([node]);
       continue;
@@ -501,12 +582,22 @@ export async function rasterizeDiagrams(
     } else if (entry.chart) {
       // The heading and any prose stay; the picture takes the table's place.
       const { headingIndex, tableIndex, keepTable } = entry.chart;
+      const heading = withoutTemplate(doc.children[headingIndex] as MarkdownHeading);
+      if (tableIndex < 0) {
+        // A chart of another section's table: the picture follows the heading.
+        blockReplacements.push({
+          start: headingIndex,
+          end: headingIndex + 1,
+          nodes: [heading, paragraph],
+        });
+        continue;
+      }
       const table = doc.children[tableIndex] as MarkdownBlockNode;
       blockReplacements.push(
         {
           start: headingIndex,
           end: headingIndex + 1,
-          nodes: [withoutTemplate(doc.children[headingIndex] as MarkdownHeading)],
+          nodes: [heading],
         },
         {
           start: tableIndex,

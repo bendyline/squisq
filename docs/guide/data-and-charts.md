@@ -66,17 +66,17 @@ gets a color from the theme, and a chart with more than one series gets a legend
 
 ### Chart settings
 
-| Setting        | Charts         | What it does                                                                                                                 |
-| -------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `labelColumn`  | All            | The column that labels the rows: a header name or a 0-based index. Default: the first column                                 |
-| `valueColumns` | All            | The columns to plot, comma-separated names or indexes. Default: every numeric column but the label column                    |
-| `stacked`      | Bar and column | `true` stacks the series instead of placing them side by side                                                                |
-| `showTable`    | All            | `true` shows the table beneath the chart                                                                                     |
-| `showLegend`   | All            | `false` hides the legend; `true` shows one even for a single series                                                          |
-| `showValues`   | All            | `true` prints each value on its bar or point, and each slice's percentage on a pie or donut. Stacked bars don't print values |
-| `unit`         | All            | A unit written after every axis and value label, such as `km` or `t`                                                         |
-| `colorScheme`  | All            | The theme color scheme the series colors start from                                                                          |
-| `title`        | All            | A title to use instead of the heading                                                                                        |
+| Setting        | Charts         | What it does                                                                                                                                                                                                                                                 |
+| -------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `labelColumn`  | All            | The column that labels the rows: a header name or a 0-based index. Default: the first column                                                                                                                                                                 |
+| `valueColumns` | All            | The columns to plot, comma-separated names or indexes. Default: every numeric column but the label column                                                                                                                                                    |
+| `stacked`      | Bar and column | `true` stacks the series instead of placing them side by side                                                                                                                                                                                                |
+| `showTable`    | All            | `true` shows the table beneath the chart                                                                                                                                                                                                                     |
+| `showLegend`   | All            | `false` hides the legend; `true` shows one even for a single series                                                                                                                                                                                          |
+| `showValues`   | All            | `true` prints each value on its bar or point, and each slice's percentage on a pie or donut. Stacked bars don't print values                                                                                                                                 |
+| `unit`         | All            | A unit on every axis and value label: `km` or `t` after the number, `%` right after it, a currency such as `$` or `€` before it. `$K`, `$M` and `$B` say the numbers are thousands, millions or billions of dollars, so `4,210` with `unit=$K` reads `$4.2M` |
+| `colorScheme`  | All            | The theme color scheme the series colors start from                                                                                                                                                                                                          |
+| `title`        | All            | A title to use instead of the heading                                                                                                                                                                                                                        |
 
 A setting goes in the tag as `key=value`; quote a value that contains spaces:
 
@@ -91,6 +91,77 @@ A setting goes in the tag as `key=value`; quote a value that contains spaces:
 ```
 
 Here `Staff` is numeric too, so `valueColumns` keeps it off the chart.
+
+### Charting a table from another section
+
+A chart doesn't have to sit on its table. Give the section that holds the table an id, then point the
+chart at it with `data`:
+
+```markdown preview
+## Moorings by pier {#moorings}
+
+| Pier  | Berths | Occupied | Waiting list |
+| :---- | -----: | -------: | -----------: |
+| North |     42 |       39 |           12 |
+| South |     36 |       30 |            4 |
+| East  |     28 |       28 |           19 |
+
+### East has the longest wait {[barChart data=#moorings valueColumns="Waiting list" sort="Waiting list":desc]}
+
+East is full, with 19 boats waiting for a berth.
+```
+
+The table stays where you wrote it, and any number of charts can draw from it. A section without
+`{#id}` has the id its heading text gives it (`## Moorings by pier` is `moorings-by-pier`), but an
+explicit id keeps working when you rename the heading. When the section has more than one table,
+`table=2` picks the second.
+
+A chart that points at a table can also choose and order its rows: `sort`, `filter` and the
+summary settings below work as they do for data files, and numbers written with `$`, `,` or `%`
+sort by value. The table itself is never changed.
+
+Words you write under a chart — a caption, the point it makes — show beneath it on the page.
+
+If the id names no section, or the section has no table, the chart shows its own words instead and
+the editor reports the problem. A chart with a table of its own always draws that table.
+
+### Summaries
+
+A chart of a data file draws one bar or point per row. When the file holds individual records —
+every order, every reading — summarize it first:
+
+```markdown
+## Revenue by region {[barChart src=shop_files/data/orders.csv groupBy=Region valueColumns=Revenue sort=Revenue:desc]}
+
+[orders.csv](shop_files/data/orders.csv)
+```
+
+| Setting     | What it does                                                                                                                  |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `groupBy`   | The column to group by: one row per value. Empty cells group as "(blank)"                                                     |
+| `aggregate` | How each group's numbers combine: `sum` (the default), `mean`, `count`, `min`, `max` or `median`                              |
+| `bucket`    | Group a date column by `year`, `quarter`, `month`, `week` or `day`. Periods come out in time order, with empty ones filled in |
+| `limit`     | Keep the first N rows, after any `sort`                                                                                       |
+| `other`     | With `limit`: add the rest up into one "Other" row (`sum` and `count` only)                                                   |
+| `sample`    | Keep N rows spread evenly through the file, without grouping — for a scatter chart of a large file                            |
+
+`valueColumns` names the columns to add up; without it every column of numbers is. `count` ignores
+it and writes one `Count` column. `filter` picks rows from the file before grouping, and `sort`
+orders the summary, so it names the summary's columns:
+
+```markdown
+## Orders per month {[lineChart src=shop_files/data/orders.csv groupBy="Order date" bucket=month aggregate=count]}
+
+## Top products {[barChart src=shop_files/data/orders.csv groupBy=Product valueColumns=Units sort=Units:desc limit=8 other=true]}
+
+## Price against rating {[scatterChart src=shop_files/data/products.csv labelColumn=Price valueColumns=Rating sample=300]}
+```
+
+`bucket` reads dates written `2026-03-14` (with or without a time), `2026/03/14`, `2026-03`,
+`Mar 2026`, `March 14, 2026`, `14 March 2026` or `Q1 2026`. A date like `3/4/2026` could be March
+or April, so it isn't read; rows without a readable date are left out and the editor says how many.
+A summary works on a table elsewhere in the document (`data=`) the same way. A `dataTable` takes
+the same settings and shows the summary as a table.
 
 ```markdown preview
 ## Where our visitors come from {[pieChart showValues=true]}
@@ -229,8 +300,8 @@ A filter value with spaces, or a filter like `Notes=""`, needs the whole setting
 `filter="Vessel type~ferry"`, `filter='Notes=""'`. A condition that names a column the file doesn't
 have is dropped, and the editor reports it.
 
-`sort` and `filter` apply to data files. A table written in the document is shown in the order you
-wrote it.
+`sort` and `filter` apply to data files and to [tables a chart points at](#charting-a-table-from-another-section).
+A table written in its own section is shown in the order you wrote it.
 
 ### Working with data in the Write view
 

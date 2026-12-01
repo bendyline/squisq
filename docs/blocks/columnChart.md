@@ -34,8 +34,8 @@ room; to show a trend over many periods, [Line Chart](lineChart.md) is clearer.
   accounting parentheses. A cell that isn't a number leaves a gap. Negative values hang below
   the baseline.
 - **Heading** — the chart's title.
-- **Other text** — not drawn on the slide or in page view. It stays in your document, so Word
-  and PDF exports, which show the table itself, keep it.
+- **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
+  chart, so a caption or the point the chart makes belongs here.
 
 If the section has no table, or no column of numbers, it renders as a plain
 [Content](content.md) slide instead.
@@ -106,9 +106,13 @@ template-params
 - The legend appears on its own when there are two or more series; `showLegend=false` hides
   it.
 - Value labels aren't printed on stacked columns.
-- Axis ticks and value labels shorten thousands and millions: `1,140` shows as `1.1K`.
+- Axis ticks and value labels shorten thousands, millions and billions: `1,140` shows as `1.1K`.
 - `src` reads the data from a file beside the document instead of a table in the body. See
   [data files](../guide/data-and-charts.md#data-files).
+- `data=#id` draws the table of another section, which stays where it is, and `groupBy` with
+  `bucket=month` turns a file of dated rows into one column per month. See
+  [charting a table from another section](../guide/data-and-charts.md#charting-a-table-from-another-section)
+  and [summaries](../guide/data-and-charts.md#summaries).
 
 ## Tips
 

@@ -53,7 +53,11 @@ test('startup keeps optional encoders and diagrams out of the initial script pay
   // another slide, and the Flashcards view reads study cards kept with a
   // section — both run at startup. Writing and making cards stays lazy
   // (`@bendyline/squisq/study`).
-  expect(total).toBeLessThan(4_050_000);
+  // 4.10 MB since 2026-11-30: markdownToDoc resolves table references
+  // (`{[barChart data=#id]}`) and summarizes their rows (groupBy/aggregate/
+  // bucket) while it parses, synchronously, so `table/summarize.ts` and
+  // `doc/tableReferences.ts` (~9 KB minified) load with the parser.
+  expect(total).toBeLessThan(4_100_000);
   expect(
     payload.filter((script) =>
       /\/(?:rnnoise|mermaid|html2canvas|captureVideoCodecs|pdf|jszip)[.-]/.test(script.name),

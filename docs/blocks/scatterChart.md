@@ -38,8 +38,8 @@ better.
 - **Numbers** — cells can carry currency symbols, thousands separators, a percent sign, or
   accounting parentheses. A row whose cell isn't a number gets no dot.
 - **Heading** — the chart's title.
-- **Other text** — not drawn on the slide or in page view. It stays in your document, so Word
-  and PDF exports, which show the table itself, keep it.
+- **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
+  chart, so a caption or the point the chart makes belongs here.
 
 Both axes fit the data, so neither has to start at zero. The axes carry tick values but no
 titles, so say what they measure in the heading.

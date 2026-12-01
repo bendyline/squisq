@@ -928,6 +928,61 @@ function extractInlineText(nodes: MarkdownInlineNode[]): string {
   return out;
 }
 
+/**
+ * `$…$` inside a `{[…]}` tag is part of the tag's params — `unit=$`,
+ * `valueColumns="Revenue ($)"` — never TeX. remark-math reads two such
+ * dollars as inline math and splits the tag across nodes (after which a
+ * sort order's `:desc` reads as a text directive), so the tag was lost and
+ * printed as text. Put that math and any bare directive back as the text
+ * they were written as, merged with their neighbours, so the tag can be read.
+ */
+export function foldMathInTags(children: MarkdownInlineNode[]): MarkdownInlineNode[] {
+  if (!children.some((child) => child.type === 'inlineMath' || child.type === 'textDirective')) {
+    return children;
+  }
+  const out: MarkdownInlineNode[] = [];
+  let open = false;
+  const appendText = (value: string, from: MarkdownInlineNode) => {
+    const last = out[out.length - 1];
+    if (last?.type === 'text') {
+      const merged = {
+        ...last,
+        value: last.value + value,
+        ...(last.position && from.position
+          ? { position: { start: last.position.start, end: from.position.end } }
+          : {}),
+      };
+      out[out.length - 1] = merged;
+    } else {
+      out.push({ type: 'text', value, ...(from.position ? { position: from.position } : {}) });
+    }
+  };
+  for (const child of children) {
+    if (child.type === 'inlineMath' && open) {
+      appendText(`$${child.value}$`, child);
+      continue;
+    }
+    // Once math has split the line, `:desc` in `sort='"Revenue ($)":desc'`
+    // reads as a bare text directive; inside a tag it is the sort order.
+    if (
+      child.type === 'textDirective' &&
+      open &&
+      child.children.length === 0 &&
+      Object.keys(child.attributes ?? {}).length === 0
+    ) {
+      appendText(`:${child.name}`, child);
+      continue;
+    }
+    if (child.type === 'text') {
+      appendText(child.value, child);
+      for (const match of child.value.matchAll(/\{\[|\]\}/gu)) open = match[0] === '{[';
+      continue;
+    }
+    out.push(child);
+  }
+  return out;
+}
+
 function convertBlockNode(node: MdastNode, parseHtml: boolean): MarkdownBlockNode | null {
   const pos = convertPosition(node.position);
 
@@ -944,7 +999,9 @@ function convertBlockNode(node: MdastNode, parseHtml: boolean): MarkdownBlockNod
       // we catch the second-from-last one too. A small bounded retry
       // (max 4) is plenty — authors don't stack more than two trailing
       // brace-blocks in practice.
-      const headingChildren = convertInlineChildren(node.children ?? [], parseHtml, false);
+      const headingChildren = foldMathInTags(
+        convertInlineChildren(node.children ?? [], parseHtml, false),
+      );
       let annotation: HeadingTemplateAnnotation | null = null;
       let attrs: HeadingAttributes | null = null;
       for (let pass = 0; pass < 4; pass++) {
@@ -984,7 +1041,8 @@ function convertBlockNode(node: MdastNode, parseHtml: boolean): MarkdownBlockNod
     case 'paragraph':
       return {
         type: 'paragraph',
-        children: convertInlineChildren(node.children ?? [], parseHtml),
+        // A standalone `{[…]}` tag paragraph can carry `$` params too.
+        children: foldMathInTags(convertInlineChildren(node.children ?? [], parseHtml)),
         ...posField(pos),
       };
 

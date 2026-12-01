@@ -6,7 +6,9 @@
  * Persistence guard: params are written ONLY when the owning heading's
  * template resolves into `TABLE_FED_TEMPLATES` AND its `src` equals the
  * card's href — a data-link paragraph under a template-less heading gets
- * SESSION-ONLY view state rather than a fabricated annotation.
+ * SESSION-ONLY view state rather than a fabricated annotation. So does a
+ * block with a summary (`groupBy=`, `limit=`, …), whose `sort=` names the
+ * summary's columns rather than the file's.
  *
  * Writes go through the established single-transaction pattern
  * (`tr.setNodeAttribute(pos, 'dataTemplateParams', serialized || null)`,
@@ -24,7 +26,11 @@ import {
   tokenizeAttrTokens,
   unquoteAttrValue,
 } from '@bendyline/squisq/markdown';
-import { parseTableViewState, serializeTableViewState } from '@bendyline/squisq/table';
+import {
+  parseTableViewState,
+  serializeTableViewState,
+  summarizeParamsFrom,
+} from '@bendyline/squisq/table';
 import type { TableViewState } from '@bendyline/squisq/table';
 import { TABLE_FED_TEMPLATES, resolveTemplateName } from '@bendyline/squisq/doc';
 import { findOwningHeadingPosition } from '../blockTagActivity';
@@ -74,11 +80,16 @@ export function readHeadingViewBinding(
   const attrs = node.attrs as HeadingAttrs;
   const params = paramsOf(attrs.dataTemplateParams);
   const template = attrs.dataTemplate ? resolveTemplateName(attrs.dataTemplate) : null;
+  // A summary (`groupBy=`, `limit=`, …) makes `sort=` name the summary's
+  // columns, not the file's: the grid shows the file, so its sort there is
+  // for this session only and never overwrites the block's own.
+  const summarized = summarizeParamsFrom(params) !== undefined;
   const persisted =
     template !== null &&
     TABLE_FED_TEMPLATES.has(template) &&
     params.src !== undefined &&
-    normalizeDataLinkPath(params.src) === href;
+    normalizeDataLinkPath(params.src) === href &&
+    !summarized;
   return {
     headingPos,
     persisted,

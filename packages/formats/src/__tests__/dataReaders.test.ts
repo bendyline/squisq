@@ -295,6 +295,79 @@ describe('view-state application (sort/filter before windowing)', () => {
     expect(table.rows.map((r) => r[0])).toEqual(['East', 'North']);
     expect(table.totalRows).toBe(6);
   });
+
+  it('summarizes the FULL body before the window', async () => {
+    const lines = ['Date,Region,Revenue'];
+    for (let i = 0; i < 300; i++) {
+      const month = String((i % 3) + 1).padStart(2, '0');
+      lines.push(`2026-${month}-10,${i % 2 === 0 ? 'North' : 'South'},${String(i)}`);
+    }
+    const byRegion = await csvDataReader.read(enc(lines.join('\n')), {
+      maxRows: 50,
+      sort: 'Revenue:desc',
+      summarize: { groupBy: 'Region', valueColumns: 'Revenue' },
+    });
+    expect(byRegion.headers).toEqual(['Region', 'Revenue']);
+    // Odd rows (South) sum to 22,500; even rows (North) to 22,350.
+    expect(byRegion.rows).toEqual([
+      ['South', '22500'],
+      ['North', '22350'],
+    ]);
+    expect(byRegion.totalRows).toBe(2);
+    expect(byRegion.totalCols).toBe(2);
+
+    const byMonth = await csvDataReader.read(enc(lines.join('\n')), {
+      maxRows: 50,
+      summarize: { groupBy: 'Date', bucket: 'month', aggregate: 'count' },
+    });
+    expect(byMonth.rows).toEqual([
+      ['Jan 2026', '100'],
+      ['Feb 2026', '100'],
+      ['Mar 2026', '100'],
+    ]);
+  });
+
+  it('summarizes parquet from a full read', async () => {
+    const path = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      'fixtures',
+      'data-sample.parquet',
+    );
+    const buf = readFileSync(path);
+    const bytes = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    const table = await parquetDataReader.read(bytes, {
+      maxRows: 1,
+      summarize: { aggregate: 'count', groupBy: 'active' },
+    });
+    expect(table.headers).toEqual(['active', 'Count']);
+    // Every row was read: the counts add up to the file's six rows.
+    expect(table.totalRows).toBeGreaterThan(1);
+    expect(table.rows).toHaveLength(1);
+  });
+
+  it('embeds the summary a chart shows when materializing for export', async () => {
+    const { materializeDataReferences } = await import('../data/materialize');
+    const { MemoryContentContainer } = await import('@bendyline/squisq/storage');
+    const container = new MemoryContentContainer();
+    await container.writeFile(
+      'r_files/data/orders.csv',
+      enc('Region,Units\nNorth,3\nSouth,1\nNorth,2\n'),
+    );
+    const doc = parseMarkdown(
+      '## Units {[barChart src=r_files/data/orders.csv groupBy=Region]}\n\n[orders.csv](r_files/data/orders.csv)\n',
+    );
+    const out = await materializeDataReferences(doc, container);
+    const table = out.children.find((node) => node.type === 'table');
+    expect(table).toBeDefined();
+    const cells = (
+      table as { children: { children: { children: { value?: string }[] }[] }[] }
+    ).children.map((row) => row.children.map((cell) => cell.children[0]?.value ?? ''));
+    expect(cells).toEqual([
+      ['Region', 'Units'],
+      ['North', '5'],
+      ['South', '1'],
+    ]);
+  });
 });
 
 describe('parquetDataReader', () => {

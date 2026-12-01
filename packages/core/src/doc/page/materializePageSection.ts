@@ -241,6 +241,16 @@ function markdownNodeContainsMedia(value: unknown): boolean {
   return Array.isArray(node.children) && node.children.some(markdownNodeContainsMedia);
 }
 
+/** A paragraph that is only a link to `href` (a data reference's link to its file). */
+function isLinkTo(node: MarkdownBlockNode, href: string | undefined): boolean {
+  if (!href || node.type !== 'paragraph') return false;
+  const normalize = (url: string) => url.trim().replace(/^\.\//, '');
+  const parts = node.children.filter((child) => !(child.type === 'text' && !child.value.trim()));
+  return (
+    parts.length === 1 && parts[0]!.type === 'link' && normalize(parts[0]!.url) === normalize(href)
+  );
+}
+
 /** Rich body content that a typed template has not already consumed. */
 function unconsumedRichContent(
   block: Block,
@@ -266,11 +276,21 @@ function unconsumedRichContent(
   const canvasContents = media?.type === 'canvas' ? (media.block as Block).contents : undefined;
   const drawnByCanvas = (node: MarkdownBlockNode): boolean =>
     isPictureFence(node) && canvasContents?.includes(node) === true;
+  // A chart draws only its data, so the words written with it — a caption,
+  // the takeaway — would otherwise vanish from the page. Keep them, but not
+  // the table that is the data or the link a data-file reference carries.
+  const chart = media?.type === 'canvas' && media.spatial === 'chart';
+  const dataLink = block.templateOverrides?.src;
+  const isChartProse = (node: MarkdownBlockNode): boolean =>
+    chart &&
+    (node.type === 'paragraph' || node.type === 'list' || node.type === 'blockquote') &&
+    !isLinkTo(node, dataLink);
   const markdown = block.contents.filter(
     (node) =>
       (isWidgetFence(node, widgetFenceLangs) && !drawnByCanvas(node)) ||
       (!templateHasMedia && markdownNodeContainsMedia(node)) ||
-      isUnplayedVideo(node),
+      isUnplayedVideo(node) ||
+      isChartProse(node),
   );
   if (markdown.length === 0) return undefined;
   return {
