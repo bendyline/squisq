@@ -1,3 +1,10 @@
+## @bendyline/squisq-react [2.12.40](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.39...@bendyline/squisq-react@2.12.40) (2026-12-01)
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.6
+
 ## @bendyline/squisq-react [2.12.39](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.38...@bendyline/squisq-react@2.12.39) (2026-11-30)
 
 

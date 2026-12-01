@@ -1,3 +1,9 @@
+## @bendyline/squisq [2.14.6](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.5...@bendyline/squisq@2.14.6) (2026-12-01)
+
+### Bug Fixes
+
+* Add table references and chart summaries ([#142](https://github.com/bendyline/squisq/issues/142)) ([17b8f0e](https://github.com/bendyline/squisq/commit/17b8f0e8fc280b8cc6e9709bdafd893d58a8b88c))
+
 ## @bendyline/squisq [2.14.5](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.4...@bendyline/squisq@2.14.5) (2026-11-30)
 
 ### Bug Fixes

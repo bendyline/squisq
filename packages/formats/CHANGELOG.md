@@ -1,3 +1,14 @@
+## @bendyline/squisq-formats [2.8.29](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.8.28...@bendyline/squisq-formats@2.8.29) (2026-12-01)
+
+### Bug Fixes
+
+* Add table references and chart summaries ([#142](https://github.com/bendyline/squisq/issues/142)) ([17b8f0e](https://github.com/bendyline/squisq/commit/17b8f0e8fc280b8cc6e9709bdafd893d58a8b88c))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.6
+
 ## @bendyline/squisq-formats [2.8.28](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.8.27...@bendyline/squisq-formats@2.8.28) (2026-11-30)
 
 

@@ -1,3 +1,12 @@
+## @bendyline/squisq-video-react [2.5.43](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video-react@2.5.42...@bendyline/squisq-video-react@2.5.43) (2026-12-01)
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.6
+* **@bendyline/squisq-video:** upgraded to 2.4.33
+* **@bendyline/squisq-react:** upgraded to 2.12.40
+
 ## @bendyline/squisq-video-react [2.5.42](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video-react@2.5.41...@bendyline/squisq-video-react@2.5.42) (2026-11-30)
 
 

@@ -1,3 +1,18 @@
+## @bendyline/squisq-editor-react [2.14.6](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.14.5...@bendyline/squisq-editor-react@2.14.6) (2026-12-01)
+
+### Bug Fixes
+
+* Add table references and chart summaries ([#142](https://github.com/bendyline/squisq/issues/142)) ([17b8f0e](https://github.com/bendyline/squisq/commit/17b8f0e8fc280b8cc6e9709bdafd893d58a8b88c))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.6
+* **@bendyline/squisq-formats:** upgraded to 2.8.29
+* **@bendyline/squisq-grid-react:** upgraded to 2.11.56
+* **@bendyline/squisq-react:** upgraded to 2.12.40
+* **@bendyline/squisq-video-react:** upgraded to 2.5.43
+
 ## @bendyline/squisq-editor-react [2.14.5](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.14.4...@bendyline/squisq-editor-react@2.14.5) (2026-11-30)
 
 ### Bug Fixes
