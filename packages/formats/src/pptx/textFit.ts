@@ -28,6 +28,8 @@ const CANVAS_HEIGHT = 1080;
 /** The player's grow ceiling and fit tolerance (react `largestFittingTextScale`, `FIT_TOLERANCE_PX`). */
 const MAX_TEXT_SCALE = 2;
 const FIT_TOLERANCE_PX = 1;
+/** How large growing text may get beside held text (`holdSize`), as the player's `HOLD_RATIO`. */
+const HOLD_RATIO = 0.75;
 
 /** Rich-text block spacing, in em — the player's scoped stylesheet for HTML text. */
 const PARAGRAPH_GAP_EM = 0.4;
@@ -427,16 +429,33 @@ function overlapPairs(rects: readonly Rect[]): Set<string> {
  * over estimated extents. Returns 1 when even the base size does not fit.
  */
 export function estimateSlideTextScale(layers: readonly Layer[]): number {
-  const targets = layers
+  const texts = layers
     // Text that keeps its size (a chart's labels drawn inside the slide) is
     // sized for its own box and never fits the slide's words.
-    .filter((layer): layer is TextLayer => layer.type === 'text' && !layer.content.style.keepSize)
-    .map((layer) => (isHtmlText(layer) ? htmlTarget(layer) : svgTarget(layer)))
+    .filter((layer): layer is TextLayer => layer.type === 'text' && !layer.content.style.keepSize);
+  const targets = texts
+    .map((layer) => {
+      const target = isHtmlText(layer) ? htmlTarget(layer) : svgTarget(layer);
+      // Held text (a content slide's headline) counts at its own size only.
+      return target && layer.content.style.holdSize
+        ? { fits: () => target.fits(1), rect: () => target.rect(1) }
+        : target;
+    })
     .filter((target): target is FitTarget => target !== null);
   if (targets.length === 0) return 1;
 
+  // As the player: growing text stops short of the held text's size.
+  const held = texts.filter((layer) => layer.content.style.holdSize);
+  const growing = texts.filter((layer) => !layer.content.style.holdSize);
+  const cap =
+    held.length && growing.length
+      ? (HOLD_RATIO * Math.min(...held.map((layer) => layer.content.style.fontSize))) /
+        Math.max(...growing.map((layer) => layer.content.style.fontSize))
+      : Infinity;
+
   const baseline = overlapPairs(targets.map((target) => target.rect(1)));
   const fits = (scale: number): boolean => {
+    if (scale > cap) return false;
     if (!targets.every((target) => target.fits(scale))) return false;
     for (const pair of overlapPairs(targets.map((target) => target.rect(scale)))) {
       if (!baseline.has(pair)) return false;

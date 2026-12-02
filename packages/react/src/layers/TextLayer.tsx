@@ -78,7 +78,14 @@ export function TextLayer(props: TextLayerProps) {
  * labels, sized for its own box).
  */
 function keptScale(layer: TextLayerProps['layer'], fitScale: number): number {
-  return layer.content.style.keepSize ? 1 : fitScale;
+  if (layer.content.style.keepSize) return 1;
+  // Held text (a content slide's headline) never grows, but shrinks with the rest.
+  return layer.content.style.holdSize ? Math.min(1, fitScale) : fitScale;
+}
+
+/** BlockRenderer's marker for text that counts in its fit but holds its size. */
+function holdMarker(layer: TextLayerProps['layer']): 'true' | undefined {
+  return layer.content.style.holdSize && !layer.content.style.keepSize ? 'true' : undefined;
 }
 
 /** The fit marker BlockRenderer scales; absent when the layer keeps its size. */
@@ -188,6 +195,7 @@ function IconTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
         <div
           {...({ xmlns: 'http://www.w3.org/1999/xhtml' } as Record<string, string>)}
           data-squisq-text-fit={fitTarget(layer, 'html')}
+          data-squisq-text-hold={holdMarker(layer)}
           data-squisq-base-font-size={style.fontSize}
           style={boxStyle}
         >
@@ -445,6 +453,10 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
           headings, markers, and item bodies preserve their hierarchy. */}
       <g
         data-squisq-text-fit={fitTarget(layer, 'svg')}
+        data-squisq-text-hold={holdMarker(layer)}
+        data-squisq-base-font-size={
+          fitTarget(layer, 'svg') ? layer.content.style.fontSize : undefined
+        }
         data-squisq-fit-width={fitWidth}
         data-squisq-fit-height={fitHeight}
         style={{
@@ -597,6 +609,15 @@ function RichTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
     // without color-mix().
     `.${cls} [data-squisq-table-scroll]{width:100%;max-height:20em;margin:.35em 0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box}` +
     `.${cls} table{width:100%;min-width:48em;margin:0;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:.76em;line-height:1.2}` +
+    // A narrow table needs no wide minimum: 48em held a three-column budget
+    // at its base size, so the slide could not grow at all (the table would
+    // have scrolled sideways) and stayed in the top third of an empty frame.
+    [1, 2, 3, 4, 5]
+      .map(
+        (columns) =>
+          `.${cls} table[data-squisq-table-columns="${columns}"]{min-width:${columns * 9}em}`,
+      )
+      .join('') +
     `.${cls} th,.${cls} td{box-sizing:border-box;padding:.28em .45em;border:1px solid rgba(127,127,127,.55);border-color:color-mix(in srgb,currentColor 32%,transparent);vertical-align:top;white-space:normal;overflow-wrap:anywhere}` +
     // WebKit paints a sticky cell in a foreignObject without the slide's scale
     // (utils/foreignObjectPaint.ts), blanking the table: there the header scrolls.
@@ -626,6 +647,7 @@ function RichTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
         <div
           {...({ xmlns: 'http://www.w3.org/1999/xhtml' } as Record<string, string>)}
           data-squisq-text-fit={fitTarget(layer, 'html')}
+          data-squisq-text-hold={holdMarker(layer)}
           data-squisq-base-font-size={style.fontSize}
           style={boxStyle}
           onPointerDown={stopEmbeddedTableEvent}

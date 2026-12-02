@@ -25,6 +25,7 @@ import {
   layerParagraphs,
   LIST_INDENT_EM,
   measurableText,
+  wrapByChars,
 } from './textFit.js';
 import { listParagraphXml, planListParagraphs, type ListParagraphPlan } from './textLists.js';
 
@@ -65,10 +66,29 @@ export function buildLayerTextShape(
   // a second line that collides with the next layer. Rich (HTML) text is
   // not a display title: the player reflows it, so a one-sentence body grown
   // past 80px wraps there and must wrap here, at its full size.
-  const fittedFontSize =
-    rawLines.length === 1 && style.fontSize >= 80 && text.length > 0 && !isHtmlText(layer)
-      ? Math.min(style.fontSize, (boxWidth - padding * 2) / (text.length * charEm * 1.05))
-      : style.fontSize;
+  //
+  // The same holds for a smaller plain line the player draws unwrapped in a
+  // box with no room for a second line — a half-width title beside a diagram
+  // or picture. Office's face runs wider than the player's half-em wrap
+  // budget, and a wrap there is clipped away: "How the day flows" exported
+  // as "How the day". A single word cannot wrap (it is set unwrapped below),
+  // so only text with a break opportunity is fitted this way.
+  const plainLine = rawLines.length === 1 && text.length > 0 && !isHtmlText(layer);
+  const canWrap = /\s/u.test(text.trim());
+  const playerLines =
+    layer.position.width != null
+      ? wrapByChars(text, Math.floor(boxWidth / (baseStyle.fontSize * 0.5))).length
+      : 1;
+  const authoredHeight =
+    layer.position.height != null ? resolvePositionValue(layer.position.height, 1080) : undefined;
+  const noRoomForSecondLine =
+    authoredHeight == null ||
+    authoredHeight - padding * 2 < 2 * style.fontSize * (style.lineHeight ?? 1.4);
+  const fitToOneLine =
+    plainLine && (style.fontSize >= 80 || (canWrap && playerLines === 1 && noRoomForSecondLine));
+  const fittedFontSize = fitToOneLine
+    ? Math.min(style.fontSize, (boxWidth - padding * 2) / (text.length * charEm * 1.05))
+    : style.fontSize;
   const blockGaps = hasBlockGaps(layer);
   const paragraphSource = layerParagraphs(layer);
   const neededHeight = Math.max(

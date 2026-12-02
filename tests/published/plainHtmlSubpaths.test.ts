@@ -5,8 +5,10 @@
  * CJS editor-extension host writing workspace catalogs), and a one-file bundle
  * inlines even the dynamic imports it can reach — so the BUILT `/html` entry
  * must reach neither the data readers (an XML parser and zip code) nor the
- * icon outlines (`@pdf-lib/fontkit` and the Font Awesome faces, ~2.5 MB), and
- * `/html-prepare` takes the outliner from its host rather than reaching it.
+ * icon outlines (`@pdf-lib/fontkit` and the Font Awesome faces, whose loader
+ * names its font files by `new URL(…, import.meta.url)`, which a CJS bundle
+ * cannot resolve), and `/html-prepare` takes the outliner from its host
+ * rather than reaching it.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -18,8 +20,8 @@ import { reachableFiles } from './_reachable';
 
 const formats = loadPublicPackages().find((p) => p.name === '@bendyline/squisq-formats')!;
 
-/** Code that only the Font Awesome faces module (and the data it embeds) defines. */
-const FONT_AWESOME_FACES = /\b(?:fontAwesomeFace|fontAwesomeSolidData)\b/;
+/** Code that only the Font Awesome faces module and the font loader define. */
+const FONT_AWESOME_FACES = /\b(?:fontAwesomeFace|loadBundledFont)\b/;
 /** The data-table materializer, which reaches every data reader. */
 const DATA_MATERIALIZER = /\bfunction materializeDataReferences\b/;
 

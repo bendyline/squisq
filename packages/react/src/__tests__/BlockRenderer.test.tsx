@@ -458,4 +458,49 @@ describe('BlockRenderer shrink-to-fit', () => {
     });
     await waitFor(() => expect(scaleOf(container)).toBeLessThanOrEqual(0.9));
   });
+
+  it('grows the body only to three quarters of a headline that holds its size', async () => {
+    // Every headline in a deck stays one size; the body under it grows, but
+    // never so far that it reads as large as the headline.
+    lines = 1; // room to grow to 2x, were nothing holding
+    const slide = (bodyFontSize: number): Block => ({
+      ...richBlock,
+      layers: [
+        {
+          type: 'text',
+          id: 'title',
+          content: {
+            text: 'Budget',
+            html: '<strong>Budget</strong>',
+            style: { fontSize: 60, color: '#fff', holdSize: true },
+          },
+          position: { x: 100, y: 20, width: 900, height: BOX_HEIGHT },
+        },
+        {
+          type: 'text',
+          id: 'body',
+          content: {
+            text: 'What we expect to spend.',
+            html: 'What we expect to spend.',
+            style: { fontSize: bodyFontSize, color: '#fff' },
+          },
+          position: { x: 100, y: 400, width: 900, height: BOX_HEIGHT },
+        },
+      ],
+    });
+    const { container } = render(
+      <BlockRenderer block={slide(40)} blockTime={0} basePath="." growTextToFit />,
+    );
+    // 0.75 × 60px over a 40px body: 1.125.
+    await waitFor(() => expect(scaleOf(container)).toBeGreaterThan(1.1));
+    expect(scaleOf(container)).toBeLessThanOrEqual(1.125);
+    const title = container.querySelector<HTMLElement>('[data-squisq-text-hold="true"]');
+    expect(title?.style.fontSize).toBe('60px');
+
+    // A body already past three quarters keeps its size: the cap never shrinks.
+    const larger = render(
+      <BlockRenderer block={slide(50)} blockTime={0} basePath="." growTextToFit />,
+    );
+    expect(scaleOf(larger.container)).toBe(1);
+  });
 });

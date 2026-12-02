@@ -35,7 +35,7 @@ import type { ViewportConfig } from '../schemas/Viewport.js';
 import type { MarkdownCodeBlock, MarkdownTable } from '../markdown/types.js';
 import { createTemplateContext, isTemplateBlock } from '../schemas/BlockTemplates.js';
 import { DEFAULT_THEME } from '../schemas/themeLibrary.js';
-import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
+import { VIEWPORT_PRESETS, calculateFontScale } from '../schemas/Viewport.js';
 import { withAlpha } from '../schemas/colorUtils.js';
 import { cloneData } from '../internal/immutable.js';
 import { applyRenderStyleToLayers } from './utils/applyRenderStyle.js';
@@ -844,6 +844,17 @@ function richMediaLayers(
   };
   const context = createTemplateContext(theme, 0, 1, localViewport);
   context.block = cloneData(block);
+  // A template sizes its type from its own box, so a tree or timeline drawn
+  // in a half-slide panel set its words at the panel's scale: 12px rows in a
+  // panel that could hold them at slide size. They read at the slide's text
+  // scale instead (each fits what would overflow its box); a diagram already
+  // scales its picture to the panel.
+  if (item.template === 'tree' || item.template === 'timeline') {
+    context.fontScale = Math.max(
+      context.fontScale,
+      calculateFontScale(viewport) * EMBEDDED_FIGURE_TEXT_SCALE,
+    );
+  }
   const base = {
     id: `${block.id}-embedded-${item.template}-${kindIndex}`,
     duration: block.duration,
@@ -856,12 +867,27 @@ function richMediaLayers(
       : item.template === 'tree'
         ? treeBlock({ ...base, template: 'tree' } as TreeBlockInput, context)
         : diagramBlock({ ...base, template: 'diagram' } as DiagramBlockInput, context);
+  // The figure's labels sit against its drawn marks and are sized for its box:
+  // growing them with the slide's words detached them — and, by colliding,
+  // held a slide with a timeline at its base size while one with a tree grew.
   return placeLayersInRect(
     localLayers,
     localViewport,
     position,
     `${block.id}-embedded-${item.template}-${kindIndex}`,
-  );
+  ).map(keepTextSize);
+}
+
+/** How large an embedded tree's or timeline's words read, relative to the slide's text. */
+const EMBEDDED_FIGURE_TEXT_SCALE = 0.85;
+
+/** Text that keeps its size: never grown or shrunk with the slide's words. */
+function keepTextSize(layer: Layer): Layer {
+  if (layer.type !== 'text' || layer.content.style.keepSize) return layer;
+  return {
+    ...layer,
+    content: { ...layer.content, style: { ...layer.content.style, keepSize: true } },
+  };
 }
 
 /** Apply inline-video timing attributes to a template-produced video layer. */

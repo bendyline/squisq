@@ -1173,6 +1173,13 @@ export interface TextStyle {
    * labels), which is sized for its own box.
    */
   keepSize?: boolean;
+  /**
+   * Hold this size while the slide's other text grows to fill its boxes —
+   * unlike `keepSize`, the text still counts: the rest grows only as far as
+   * it can without running into this. Set on a content slide's headline, so
+   * headings match from slide to slide however much body each slide has.
+   */
+  holdSize?: boolean;
   /** Add drop shadow for readability over images */
   shadow?: boolean;
   /** Background color for text box */

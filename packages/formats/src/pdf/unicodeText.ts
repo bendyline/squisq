@@ -62,24 +62,23 @@ const HANGUL_TEXT = /\p{Script=Hangul}/u;
 /**
  * The bundled faces for a document: DejaVu Sans always, and Noto Emoji, Noto
  * Sans SC and Noto Sans KR only when `root` has text in their scripts. Each
- * is a separate module, imported only when it is needed.
+ * is a separate font file, loaded only when it is needed.
  */
 export async function loadBundledUnicodeFonts(root?: unknown): Promise<PdfUnicodeFonts> {
   const text = root === undefined ? '' : unencodableCharacters(root);
-  const [{ dejaVuFontData }, emoji, cjk, hangul] = await Promise.all([
-    import('../assets/unicodeFontData.generated.js'),
-    EMOJI_TEXT.test(text)
-      ? import('../assets/emojiFontData.generated.js').then((m) => m.notoEmojiFontData())
-      : undefined,
-    HAN_OR_KANA_TEXT.test(text)
-      ? import('../assets/cjkFontData.generated.js').then((m) => m.notoSansScFontData())
-      : undefined,
-    HANGUL_TEXT.test(text)
-      ? import('../assets/hangulFontData.generated.js').then((m) => m.notoSansKrFontData())
-      : undefined,
+  const { loadBundledFont } = await import('../assets/fontFiles.js');
+  const [regular, bold, mono, emoji, cjk, hangul] = await Promise.all([
+    loadBundledFont('dejavu-sans'),
+    loadBundledFont('dejavu-sans-bold'),
+    loadBundledFont('dejavu-sans-mono'),
+    EMOJI_TEXT.test(text) ? loadBundledFont('noto-emoji') : undefined,
+    HAN_OR_KANA_TEXT.test(text) ? loadBundledFont('noto-sans-sc') : undefined,
+    HANGUL_TEXT.test(text) ? loadBundledFont('noto-sans-kr') : undefined,
   ]);
   return {
-    ...dejaVuFontData(),
+    regular,
+    bold,
+    mono,
     emoji,
     fallbacks: [cjk, hangul].filter((face): face is Uint8Array => face !== undefined),
   };

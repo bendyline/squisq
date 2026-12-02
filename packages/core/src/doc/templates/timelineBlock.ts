@@ -269,9 +269,14 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
       track.label ? estimateTextWidth(track.label, trackFontSize, BOLD_CHAR_WIDTH_EM) : 0,
     ),
   );
-  const labelWidth = hasTrackLabels
-    ? Math.min(Math.min(280, viewport.width * 0.18), Math.ceil(longestLabel) + labelGap)
-    : 0;
+  const labelCap = Math.min(280, viewport.width * 0.18);
+  const labelWidth = hasTrackLabels ? Math.min(labelCap, Math.ceil(longestLabel) + labelGap) : 0;
+  // A label wider than the capped column is set smaller, never broken: in a
+  // narrow panel "Milestones" wrapped as "Milest" over "ones".
+  const trackLabelFontSize =
+    longestLabel + labelGap > labelCap && longestLabel > 0
+      ? Math.max(10, Math.floor((trackFontSize * (labelCap - labelGap)) / longestLabel))
+      : trackFontSize;
   const axisStartX = outerMargin + labelWidth;
   const axisEndX = viewport.width - outerMargin;
   const axisWidth = Math.max(1, axisEndX - axisStartX);
@@ -349,7 +354,7 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
         content: {
           text: track.label,
           style: {
-            fontSize: trackFontSize,
+            fontSize: trackLabelFontSize,
             fontFamily: getThemeFont(context, 'body'),
             fontWeight: 'bold',
             color: theme.colors.textMuted,

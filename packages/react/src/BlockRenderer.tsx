@@ -42,13 +42,44 @@ const FIT_TOLERANCE_PX = 1;
 
 type TextFitTarget = HTMLElement | SVGGElement;
 
+/** A target that holds its size (`holdSize`): it counts in every check, but is never scaled. */
+function holdsSize(target: TextFitTarget): boolean {
+  return target.dataset.squisqTextHold === 'true';
+}
+
+/**
+ * The largest scale growing text may take before it would outsize the text
+ * holding its size — a headline stays larger than the body that grows under
+ * it. Unbounded when nothing holds.
+ */
+function holdCap(targets: readonly TextFitTarget[]): number {
+  const sizes = (held: boolean) =>
+    targets
+      .filter((target) => holdsSize(target) === held)
+      .map((target) => Number(target.dataset.squisqBaseFontSize))
+      .filter((size) => Number.isFinite(size) && size > 0);
+  const held = sizes(true);
+  const growing = sizes(false);
+  if (!held.length || !growing.length) return Infinity;
+  return (HOLD_RATIO * Math.min(...held)) / Math.max(...growing);
+}
+
+/**
+ * How large growing text may get beside held text, as a fraction of it. A
+ * content slide's 60px headline over a short 40px body starts at 0.67; at
+ * 0.9 a sentence of sans body read as large as the serif headline above it.
+ */
+const HOLD_RATIO = 0.75;
+
 function applyTextScale(targets: readonly TextFitTarget[], scale: number): void {
   for (const target of targets) {
+    // Held text never grows; it still shrinks with the rest to show clipped lines.
+    const own = holdsSize(target) ? Math.min(1, scale) : scale;
     if (target.dataset.squisqTextFit === 'html') {
       const baseFontSize = Number(target.dataset.squisqBaseFontSize);
-      if (Number.isFinite(baseFontSize)) target.style.fontSize = `${baseFontSize * scale}px`;
+      if (Number.isFinite(baseFontSize)) target.style.fontSize = `${baseFontSize * own}px`;
     } else {
-      target.style.transform = `scale(${scale})`;
+      target.style.transform = `scale(${own})`;
     }
   }
 }
@@ -443,13 +474,15 @@ export function BlockRenderer({
       // Existing overlaps are part of the authored layout. A larger candidate
       // is rejected only when it introduces an additional collision.
       const baselineOverlaps = overlapPairs(renderedTextRects(targets));
+      const cap = holdCap(targets);
       const fits = (scale: number): boolean => {
+        if (scale > cap) return false;
         applyTextScale(targets, scale);
         if (
           targets.some((target) =>
             target.dataset.squisqTextFit === 'html'
               ? !htmlTargetFits(target as HTMLElement)
-              : !svgTargetFits(target as SVGGElement, scale),
+              : !svgTargetFits(target as SVGGElement, holdsSize(target) ? 1 : scale),
           )
         ) {
           return false;

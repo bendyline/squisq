@@ -76,6 +76,7 @@ import {
 import {
   collectInlineIconFamilies,
   fontAwesomeFaces,
+  fontAwesomeFontData,
   fontAwesomeGlyph,
   type IconFamily,
 } from '../shared/fontAwesome.js';
@@ -371,7 +372,9 @@ async function createExportContext(
     pdfDoc.registerFontkit(subsetSafeFontkit);
     await Promise.all(
       fontAwesomeFaces(iconFamilies).map(async (face) => {
-        icons[face.family] = await pdfDoc.embedFont(face.data, { subset: true });
+        icons[face.family] = await pdfDoc.embedFont(await fontAwesomeFontData(face), {
+          subset: true,
+        });
       }),
     );
   }

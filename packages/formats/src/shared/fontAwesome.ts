@@ -8,11 +8,7 @@
 
 import { iconGlyph, resolveIcon, type IconFamily } from '@bendyline/squisq/icons';
 
-import {
-  fontAwesomeBrandsData,
-  fontAwesomeRegularData,
-  fontAwesomeSolidData,
-} from '../assets/fontAwesomeFontData.generated.js';
+import type { BundledFont } from '../assets/fontFiles.js';
 
 export interface FontAwesomeFontFace {
   family: IconFamily;
@@ -20,8 +16,8 @@ export interface FontAwesomeFontFace {
   typeface: string;
   /** Stable package filename stem. */
   fileStem: string;
-  /** OpenType font bytes. */
-  data: Uint8Array;
+  /** The font file holding its OpenType bytes; see `fontAwesomeFontData`. */
+  font: BundledFont;
   /** Stable key used by Word's mandated font-obfuscation algorithm. */
   docxFontKey: string;
 }
@@ -31,27 +27,36 @@ const FONT_FACES: Record<IconFamily, FontAwesomeFontFace> = {
     family: 'brands',
     typeface: 'Font Awesome 7 Brands',
     fileStem: 'fontAwesomeBrands',
-    data: fontAwesomeBrandsData,
+    font: 'fa-brands',
     docxFontKey: '5CA45A89-66E2-4CA9-9998-39E484E429AD',
   },
   regular: {
     family: 'regular',
     typeface: 'Font Awesome 7 Free',
     fileStem: 'fontAwesomeRegular',
-    data: fontAwesomeRegularData,
+    font: 'fa-regular',
     docxFontKey: 'C6265CA5-8399-4862-9A3C-8C37A00CDCB2',
   },
   solid: {
     family: 'solid',
     typeface: 'Font Awesome 7 Free Solid',
     fileStem: 'fontAwesomeSolid',
-    data: fontAwesomeSolidData,
+    font: 'fa-solid',
     docxFontKey: 'C1091147-299A-4461-95BB-CA8B26528DE6',
   },
 };
 
 export function fontAwesomeFace(family: IconFamily): FontAwesomeFontFace {
   return FONT_FACES[family];
+}
+
+/**
+ * A face's OpenType bytes, loaded on first use: only a document that shows an
+ * icon embeds a face. Shared between exports, so they must not be modified.
+ */
+export async function fontAwesomeFontData(face: FontAwesomeFontFace): Promise<Uint8Array> {
+  const { loadBundledFont } = await import('../assets/fontFiles.js');
+  return loadBundledFont(face.font);
 }
 
 /** Return used faces in stable family order for deterministic archives/tests. */
@@ -95,14 +100,15 @@ export function collectInlineIconFamilies(root: unknown): Set<IconFamily> {
  * Apply ECMA-376's DOCX embedded-font obfuscation to the first 32 bytes.
  * The 16 font-key bytes are traversed in reverse order twice.
  */
-export function obfuscateDocxFont(face: FontAwesomeFontFace): Uint8Array {
+export function obfuscateDocxFont(face: FontAwesomeFontFace, data: Uint8Array): Uint8Array {
   const keyHex = face.docxFontKey.replace(/-/g, '');
   const keyBytes = keyHex.match(/.{2}/g)?.map((part) => Number.parseInt(part, 16));
   if (!keyBytes || keyBytes.length !== 16) {
     throw new Error(`Invalid DOCX font key for ${face.typeface}`);
   }
 
-  const obfuscated = new Uint8Array(face.data);
+  // A copy: `data` is the shared face.
+  const obfuscated = new Uint8Array(data);
   for (let index = 0; index < Math.min(32, obfuscated.length); index++) {
     obfuscated[index] ^= keyBytes[15 - (index % 16)]!;
   }

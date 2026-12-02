@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_THEME, expandDocBlocks } from '../doc/templates/index.js';
 import { markdownToDoc } from '../doc/markdownToDoc.js';
 import { materializeBlockLayers } from '../doc/materializeBlockLayers.js';
+import { buildPreviewDoc } from '../doc/buildPreviewDoc.js';
 import { parseMarkdown } from '../markdown/parse.js';
 import type { CustomTemplateDefinition } from '../schemas/CustomTemplates.js';
 import type {
@@ -15,6 +16,7 @@ import type {
 } from '../schemas/Doc.js';
 import type { DocBlock, TemplateBlock } from '../schemas/BlockTemplates.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
+import { BOLD_CHAR_WIDTH_EM, estimateTextWidth } from '../doc/utils/textMetrics.js';
 
 const titleBlock: TemplateBlock = {
   template: 'title',
@@ -192,6 +194,103 @@ describe('materializeBlockLayers', () => {
       }
     },
   );
+
+  /**
+   * A section with a figure, as the slideshow draws it: its words on the left,
+   * the figure in a panel under half the slide's width on the right.
+   */
+  function sectionWithFigure(fence: string, art: string): Layer[] {
+    const markdown = `# Offsite\n\nIntro.\n\n## Schedule\n\nThe key moments.\n\n\`\`\`${fence}\n${art}\n\`\`\`\n`;
+    const deck = buildPreviewDoc(markdownToDoc(parseMarkdown(markdown)));
+    const section = deck.blocks.find((block) => block.id === 'schedule');
+    if (!section) throw new Error('no Schedule section');
+    const [slide] = expandDocBlocks([section], {
+      theme: DEFAULT_THEME,
+      viewport: VIEWPORT_PRESETS.landscape,
+    });
+    const frame = slide.layers?.find((layer) => layer.id.endsWith('rich-media-frame'));
+    expect(frame?.position.width as number).toBeLessThan(VIEWPORT_PRESETS.landscape.width / 2);
+    return slide.layers ?? [];
+  }
+
+  it('sets an embedded tree at the slide’s text size, not its panel’s', () => {
+    // The panel is under half the slide; sized for it, a four-row tree took
+    // about a tenth of the panel.
+    const layers = sectionWithFigure('tree', 'team/\n├── design\n└── engineering/\n    └── web');
+    const tree = layers.find((layer) => layer.type === 'tree');
+    if (tree?.type !== 'tree') throw new Error('no tree layer');
+    expect(tree.content.style.fontSize).toBeGreaterThanOrEqual(22);
+  });
+
+  it('keeps an embedded timeline’s words their own size, on one line each', () => {
+    const layers = sectionWithFigure(
+      'timeline',
+      [
+        '            ▲ Start {#start column=12}            ▲ Ship {#ship column=58}',
+        'Milestones {#milestones start=12 end=76}: ●──────●──────●──────►',
+        '                                 ▼ Review {#review column=34}',
+      ].join('\n'),
+    );
+    const words = layers.filter(
+      (layer): layer is TextLayer => layer.type === 'text' && layer.id.includes('-embedded-'),
+    );
+    expect(words.length).toBeGreaterThan(0);
+    // Labels sit against the figure's marks: growing them with the slide's
+    // words detached them, and held the whole slide at its base size.
+    expect(words.every((layer) => layer.content.style.keepSize)).toBe(true);
+    // The track label is set small enough for its column, never broken
+    // mid-word ("Milest" over "ones").
+    const label = words.find((layer) => layer.content.text === 'Milestones');
+    if (!label) throw new Error('no track label');
+    expect(label.position.width as number).toBeGreaterThanOrEqual(
+      estimateTextWidth('Milestones', label.content.style.fontSize, BOLD_CHAR_WIDTH_EM),
+    );
+  });
+
+  it('sets a headline beside a media panel at the size of every other headline', () => {
+    // The panel's narrower column scaled all of a section's words by 0.72, so
+    // "Schedule" beside its timeline was small and "Budget" above its table
+    // large in the same deck.
+    const markdown = [
+      '# Offsite',
+      '',
+      'Intro.',
+      '',
+      '## Budget',
+      '',
+      'What we expect to spend.',
+      '',
+      '## Schedule',
+      '',
+      'The key moments.',
+      '',
+      '```tree',
+      'src/',
+      '└── index.ts',
+      '```',
+    ].join('\n');
+    const deck = buildPreviewDoc(markdownToDoc(parseMarkdown(markdown)));
+    const headline = (id: string, title: string): TextLayer => {
+      const section = deck.blocks.find((block) => block.id === id);
+      if (!section) throw new Error(`no ${id} section`);
+      const [slide] = expandDocBlocks([section], {
+        theme: DEFAULT_THEME,
+        viewport: VIEWPORT_PRESETS.landscape,
+      });
+      const layer = slide.layers?.find(
+        (candidate): candidate is TextLayer =>
+          candidate.type === 'text' && candidate.content.text === title,
+      );
+      if (!layer) throw new Error(`no ${title} headline`);
+      return layer;
+    };
+    const budget = headline('budget', 'Budget');
+    const schedule = headline('schedule', 'Schedule');
+    expect(schedule.content.style.fontSize).toBe(budget.content.style.fontSize);
+    // Held, so the slideshow's grow leaves both where they are.
+    expect(budget.content.style.holdSize).toBe(true);
+    expect(schedule.content.style.holdSize).toBe(true);
+  });
 
   it('grids multiple unconsumed images inside one reserved title-media rectangle', () => {
     const doc = markdownToDoc(

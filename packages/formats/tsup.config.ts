@@ -1,5 +1,6 @@
 import { defineConfig } from 'tsup';
 import { bundleLicenseMetadata } from '../../scripts/bundle-license-plugin.mjs';
+import { copyDistFonts } from '../../scripts/dist-fonts.mjs';
 
 export default defineConfig({
   entry: {
@@ -27,6 +28,11 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
+  // The exporters' fonts are files beside the code (src/assets/fontFiles.ts),
+  // copied after every build; the build script then checks each font URL.
+  async onSuccess() {
+    await copyDistFonts(import.meta.dirname);
+  },
   external: [
     '@bendyline/squisq',
     '@pdf-lib/fontkit',

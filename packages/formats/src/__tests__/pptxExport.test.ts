@@ -927,10 +927,12 @@ function nominalFontSize(doc: Doc, layerId: string): number {
 }
 
 describe('docToPptx text size', () => {
-  it('exports text at the size the slideshow grows it to, one scale per slide', async () => {
-    // The slideshow grows a slide's text to fill its boxes (up to 2x), so a
-    // short body reads far larger than its template's base size. Exporting
-    // the base size made such slides half the size of the slideshow.
+  it('exports text at the size the slideshow grows it to, under a headline that holds', async () => {
+    // The slideshow grows a slide's text to fill its boxes, so a short body
+    // reads larger than its template's base size; exporting the base size
+    // made such slides smaller than the slideshow. The headline holds its
+    // size, so headings match from slide to slide, and the body grows only
+    // to three quarters of it.
     const doc = markdownToDoc(
       parseMarkdown('## Why local first\n\nA short body leaves the slide room to grow.'),
       { articleId: 'grown-text', generateCoverBlock: false },
@@ -941,10 +943,9 @@ describe('docToPptx text size', () => {
 
     const bodyScale = exportedPx('body') / nominalFontSize(doc, 'body');
     const titleScale = exportedPx('title') / nominalFontSize(doc, 'title');
-    // Grown well past the base size, and by one scale for the whole slide.
-    expect(bodyScale).toBeGreaterThan(1.5);
-    expect(bodyScale).toBeLessThanOrEqual(2);
-    expect(titleScale).toBeCloseTo(bodyScale, 1);
+    expect(bodyScale).toBeGreaterThan(1.05);
+    expect(titleScale).toBeCloseTo(1, 2);
+    expect(exportedPx('body')).toBeLessThanOrEqual(exportedPx('title') * 0.75 + 0.5);
   });
 
   it('keeps geometry-bound slides at their authored size', async () => {

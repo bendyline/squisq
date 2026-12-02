@@ -500,8 +500,8 @@ export interface BuildPreviewDocOptions {
   /**
    * Leave out drawings and layouts still exactly as Insert left them
    * (`isUntouchedScenePlaceholder`). Exported decks and videos pass true so
-   * an empty canvas never takes a scene; the live slideshow keeps them
-   * (default false), where the author needs the slide to open its designer.
+   * an empty canvas never takes a scene, and so does the slideshow; the Write
+   * view's rail keeps them (default false), a preview of what was inserted.
    */
   omitUntouchedPlaceholders?: boolean;
 }

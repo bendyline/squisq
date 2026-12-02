@@ -5,7 +5,7 @@
  * a document with them exports exactly what it exports without them.
  */
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { ACCESSORY_BLOCK_TYPES, markdownToDoc } from '@bendyline/squisq/doc';
 import { withoutBlockTags } from '../shared/blockTags';
@@ -122,10 +122,17 @@ describe.each(Object.keys(ACCESSORY_BLOCK_TYPES))('accessory blocks (%s) in expo
   });
 
   it('do not change a PDF', async () => {
-    const withSummaries = await markdownDocToPdf(parseMarkdown(WITH_SUMMARIES));
-    const plain = await markdownDocToPdf(parseMarkdown(PLAIN));
-    // Only the creation and modification dates may differ.
-    expect(withSummaries.byteLength).toBe(plain.byteLength);
+    // A PDF records when it was made, in a compressed object stream, so two
+    // exports a second apart can differ in size. Give both the same clock.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    try {
+      const withSummaries = await markdownDocToPdf(parseMarkdown(WITH_SUMMARIES));
+      const plain = await markdownDocToPdf(parseMarkdown(PLAIN));
+      expect(withSummaries.byteLength).toBe(plain.byteLength);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('are not on an HTML page, and do not number its footnotes', () => {

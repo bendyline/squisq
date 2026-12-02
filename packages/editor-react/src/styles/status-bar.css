@@ -81,6 +81,10 @@
   grid-column: 3;
   justify-content: flex-end;
   margin-left: 0;
+  /* Host items here (statusBarSlotRight) must never paint over the centred
+     view controls: on a phone this column is a sliver, and a right-aligned
+     label wider than it spilled across the slide navigator. */
+  overflow: hidden;
 }
 
 /* In a Use view that has its own status, the counts give way: they describe

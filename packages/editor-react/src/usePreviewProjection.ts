@@ -119,6 +119,12 @@ export function usePreviewProjection(
    * document change — e.g. after a sidecar file is re-uploaded.
    */
   mediaRevision?: number,
+  /**
+   * Leave out drawings and layouts still exactly as Insert left them, as an
+   * exported deck does. The Use views pass true; the Write view's rail keeps
+   * them, a preview of what the author just inserted.
+   */
+  omitUntouchedPlaceholders = false,
 ): PreviewProjection | null {
   const [projection, setProjection] = useState<PreviewProjection | null>(null);
 
@@ -134,7 +140,7 @@ export function usePreviewProjection(
       const contentDoc = transformStyle ? applyTransform(sourceDoc, transformStyle).doc : sourceDoc;
       return {
         contentDoc,
-        playerDoc: buildPreviewDoc(contentDoc, { documentTitle }),
+        playerDoc: buildPreviewDoc(contentDoc, { documentTitle, omitUntouchedPlaceholders }),
       };
     };
     const commit = (next: PreviewProjection) => {
@@ -174,7 +180,14 @@ export function usePreviewProjection(
     }
 
     commit(build(doc));
-  }, [doc, transformStyle, workspaceContainer, documentTitle, mediaRevision]);
+  }, [
+    doc,
+    transformStyle,
+    workspaceContainer,
+    documentTitle,
+    mediaRevision,
+    omitUntouchedPlaceholders,
+  ]);
 
   return projection;
 }
