@@ -67,7 +67,7 @@ async function renderFrames(
   motion: MotionSpec,
 ): Promise<Map<string, Buffer>> {
   const framesDir = join(dir, `frames-${label}`);
-  await renderDocToMp4(motionDoc(), new MemoryContentContainer(), {
+  const result = await renderDocToMp4(motionDoc(), new MemoryContentContainer(), {
     outputPath: join(dir, `${label}.mp4`),
     fps: 5,
     width: 640,
@@ -80,8 +80,9 @@ async function renderFrames(
     motion,
   });
   const frames = new Map<string, Buffer>();
-  for (const name of (await readdir(framesDir)).filter((n) => n.endsWith('.png')).sort()) {
-    frames.set(name, await readFile(join(framesDir, name)));
+  const stills = result.frameFilesDir!;
+  for (const name of (await readdir(stills)).filter((n) => n.endsWith('.png')).sort()) {
+    frames.set(name, await readFile(join(stills, name)));
   }
   return frames;
 }

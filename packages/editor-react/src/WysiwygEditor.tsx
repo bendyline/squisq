@@ -230,6 +230,16 @@ export interface WysiwygEditorProps {
   calcEngineFactory?: import('./dataCard/formulaSupport').CalcEngineFactory;
 }
 
+const HEADING_ACTION = 'button.squisq-template-badge, button.squisq-props-badge';
+
+// WebKit blurs the editor before focusing its descendant. Keep that button
+// rendered through the transfer; :focus-within owns its visibility afterwards.
+function revealHeadingAction(button: HTMLElement) {
+  const heading = button.parentElement;
+  heading?.classList.add('squisq-block-tags--receiving-focus');
+  requestAnimationFrame(() => heading?.classList.remove('squisq-block-tags--receiving-focus'));
+}
+
 /**
  * Rich WYSIWYG markdown editor built on Tiptap (ProseMirror).
  * Binds to the shared EditorContext for source synchronization.
@@ -879,13 +889,29 @@ export function WysiwygEditor({
     templateParams: string | null;
   } | null>(null);
 
+  const keyboardBadge = useRef<{ headingPos: number; selector: string } | null>(null);
   const closeBadgeMenu = useCallback(() => {
     setBadgeMenu(null);
+    setPropsMenu(null);
+    const opener = keyboardBadge.current;
+    keyboardBadge.current = null;
     // The portaled gallery moves focus into its search field. Restore the
     // document's preserved ProseMirror selection after React has unmounted the
     // dialog, so the caret resumes blinking where the author left it.
     requestAnimationFrame(() => {
-      if (editor && !editor.isDestroyed) editor.commands.focus();
+      if (!editor || editor.isDestroyed) return;
+      // Changing a block type or property can replace the entire heading.
+      const heading = opener && editor.view.nodeDOM(opener.headingPos);
+      const button =
+        heading instanceof HTMLElement && opener
+          ? heading.querySelector<HTMLElement>(opener.selector)
+          : null;
+      if (button) {
+        revealHeadingAction(button);
+        button.focus({ preventScroll: true });
+      } else {
+        editor.commands.focus();
+      }
     });
   }, [editor]);
 
@@ -920,6 +946,10 @@ export function WysiwygEditor({
       const node = editor.state.doc.nodeAt(headingPos);
       if (!node || node.type.name !== 'heading') return;
 
+      keyboardBadge.current =
+        e.detail === 0
+          ? { headingPos, selector: propsBadge ? '.squisq-props-badge' : '.squisq-template-badge' }
+          : null;
       // Block-properties badge → open the properties palette.
       if (propsBadge) {
         setBadgeMenu(null);
@@ -953,8 +983,25 @@ export function WysiwygEditor({
         headingIndex,
       });
     };
-    root.addEventListener('mousedown', onClick);
-    return () => root.removeEventListener('mousedown', onClick);
+    // Preserve the selection for pointer users. Activation goes through click
+    // so the keyboard and assistive technology use the same path.
+    const preserveSelection = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(HEADING_ACTION))
+        event.preventDefault();
+    };
+    const onBlur = (event: FocusEvent) => {
+      const next = event.relatedTarget;
+      if (next instanceof HTMLElement && root.contains(next) && next.matches(HEADING_ACTION))
+        revealHeadingAction(next);
+    };
+    root.addEventListener('blur', onBlur, true);
+    root.addEventListener('mousedown', preserveSelection);
+    root.addEventListener('click', onClick);
+    return () => {
+      root.removeEventListener('blur', onBlur, true);
+      root.removeEventListener('mousedown', preserveSelection);
+      root.removeEventListener('click', onClick);
+    };
   }, [editor]);
 
   // Sync external changes into Tiptap. `editorSource` also changes when the
@@ -1287,7 +1334,7 @@ export function WysiwygEditor({
               });
               editor.view.dispatch(tr);
             }}
-            onClose={() => setPropsMenu(null)}
+            onClose={keyboardBadge.current ? closeBadgeMenu : () => setPropsMenu(null)}
           />
         )}
         {designerState && (

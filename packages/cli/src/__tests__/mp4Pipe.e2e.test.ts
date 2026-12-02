@@ -120,7 +120,9 @@ describe('native MP4 pipe e2e', function () {
     const bytes = await readFile(outputPath);
     expect(bytes.subarray(4, 8).toString('ascii')).to.equal('ftyp');
     expect(mp4Duration(bytes)).to.be.closeTo(3, 0.15);
-    const spooled = (await readdir(framesDir)).filter((name) => name.startsWith('frame-'));
+    const spooled = (await readdir(first.frameFilesDir!)).filter((name) =>
+      name.startsWith('frame-'),
+    );
     expect(spooled).to.have.length(30);
     expect(spooled[0].endsWith('.jpg')).to.equal(true); // draft quality captures JPEG
 
@@ -148,5 +150,68 @@ describe('native MP4 pipe e2e', function () {
     });
     expect(result.frameCount).to.equal(15);
     expect(mp4Duration(await readFile(outputPath))).to.be.closeTo(3, 0.25);
+  });
+
+  it('matches a clean MP4 after an image is replaced and recapture is interrupted', async () => {
+    const doc = twoSlideDoc(320, 180);
+    for (const block of doc.blocks) {
+      block.layers!.push({
+        id: 'picture',
+        type: 'image',
+        position: { x: 0, y: 0, width: 320, height: 180 },
+        content: { src: 'picture.svg', alt: 'Color swatch' },
+      });
+    }
+    const container = new MemoryContentContainer();
+    const replaceImage = (fill: string) =>
+      container.writeFile(
+        'picture.svg',
+        new TextEncoder().encode(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="${fill}"/></svg>`,
+        ),
+      );
+    const options = {
+      width: 320,
+      height: 180,
+      fps: 2,
+      animationsEnabled: false,
+      quality: 'draft' as const,
+      framesDir: join(dir, 'replaced-image'),
+      resume: true,
+    };
+    await replaceImage('blue');
+    const old = await renderDocToMp4(doc, container, {
+      ...options,
+      outputPath: join(dir, 'old.mp4'),
+    });
+    await replaceImage('red');
+    const stop = new Error('stop after the first new frame');
+    try {
+      await renderDocToMp4(doc, container, {
+        ...options,
+        outputPath: join(dir, 'partial.mp4'),
+        onFrame: (frame) => {
+          expect(frame.reused).to.equal(false);
+          throw stop;
+        },
+      });
+      expect.fail('expected capture to stop');
+    } catch (error) {
+      expect(error).to.equal(stop);
+    }
+    const resumed = await renderDocToMp4(doc, container, {
+      ...options,
+      outputPath: join(dir, 'new.mp4'),
+    });
+    expect(resumed.reusedFrameCount).to.equal(1);
+    const clean = await renderDocToMp4(doc, container, {
+      ...options,
+      framesDir: undefined,
+      resume: false,
+      outputPath: join(dir, 'clean.mp4'),
+    });
+    const output = await readFile(resumed.outputPath);
+    expect(output.equals(await readFile(old.outputPath))).to.equal(false);
+    expect(output.equals(await readFile(clean.outputPath))).to.equal(true);
   });
 });

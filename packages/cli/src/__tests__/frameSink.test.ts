@@ -206,7 +206,9 @@ describe('openDirectoryFrameStore', () => {
     await first.write(0, frame);
     await first.write(7, fakePngFrame(1024));
     expect(first.path(7).endsWith('frame-000007.png')).to.equal(true);
-    expect(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))).to.deep.equal(manifest);
+    const saved = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+    expect(saved).to.deep.equal({ ...manifest, generation: saved.generation });
+    expect(join(dir, saved.generation)).to.equal(first.dir);
 
     const resumed = await openDirectoryFrameStore(dir, manifest, true);
     expect(resumed.reusable).to.equal(true);
@@ -228,6 +230,35 @@ describe('openDirectoryFrameStore', () => {
     const doc: Doc = { articleId: 'a', duration: 1, blocks: [], audio: { segments: [] } };
     expect(docRenderHash(doc)).to.equal(docRenderHash({ ...doc }));
     expect(docRenderHash(doc)).to.not.equal(docRenderHash({ ...doc, duration: 2 }));
+  });
+
+  it('resumes only complete frames from the interrupted generation', async () => {
+    const old = await openDirectoryFrameStore(dir, manifest, false);
+    await old.write(1, Buffer.from('old frame'));
+    const next = { ...manifest, docHash: 'another-document' };
+    const partial = await openDirectoryFrameStore(dir, next, true);
+    await partial.write(0, Buffer.from('new frame'));
+    await writeFile(partial.path(1) + '.interrupted.tmp', Buffer.from('partial frame'));
+    // A previous writer can finish late, after the manifest has switched.
+    await old.write(2, Buffer.from('late old frame'));
+
+    const resumed = await openDirectoryFrameStore(dir, next, true);
+    expect(resumed.reusable).to.equal(true);
+    expect(Buffer.from(await resumed.read(0)).toString()).to.equal('new frame');
+    expect(await resumed.has(1)).to.equal(false);
+    expect(await resumed.has(2)).to.equal(false);
+
+    const fresh = await openDirectoryFrameStore(dir, next, false);
+    expect(fresh.dir).not.to.equal(resumed.dir);
+    expect(await (await openDirectoryFrameStore(dir, next, true)).has(0)).to.equal(false);
+  });
+
+  it('recaptures legacy frames even when the flat manifest matches', async () => {
+    await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest));
+    await writeFile(join(dir, 'frame-000000.png'), Buffer.from('unverified legacy frame'));
+    const upgraded = await openDirectoryFrameStore(dir, manifest, true);
+    expect(upgraded.reusable).to.equal(false);
+    expect(await upgraded.has(0)).to.equal(false);
   });
 
   it('hashes embedded font files by face and bytes', () => {

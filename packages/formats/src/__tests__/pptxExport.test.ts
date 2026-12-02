@@ -623,6 +623,27 @@ function slideshowBlockCount(doc: Doc): number {
 }
 
 describe('docToPptx markdown-authored parity', () => {
+  it('uses the same image slides as the player before and after adding a document take', async () => {
+    const markdown =
+      '## Field notes {[content]}\n\nObservations.\n\n![East](east.png)\n\n![West](west.png)\n\n## Summary {[content]}\n\nClosing notes.';
+    const ordinary = markdownToDoc(parseMarkdown(markdown));
+    const narrated = markdownToDoc(
+      parseMarkdown(`{[audio src=take.webm anchor=document]}\n\n${markdown}`),
+    );
+    const authoredIds = ['field-notes', 'summary'];
+    const slideIds = (doc: Doc) => buildPreviewDoc(doc).blocks.map((block) => block.id);
+    const exportSlides = async (doc: Doc) =>
+      pptxSlideTexts(await docToPptx(doc, { includeCoverSlide: false }));
+
+    expect(slideIds(ordinary)).toEqual([...authoredIds, 'img-interleave-0']);
+    expect(await exportSlides(ordinary)).toHaveLength(3);
+    expect(slideIds(narrated)).toEqual(authoredIds);
+    expect(await exportSlides(narrated)).toEqual([
+      expect.stringContaining('Field notes'),
+      expect.stringContaining('Summary'),
+    ]);
+  });
+
   it('emits one slide per authored block when slides are deeper than H2', async () => {
     // Regression: the export ran the semantic Markdown path, which starts a new
     // slide only at H1/H2. A deck whose sampler slides are `###` headings lost

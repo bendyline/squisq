@@ -491,7 +491,8 @@ export interface BuildPreviewDocOptions {
   documentTitle?: string;
   /**
    * Whether unused document images become standalone interleaved
-   * `imageWithCaption` slides (default true — the slideshow behavior).
+   * `imageWithCaption` slides. Defaults to true unless document-anchored
+   * media owns the timeline. A saved presentation fixes the slide sequence.
    * Consumers with a fixed cell budget (the dashboard projection) pass
    * false so synthetic filler slides never compete with real blocks.
    */
@@ -530,7 +531,10 @@ function resolveDocumentTitle(doc: Doc, provided?: string): string {
 export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc {
   const sourceDoc = doc;
   doc = applySavedPresentation(doc);
-  if (doc.presentationApplied) options = { ...options, interleaveImages: false };
+  // A five-second picture slide would shift the authored slides off their take.
+  const interleaveImages =
+    !doc.presentationApplied &&
+    (options?.interleaveImages ?? !doc.documentMedia?.some((clip) => clip.anchor === 'document'));
   // Accessory blocks (summaries and other side information) are read by the
   // saved presentation above and are never slides, pictures to interleave,
   // or a container's drawn children.
@@ -606,10 +610,9 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
   }
 
   // Interleave unused images
-  const unusedImages =
-    (options?.interleaveImages ?? true)
-      ? allImages.filter((img) => !usedImageSrcs.has(img.src))
-      : [];
+  const unusedImages = interleaveImages
+    ? allImages.filter((img) => !usedImageSrcs.has(img.src))
+    : [];
   if (unusedImages.length > 0 && slides.length > 0) {
     const interval = Math.max(2, Math.floor(slides.length / (unusedImages.length + 1)));
     let insertOffset = 0;
