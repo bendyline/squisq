@@ -1,3 +1,14 @@
+## @bendyline/squisq-react [2.12.42](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.41...@bendyline/squisq-react@2.12.42) (2026-12-03)
+
+### Bug Fixes
+
+* Add bigText video/top mode and caption scaling ([#144](https://github.com/bendyline/squisq/issues/144)) ([0c454d9](https://github.com/bendyline/squisq/commit/0c454d93191e5a3c1cdf11b54dd968f9a8402e5a))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.8
+
 ## @bendyline/squisq-react [2.12.41](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.40...@bendyline/squisq-react@2.12.41) (2026-12-03)
 
 ### Bug Fixes

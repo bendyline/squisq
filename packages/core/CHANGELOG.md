@@ -1,3 +1,9 @@
+## @bendyline/squisq [2.14.8](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.7...@bendyline/squisq@2.14.8) (2026-12-03)
+
+### Bug Fixes
+
+* Add bigText video/top mode and caption scaling ([#144](https://github.com/bendyline/squisq/issues/144)) ([0c454d9](https://github.com/bendyline/squisq/commit/0c454d93191e5a3c1cdf11b54dd968f9a8402e5a))
+
 ## @bendyline/squisq [2.14.7](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.6...@bendyline/squisq@2.14.7) (2026-12-03)
 
 ### Bug Fixes

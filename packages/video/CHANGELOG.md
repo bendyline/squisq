@@ -1,3 +1,10 @@
+## @bendyline/squisq-video [2.4.35](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video@2.4.34...@bendyline/squisq-video@2.4.35) (2026-12-03)
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.8
+
 ## @bendyline/squisq-video [2.4.34](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video@2.4.33...@bendyline/squisq-video@2.4.34) (2026-12-03)
 
 
