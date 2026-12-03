@@ -1,3 +1,14 @@
+## @bendyline/squisq-react [2.12.41](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.40...@bendyline/squisq-react@2.12.41) (2026-12-03)
+
+### Bug Fixes
+
+* Test robustness updates ([#143](https://github.com/bendyline/squisq/issues/143)) ([5dd6356](https://github.com/bendyline/squisq/commit/5dd6356a0573158f7c2eb837a699ef0e1c03391a))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.7
+
 ## @bendyline/squisq-react [2.12.40](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.39...@bendyline/squisq-react@2.12.40) (2026-12-01)
 
 

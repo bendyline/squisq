@@ -1,3 +1,9 @@
+## @bendyline/squisq [2.14.7](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.6...@bendyline/squisq@2.14.7) (2026-12-03)
+
+### Bug Fixes
+
+* Test robustness updates ([#143](https://github.com/bendyline/squisq/issues/143)) ([5dd6356](https://github.com/bendyline/squisq/commit/5dd6356a0573158f7c2eb837a699ef0e1c03391a))
+
 ## @bendyline/squisq [2.14.6](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.5...@bendyline/squisq@2.14.6) (2026-12-01)
 
 ### Bug Fixes

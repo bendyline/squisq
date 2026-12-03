@@ -1,3 +1,14 @@
+## @bendyline/squisq-formats [2.8.30](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.8.29...@bendyline/squisq-formats@2.8.30) (2026-12-03)
+
+### Bug Fixes
+
+* Test robustness updates ([#143](https://github.com/bendyline/squisq/issues/143)) ([5dd6356](https://github.com/bendyline/squisq/commit/5dd6356a0573158f7c2eb837a699ef0e1c03391a))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.7
+
 ## @bendyline/squisq-formats [2.8.29](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.8.28...@bendyline/squisq-formats@2.8.29) (2026-12-01)
 
 ### Bug Fixes
