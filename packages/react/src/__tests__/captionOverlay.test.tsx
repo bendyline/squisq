@@ -84,6 +84,30 @@ describe('Social caption layout', () => {
     expect(container.querySelector('.social-caption-overlay__word.is-active')).not.toBeNull();
   });
 
+  it('sets larger words when the track asks for them, on rows that still fit the frame', () => {
+    const sized = (scale: number | undefined) => {
+      const { container } = render(
+        <CaptionOverlay
+          captions={{ ...longCaptions, ...(scale === undefined ? {} : { scale }) }}
+          currentTime={1}
+          captionStyle="social"
+          viewport={{ width: 1080, height: 1920, name: 'portrait' }}
+        />,
+      );
+      return {
+        fontSize: parseInt(overlayStyle(container, 'social-caption-overlay__chunk').fontSize, 10),
+        words: container.querySelectorAll('.social-caption-overlay__word').length,
+      };
+    };
+    expect(sized(undefined).fontSize).toBe(73);
+    expect(sized(1.3).fontSize).toBe(95);
+    // Bigger words: fewer of them on screen at once, never more.
+    expect(sized(1.3).words).toBeLessThanOrEqual(sized(undefined).words);
+    // The scale is kept within its limits, and nonsense is ignored.
+    expect(sized(9).fontSize).toBe(sized(2).fontSize);
+    expect(sized(-1).fontSize).toBe(73);
+  });
+
   it('highlights the active word as a filled pill in the theme primary colour', () => {
     const { container } = render(
       <CaptionOverlay
@@ -139,6 +163,48 @@ describe('Social caption rows', () => {
     expect(estimateSocialWordEm('MMMM')).toBeGreaterThan(estimateSocialWordEm('IIII') * 2);
     expect(estimateSocialWordEm('Éire')).toBe(estimateSocialWordEm('EIRE'));
     expect(estimateSocialRows(['CONSTITUTIONAL', 'MONARCHY'], portraitRowEm)).toBe(2);
+  });
+
+  it('splits a timed unit of several words, so it wraps instead of shrinking its chunk', () => {
+    const track: CaptionTrack = {
+      version: 1,
+      phrases: [
+        {
+          text: 'an ash column 80,000 feet high, and life',
+          startTime: 0,
+          endTime: 4,
+          audioSegment: 0,
+          words: [
+            { text: 'an', startTime: 0, endTime: 0.2 },
+            { text: 'ash', startTime: 0.2, endTime: 0.5 },
+            { text: 'column', startTime: 0.5, endTime: 1 },
+            { text: '80,000 feet high,', startTime: 1, endTime: 2.6 },
+            { text: 'and', startTime: 2.6, endTime: 2.8 },
+            { text: 'life', startTime: 2.8, endTime: 4, paragraphEnd: true },
+          ],
+        },
+      ],
+    };
+    const { words } = buildWordStream(track);
+    expect(words.map((w) => w.text)).toEqual([
+      'an',
+      'ash',
+      'column',
+      '80,000',
+      'feet',
+      'high,',
+      'and',
+      'life',
+    ]);
+    // The unit's time is shared out in order, with no gap or overlap.
+    const unit = words.slice(3, 6);
+    expect(unit[0].startTime).toBe(1);
+    expect(unit[2].endTime).toBe(2.6);
+    expect(unit[1].startTime).toBeCloseTo(unit[0].endTime, 6);
+    expect(unit[2].startTime).toBeCloseTo(unit[1].endTime, 6);
+    expect(unit[0].endTime).toBeGreaterThan(unit[0].startTime);
+    expect(words[7].paragraphEnd).toBe(true);
+    expect(words.slice(0, 7).some((w) => w.paragraphEnd)).toBe(false);
   });
 
   it('never lets a chunk run into the next audio segment', () => {

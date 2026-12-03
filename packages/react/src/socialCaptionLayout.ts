@@ -3,7 +3,9 @@
  *
  * How SocialCaptionOverlay groups narration into on-screen chunks: words are
  * gathered from every caption phrase into one timed stream and cut into
- * chunks of about four words (2-6) for even pacing. A chunk closes early at
+ * chunks of about four words (2-6) for even pacing (a timed unit of several
+ * words, such as a number a speech engine reads as one, counts as its words).
+ * A chunk closes early at
  * the end of a sentence (once it holds two words) or of a paragraph (a spoken
  * title, which has no full stop), when its next word would
  * wrap it past SOCIAL_CAPTION_MAX_ROWS rows, or when the narration moves to
@@ -290,14 +292,39 @@ export interface WordChunk {
  * Uses precise word timestamps when available, otherwise interpolates.
  */
 function resolvePhraseTiming(phrase: CaptionPhrase): TimedWord[] {
-  // Use precise timing when available
+  // Use precise timing when available. A timed "word" may be several: speech
+  // engines time a number or a date as one unit ("80,000 feet high", "May 18,
+  // 1980"). Shown whole it cannot wrap, and one wider than a row shrinks its
+  // chunk, so it is split at its spaces with its time shared out by length.
   if (phrase.words && phrase.words.length > 0) {
-    return phrase.words.map((w) => ({
-      text: w.text,
-      startTime: w.startTime,
-      endTime: w.endTime,
-      ...(w.paragraphEnd ? { paragraphEnd: true } : {}),
-    }));
+    return phrase.words.flatMap((w) => {
+      const parts = w.text.split(/\s+/).filter((part) => part.length > 0);
+      if (parts.length <= 1) {
+        return [
+          {
+            text: w.text,
+            startTime: w.startTime,
+            endTime: w.endTime,
+            ...(w.paragraphEnd ? { paragraphEnd: true } : {}),
+          },
+        ];
+      }
+      const total = parts.reduce((sum, part) => sum + part.length, 0);
+      const span = Math.max(0, w.endTime - w.startTime);
+      let at = w.startTime;
+      return parts.map((text, i) => {
+        const last = i === parts.length - 1;
+        const startTime = at;
+        const endTime = last ? w.endTime : at + (span * text.length) / total;
+        at = endTime;
+        return {
+          text,
+          startTime,
+          endTime,
+          ...(last && w.paragraphEnd ? { paragraphEnd: true } : {}),
+        };
+      });
+    });
   }
 
   // Interpolate: split text into words, distribute evenly

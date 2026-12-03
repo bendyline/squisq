@@ -197,15 +197,36 @@ export interface BigTextInput extends BaseTemplateBlock {
    * Where the title sits (default `center`, the whole frame). `upper` and
    * `lower` fit it into the top or bottom half instead — `upper` keeps a
    * vertical video's title clear of captions burned into the lower band.
+   * `top` makes it a label: a narrow band near the top edge (below where
+   * short-form players draw their own controls), so the title names the
+   * picture without covering its subject.
    */
-  placement?: 'center' | 'upper' | 'lower';
+  placement?: 'center' | 'upper' | 'lower' | 'top';
   /**
    * What keeps the title legible over the image (default `bloom`, a radial
    * shade tinted from the theme background). `frosted` leaves the photo clear
    * and sets the title on a frosted-glass plate that hugs it, as the frosted
-   * cover does. Ignored without an image.
+   * cover does. Ignored without an image or a video.
    */
   backdrop?: 'bloom' | 'frosted';
+  /**
+   * A video clip to play full-bleed behind the title instead of the image
+   * (a local file; a hosted-video page URL is ignored and the image is used).
+   * The clip plays muted from `clipStart` for the block's duration.
+   */
+  videoSrc?: string;
+  /** Poster frame for the video (shown while it loads or seeks). */
+  posterSrc?: string;
+  /** Start time within the source video, seconds (default 0). */
+  clipStart?: number;
+  /** End time within the source video, seconds (default: start + the block's duration). */
+  clipEnd?: number;
+  /** The source video's total length, seconds (for validation). */
+  sourceDuration?: number;
+  /** Video credit / artist name. */
+  videoCredit?: string;
+  /** Video license identifier. */
+  videoLicense?: string;
 }
 
 /**

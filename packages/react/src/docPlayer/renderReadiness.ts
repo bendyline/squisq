@@ -2,6 +2,14 @@ import { createMediaTimeMap, parseMediaCuts } from '@bendyline/squisq/mediaEdit'
 
 const DEFAULT_VIDEO_FRAME_TIMEOUT_MS = 2_000;
 const VIDEO_FRAME_READINESS_POLL_MS = 16;
+/**
+ * How long a settled seek waits to hear that its frame was presented before
+ * the next paint is taken on trust. A browser with a display reports the
+ * frame within a refresh or two. Headless capture (page screenshots, no
+ * display) decodes the frame and paints it into the next screenshot, but never
+ * reports it presented, so waiting for the report alone failed every clip.
+ */
+const VIDEO_FRAME_PRESENT_GRACE_MS = 150;
 const VIDEO_TIME_TOLERANCE_SECONDS = 0.01;
 const MAX_SEQUENTIAL_CAPTURE_STEP_SECONDS = 0.5;
 const SEQUENTIAL_CAPTURE_PLAYBACK_RATE = 1;
@@ -116,12 +124,14 @@ function seekVideoByAssignment(
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     let videoFrameRequest: number | null = null;
+    let presentGrace: ReturnType<typeof setTimeout> | null = null;
     const ownerDocument = video.ownerDocument;
     const isInactive = (): boolean => ownerDocument.visibilityState !== 'visible';
 
     const cleanup = (): void => {
       watchdog.clear();
       clearInterval(readinessPoll);
+      if (presentGrace !== null) clearTimeout(presentGrace);
       video.removeEventListener('seeked', handleMediaReady);
       video.removeEventListener('loadeddata', handleMediaReady);
       video.removeEventListener('canplay', handleMediaReady);
@@ -172,6 +182,28 @@ function seekVideoByAssignment(
         // frame rather than the pre-seek frame.
         finish();
       });
+      // The seek has settled on the target with its frame decoded. If no
+      // presentation is reported (headless capture never reports one), the
+      // frame is still what the next paint draws: let two animation frames
+      // pass so that paint has happened, then go on.
+      presentGrace ??= setTimeout(() => {
+        if (
+          settled ||
+          isInactive() ||
+          video.seeking ||
+          video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+          !isAtReachableMediaTime(video, targetTime)
+        ) {
+          presentGrace = null;
+          return;
+        }
+        const view = ownerDocument.defaultView;
+        if (view && typeof view.requestAnimationFrame === 'function') {
+          view.requestAnimationFrame(() => view.requestAnimationFrame(() => finish()));
+        } else {
+          finish();
+        }
+      }, VIDEO_FRAME_PRESENT_GRACE_MS);
     };
     function handleMediaReady(): void {
       requestPresentedFrame();

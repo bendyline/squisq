@@ -1386,6 +1386,24 @@ export interface CaptionTrack {
   generatedAt?: string;
   /** Algorithm version for regeneration detection */
   version: number;
+  /**
+   * Size of the burned-in social captions against the default (1): a track
+   * for a feed video watched on a phone may ask for larger words, e.g. 1.3.
+   * Clamped to 0.5–2 ({@link captionTrackScale}); the standard caption style
+   * ignores it. Larger words wrap sooner, so chunks carry fewer of them.
+   */
+  scale?: number;
+}
+
+/** Limits of {@link CaptionTrack.scale}. */
+export const CAPTION_SCALE_MIN = 0.5;
+export const CAPTION_SCALE_MAX = 2;
+
+/** A caption track's social-caption scale: 1 unless the track asks for another, kept within the limits. */
+export function captionTrackScale(captions: Pick<CaptionTrack, 'scale'> | undefined): number {
+  const scale = captions?.scale;
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0) return 1;
+  return Math.min(CAPTION_SCALE_MAX, Math.max(CAPTION_SCALE_MIN, scale));
 }
 
 /**

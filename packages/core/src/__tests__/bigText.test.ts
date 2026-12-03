@@ -1,12 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { bigText, fitBigTextSize, frostedBigTextLayout } from '../doc/templates/bigText';
+import {
+  BIG_TEXT_PLACEMENTS,
+  bigText,
+  fitBigTextSize,
+  frostedBigTextLayout,
+} from '../doc/templates/bigText';
 import { expandCoverBlock } from '../doc/templates/coverBlock';
 import { createTemplateContext, DEFAULT_THEME, VIEWPORT_PRESETS } from '../doc/templates/index';
 import { THEMES } from '../schemas/themeLibrary';
 import { resolveCoverSlideSettings } from '../doc/coverSlideSettings';
 import type { StartBlockConfig } from '../schemas/Doc';
 import type { BigTextInput } from '../schemas/BlockTemplates';
-import type { ImageLayer, TextLayer, ShapeLayer } from '../schemas/Doc';
+import type { ImageLayer, TextLayer, ShapeLayer, VideoLayer } from '../schemas/Doc';
 
 const context = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
 const landscape = VIEWPORT_PRESETS.landscape;
@@ -266,5 +271,110 @@ describe('bigText frosted backdrop', () => {
     const layers = card('Licancabur', { imageSrc: undefined });
     expect(layers.find((l) => l.id === 'bigtext-plate')).toBeUndefined();
     expect(layers.map((l) => l.id)).toEqual(['bigtext-bg', 'bigtext-tint', 'bigtext-title']);
+  });
+});
+
+// A feed video's first frame: the name as a label near the top edge, clear of
+// the picture's subject and of the strip short-form players draw over.
+describe('bigText top label', () => {
+  const portrait = createTemplateContext(THEMES['warm-earth'], 0, 1, VIEWPORT_PRESETS.portrait);
+  const { width, height } = VIEWPORT_PRESETS.portrait;
+  const label = (title: string, input: Partial<BigTextInput> = {}) =>
+    bigText(
+      {
+        ...base,
+        template: 'bigText',
+        title,
+        imageSrc: 'p.jpg',
+        placement: 'top',
+        backdrop: 'frosted',
+        ...input,
+      },
+      portrait,
+    );
+
+  it('is a placement hosts can ask about', () => {
+    expect(BIG_TEXT_PLACEMENTS).toEqual(['center', 'upper', 'lower', 'top']);
+  });
+
+  it('keeps the plate inside the band between the player strip and the subject', () => {
+    for (const name of [
+      'Tonga',
+      'Mount St. Helens',
+      'Humberstone and Santa Laura Saltpeter Works',
+    ]) {
+      const plate = label(name).find((l) => l.id === 'bigtext-plate') as ShapeLayer;
+      const top = (parseFloat(String(plate.position.y)) / 100) * height;
+      const bottom = top + (parseFloat(String(plate.position.height)) / 100) * height;
+      expect(top).toBeGreaterThanOrEqual(height * 0.09 - 1);
+      expect(bottom).toBeLessThanOrEqual(height * 0.21 + 1);
+      expect((parseFloat(String(plate.position.width)) / 100) * width).toBeLessThanOrEqual(
+        width * 0.9 + 1,
+      );
+    }
+  });
+
+  it('is far smaller than the upper-half card', () => {
+    const size = (placement: BigTextInput['placement']) =>
+      (label('Pearl Harbor', { placement }).find((l) => l.id === 'bigtext-title') as TextLayer)
+        .content.style.fontSize;
+    expect(size('top')).toBeLessThan(size('upper') * 0.75);
+    expect(size('top')).toBeGreaterThanOrEqual(48);
+  });
+});
+
+// A moving picture behind the title, for a feed video's first second.
+describe('bigText video backdrop', () => {
+  const portrait = createTemplateContext(THEMES['warm-earth'], 0, 1, VIEWPORT_PRESETS.portrait);
+  const card = (input: Partial<BigTextInput> = {}) =>
+    bigText(
+      {
+        ...base,
+        template: 'bigText',
+        title: 'Niagara Falls',
+        imageSrc: 'poster.jpg',
+        videoSrc: 'falls.mp4',
+        clipStart: 12,
+        placement: 'top',
+        backdrop: 'frosted',
+        ...input,
+      },
+      portrait,
+    );
+
+  it('plays the clip where the image would be, under the frosted plate', () => {
+    const layers = card();
+    expect(layers.map((l) => l.id)).toEqual(['bigtext-video', 'bigtext-plate', 'bigtext-title']);
+    const video = layers[0] as VideoLayer;
+    expect(video.content.src).toBe('falls.mp4');
+    expect(video.content.fit).toBe('cover');
+    expect(video.content.clipStart).toBe(12);
+    // The block runs 5 s, so the clip does.
+    expect(video.content.clipEnd).toBe(17);
+    expect(video.content.posterSrc).toBe('poster.jpg');
+  });
+
+  it('carries the credit of the clip and an explicit end', () => {
+    const video = card({
+      clipEnd: 15,
+      videoCredit: 'USGS',
+      videoLicense: 'Public domain',
+    })[0] as VideoLayer;
+    expect(video.content.clipEnd).toBe(15);
+    expect(video.content.credit).toBe('USGS');
+    expect(video.content.license).toBe('Public domain');
+  });
+
+  it('shades the clip with the bloom when no frosted plate is asked for', () => {
+    expect(card({ backdrop: undefined }).map((l) => l.id)).toEqual([
+      'bigtext-video',
+      'bigtext-bloom',
+      'bigtext-title',
+    ]);
+  });
+
+  it('falls back to the image for a hosted-video page', () => {
+    const layers = card({ videoSrc: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
+    expect(layers.map((l) => l.id)).toEqual(['bigtext-image', 'bigtext-plate', 'bigtext-title']);
   });
 });

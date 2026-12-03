@@ -15,8 +15,15 @@
  * `backdrop: 'frosted'` swaps the bloom for the frosted-glass plate of the
  * frosted cover (frostedPlate.ts): the photo stays clear and the title sits
  * on glass that hugs it, centred in its placement band, sized as large as
- * the glass allows within 90% of the frame width. Only with an image; the
- * plate never fades (a fading ancestor would switch its blur off).
+ * the glass allows within 90% of the frame width. Only with an image or a
+ * video; the plate never fades (a fading ancestor would switch its blur off).
+ *
+ * `placement: 'top'` turns the card into a label: the title fits a narrow
+ * band near the top edge, below the strip where Shorts, Reels and TikTok draw
+ * their own controls, so the first frame names the place and the picture's
+ * subject stays in view. `videoSrc` plays a muted clip behind the title in the
+ * image's place (a feed viewer decides on the first second, and a moving
+ * picture holds better than a still).
  *
  * This is shared code used by both site and efb-app doc renderers.
  */
@@ -27,6 +34,7 @@ import type { ViewportConfig } from '../../schemas/Viewport.js';
 import { getThemeFont, motionEntrance, themedImageTreatment } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { mapAmbientMotion } from './accentImage.js';
+import { isVideoEmbedUrl } from '../../markdown/videoEmbed.js';
 import {
   FROSTED_PAD_X_EM,
   FROSTED_PAD_Y_EM,
@@ -45,16 +53,26 @@ const BIG_TEXT_LINE_HEIGHT = 1.05;
 const BIG_TEXT_WIDTH_FRACTION = 0.92;
 const BIG_TEXT_HEIGHT_FRACTION = 0.86;
 
+/** Where a big-text title may sit (`BigTextInput.placement`). */
+export type BigTextPlacement = NonNullable<BigTextInput['placement']>;
+
 /**
  * The band each placement fits the title into (fractions of the frame):
  * centre `y` and height. `center` is the whole padded frame; `upper` and
- * `lower` are the top and bottom halves, short of the edges.
+ * `lower` are the top and bottom halves, short of the edges. `top` is a label
+ * band from 9% to 21% of the height: short-form players cover about the top
+ * 8% with their own controls, and a picture's subject rarely sits that high.
  */
-const BIG_TEXT_BANDS: Record<'center' | 'upper' | 'lower', { y: number; height: number }> = {
+const BIG_TEXT_BANDS: Record<BigTextPlacement, { y: number; height: number }> = {
   center: { y: 0.5, height: BIG_TEXT_HEIGHT_FRACTION },
   upper: { y: 0.3, height: 0.44 },
   lower: { y: 0.7, height: 0.44 },
+  top: { y: 0.15, height: 0.12 },
 };
+/** The placements this build draws, for hosts that must know before they ask for one. */
+export const BIG_TEXT_PLACEMENTS: readonly BigTextPlacement[] = Object.keys(
+  BIG_TEXT_BANDS,
+) as BigTextPlacement[];
 /**
  * Average glyph width as a fraction of font size for bold UPPERCASE display
  * type. Deliberately generous (uppercase runs wide): overestimating glyph
@@ -233,12 +251,44 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
 
   const treatment = themedImageTreatment(context, input.imageTreatment);
   const displayTitle = title.toUpperCase();
-  const frosted = input.backdrop === 'frosted' && !!imageSrc;
+  // A hosted-video page cannot sit behind a title: the image stands in.
+  const videoSrc = input.videoSrc && !isVideoEmbedUrl(input.videoSrc) ? input.videoSrc : undefined;
+  const hasMedia = !!imageSrc || !!videoSrc;
+  const frosted = input.backdrop === 'frosted' && hasMedia;
   const titleFontSize = fitBigTextSize(displayTitle, viewport, band.height);
 
   const layers: Layer[] = [];
 
-  if (imageSrc) {
+  if (videoSrc) {
+    const clipStart = Math.max(0, input.clipStart ?? 0);
+    layers.push({
+      type: 'video',
+      id: 'bigtext-video',
+      content: {
+        src: videoSrc,
+        ...((input.posterSrc ?? imageSrc) ? { posterSrc: input.posterSrc ?? imageSrc } : {}),
+        alt: imageAlt || title,
+        fit: 'cover',
+        clipStart,
+        clipEnd: Math.max(clipStart, input.clipEnd ?? clipStart + Math.max(0, input.duration)),
+        ...(input.sourceDuration !== undefined ? { sourceDuration: input.sourceDuration } : {}),
+        ...(input.videoCredit ? { credit: input.videoCredit } : {}),
+        ...(input.videoLicense ? { license: input.videoLicense } : {}),
+      },
+      position: { x: 0, y: 0, width: '100%', height: '100%' },
+    });
+    if (!frosted) {
+      layers.push({
+        type: 'shape',
+        id: 'bigtext-bloom',
+        content: {
+          shape: 'rect',
+          fill: bigTextBloom(theme.colors.background, band.y),
+        },
+        position: { x: 0, y: 0, width: '100%', height: '100%' },
+      });
+    }
+  } else if (imageSrc) {
     // Full-bleed image with the contrast bloom concentrated behind the text,
     // so the photo stays a photo at the edges while the center guarantees
     // theme-text contrast.
@@ -345,7 +395,7 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
         color: theme.colors.text,
         textAlign: 'center',
         lineHeight: BIG_TEXT_LINE_HEIGHT,
-        shadow: !!imageSrc,
+        shadow: hasMedia,
         shrinkToFit: true,
       },
     },
