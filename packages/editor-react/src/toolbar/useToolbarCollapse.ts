@@ -41,7 +41,8 @@ export function useToolbarCollapse(activeView: EditorView, actionsLaneShown: boo
   const itemWidthsRef = useRef(new Map<string, number>());
   // Whether each chrome item shares the actions lane's row. Only a rowmate
   // gives the lane width back when it collapses; on a wrapped toolbar the
-  // others are left alone.
+  // others are left alone — except a fold-in-place group that wrapped onto a
+  // row below the lane (see `measure`).
   const chromeOnLaneRowRef = useRef(new Map<string, boolean>());
   const collapsedCountRef = useRef(0);
 
@@ -104,6 +105,7 @@ export function useToolbarCollapse(activeView: EditorView, actionsLaneShown: boo
       let budget = laneRect.width;
       const chrome: string[] = [];
       const foldsInPlace = new Set<string>();
+      const wrappedBelowLane = new Set<string>();
       toolbar?.querySelectorAll<HTMLElement>(':scope > [data-toolbar-item]').forEach((item) => {
         const id = item.dataset.toolbarItem!;
         const folded = item.dataset.toolbarFolded;
@@ -120,6 +122,14 @@ export function useToolbarCollapse(activeView: EditorView, actionsLaneShown: boo
             const base = Math.max(0, rect.width - transientWidth(item));
             widths.set(folded === 'true' ? `${id}:folded` : id, base);
             if (onLaneRow.get(id)) budget += base + rowGap;
+            // On a wrapping toolbar the group can drop onto a row of its own
+            // below the lane: opened while the row was wider (a rotation),
+            // or carried there, folded, by transient content (a read-aloud
+            // transport). It still belongs to the lane's row — the lane took
+            // its width — so it takes part, at no cost to the budget, and
+            // stays or becomes folded. Left out, it unfolded down there and,
+            // too wide to come back, never folded again.
+            else if (rect.top >= laneRect.bottom) wrappedBelowLane.add(id);
           }
         } else if (isDisplayed(item)) {
           const rect = remember(id, item);
@@ -128,7 +138,7 @@ export function useToolbarCollapse(activeView: EditorView, actionsLaneShown: boo
           }
           if (onLaneRow.get(id)) budget += (widths.get(id) ?? 0) + rowGap;
         }
-        if (onLaneRow.get(id)) chrome.push(id);
+        if (onLaneRow.get(id) || wrappedBelowLane.has(id)) chrome.push(id);
       });
       const trigger = toolbar?.querySelector<HTMLElement>(':scope > .squisq-toolbar-overflow');
       const triggerWidth = trigger?.getBoundingClientRect().width ?? 0;

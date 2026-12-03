@@ -19,14 +19,14 @@ const LANE_WIDTH = 200;
 const GROUP_OPEN = 3 * BUTTON_WIDTH;
 const GROUP_FOLDED = 45;
 
-function rect(left: number, right: number): DOMRect {
+function rect(left: number, right: number, row = 0): DOMRect {
   return {
     x: left,
-    y: 0,
+    y: row * ROW_HEIGHT,
     left,
     right,
-    top: 0,
-    bottom: ROW_HEIGHT,
+    top: row * ROW_HEIGHT,
+    bottom: (row + 1) * ROW_HEIGHT,
     width: right - left,
     height: ROW_HEIGHT,
     toJSON: () => ({}),
@@ -49,21 +49,48 @@ function laneButtons(element: Element): HTMLElement[] {
  * Lay the row out: the lane `laneWidth` wide with its buttons in a row, then
  * the document-actions group on the same row — `open` wide, or `folded` wide
  * once folded — plus `transient` px of content that stays in either state.
+ *
+ * With `wrapsOpen`, the open group is too wide for the row, as on a wrapping
+ * phone toolbar: it drops onto a row of its own below the lane, and the lane
+ * grows into the width it left. Folded, it fits back beside the lane.
+ * With `belowLane`, the group sits on the row below the lane in either state.
  */
 function layOut({
   laneWidth = LANE_WIDTH,
   open = GROUP_OPEN,
   folded = GROUP_FOLDED,
   transient = 0,
-}: { laneWidth?: number; open?: number; folded?: number; transient?: number } = {}): void {
+  wrapsOpen = false,
+  belowLane = false,
+}: {
+  laneWidth?: number;
+  open?: number;
+  folded?: number;
+  transient?: number;
+  wrapsOpen?: boolean;
+  belowLane?: boolean;
+} = {}): void {
+  const groupFolded = () =>
+    document
+      .querySelector('[data-toolbar-item="documentActions"]')
+      ?.getAttribute('data-toolbar-folded') === 'true';
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: Element,
   ): DOMRect {
+    if (wrapsOpen) {
+      const rowWidth = laneWidth + open;
+      if (this.classList.contains('squisq-toolbar-actions')) {
+        return rect(0, groupFolded() ? rowWidth - folded : rowWidth);
+      }
+      if (this.getAttribute('data-toolbar-item') === 'documentActions') {
+        return groupFolded() ? rect(rowWidth - folded, rowWidth) : rect(0, open, 1);
+      }
+    }
     if (this.classList.contains('squisq-toolbar-actions')) return rect(0, laneWidth);
     if (this.getAttribute('data-toolbar-item') === 'documentActions') {
       const width =
         (this.getAttribute('data-toolbar-folded') === 'true' ? folded : open) + transient;
-      return rect(laneWidth, laneWidth + width);
+      return belowLane ? rect(0, width, 1) : rect(laneWidth, laneWidth + width);
     }
     if (this.hasAttribute('data-toolbar-transient')) return rect(0, transient);
     if (this.classList.contains('squisq-toolbar-button')) {
@@ -198,6 +225,18 @@ describe('<Toolbar> document actions', () => {
     expect(overflowed('Insert')).toBe(false);
   });
 
+  it('folds a group that wrapped onto a row of its own below the lane', () => {
+    // Laid out open before any measure, the group wrapped below the lane. It
+    // is still the lane's rowmate in all but layout, so it must fold, not
+    // stay open on a row of its own for good (seen on a 320px Android phone,
+    // where its menus then hung off the bottom of the screen).
+    layOut({ wrapsOpen: true });
+    renderToolbar();
+
+    expect(isFolded()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Document actions' })).toBeTruthy();
+  });
+
   it('keeps the folded actions out of the ··· menu', () => {
     layOut();
     renderToolbar();
@@ -316,6 +355,24 @@ describe('<Toolbar> document actions', () => {
     expect(isFolded()).toBe(true);
     expect(overflowed('Heading 3')).toBe(true);
     expect(overflowed('Numbered list')).toBe(false);
+  });
+
+  it('stays folded when transient content carries it onto a row below the lane', () => {
+    // A read-aloud transport stays on the row while the group is folded, and
+    // on a narrow wrapping toolbar it carries the folded group onto a row of
+    // its own. Dropped from the measurement there, the group unfolded, and
+    // once reading stopped it no longer fit back beside the lane, so the
+    // toolbar kept an extra row (seen on iPhone after reading aloud).
+    layOut({ transient: 200 });
+    renderToolbar(<HostTransport />);
+    expect(isFolded()).toBe(true);
+
+    vi.restoreAllMocks();
+    layOut({ transient: 200, belowLane: true });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(isFolded()).toBe(true);
   });
 
   it('opens Version history from the folded menu', async () => {
