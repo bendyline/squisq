@@ -130,6 +130,37 @@ describe('seekVideoToFrame', () => {
     video.remove();
   });
 
+  it('goes on after a settled seek whose frame is never reported presented (headless capture)', async () => {
+    vi.useFakeTimers();
+    const { video, setSeeking, setReadyState } = controllableVideo();
+    // A page captured by screenshots with no display: the callback is accepted and never runs.
+    const requestFrame = vi.fn(() => 7);
+    Object.defineProperties(video, {
+      requestVideoFrameCallback: { configurable: true, value: requestFrame },
+      cancelVideoFrameCallback: { configurable: true, value: vi.fn() },
+    });
+    document.body.appendChild(video);
+
+    let settled = false;
+    const pending = seekVideoToFrame(video, 2.5, 2_000).then(() => {
+      settled = true;
+    });
+    setReadyState(HTMLMediaElement.HAVE_CURRENT_DATA);
+    setSeeking(false);
+    video.dispatchEvent(new Event('seeked'));
+    expect(requestFrame).toHaveBeenCalledOnce();
+
+    // Not at once: a browser with a display reports the frame within a refresh or two.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled).toBe(false);
+    // After the grace and the paint that follows it, well inside the 2 s budget.
+    await vi.advanceTimersByTimeAsync(150);
+    await pending;
+    expect(settled).toBe(true);
+    video.remove();
+    vi.useRealTimers();
+  });
+
   it('does not await a compositor callback for an invisible capture surface', async () => {
     const { video, setSeeking, setReadyState } = controllableVideo();
     const requestFrame = vi.fn(() => 7);

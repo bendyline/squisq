@@ -340,6 +340,7 @@ function validateCaptions(value: unknown, issues: DocSchemaIssue[]): void {
     return;
   }
   requiredInteger(value, 'version', 'captions.version', issues, 0);
+  optionalFiniteNumber(value, 'scale', 'captions.scale', issues, { min: 0 });
   const phrases = requiredArray(value, 'phrases', 'captions.phrases', issues);
   if (!phrases) return;
   for (let index = 0; index < phrases.length; index += 1) {

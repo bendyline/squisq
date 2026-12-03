@@ -8,7 +8,8 @@
  * active theme: `typography.captionFont` (else the title font) and
  * `typography.captionCase` — `'upper'` (default, all capitals) or
  * `'as-written'` (the narration's own casing, so names keep their capitals).
- * Type is scaled to the frame's narrower axis, and the band
+ * Type is scaled to the frame's narrower axis (times the track's
+ * `scale`, see CaptionTrack), and the band
  * sits above the region short-form players cover with their UI. A third row
  * would climb into the middle of a portrait frame, over the picture.
  *
@@ -27,7 +28,7 @@
 import { useMemo } from 'react';
 import type { CaptionTrack, ViewportConfig } from '@bendyline/squisq/schemas';
 import type { Theme } from '@bendyline/squisq/schemas';
-import { resolveFontFamily } from '@bendyline/squisq/schemas';
+import { captionTrackScale, resolveFontFamily } from '@bendyline/squisq/schemas';
 import type { CaptionPosition } from './types';
 import {
   buildWordStream,
@@ -96,8 +97,14 @@ export function SocialCaptionOverlay({
   const viewportWidth = viewport?.width ?? 1280;
   const viewportHeight = viewport?.height ?? 720;
   const portrait = viewportHeight > viewportWidth;
-  const baseFontSize = Math.min(viewportHeight * 0.055, viewportWidth * 0.068);
-  const fontSize = Math.max(22, Math.min(96, Math.round(baseFontSize)));
+  // A track may ask for larger or smaller words (`CaptionTrack.scale`): a feed
+  // video for a phone reads better with fewer, bigger words on screen.
+  const scale = captionTrackScale(captions);
+  const baseFontSize = Math.min(viewportHeight * 0.055, viewportWidth * 0.068) * scale;
+  const fontSize = Math.max(
+    22,
+    Math.min(Math.round(96 * Math.max(1, scale)), Math.round(baseFontSize)),
+  );
   const sidePadding = portrait ? 0.07 : 0.1;
   const textCase = theme?.typography?.captionCase ?? 'upper';
   const { wordPadEm, columnGapEm, chunkPadXEm, letterSpacingEm } = socialCaptionLayout(textCase);
