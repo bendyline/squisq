@@ -18,6 +18,7 @@ import {
   hasTemplate,
   isMediaAnnotationName,
   parseStandaloneAnnotation,
+  withoutUntouchedScenePlaceholders,
 } from '@bendyline/squisq/doc';
 
 export interface BlockTagOptions {
@@ -31,14 +32,15 @@ export interface BlockTagOptions {
 /**
  * The document without its block tags — and without its accessory sections
  * (`### Headline {[summary]}` and what is under it), which are side
- * information for the player, never content. The same object when it has
- * neither.
+ * information for the player, never content, and without drawings and
+ * layouts still exactly as Insert left them, which would print their
+ * placeholder words. The same object when it has none of these.
  */
 export function withoutBlockTags(
   source: MarkdownDocument,
   options: BlockTagOptions = {},
 ): MarkdownDocument {
-  const doc = withoutAccessorySections(source);
+  const doc = withoutUntouchedScenePlaceholders(withoutAccessorySections(source));
   const children = withoutPromotedTags(doc.children);
   const kept = children.filter((node) => !isRemovedTag(node, options));
   return kept.length === doc.children.length && children === doc.children

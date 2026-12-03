@@ -356,6 +356,53 @@ test.describe('automated accessibility audit', () => {
     await expect(entry).toBeFocused();
   });
 
+  test('heading controls have action names and return keyboard focus to their opener', async ({
+    page,
+  }) => {
+    const editor = page.getByRole('textbox', { name: 'Document editor', exact: true });
+    const heading = editor.locator('h1').first();
+    const title = heading.locator('.squisq-heading-content');
+    await title.click();
+    await expect(heading).toMatchAriaSnapshot(`
+      - heading "About SquigglySquare" [level=1]:
+        - text: About SquigglySquare
+        - button "Change block type"
+        - button "Block properties"
+    `);
+    const changeType = heading.getByRole('button', { name: 'Change block type', exact: true });
+    const properties = heading.getByRole('button', { name: 'Block properties', exact: true });
+    await page.keyboard.press('Tab');
+    await expect(changeType).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: /Block Type/i }).locator(':focus')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(changeType).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(properties).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(
+      page.getByRole('dialog', { name: 'Block properties', exact: true }).locator(':focus'),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(properties).toBeFocused();
+
+    // Use an editing gesture to rename the heading and create an untyped heading.
+    await title.click();
+    await page.keyboard.press('Home');
+    await page.keyboard.type('Edited ');
+    await expect(heading).toHaveAccessibleName('Edited About SquigglySquare');
+    await editor.press('ControlOrMeta+a');
+    await editor.press('Backspace');
+    await editor.pressSequentially('## Project plan');
+    const plain = editor.getByRole('heading', { level: 2, name: 'Project plan', exact: true });
+    await expect(plain).toMatchAriaSnapshot(`
+      - heading "Project plan" [level=2]:
+        - text: Project plan
+        - button "Choose block type"
+        - button "Block properties"
+    `);
+  });
+
   test('editor, template dialog, page view, and player have no serious axe violations', async ({
     page,
   }) => {

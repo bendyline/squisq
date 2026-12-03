@@ -623,6 +623,27 @@ function slideshowBlockCount(doc: Doc): number {
 }
 
 describe('docToPptx markdown-authored parity', () => {
+  it('uses the same image slides as the player before and after adding a document take', async () => {
+    const markdown =
+      '## Field notes {[content]}\n\nObservations.\n\n![East](east.png)\n\n![West](west.png)\n\n## Summary {[content]}\n\nClosing notes.';
+    const ordinary = markdownToDoc(parseMarkdown(markdown));
+    const narrated = markdownToDoc(
+      parseMarkdown(`{[audio src=take.webm anchor=document]}\n\n${markdown}`),
+    );
+    const authoredIds = ['field-notes', 'summary'];
+    const slideIds = (doc: Doc) => buildPreviewDoc(doc).blocks.map((block) => block.id);
+    const exportSlides = async (doc: Doc) =>
+      pptxSlideTexts(await docToPptx(doc, { includeCoverSlide: false }));
+
+    expect(slideIds(ordinary)).toEqual([...authoredIds, 'img-interleave-0']);
+    expect(await exportSlides(ordinary)).toHaveLength(3);
+    expect(slideIds(narrated)).toEqual(authoredIds);
+    expect(await exportSlides(narrated)).toEqual([
+      expect.stringContaining('Field notes'),
+      expect.stringContaining('Summary'),
+    ]);
+  });
+
   it('emits one slide per authored block when slides are deeper than H2', async () => {
     // Regression: the export ran the semantic Markdown path, which starts a new
     // slide only at H1/H2. A deck whose sampler slides are `###` headings lost
@@ -906,10 +927,12 @@ function nominalFontSize(doc: Doc, layerId: string): number {
 }
 
 describe('docToPptx text size', () => {
-  it('exports text at the size the slideshow grows it to, one scale per slide', async () => {
-    // The slideshow grows a slide's text to fill its boxes (up to 2x), so a
-    // short body reads far larger than its template's base size. Exporting
-    // the base size made such slides half the size of the slideshow.
+  it('exports text at the size the slideshow grows it to, under a headline that holds', async () => {
+    // The slideshow grows a slide's text to fill its boxes, so a short body
+    // reads larger than its template's base size; exporting the base size
+    // made such slides smaller than the slideshow. The headline holds its
+    // size, so headings match from slide to slide, and the body grows only
+    // to three quarters of it.
     const doc = markdownToDoc(
       parseMarkdown('## Why local first\n\nA short body leaves the slide room to grow.'),
       { articleId: 'grown-text', generateCoverBlock: false },
@@ -920,10 +943,9 @@ describe('docToPptx text size', () => {
 
     const bodyScale = exportedPx('body') / nominalFontSize(doc, 'body');
     const titleScale = exportedPx('title') / nominalFontSize(doc, 'title');
-    // Grown well past the base size, and by one scale for the whole slide.
-    expect(bodyScale).toBeGreaterThan(1.5);
-    expect(bodyScale).toBeLessThanOrEqual(2);
-    expect(titleScale).toBeCloseTo(bodyScale, 1);
+    expect(bodyScale).toBeGreaterThan(1.05);
+    expect(titleScale).toBeCloseTo(1, 2);
+    expect(exportedPx('body')).toBeLessThanOrEqual(exportedPx('title') * 0.75 + 0.5);
   });
 
   it('keeps geometry-bound slides at their authored size', async () => {

@@ -24,7 +24,7 @@
  *   });
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
@@ -68,7 +68,6 @@ import {
   fontsRenderHash,
   openDirectoryFrameStore,
   type CaptureFormat,
-  type FrameManifest,
   type FrameSink,
 } from './util/frameSink.js';
 import { createCliRegistry } from './registry.js';
@@ -268,7 +267,7 @@ export interface RenderDocToMp4Options {
   captureFormat?: CaptureFormat;
 
   /**
-   * Spool every captured still into this directory next to a manifest, and
+   * Spool every captured still into a generation directory under this root, and
    * keep them after the render for inspection. With `resume`, a spool whose
    * manifest matches this render supplies its frames instead of re-capturing
    * them. Pipe transport only.
@@ -368,8 +367,10 @@ export interface RenderDocToMp4Result {
   /** Frames supplied by a resumed spool instead of a capture (pipe transport). */
   reusedFrameCount?: number;
 
-  /** Spool directory holding every captured still, when one was requested. */
+  /** Spool root passed to a later render to resume it. */
   framesDir?: string;
+  /** Directory containing this render's frame files. */
+  frameFilesDir?: string;
 }
 
 /** Result returned by renderDocToGif. */
@@ -425,9 +426,12 @@ interface CapturedDocFrames {
 interface RenderPageSession {
   page: import('playwright-core').Page;
   renderAPI: import('playwright-core').JSHandle<BrowserRenderAPI>;
+  renderPageHash?: string;
 }
 
 interface RenderPageOptions {
+  /** Fingerprint the exact player and embedded assets for a resumable render. */
+  hashRenderPage?: boolean;
   signal?: AbortSignal;
   width: number;
   height: number;
@@ -553,6 +557,9 @@ async function withRenderPage<T>(
     fonts,
   });
 
+  const renderPageHash = options.hashRenderPage
+    ? createHash('sha256').update(renderHtml).digest('hex')
+    : undefined;
   onProgress?.('launching browser', 15);
   signal?.throwIfAborted();
   const { chromium } = await import('playwright-core');
@@ -655,7 +662,7 @@ async function withRenderPage<T>(
           'Rebuild the CLI player bundle (npm run build:cli) so the render page can pin its viewport.',
       );
     }
-    return await fn({ page, renderAPI });
+    return await fn({ page, renderAPI, renderPageHash });
   } finally {
     signal?.removeEventListener('abort', handleAbort);
     await renderAPI?.dispose().catch(() => undefined);
@@ -885,33 +892,14 @@ async function renderDocToMp4Piped(
   const outputPath = resolvePath(options.outputPath);
   await mkdir(dirname(outputPath), { recursive: true });
 
-  const manifest: FrameManifest = {
-    generatedBy: 'squisq-cli',
-    docHash: docRenderHash(doc),
-    fps,
-    width,
-    height,
-    captionStyle: captionStyle ?? null,
-    motion: motion === null ? null : JSON.stringify(motion),
-    animationsEnabled,
-    coverPreRoll,
-    captureFormat,
-    ...(options.fonts?.length ? { fontsHash: fontsRenderHash(options.fonts) } : {}),
-  };
-  const store = options.framesDir
-    ? await openDirectoryFrameStore(
-        resolvePath(options.framesDir),
-        manifest,
-        options.resume === true,
-      )
-    : null;
+  const framesDir = options.framesDir ? resolvePath(options.framesDir) : undefined;
 
   const audioPath = join(tmpdir(), `squisq-audio-${randomBytes(8).toString('hex')}.mp3`);
   let audioWritten = false;
   let sink: FrameSink | null = null;
   let reusedFrameCount = 0;
   try {
-    const { loop, activeSink } = await withRenderPage(
+    const { loop, activeSink, frameFilesDir } = await withRenderPage(
       doc,
       container,
       {
@@ -919,6 +907,7 @@ async function renderDocToMp4Piped(
         width,
         height,
         includeAudio: true,
+        hashRenderPage: !!framesDir,
         captionStyle,
         motion,
         animationsEnabled,
@@ -926,6 +915,26 @@ async function renderDocToMp4Piped(
         onProgress,
       },
       async (session) => {
+        const store = framesDir
+          ? await openDirectoryFrameStore(
+              framesDir,
+              {
+                generatedBy: 'squisq-cli',
+                docHash: docRenderHash(doc),
+                renderPageHash: session.renderPageHash,
+                fps,
+                width,
+                height,
+                captionStyle: captionStyle ?? null,
+                motion: motion === null ? null : JSON.stringify(motion),
+                animationsEnabled,
+                coverPreRoll,
+                captureFormat,
+                ...(options.fonts?.length ? { fontsHash: fontsRenderHash(options.fonts) } : {}),
+              },
+              options.resume === true,
+            )
+          : null;
         const hasCover =
           coverPreRoll > 0 ? await session.renderAPI.evaluate((api) => api.hasCoverBlock()) : false;
         const appliedCoverPreRoll = resolveAppliedCoverPreRoll(coverPreRoll, hasCover);
@@ -980,7 +989,7 @@ async function renderDocToMp4Piped(
             });
           },
         );
-        return { loop: result, activeSink: pipe };
+        return { loop: result, activeSink: pipe, frameFilesDir: store?.dir };
       },
     );
     onProgress?.('encoding video', 85);
@@ -992,7 +1001,7 @@ async function renderDocToMp4Piped(
       frameCount: activeSink.frameCount,
       outputPath,
       reusedFrameCount,
-      ...(store ? { framesDir: store.dir } : {}),
+      ...(framesDir ? { framesDir, frameFilesDir } : {}),
     };
   } catch (err: unknown) {
     await (sink as FrameSink | null)?.abort();

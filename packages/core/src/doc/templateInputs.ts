@@ -124,6 +124,11 @@ export function extractHostedVideos(
   return found;
 }
 
+/** A table's widest row, in cells: what its rendered minimum width scales with. */
+function columnCount(table: MarkdownTable): number {
+  return Math.max(1, ...table.children.map((row) => row.children.length));
+}
+
 /**
  * A fence whose language makes it a picture rather than code: ```mermaid (a
  * diagram) or ```svg (an SVG island). Decided by the language alone, so a
@@ -448,7 +453,7 @@ export function renderMarkdownBlocksHtml(
           : '';
         return (
           '<div data-squisq-table-scroll role="region" aria-label="Scrollable data table">' +
-          `<table>${thead}${tbody}</table>` +
+          `<table data-squisq-table-columns="${columnCount(node)}">${thead}${tbody}</table>` +
           '</div>'
         );
       }

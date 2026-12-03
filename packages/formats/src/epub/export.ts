@@ -48,6 +48,7 @@ import { extractPlainText } from '../shared/text.js';
 import {
   collectInlineIconFamilies,
   fontAwesomeFaces,
+  fontAwesomeFontData,
   fontAwesomeGlyph,
   type FontAwesomeFontFace,
 } from '../shared/fontAwesome.js';
@@ -171,7 +172,7 @@ export async function markdownDocToEpub(
 
   // OEBPS/fonts/* — only the Font Awesome faces used by this book.
   for (const face of embeddedIconFonts) {
-    zip.file(`OEBPS/fonts/${face.fileStem}.otf`, face.data);
+    zip.file(`OEBPS/fonts/${face.fileStem}.otf`, await fontAwesomeFontData(face));
   }
 
   // OEBPS/images/*

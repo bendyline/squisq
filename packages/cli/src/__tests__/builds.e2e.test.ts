@@ -143,7 +143,7 @@ describe('native progressive builds', function () {
     }
     const framesDir = join(dir, 'frames');
     const outputPath = join(dir, 'builds.mp4');
-    await renderDocToMp4(fixture(), new MemoryContentContainer(), {
+    const result = await renderDocToMp4(fixture(), new MemoryContentContainer(), {
       outputPath,
       fps: 4,
       width: 640,
@@ -154,11 +154,12 @@ describe('native progressive builds', function () {
       coverPreRoll: 0,
       animationsEnabled: false,
     });
-    const names = (await readdir(framesDir)).filter((name) => name.endsWith('.png')).sort();
+    const stills = result.frameFilesDir!;
+    const names = (await readdir(stills)).filter((name) => name.endsWith('.png')).sort();
     expect(names).to.have.length(16);
     expect(
-      (await readFile(join(framesDir, names[0]!))).equals(
-        await readFile(join(framesDir, names[names.length - 1]!)),
+      (await readFile(join(stills, names[0]!))).equals(
+        await readFile(join(stills, names[names.length - 1]!)),
       ),
     ).to.equal(false);
     expect((await readFile(outputPath)).byteLength).to.be.greaterThan(1000);

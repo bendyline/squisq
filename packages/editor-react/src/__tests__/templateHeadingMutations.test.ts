@@ -59,6 +59,28 @@ describe('template heading badges', () => {
     expect(e.state.doc.eq(before)).toBe(true);
   });
 
+  it('names each heading from its own live text and exposes its available actions', () => {
+    const e = mount('## Plan {[list]}\n\n## Plan\n');
+    const headings = Array.from(e.view.dom.querySelectorAll('h2'));
+    expect(headings).toHaveLength(2);
+    const ids = headings.map((heading) => heading.getAttribute('aria-labelledby'));
+    expect(new Set(ids).size).toBe(2);
+    for (const [index, heading] of headings.entries()) {
+      expect(document.getElementById(ids[index]!)).toBe(
+        heading.querySelector('.squisq-heading-content'),
+      );
+      const actions = [...heading.querySelectorAll('button')];
+      expect(actions.map((action) => action.getAttribute('aria-label'))).toEqual([
+        index === 0 ? 'Change block type' : 'Choose block type',
+        'Block properties',
+      ]);
+      expect(actions.every((action) => action.getAttribute('aria-haspopup') === 'dialog')).toBe(
+        true,
+      );
+    }
+    expect(tiptapToMarkdown(e.getHTML()).trim()).toBe('## Plan {[list]}\n\n## Plan');
+  });
+
   it('still reads text typed into the heading', async () => {
     const e = mount('## Plan {[list]}\n\nFirst point.');
     const text = e.view.dom.querySelector('h2 .squisq-heading-content')!.firstChild as Text;

@@ -23,12 +23,15 @@ export interface LocalForageAdapterOptions {
   prefix?: string;
   /** Human-readable description (default: 'Squisq storage') */
   description?: string;
+  /** Reject failed reads and key listings so callers can distinguish them from missing data. */
+  throwOnReadError?: boolean;
 }
 
 export class LocalForageAdapter implements StorageAdapter {
   readonly supportsEnumeration = true;
   private store: LocalForage;
   private prefix: string;
+  private throwOnReadError: boolean;
 
   constructor(options: LocalForageAdapterOptions = {}) {
     const {
@@ -39,6 +42,7 @@ export class LocalForageAdapter implements StorageAdapter {
     } = options;
 
     this.prefix = prefix;
+    this.throwOnReadError = options.throwOnReadError ?? false;
     this.store = localforage.createInstance({ name, storeName, description });
   }
 
@@ -47,6 +51,7 @@ export class LocalForageAdapter implements StorageAdapter {
       const value = await this.store.getItem<T>(this.prefix + key);
       return value;
     } catch (e: unknown) {
+      if (this.throwOnReadError) throw e;
       console.warn('[Storage] get (IndexedDB) failed:', key, e);
       return null;
     }
@@ -97,6 +102,7 @@ export class LocalForageAdapter implements StorageAdapter {
       }
       return allKeys;
     } catch (e: unknown) {
+      if (this.throwOnReadError) throw e;
       console.warn('[Storage] keys (IndexedDB) failed:', e);
       return [];
     }

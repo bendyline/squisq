@@ -1,2 +1,6 @@
 # Enforce LF line endings everywhere (prevents CRLF issues on Windows)
 * text=auto eol=lf
+
+# Fonts the exporters embed (packages/formats/src/assets/fonts): never text.
+*.ttf binary
+*.otf binary

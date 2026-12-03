@@ -193,9 +193,9 @@ export function AsciiDiagramWidget({
     },
     {
       id: 'ascii-source',
-      label: 'Source',
+      label: 'Diagram source',
       icon: <Icon icon="fa-solid fa-code" />,
-      title: sourceVisible ? 'Hide ASCII source' : 'Show ASCII source',
+      title: sourceVisible ? 'Hide diagram source' : 'Show diagram source',
       onClick: () => toggleAsciiSource(editor, blockId),
     },
   ];

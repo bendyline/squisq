@@ -169,6 +169,31 @@ describe('TextLayer', () => {
     expect(scopedCss).toContain('overflow-wrap:anywhere');
   });
 
+  it('gives a narrow table a narrow minimum width, so its slide can grow it', () => {
+    // 48em held a three-column budget at its base size: growing would have
+    // scrolled it sideways, so it stayed in the top third of an empty slide.
+    const layer: TextLayerType = {
+      id: 'content-body',
+      type: 'text',
+      content: {
+        text: 'Item Cost Notes\nVenue 1200 Deposit paid',
+        html: '<div data-squisq-table-scroll><table data-squisq-table-columns="3"><thead><tr><th>Item</th><th>Cost</th><th>Notes</th></tr></thead><tbody><tr><td>Venue</td><td>1200</td><td>Deposit paid</td></tr></tbody></table></div>',
+        style: { fontSize: 28, color: '#e2e8f0' },
+      },
+      position: { x: 100, y: 200, width: 900, height: 400 },
+    };
+    const { container } = render(
+      <svg>
+        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
+      </svg>,
+    );
+    // The column count survives sanitizing, and the rule for it outranks 48em.
+    expect(container.querySelector('table')?.getAttribute('data-squisq-table-columns')).toBe('3');
+    const scopedCss = container.querySelector('style')?.textContent ?? '';
+    expect(scopedCss).toContain('table[data-squisq-table-columns="3"]{min-width:27em}');
+    expect(scopedCss).not.toContain('table[data-squisq-table-columns="6"]');
+  });
+
   it('applies the slide-wide scale to rich text', () => {
     const layer: TextLayerType = {
       id: 'content-body',

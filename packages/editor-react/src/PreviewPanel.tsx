@@ -188,6 +188,9 @@ export function PreviewPanel({
     workspaceContainer,
     documentTitleFromFileName(fileName),
     mediaRevision,
+    // An empty drawing or the starter layout is nothing to present: a slide
+    // that said only "Drawing" or "Layout". The deck matches the exports.
+    true,
   );
 
   const previewDoc = previewProjection?.playerDoc ?? null;

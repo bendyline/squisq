@@ -159,8 +159,11 @@ document's narration and audio clips mixed into an AAC track.
 | `onProgress`        | —                                | Called with `(phase, percent)`                                                   |
 | `signal`            | —                                | Cancels the render and stops the browser and FFmpeg                              |
 
-It resolves to `{ duration, frameCount, outputPath, reusedFrameCount?, framesDir? }`, where
-`duration` includes the pre-roll.
+It resolves to `{ duration, frameCount, outputPath, reusedFrameCount?, framesDir?, frameFilesDir? }`.
+`duration` includes the pre-roll. Pass the spool root `framesDir` back to resume. Read the
+numbered stills from `frameFilesDir`, the subdirectory for this render. The root's
+`manifest.json` records the active subdirectory in `generation`. Legacy flat spools recapture
+on first use. You can remove older generations once their renders have finished.
 
 To theme the video, set the theme on the doc you pass: `{ ...doc, themeId: 'documentary' }`.
 

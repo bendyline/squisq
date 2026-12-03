@@ -1738,11 +1738,8 @@ export function TemplateBadgePopover({
     };
   }, [anchorRect]);
 
-  // Outside click + Escape close
+  // The shared modal handles Escape. Also close on a click outside the overlay.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
     const onMouse = (e: MouseEvent) => {
       const target = e.target as Node;
       const inDialog = dialogRef.current?.contains(target);
@@ -1753,11 +1750,9 @@ export function TemplateBadgePopover({
     const id = requestAnimationFrame(() => {
       document.addEventListener('mousedown', onMouse);
     });
-    document.addEventListener('keydown', onKey);
     return () => {
       cancelAnimationFrame(id);
       document.removeEventListener('mousedown', onMouse);
-      document.removeEventListener('keydown', onKey);
     };
   }, [onClose]);
 

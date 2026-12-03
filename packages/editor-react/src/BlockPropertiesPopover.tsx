@@ -73,6 +73,10 @@ export function BlockPropertiesPopover({
     requestAnimationFrame(() => setStyle(computeStyle(anchorRect, panelRef.current)));
   }, [anchorRect]);
 
+  useEffect(() => {
+    panelRef.current?.querySelector<HTMLElement>('button, select, input')?.focus();
+  }, []);
+
   // Outside click + Escape close. A click inside the popover OR inside the
   // nested transition flyout (portaled elsewhere in the DOM) is kept open.
   useEffect(() => {

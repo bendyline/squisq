@@ -55,6 +55,9 @@ interface Options {
   docs: string[];
   themes: string[];
   density?: string;
+  plain?: boolean;
+  /** Grow each slide's text to fill it, as a host's slideshow does. */
+  grow?: boolean;
   /** Folder of `<doc>.hints.json` files, instead of the ones beside each doc. */
   hintsDir?: string;
   outDir: string;
@@ -89,6 +92,7 @@ interface DeckState {
   error?: string;
   theme?: string;
   density?: string;
+  plain?: boolean;
   diagnostics?: string[];
   slides?: DeckSlide[];
 }
@@ -101,6 +105,10 @@ function usage(): string {
   --doc <file|dir>[,…]   documents to render (default: the deck-review corpora)
   --theme <id>[,…]       themes (default: ${DEFAULT_THEMES.join(',')})
   --density <d>          section | keypoints | detailed | balanced | concise (default: each doc's own)
+  --plain                each section as written, as a host's slideshow shows it with no
+                         summary style: no dynamic design, no transform
+  --grow                 grow each slide's text to fill it, as a slideshow does (a video
+                         export does not)
   --hints <dir>          read <doc>.hints.json from this folder (e.g. AI suggestions)
   --out <dir>            output folder (default: ${DEFAULT_OUT_DIR})
   --film                 also write film-NN.png: each slide's motion, frame by frame
@@ -128,6 +136,8 @@ function parseArgs(argv: string[]): Options {
     else if (arg === '--doc') options.docs.push(...value().split(','));
     else if (arg === '--theme') options.themes = value().split(',').filter(Boolean);
     else if (arg === '--density') options.density = value();
+    else if (arg === '--plain') options.plain = true;
+    else if (arg === '--grow') options.grow = true;
     else if (arg === '--out') options.outDir = value();
     else if (arg === '--film') options.film = true;
     else if (arg === '--viewport') {
@@ -312,6 +322,8 @@ async function run(): Promise<void> {
       for (const theme of options.themes) {
         const params = new URLSearchParams({ doc: name, theme });
         if (options.density) params.set('density', options.density);
+        if (options.plain) params.set('plain', '1');
+        if (options.grow) params.set('grow', '1');
         if (options.viewport !== 'landscape') params.set('viewport', options.viewport);
         const state = await renderDeck(page, `${baseUrl}${HARNESS_PATH}?${params}`);
         const shape = options.viewport === 'landscape' ? '' : `-${options.viewport}`;

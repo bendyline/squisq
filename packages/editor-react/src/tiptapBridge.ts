@@ -855,7 +855,7 @@ export function tiptapToMarkdown(html: string): string {
       // markup boundary preserves that cleanup without mistaking a legitimate
       // heading suffix (for example "A Famous Quote") for the badge label.
       const chromeStart = headingHtml.search(
-        /<span\b[^>]*\bclass="[^"]*\bsquisq-(?:template|props)-badge\b[^"]*"[^>]*>/i,
+        /<(?:button|span)\b[^>]*\bclass="[^"]*\bsquisq-(?:template|props)-badge\b[^"]*"[^>]*>/i,
       );
       let text = htmlToInline(chromeStart >= 0 ? headingHtml.slice(0, chromeStart) : headingHtml);
 

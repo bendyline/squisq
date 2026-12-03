@@ -102,6 +102,7 @@ async function buildDeck(
   themeId: string | null,
   density: string | null,
   viewport: ReviewViewport,
+  plain = false,
 ): Promise<Deck> {
   const response = await fetch(`/deck-review-docs/${encodeURIComponent(name)}`);
   if (!response.ok) throw new Error(`Document "${name}" is not served (${response.status}).`);
@@ -115,6 +116,30 @@ async function buildDeck(
     readPresentationHints(parsed).hints;
   if (density) hints = { ...hints, density: density as PresentationHints['density'] };
   const theme = resolveTheme(themeId ?? String(parsed.frontmatter?.['squisq-theme'] ?? 'standard'));
+  if (plain) {
+    // A host's slideshow with no summary style: each section as written.
+    const doc = markdownToDoc(
+      parseMarkdown(setFrontmatterValues(markdown, { 'squisq-theme': theme.id })),
+    );
+    delete doc.documentMedia;
+    // As the host's slideshow builds it: untouched placeholders are no slide.
+    const deck = buildPreviewDoc(doc, { omitUntouchedPlaceholders: true });
+    // One block at a time, as the player expands them: against the preview's
+    // audio track, expandDocBlocks dropped ten of a 22-slide deck.
+    const blocks = deck.blocks.flatMap((block) => expandDocBlocks([block], { theme, viewport }));
+    return {
+      theme,
+      blocks,
+      slides: blocks.map((block, index): DeckReviewSlide => ({
+        index,
+        id: block.id,
+        template: String((block as { template?: string }).template ?? ''),
+        sourceBlockId: block.sourceBlockId,
+      })),
+      density: 'plain',
+      diagnostics: (deck.diagnostics ?? []).map((item) => `${item.code}: ${item.message}`),
+    };
+  }
   // The design goes into the document the way the designer saves it: as
   // summary blocks, section settings and frontmatter keys.
   const base = setFrontmatterValues(markdown, {
@@ -208,6 +233,9 @@ export function DeckReviewApp() {
   const name = query('doc');
   const themeId = query('theme');
   const density = query('density');
+  const plain = query('plain') === '1';
+  /** Grow each slide's text to fill it, as a host's slideshow does. */
+  const grow = query('grow') === '1';
   const film = query('film') === '1';
   const [viewport] = useState(reviewViewport);
   const CSS = frameSize(viewport);
@@ -221,12 +249,12 @@ export function DeckReviewApp() {
       publish({ ready: true });
       return;
     }
-    buildDeck(name, themeId, density, viewport).then(setDeck, (reason: unknown) => {
+    buildDeck(name, themeId, density, viewport, plain).then(setDeck, (reason: unknown) => {
       const message = reason instanceof Error ? reason.message : String(reason);
       setError(message);
       publish({ ready: true, error: message });
     });
-  }, [name, themeId, density, viewport]);
+  }, [name, themeId, density, viewport, plain]);
 
   useEffect(() => {
     if (!deck) return;
@@ -324,6 +352,7 @@ export function DeckReviewApp() {
               isPlaying={false}
               animationsEnabled={false}
               buildPlayback="all"
+              growTextToFit={grow}
               theme={deck.theme}
             />
           </section>

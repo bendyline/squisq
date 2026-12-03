@@ -29,28 +29,53 @@ afterEach(() => {
   });
 });
 
+function renderEditor() {
+  render(
+    <EditorProvider
+      initialMarkdown={'# Heading {[title]}\n\nBody text.\n'}
+      initialView="wysiwyg"
+      blockTagVisibility="always"
+    >
+      <WysiwygEditor />
+    </EditorProvider>,
+  );
+}
+
+async function chooseQuote() {
+  const search = await screen.findByRole('searchbox', { name: 'Search block types' });
+  await waitFor(() => expect(document.activeElement).toBe(search));
+
+  fireEvent.click(screen.getByRole('button', { name: /^Quote\b/ }));
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+}
+
 describe('WysiwygEditor inline block-type picker focus', () => {
-  it('restores document focus after choosing a block type', async () => {
-    render(
-      <EditorProvider
-        initialMarkdown={'# Heading {[title]}\n\nBody text.\n'}
-        initialView="wysiwyg"
-        blockTagVisibility="always"
-      >
-        <WysiwygEditor />
-      </EditorProvider>,
-    );
+  it('restores document focus after choosing a block type with the pointer', async () => {
+    renderEditor();
 
     const editor = await screen.findByTestId('wysiwyg-editor');
     const badge = await screen.findByTitle('Change block type');
+    // The badge opens on click; its mousedown only preserves the selection.
+    // A pointer click reports a non-zero click count.
     fireEvent.mouseDown(badge);
+    fireEvent.click(badge, { detail: 1 });
 
-    const search = await screen.findByRole('searchbox', { name: 'Search block types' });
-    await waitFor(() => expect(document.activeElement).toBe(search));
-
-    fireEvent.click(screen.getByRole('button', { name: /^Quote\b/ }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await chooseQuote();
     await waitFor(() => expect(document.activeElement).toBe(editor));
+  });
+
+  it('returns focus to the badge after choosing a block type from the keyboard', async () => {
+    renderEditor();
+
+    const badge = await screen.findByTitle('Change block type');
+    // Enter or Space on a native button fires a click with detail 0.
+    fireEvent.click(badge, { detail: 0 });
+
+    await chooseQuote();
+    // Choosing a block type re-renders the heading, so look the badge up again.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTitle('Change block type')),
+    );
   });
 });

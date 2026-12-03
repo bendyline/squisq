@@ -20,6 +20,8 @@ import { accessoryBlockTypeInfo, isAccessoryBlockType } from '@bendyline/squisq/
 import { templateLabel } from './TemplatePicker';
 import { summarizeBlockProps } from './blockProperties';
 
+let nextHeadingLabelId = 0;
+
 /** What an accessory block's badge says when pointed at: kept with its section, never shown. */
 function accessoryBadgeTitle(templateName: string): string {
   if (!isAccessoryBlockType(templateName)) return '';
@@ -58,10 +60,20 @@ export const HeadingWithTemplate = Heading.extend({
     return ({ node }) => {
       const spec = node.type.spec.toDOM?.(node) ?? [`h${String(node.attrs.level)}`, 0];
       const { dom, contentDOM } = DOMSerializer.renderSpec(document, spec);
+      // The live text container updates as the author types. Naming the heading
+      // from it keeps the adjacent editor controls out of heading navigation.
+      if (contentDOM && dom instanceof HTMLElement) {
+        contentDOM.id = `squisq-heading-text-${++nextHeadingLabelId}`;
+        dom.setAttribute('aria-labelledby', contentDOM.id);
+      }
       let current = node;
       return {
         dom,
         contentDOM,
+        // Native buttons handle Enter and Space, outside the editor's keymap.
+        stopEvent: (event) =>
+          event.target instanceof Element &&
+          !!event.target.closest('button[contenteditable="false"]'),
         update: (next) => {
           // A different heading (level, template, params) re-renders whole,
           // as it did without a node view.
@@ -128,7 +140,7 @@ export const HeadingWithTemplate = Heading.extend({
       (HTMLAttributes['data-template-params'] as string | undefined) ?? null,
     );
 
-    // Render heading with a trailing badge span. The badge and its inner core
+    // Render the heading with a trailing badge. The badge and its inner core
     // have no real text content — labels/braces are painted via CSS so the
     // template name never becomes part of serialized heading text (which
     // would leak into markdown on round-trip).
@@ -173,13 +185,13 @@ export const HeadingWithTemplate = Heading.extend({
         HTMLAttributes,
         ['span', { class: 'squisq-heading-content' }, 0],
         [
-          'span',
+          'button',
           {
             class: 'squisq-template-badge',
             contenteditable: 'false',
-            role: 'button',
-            tabindex: '0',
-            'aria-haspopup': 'listbox',
+            type: 'button',
+            'aria-label': 'Change block type',
+            'aria-haspopup': 'dialog',
             title: 'Change block type',
             'data-template': templateName,
           },
@@ -201,13 +213,13 @@ export const HeadingWithTemplate = Heading.extend({
       HTMLAttributes,
       ['span', { class: 'squisq-heading-content' }, 0],
       [
-        'span',
+        'button',
         {
           class: 'squisq-template-badge squisq-template-badge--empty',
           contenteditable: 'false',
-          role: 'button',
-          tabindex: '0',
-          'aria-haspopup': 'listbox',
+          type: 'button',
+          'aria-label': 'Choose block type',
+          'aria-haspopup': 'dialog',
           title: 'Choose block type',
         },
         [
@@ -228,7 +240,7 @@ export const HeadingWithTemplate = Heading.extend({
  * The block-properties chip rendered beside the template badge — the on-canvas
  * entry point to the {@link BlockPropertiesPopover} (transition, timing, …).
  *
- * Like the template badge, this is an EMPTY inert span: the sliders glyph and
+ * Like the template badge, this is an empty button: the sliders glyph and
  * the optional `summary` text are painted via CSS (`::before` / `::after` with
  * `content: attr(data-props-summary)`, using the Font Awesome font the editor
  * already loads). Keeping it childless is deliberate — `tiptapToMarkdown`
@@ -240,13 +252,13 @@ function propsBadgeSpec(summary: string): [string, Record<string, string>] {
   const attrs: Record<string, string> = {
     class: 'squisq-props-badge',
     contenteditable: 'false',
-    role: 'button',
-    tabindex: '0',
+    type: 'button',
+    'aria-label': 'Block properties',
     'aria-haspopup': 'dialog',
     title: summary ? `Block properties — ${summary}` : 'Block properties',
   };
   // Only set the attribute when there's something to show, so the CSS
   // `[data-props-summary]` selector cleanly distinguishes "has properties".
   if (summary) attrs['data-props-summary'] = summary;
-  return ['span', attrs];
+  return ['button', attrs];
 }

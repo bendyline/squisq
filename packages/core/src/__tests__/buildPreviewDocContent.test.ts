@@ -116,7 +116,7 @@ Supporting context that must remain visible.
 
     expect(body?.content.html).toContain('<p>Supporting context that must remain visible.</p>');
     expect(body?.content.html).toContain(
-      '<table><thead><tr><th align="left">Model</th><th align="right">Score</th></tr></thead>',
+      '<table data-squisq-table-columns="2"><thead><tr><th align="left">Model</th><th align="right">Score</th></tr></thead>',
     );
     expect(body?.content.html).toContain(
       '<tbody><tr><td align="left">Alpha</td><td align="right">100</td></tr></tbody></table>',

@@ -35,8 +35,10 @@ function loadFont(family: IconFamily): Promise<IconFont> {
   let font = fonts.get(family);
   if (!font) {
     font = Promise.all([import('@pdf-lib/fontkit'), import('../shared/fontAwesome.js')]).then(
-      ([fontkit, { fontAwesomeFace }]) =>
-        fontkit.default.create(fontAwesomeFace(family).data) as unknown as IconFont,
+      async ([fontkit, { fontAwesomeFace, fontAwesomeFontData }]) =>
+        fontkit.default.create(
+          await fontAwesomeFontData(fontAwesomeFace(family)),
+        ) as unknown as IconFont,
     );
     font.catch(() => fonts.delete(family));
     fonts.set(family, font);

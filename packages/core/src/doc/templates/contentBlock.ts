@@ -213,6 +213,10 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
           textAlign: 'left',
           lineHeight: 1.15,
           shadow: shouldUseShadow(context),
+          // Headings match across the deck: the slideshow grows a slide's
+          // body to fill it, by as much as that slide allows, and a growing
+          // headline made one slide's heading twice another's.
+          holdSize: true,
         },
       },
       position: {

@@ -496,6 +496,35 @@ function transformAbsoluteSvgPath(
     .join(' ');
 }
 
+/**
+ * A held headline's size in the narrower content column: its own size, so a
+ * slide with a picture or diagram beside its text has the same heading as one
+ * without (the column's shrink made it 72%, before the slideshow's grow made
+ * the difference larger still). Shrunk only as far as its words need to fit
+ * the column's box, and never below the shrink it replaced.
+ */
+function heldFontSize(
+  layer: TextLayer,
+  position: Position,
+  viewport: ViewportConfig,
+  fontScale: number,
+): number {
+  const base = layer.content.style.fontSize;
+  const floor = Math.max(12, Math.round(base * fontScale));
+  const width = resolvePositionValue(position.width, viewport.width);
+  const height = resolvePositionValue(position.height, viewport.height);
+  if (!(width > 0) || !(height > 0)) return floor;
+  const fit = fitProse({
+    text: layer.content.text,
+    baseFontSize: base,
+    minFontSize: floor,
+    maxWidthPx: width,
+    maxHeightPx: height,
+    lineHeight: layer.content.style.lineHeight ?? 1.2,
+  });
+  return Math.max(floor, Math.round(fit.fontSize));
+}
+
 function mapForegroundLayers(
   layers: readonly Layer[],
   contentRect: LayerRect,
@@ -507,7 +536,9 @@ function mapForegroundLayers(
     if (isFullViewportBackground(layer, viewport)) return layer;
     const position = mapPosition(layer.position, contentRect, viewport);
     if (layer.type === 'text') {
-      const fontSize = Math.max(12, Math.round(layer.content.style.fontSize * fontScale));
+      const fontSize = layer.content.style.holdSize
+        ? heldFontSize(layer, position, viewport, fontScale)
+        : Math.max(12, Math.round(layer.content.style.fontSize * fontScale));
       return {
         ...layer,
         position:

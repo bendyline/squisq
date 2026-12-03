@@ -7,8 +7,8 @@
  *   - Zero or more binary media assets (images, videos)
  *
  * Key schema within the LocalForageAdapter:
- *   slot:{n}:doc       → string (markdown source)
- *   slot:{n}:meta      → SlotMeta object
+ *   slot:{n}:doc       → SavedSlot (legacy: markdown string)
+ *   slot:{n}:meta      → legacy SlotMeta, read only for string documents
  *   slot:{n}:media:{filename} → ArrayBuffer (binary asset)
  *
  * The createSlotContentContainer(n) factory exposes a slot's media
@@ -40,11 +40,20 @@ const STORE_NAME = 'slots';
 export interface SlotMeta {
   /** User-visible name (defaults to 'Slot N') */
   name: string;
-  /** ISO timestamp of last save */
-  lastModified: string;
+  /** ISO timestamp of last save, or null for a legacy draft missing metadata. */
+  lastModified: string | null;
   /** Number of media assets stored */
   mediaCount: number;
 }
+
+interface SavedSlot {
+  version: 1;
+  markdown: string;
+  name: string;
+  lastModified: string;
+}
+
+type SlotDocument = SavedSlot | string;
 
 // ============================================
 // Storage Singleton
@@ -53,6 +62,7 @@ export interface SlotMeta {
 const store = new LocalForageAdapter({
   name: DB_NAME,
   storeName: STORE_NAME,
+  throwOnReadError: true,
 });
 
 // ============================================
@@ -88,8 +98,17 @@ export function filterMediaDataKeys(allKeys: string[], slot: number): string[] {
 /**
  * Get metadata for a single slot. Returns null if the slot is empty.
  */
+async function readDocumentMeta(slot: number): Promise<Omit<SlotMeta, 'mediaCount'> | null> {
+  const doc = await store.get<SlotDocument>(docKey(slot));
+  if (doc === null) return null;
+  if (typeof doc !== 'string') return { name: doc.name, lastModified: doc.lastModified };
+  const legacy = await store.get<SlotMeta>(metaKey(slot));
+  return { name: legacy?.name ?? `Slot ${slot + 1}`, lastModified: legacy?.lastModified ?? null };
+}
+
 export async function getSlotMeta(slot: number): Promise<SlotMeta | null> {
-  return store.get<SlotMeta>(metaKey(slot));
+  const meta = await readDocumentMeta(slot);
+  return meta && { ...meta, mediaCount: filterMediaDataKeys(await store.keys(), slot).length };
 }
 
 /**
@@ -97,11 +116,13 @@ export async function getSlotMeta(slot: number): Promise<SlotMeta | null> {
  * where empty slots are null.
  */
 export async function getAllSlotMeta(): Promise<(SlotMeta | null)[]> {
-  const results: (SlotMeta | null)[] = [];
-  for (let i = 0; i < SLOT_COUNT; i++) {
-    results.push(await store.get<SlotMeta>(metaKey(i)));
-  }
-  return results;
+  const keys = await store.keys();
+  return Promise.all(
+    Array.from({ length: SLOT_COUNT }, async (_, slot) => {
+      const meta = await readDocumentMeta(slot);
+      return meta && { ...meta, mediaCount: filterMediaDataKeys(keys, slot).length };
+    }),
+  );
 }
 
 // ============================================
@@ -112,38 +133,34 @@ export async function getAllSlotMeta(): Promise<(SlotMeta | null)[]> {
  * Save a document to a slot.
  */
 export async function saveSlot(slot: number, markdown: string, name?: string): Promise<void> {
-  const existing = await getSlotMeta(slot);
-  const mediaCount = existing?.mediaCount ?? 0;
-
-  const meta: SlotMeta = {
-    name: name ?? existing?.name ?? `Slot ${slot + 1}`,
+  const record: SavedSlot = {
+    version: 1,
+    markdown,
+    name: name ?? (await readDocumentMeta(slot))?.name ?? `Slot ${slot + 1}`,
     lastModified: new Date().toISOString(),
-    mediaCount,
   };
-
-  await store.set(docKey(slot), markdown);
-  await store.set(metaKey(slot), meta);
+  await store.set(docKey(slot), record);
 }
 
 /**
  * Load a document from a slot. Returns null if the slot is empty.
  */
 export async function loadSlot(slot: number): Promise<string | null> {
-  return store.get<string>(docKey(slot));
+  const doc = await store.get<SlotDocument>(docKey(slot));
+  return typeof doc === 'string' ? doc : (doc?.markdown ?? null);
 }
 
 /**
  * Clear a slot — removes the document, metadata, and all media.
  */
 export async function clearSlot(slot: number): Promise<void> {
-  await store.remove(docKey(slot));
-  await store.remove(metaKey(slot));
-
   // Remove all media for this slot
   const prefix = mediaKeyPrefix(slot);
   const allKeys = await store.keys();
   const mediaKeys = allKeys.filter((k) => k.startsWith(prefix));
   await Promise.all(mediaKeys.map((k) => store.remove(k)));
+  await store.remove(metaKey(slot));
+  await store.remove(docKey(slot));
 }
 
 // ============================================
@@ -192,13 +209,6 @@ export async function addSlotMedia(
       : ((data as ArrayBuffer).byteLength ?? (data as Uint8Array).length);
   await store.set(key + ':info', { mimeType, size });
 
-  // Update slot meta media count
-  const meta = await getSlotMeta(slot);
-  if (meta) {
-    meta.mediaCount = (await listSlotMedia(slot)).length;
-    await store.set(metaKey(slot), meta);
-  }
-
   return filename;
 }
 
@@ -209,13 +219,6 @@ export async function removeSlotMedia(slot: number, filename: string): Promise<v
   const key = mediaKey(slot, filename);
   await store.remove(key);
   await store.remove(key + ':info');
-
-  // Update slot meta media count
-  const meta = await getSlotMeta(slot);
-  if (meta) {
-    meta.mediaCount = (await listSlotMedia(slot)).length;
-    await store.set(metaKey(slot), meta);
-  }
 }
 
 // ============================================

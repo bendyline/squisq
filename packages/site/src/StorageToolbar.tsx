@@ -78,24 +78,43 @@ export function StorageToolbar({
   activeSlot,
   onSlotChange,
 }: StorageToolbarProps) {
-  const [slotMetas, setSlotMetas] = useState<(SlotMeta | null)[]>(Array(SLOT_COUNT).fill(null));
+  const [slotMetas, setSlotMetas] = useState<(SlotMeta | null)[] | null>(null);
+  const [listFailed, setListFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string>('');
   const statusTimer = useRef<ReturnType<typeof setTimeout>>();
+  const latestList = useRef<Promise<(SlotMeta | null)[]>>();
 
   // Load slot metadata on mount and after mutations
   const refreshMetas = useCallback(async () => {
-    setSlotMetas(await getAllSlotMeta());
+    const request = getAllSlotMeta();
+    latestList.current = request;
+    try {
+      const metas = await request;
+      if (request === latestList.current) {
+        setSlotMetas(metas);
+        setListFailed(false);
+      }
+    } catch {
+      if (request === latestList.current) {
+        setSlotMetas(null);
+        setListFailed(true);
+      }
+    }
   }, []);
 
   useEffect(() => {
-    refreshMetas();
+    void refreshMetas();
+    return () => {
+      latestList.current = undefined;
+      clearTimeout(statusTimer.current);
+    };
   }, [refreshMetas]);
 
-  // Flash a status message for 2 seconds
-  const flash = useCallback((msg: string) => {
+  const flash = useCallback((msg: string, persistent = false) => {
     setStatus(msg);
     if (statusTimer.current) clearTimeout(statusTimer.current);
-    statusTimer.current = setTimeout(() => setStatus(''), 2000);
+    if (!persistent) statusTimer.current = setTimeout(() => setStatus(''), 2000);
   }, []);
 
   const handleSlotSelect = useCallback(
@@ -106,41 +125,41 @@ export function StorageToolbar({
     [onSlotChange],
   );
 
-  const handleSave = useCallback(async () => {
+  async function handleAction(action: 'Save' | 'Load' | 'Clear') {
     if (activeSlot === null) return;
-    await saveSlot(activeSlot, currentSource);
-    await refreshMetas();
-    flash(`Saved to Slot ${activeSlot + 1}`);
-  }, [activeSlot, currentSource, refreshMetas, flash]);
-
-  const handleLoad = useCallback(async () => {
-    if (activeSlot === null) return;
-    const markdown = await loadSlot(activeSlot);
-    if (markdown !== null) {
-      onLoad(markdown);
-      flash(`Loaded Slot ${activeSlot + 1}`);
-    } else {
-      flash('Slot is empty');
+    setBusy(true);
+    try {
+      if (action === 'Load') {
+        const markdown = await loadSlot(activeSlot);
+        if (markdown === null) {
+          flash('Slot is empty');
+        } else {
+          onLoad(markdown);
+          flash(`Loaded Slot ${activeSlot + 1}`);
+        }
+      } else {
+        if (action === 'Save') await saveSlot(activeSlot, currentSource);
+        else await clearSlot(activeSlot);
+        await refreshMetas();
+        flash(`${action === 'Save' ? 'Saved to' : 'Cleared'} Slot ${activeSlot + 1}`);
+      }
+    } catch {
+      flash(`${action} failed for Slot ${activeSlot + 1}. Try ${action} again.`, true);
+    } finally {
+      setBusy(false);
     }
-  }, [activeSlot, onLoad, flash]);
-
-  const handleClear = useCallback(async () => {
-    if (activeSlot === null) return;
-    await clearSlot(activeSlot);
-    await refreshMetas();
-    flash(`Cleared Slot ${activeSlot + 1}`);
-  }, [activeSlot, refreshMetas, flash]);
+  }
 
   // Build dropdown options
   const slotOptions = Array.from({ length: SLOT_COUNT }, (_, i) => {
-    const meta = slotMetas[i];
-    const label = meta
+    const meta = slotMetas?.[i];
+    const label = meta?.lastModified
       ? `${meta.name} (${new Date(meta.lastModified).toLocaleDateString()})`
-      : `Slot ${i + 1} — empty`;
+      : (meta?.name ?? `Slot ${i + 1}${meta === null ? ' — empty' : ''}`);
     return { value: i, label };
   });
 
-  const slotIsEmpty = activeSlot !== null && slotMetas[activeSlot] === null;
+  const slotIsEmpty = activeSlot !== null && slotMetas?.[activeSlot] === null;
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -156,6 +175,7 @@ export function StorageToolbar({
       >
         Storage:
         <select
+          disabled={busy}
           value={activeSlot === null ? '' : activeSlot}
           onChange={handleSlotSelect}
           style={{
@@ -182,23 +202,24 @@ export function StorageToolbar({
         <>
           <button
             style={btnStyle(isDark, 'primary')}
-            onClick={handleSave}
+            onClick={() => handleAction('Save')}
+            disabled={busy}
             title="Save current document to this slot"
           >
             Save
           </button>
           <button
             style={btnStyle(isDark)}
-            onClick={handleLoad}
-            disabled={slotIsEmpty}
+            onClick={() => handleAction('Load')}
+            disabled={busy || slotIsEmpty}
             title={slotIsEmpty ? 'Slot is empty' : 'Load document from this slot'}
           >
             Load
           </button>
           <button
             style={btnStyle(isDark, 'danger')}
-            onClick={handleClear}
-            disabled={slotIsEmpty}
+            onClick={() => handleAction('Clear')}
+            disabled={busy || slotIsEmpty || slotMetas === null}
             title={slotIsEmpty ? 'Slot is empty' : 'Clear this slot'}
           >
             Clear
@@ -206,9 +227,14 @@ export function StorageToolbar({
         </>
       )}
 
-      {status && (
-        <span style={{ fontSize: 11, color: '#8a7a5a', fontStyle: 'italic' }}>{status}</span>
+      {listFailed && (
+        <span role="alert">
+          Could not read the slot list. <button onClick={refreshMetas}>Retry</button>
+        </span>
       )}
+      <span role="status" style={{ fontSize: 11, color: '#8a7a5a', fontStyle: 'italic' }}>
+        {status}
+      </span>
     </div>
   );
 }

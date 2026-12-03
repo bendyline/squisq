@@ -291,17 +291,19 @@ test.describe('ASCII diagram editor', () => {
     }).toPass({ timeout: 5_000 });
   });
 
-  test('the Source toggle reveals the raw monospace fence', async ({ page }) => {
+  test('the Diagram source toggle reveals the raw monospace fence', async ({ page }) => {
     await loadDiagramSample(page);
     const before = await fenceText(page);
-    await page.locator('.squisq-scene-block-toolbar button', { hasText: 'Source' }).first().click();
+    const show = page.getByRole('button', { name: 'Show diagram source', exact: true }).first();
+    await expect(show).toHaveText('Diagram source');
+    await show.click();
     const pre = page.locator('pre.squisq-ascii-fence-source').first();
     await expect(pre).toBeVisible();
     const whiteSpace = await pre.evaluate((el) => getComputedStyle(el).whiteSpace);
     expect(whiteSpace).toBe('pre');
     // Toggling is chrome-only — the fence text is untouched.
     expect(await fenceText(page)).toBe(before);
-    await page.locator('.squisq-scene-block-toolbar button', { hasText: 'Source' }).first().click();
+    await page.getByRole('button', { name: 'Hide diagram source', exact: true }).first().click();
     await expect(page.locator('pre.squisq-ascii-fence-source')).toHaveCount(0);
   });
 

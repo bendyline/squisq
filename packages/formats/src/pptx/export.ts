@@ -139,6 +139,7 @@ import { sanitizeOfficeHyperlink } from '../shared/officeHyperlinks.js';
 import {
   fontAwesomeFace,
   fontAwesomeFaces,
+  fontAwesomeFontData,
   fontAwesomeGlyph,
   type IconFamily,
 } from '../shared/fontAwesome.js';
@@ -944,8 +945,14 @@ function buildLayerSlideXml(block: Block, ctx: SlideContext, plan: SlidePlan): s
       nextTextY === undefined || currentY === undefined
         ? undefined
         : Math.max(currentY + 1, nextTextY - 8);
-    // Text that keeps its size (inside an embedded block) is not scaled.
-    const layerScale = layer.type === 'text' && layer.content.style.keepSize ? 1 : textScale;
+    // Text that keeps its size (inside an embedded block) is not scaled, and
+    // held text (a content slide's headline) never grows.
+    const layerScale =
+      layer.type === 'text' && layer.content.style.keepSize
+        ? 1
+        : layer.type === 'text' && layer.content.style.holdSize
+          ? Math.min(1, textScale)
+          : textScale;
     shapes.push(
       ...(layer.type === 'text'
         ? hasTableParagraphs(layer)
@@ -2162,7 +2169,8 @@ async function buildPptxPackage(
   });
   for (const { face, relId } of embeddedIconFonts) {
     const filename = `${face.fileStem}.fntdata`;
-    pkg.addBinaryPart(`ppt/fonts/${filename}`, face.data, CONTENT_TYPE_PPTX_FONT);
+    const data = await fontAwesomeFontData(face);
+    pkg.addBinaryPart(`ppt/fonts/${filename}`, data, CONTENT_TYPE_PPTX_FONT);
     pkg.addRelationship('ppt/presentation.xml', {
       id: relId,
       type: REL_FONT,

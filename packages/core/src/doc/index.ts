@@ -11,6 +11,7 @@ export * from './coverSlideSettings.js';
 export { coverRepeatsLeadingBlock } from './coverLeadingBlock.js';
 export {
   isUntouchedScenePlaceholder,
+  withoutUntouchedScenePlaceholders,
   DRAWING_PLACEHOLDER_TITLE,
   LAYOUT_PLACEHOLDER_TITLE,
 } from './scenePlaceholders.js';

@@ -226,11 +226,11 @@
 }
 
 .squisq-template-badge::before {
-  content: '{';
+  content: '{' / '';
 }
 
 .squisq-template-badge::after {
-  content: '}';
+  content: '}' / '';
 }
 
 .squisq-template-badge::before,
@@ -307,7 +307,7 @@
 
 /* In active mode the selection and pointer classes are independent, so tags
  * can be visible on two heading-defined blocks at once. Gate both on the
- * ProseMirror focus class: the document keeps its selection after blur, but a
+ * editor or a descendant having focus: the document keeps its selection after blur, but a
  * non-blinking caret should not leave that remembered block's tags behind. */
 .squisq-wysiwyg-container[data-block-tags='active'] .squisq-template-badge,
 .squisq-wysiwyg-container[data-block-tags='active'] .squisq-props-badge {
@@ -315,13 +315,17 @@
 }
 
 .squisq-wysiwyg-container[data-block-tags='active']
-  .squisq-wysiwyg-editor.ProseMirror-focused
+  .squisq-wysiwyg-editor:focus-within
   :is(.squisq-block-tags--selected, .squisq-block-tags--hovered)
   > .squisq-template-badge,
 .squisq-wysiwyg-container[data-block-tags='active']
-  .squisq-wysiwyg-editor.ProseMirror-focused
+  .squisq-wysiwyg-editor:focus-within
   :is(.squisq-block-tags--selected, .squisq-block-tags--hovered)
-  > .squisq-props-badge {
+  > .squisq-props-badge,
+/* Tabbing from the editor into a heading button moves focus off ProseMirror. */
+.squisq-wysiwyg-container[data-block-tags='active']
+  :is(h1, h2, h3, h4, h5, h6):is(:focus-within, .squisq-block-tags--receiving-focus)
+  > :is(.squisq-template-badge, .squisq-props-badge) {
   display: inline-flex;
 }
 
@@ -357,13 +361,13 @@
     opacity 0.15s ease;
 }
 
-/* Sliders glyph painted via CSS so the badge span stays empty in the DOM
+/* Sliders glyph painted via CSS so the button stays empty in the DOM
    (see propsBadgeSpec — a real child could leak into serialized markdown).
    `\f1de` is Font Awesome's "sliders"; use Font Awesome's own family
    variable so this follows the bundled major version instead of resolving
    against a stale hard-coded family name. */
 .squisq-props-badge::before {
-  content: '\f1de';
+  content: '\f1de' / '';
   font-family: var(--fa-family-classic, 'Font Awesome 7 Free');
   font-weight: 900;
   font-size: 10px;

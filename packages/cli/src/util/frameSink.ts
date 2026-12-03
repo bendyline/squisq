@@ -23,10 +23,10 @@
  */
 
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Doc } from '@bendyline/squisq/schemas';
 import type { RenderFontFace, VideoQuality } from '@bendyline/squisq-video';
@@ -234,6 +234,8 @@ export interface FrameManifest {
   captureFormat: CaptureFormat;
   /** Digest of the embedded font files; absent when the render embedded none. */
   fontsHash?: string;
+  /** Digest of the render page, including the embedded media and player bundle. */
+  renderPageHash?: string;
 }
 
 /** Stable digest of a Doc's render-relevant content for spool manifests. */
@@ -252,7 +254,7 @@ export function fontsRenderHash(fonts: readonly RenderFontFace[]): string {
   return hash.digest('hex');
 }
 
-/** Spool directory holding one still per output frame plus its manifest. */
+/** One generation of stills in a spool. */
 export interface DirectoryFrameStore {
   readonly dir: string;
   /** True when an existing spool matched the manifest and may supply frames. */
@@ -265,11 +267,21 @@ export interface DirectoryFrameStore {
 
 const MANIFEST_NAME = 'manifest.json';
 
+/** Only a complete, closed file can acquire a name that a resume will read. */
+async function writeAtomic(path: string, data: Uint8Array | string): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, data, { flag: 'wx' });
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 /**
- * Open (creating if needed) a spool directory. With `resume`, frames from a
- * spool whose manifest equals `manifest` are offered for reuse; otherwise the
- * manifest is replaced and every frame is captured afresh (existing files with
- * the same names are overwritten as the render proceeds).
+ * Each writer keeps its generation directory even if another render replaces
+ * the active manifest. Legacy flat spools have no trustworthy frame ownership.
  */
 export async function openDirectoryFrameStore(
   dir: string,
@@ -278,19 +290,41 @@ export async function openDirectoryFrameStore(
 ): Promise<DirectoryFrameStore> {
   await mkdir(dir, { recursive: true });
   const manifestPath = join(dir, MANIFEST_NAME);
-  let existing: FrameManifest | null = null;
-  try {
-    existing = JSON.parse(await readFile(manifestPath, 'utf8')) as FrameManifest;
-  } catch {
-    existing = null;
+  let frameDir: string | undefined;
+  if (resume) {
+    try {
+      const saved: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+      if (saved && typeof saved === 'object' && 'generation' in saved) {
+        const { generation, ...previous } = saved;
+        if (
+          typeof generation === 'string' &&
+          /^render-[a-zA-Z0-9]{6}$/.test(generation) &&
+          isDeepStrictEqual(previous, manifest)
+        ) {
+          frameDir = join(dir, generation);
+        }
+      }
+    } catch (error) {
+      // Missing, malformed or legacy manifests require a fresh capture.
+      if (!(error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT'))
+        throw error;
+    }
   }
-  const reusable = resume && existing !== null && isDeepStrictEqual(existing, manifest);
-  if (!reusable) await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  const reusable = frameDir !== undefined;
+  if (frameDir) {
+    await mkdir(frameDir, { recursive: true });
+  } else {
+    frameDir = await mkdtemp(join(dir, 'render-'));
+    await writeAtomic(
+      manifestPath,
+      JSON.stringify({ ...manifest, generation: basename(frameDir) }, null, 2) + '\n',
+    );
+  }
   const extension = manifest.captureFormat === 'jpeg' ? 'jpg' : 'png';
   const path = (index: number): string =>
-    join(dir, `frame-${String(index).padStart(6, '0')}.${extension}`);
+    join(frameDir, `frame-${String(index).padStart(6, '0')}.${extension}`);
   return {
-    dir,
+    dir: frameDir,
     reusable,
     path,
     async has(index) {
@@ -306,7 +340,7 @@ export async function openDirectoryFrameStore(
       return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     },
     async write(index, frame) {
-      await writeFile(path(index), frame);
+      await writeAtomic(path(index), frame);
     },
   };
 }

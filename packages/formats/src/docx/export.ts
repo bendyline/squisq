@@ -70,6 +70,7 @@ import {
 import {
   fontAwesomeFace,
   fontAwesomeFaces,
+  fontAwesomeFontData,
   fontAwesomeGlyph,
   obfuscateDocxFont,
   type FontAwesomeFontFace,
@@ -1163,6 +1164,7 @@ async function buildDocxPackage(
 ): Promise<ArrayBuffer> {
   const pkg = createPackage();
   const embeddedIconFonts = fontAwesomeFaces(ctx.iconFamilies);
+  const embeddedIconFontData = await Promise.all(embeddedIconFonts.map(fontAwesomeFontData));
 
   const hasHeader = headerXml.trim().length > 0;
   const hasFooter = footerXml.trim().length > 0;
@@ -1213,7 +1215,7 @@ async function buildDocxPackage(
     const filename = `${face.fileStem}.odttf`;
     pkg.addBinaryPart(
       `word/fonts/${filename}`,
-      obfuscateDocxFont(face),
+      obfuscateDocxFont(face, embeddedIconFontData[index]!),
       CONTENT_TYPE_DOCX_OBFUSCATED_FONT,
     );
     pkg.addRelationship('word/fontTable.xml', {
