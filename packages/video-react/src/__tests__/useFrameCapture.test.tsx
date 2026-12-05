@@ -153,6 +153,39 @@ describe('createInlineProvider', () => {
     expect(revoke.mock.calls.map(([url]) => url)).toEqual(['blob:1', 'blob:2', 'blob:3', 'blob:4']);
     expect(await provider.resolveUrl('photo.JPG')).toBe('photo.JPG');
   });
+
+  it("resolves what it does not hold through the caller's provider, without owning it", async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:listed');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    // A host that can resolve media it cannot list: a document opened on its
+    // own reads its pictures from beside it on disk.
+    const fallback: MediaProvider = {
+      resolveUrl: vi.fn(async (path: string) => {
+        if (path === 'notes_files/beside.png') return 'blob:from-host';
+        throw new Error('gone');
+      }),
+      listMedia: vi.fn(async () => []),
+      addMedia: vi.fn(),
+      removeMedia: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const provider = createInlineProvider(
+      new Map([['notes_files/listed.png', new Uint8Array([1]).buffer]]),
+      fallback,
+    );
+
+    expect(await provider.resolveUrl('notes_files/listed.png')).toBe('blob:listed');
+    expect(await provider.resolveUrl('notes_files/beside.png')).toBe('blob:from-host');
+    // A failed lookup is a missing asset, as it was without a fallback.
+    expect(await provider.resolveUrl('notes_files/missing.png')).toBe('notes_files/missing.png');
+    expect(fallback.resolveUrl).not.toHaveBeenCalledWith('notes_files/listed.png');
+
+    provider.dispose();
+    expect(fallback.dispose).not.toHaveBeenCalled();
+    // Once disposed, the caller's provider is not consulted again.
+    expect(await provider.resolveUrl('notes_files/beside.png')).toBe('notes_files/beside.png');
+    expect(fallback.resolveUrl).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('capture media resolution', () => {

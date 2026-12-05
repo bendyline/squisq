@@ -39,7 +39,10 @@ export interface FrameCaptureRenderOptions extends Omit<RenderHtmlOptions, 'play
   showCoverSlide?: boolean;
   /** Visual template used to materialize the managed cover. */
   coverSlideTemplate?: import('@bendyline/squisq/doc').CoverSlideTemplate;
-  /** Existing provider to use for media resolution. It remains caller-owned. */
+  /**
+   * Existing provider to use for media resolution. It remains caller-owned.
+   * With `images` as well, it resolves what the preloaded map does not hold.
+   */
   mediaProvider?: MediaProvider;
 }
 
@@ -405,11 +408,22 @@ export async function primeIndeterminateCaptureVideos(
 /**
  * Create a temporary MediaProvider backed by blob URLs. This avoids retaining
  * a second, base64-expanded copy of every export asset in JavaScript strings.
+ *
+ * `fallback` resolves what the map does not hold. The map is usually built
+ * from the caller's `listMedia()`, and a host can resolve media it cannot
+ * list: a picture beside the document rather than in its media folder, or a
+ * document opened on its own whose media is read from disk on demand. Without
+ * the fallback those references reach the player as bare paths that never
+ * load. The fallback stays the caller's: `dispose` never touches it.
  */
-export function createInlineProvider(images: Map<string, ArrayBuffer>): MediaProvider {
+export function createInlineProvider(
+  images: Map<string, ArrayBuffer>,
+  fallback?: MediaProvider | null,
+): MediaProvider {
   const blobUrls = new Map<string, string>();
   const mimeTypes = new Map<string, string>();
   const sizes = new Map<string, number>();
+  let disposed = false;
   for (const [path, buffer] of images) {
     const ext = path.split('.').pop()?.toLowerCase() ?? '';
     const mime = MIME_MAP[ext] ?? 'application/octet-stream';
@@ -420,7 +434,11 @@ export function createInlineProvider(images: Map<string, ArrayBuffer>): MediaPro
 
   return {
     async resolveUrl(relativePath: string): Promise<string> {
-      return blobUrls.get(relativePath) ?? relativePath;
+      const inline = blobUrls.get(relativePath);
+      if (inline) return inline;
+      if (!fallback || disposed) return relativePath;
+      // A failed lookup stays a missing asset, as it was without a fallback.
+      return fallback.resolveUrl(relativePath).catch(() => relativePath);
     },
     async listMedia() {
       return [...blobUrls.keys()].map((name) => ({
@@ -436,6 +454,7 @@ export function createInlineProvider(images: Map<string, ArrayBuffer>): MediaPro
       throw new Error('Read-only');
     },
     dispose() {
+      disposed = true;
       blobUrls.forEach((url) => URL.revokeObjectURL(url));
       blobUrls.clear();
       sizes.clear();
@@ -1782,9 +1801,10 @@ export function useFrameCapture(): FrameCaptureHandle {
       renderRoot.style.cssText = `width:${width}px;height:${height}px;`;
       container.appendChild(renderRoot);
 
-      // Build media provider from images
+      // Build media provider from images, falling back to the caller's
+      // provider for anything the preloaded map does not hold.
       const mediaProvider = renderOptions.images
-        ? createInlineProvider(renderOptions.images)
+        ? createInlineProvider(renderOptions.images, renderOptions.mediaProvider ?? null)
         : (renderOptions.mediaProvider ?? null);
       mediaProviderRef.current = mediaProvider;
       const mediaResolutionTracker = mediaProvider
