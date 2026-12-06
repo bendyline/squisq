@@ -13,17 +13,36 @@
  * the grade is an equivalent SVG <filter> on the group around the
  * foreignObject, the over-scan a larger box, and Ken Burns runs on an SVG
  * <image> (utils/foreignObjectPaint.ts, utils/svgFilter.tsx).
+ *
+ * A cover photo is framed from its own shape, measured once per URL
+ * (utils/imageAspects.ts) and judged by core's `resolveImageFraming`: the
+ * slide's main picture, when a crop would lose most of it (a standing
+ * portrait in a 16:9 slide), is drawn whole over a blurred, darkened copy of
+ * itself (`data-image-framing="whole"`); a moderately tall photo is cropped
+ * toward its upper part; a layer's `content.focus` crops about its subject.
+ * Ken Burns zooms about the same point the crop keeps. Until the shape is
+ * known the photo is cropped about its centre, as before.
  */
 
 import { useId, type CSSProperties, type ReactNode } from 'react';
-import type { ImageLayer as ImageLayerType, Animation } from '@bendyline/squisq/schemas';
-import { cssFilterForTreatment } from '@bendyline/squisq/doc';
+import type {
+  ImageLayer as ImageLayerType,
+  Animation,
+  ImageFocus,
+} from '@bendyline/squisq/schemas';
+import {
+  cssFilterForTreatment,
+  isImageFocus,
+  resolveImageFraming,
+  type FramingRect,
+} from '@bendyline/squisq/doc';
 import { getAnimationStyle } from '../utils/animationUtils';
 import { resolveValue, getAnchorOffset } from '../utils/layerUtils';
 import { useMediaUrl } from '../hooks/MediaContext';
 import { paintsForeignObjectLayersUnscaled } from '../utils/foreignObjectPaint';
 import { svgFilterFromCss } from '../utils/svgFilter';
 import { defsIdFor } from '../utils/defsId';
+import { rememberImageAspect, useImageAspect } from '../utils/imageAspects';
 
 interface ImageLayerProps {
   layer: ImageLayerType;
@@ -111,6 +130,49 @@ export function ImageLayer({
   // than shifting the entire image container.
   const isSpatialAnim = animation && SPATIAL_ANIMATION_TYPES.has(animation.type);
 
+  // Frame the photo from its shape (see the component docs). A blurred layer
+  // is atmosphere, not a picture to show whole; an SVG has no photo shape.
+  const focus = isImageFocus(content.focus) ? content.focus : undefined;
+  const frameable = isCover && !blurred && !isSvgSource(content.src);
+  const sourceAspect = useImageAspect(frameable && !focus ? src : undefined);
+  const framing = frameable
+    ? resolveImageFraming({
+        sourceAspect,
+        box: { width, height },
+        focus,
+        dominant: isDominant(viewport, width, height),
+      })
+    : null;
+  const cropPosition = framing?.position ?? CENTRE;
+  const objectPosition = cssPosition(cropPosition);
+  // Learn the shape from the drawn photo too, so the next slide that shows it
+  // is framed from its first frame.
+  const onPhotoLoad = frameable
+    ? (event: { currentTarget: HTMLImageElement }) => {
+        const image = event.currentTarget;
+        rememberImageAspect(src, image.naturalWidth, image.naturalHeight);
+      }
+    : undefined;
+
+  if (framing?.mode === 'whole') {
+    return (
+      <WholePicture
+        layerId={layer.id}
+        src={src}
+        alt={content.alt}
+        box={{ x: finalX, y: finalY, width, height }}
+        picture={framing.picture}
+        treatment={filter}
+        svgNative={svgNative}
+        defsId={defsId}
+        animation={animation}
+        isSpatialAnim={Boolean(isSpatialAnim)}
+        blockTime={blockTime}
+        animStyle={animStyle}
+      />
+    );
+  }
+
   // Wide cover photos lose most of their composition when centered inside a
   // portrait frame. For dominant imagery, scan the cover crop horizontally so
   // the whole width is revealed over time. `object-position` only moves when
@@ -149,11 +211,12 @@ export function ImageLayer({
                 src={src}
                 alt={content.alt || ''}
                 className={panClass}
+                onLoad={onPhotoLoad}
                 style={{
                   width: `${width}px`,
                   height: `${height}px`,
                   objectFit: 'cover',
-                  objectPosition: 'center',
+                  objectPosition,
                   display: 'block',
                   pointerEvents: 'none',
                   ...imgGrade,
@@ -188,6 +251,8 @@ export function ImageLayer({
             src={src}
             alt={content.alt}
             box={{ x: finalX, y: finalY, width, height }}
+            sourceAspect={sourceAspect}
+            position={cropPosition}
             grade={svgGrade}
             gradeId={gradeId}
             className={kbStyle.className}
@@ -211,14 +276,16 @@ export function ImageLayer({
               src={src}
               alt={content.alt || ''}
               className={kbStyle.className}
+              onLoad={onPhotoLoad}
               style={{
                 width: `${width}px`,
                 height: `${height}px`,
                 objectFit: 'cover',
-                objectPosition: 'center',
+                objectPosition,
                 display: 'block',
                 pointerEvents: 'none',
-                transformOrigin: 'center center',
+                // The point the crop keeps stays put as the photo zooms.
+                transformOrigin: objectPosition === 'center' ? 'center center' : objectPosition,
                 ...(filter ? { filter } : {}),
                 ...kbStyle.style,
               }}
@@ -243,11 +310,12 @@ export function ImageLayer({
             <img
               src={src}
               alt={content.alt || ''}
+              onLoad={onPhotoLoad}
               style={{
                 width: `${width}px`,
                 height: `${height}px`,
                 objectFit: 'cover',
-                objectPosition: 'center',
+                objectPosition,
                 display: 'block',
                 pointerEvents: 'none',
                 ...imgGrade,
@@ -284,13 +352,18 @@ export function ImageLayer({
 /**
  * A cover-fitted SVG `<image>` clipped to its layer box, graded by an SVG
  * filter: the WebKit form of the Ken Burns `<img>`, whose moving transform
- * WebKit would otherwise paint unscaled.
+ * WebKit would otherwise paint unscaled. With the photo's shape known it is
+ * placed by `position` (object-position fractions) and zooms about that
+ * point; `overscan` enlarges it about its centre (a blurred backdrop).
  */
 function SvgCoverImage({
   layerId,
   src,
   alt,
   box,
+  sourceAspect,
+  position = CENTRE,
+  overscan = 1,
   grade,
   gradeId,
   className,
@@ -300,12 +373,22 @@ function SvgCoverImage({
   src: string;
   alt?: string;
   box: { x: number; y: number; width: number; height: number };
+  sourceAspect?: number;
+  position?: ImageFocus;
+  overscan?: number;
   grade: ReturnType<typeof svgFilterFromCss>;
   gradeId: string;
   className?: string;
   style?: CSSProperties;
 }) {
   const { x, y, width, height } = box;
+  const centred = position.x === 0.5 && position.y === 0.5;
+  // Without the shape (or at the centre) SVG's own slice does the cover fit.
+  const placed =
+    sourceAspect && (!centred || overscan !== 1)
+      ? coverRect(sourceAspect, width * overscan, height * overscan, position)
+      : null;
+  const shift = { x: (width - width * overscan) / 2, y: (height - height * overscan) / 2 };
   return (
     <svg
       x={x}
@@ -318,16 +401,30 @@ function SvgCoverImage({
       {grade && <defs>{grade}</defs>}
       <image
         href={src}
-        width={width}
-        height={height}
-        preserveAspectRatio="xMidYMid slice"
+        {...(placed
+          ? {
+              x: shift.x + placed.x,
+              y: shift.y + placed.y,
+              width: placed.width,
+              height: placed.height,
+              preserveAspectRatio: 'none',
+            }
+          : overscan !== 1
+            ? {
+                x: shift.x,
+                y: shift.y,
+                width: width * overscan,
+                height: height * overscan,
+                preserveAspectRatio: 'xMidYMid slice',
+              }
+            : { width, height, preserveAspectRatio: 'xMidYMid slice' })}
         className={className}
         filter={grade ? `url(#${gradeId})` : undefined}
         {...(alt ? { role: 'img', 'aria-label': alt } : {})}
         style={{
           pointerEvents: 'none',
           transformBox: 'fill-box',
-          transformOrigin: 'center center',
+          transformOrigin: centred ? 'center center' : cssPosition(position),
           ...style,
         }}
       />
@@ -335,8 +432,200 @@ function SvgCoverImage({
   );
 }
 
+/**
+ * The rectangle (relative to a `width` × `height` box) a photo of shape
+ * `aspect` covers when fitted like CSS `object-fit: cover` with
+ * `object-position` at `position`.
+ */
+function coverRect(
+  aspect: number,
+  width: number,
+  height: number,
+  position: ImageFocus,
+): FramingRect {
+  const drawnWidth = aspect > width / height ? height * aspect : width;
+  const drawnHeight = aspect > width / height ? height : width / aspect;
+  return {
+    x: (width - drawnWidth) * position.x,
+    y: (height - drawnHeight) * position.y,
+    width: drawnWidth,
+    height: drawnHeight,
+  };
+}
+
+/**
+ * The whole photo at `picture` over a blurred, darkened cover copy of itself
+ * filling the layer box (core's `whole` framing). Ken Burns motion runs on
+ * the photo, clipped to its own rectangle; the backdrop stays still.
+ */
+function WholePicture({
+  layerId,
+  src,
+  alt,
+  box,
+  picture,
+  treatment,
+  svgNative,
+  defsId,
+  animation,
+  isSpatialAnim,
+  blockTime,
+  animStyle,
+}: {
+  layerId: string;
+  src: string;
+  alt?: string;
+  box: FramingRect;
+  picture: FramingRect;
+  treatment: string | undefined;
+  svgNative: boolean;
+  defsId: string;
+  animation: Animation | undefined;
+  isSpatialAnim: boolean;
+  blockTime: number;
+  animStyle: { className: string; style: CSSProperties };
+}) {
+  const blurPx = Math.max(8, Math.round(Math.max(box.width, box.height) * WHOLE_BACKDROP_BLUR));
+  const backdropFilter = [
+    cssFilterForTreatment(undefined, blurPx),
+    treatment,
+    `brightness(${WHOLE_BACKDROP_BRIGHTNESS})`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const kbStyle =
+    isSpatialAnim && animation ? getAnimationStyle(remapToKenBurns(animation), blockTime) : null;
+  // A spatial animation moves the photo inside its rectangle; anything else
+  // (an entrance, a fade) runs on the whole layer.
+  const containerAnim = kbStyle ? { className: '', style: {} } : animStyle;
+  const photoBox = {
+    x: box.x + picture.x,
+    y: box.y + picture.y,
+    width: picture.width,
+    height: picture.height,
+  };
+
+  if (svgNative) {
+    const backdropId = `${defsId}-backdrop`;
+    const photoGradeId = `${defsId}-grade`;
+    const photoGrade = treatment ? svgFilterFromCss(photoGradeId, treatment) : null;
+    return (
+      <g
+        className={`block-layer block-layer--image ${containerAnim.className}`}
+        style={containerAnim.style}
+        data-layer-id={layerId}
+        data-image-framing="whole"
+      >
+        <SvgCoverImage
+          layerId={`${layerId}-backdrop`}
+          src={src}
+          box={box}
+          overscan={BLUR_OVERSCAN}
+          grade={svgFilterFromCss(backdropId, backdropFilter)}
+          gradeId={backdropId}
+        />
+        <SvgCoverImage
+          layerId={layerId}
+          src={src}
+          alt={alt}
+          box={photoBox}
+          grade={photoGrade}
+          gradeId={photoGradeId}
+          className={kbStyle?.className}
+          style={kbStyle?.style}
+        />
+      </g>
+    );
+  }
+
+  return (
+    <g
+      className={`block-layer block-layer--image ${containerAnim.className}`}
+      style={containerAnim.style}
+      data-layer-id={layerId}
+      data-image-framing="whole"
+    >
+      <foreignObject x={box.x} y={box.y} width={box.width} height={box.height}>
+        <div style={{ width: `${box.width}px`, height: `${box.height}px`, overflow: 'hidden' }}>
+          <img
+            src={src}
+            alt=""
+            aria-hidden="true"
+            style={{
+              width: `${box.width}px`,
+              height: `${box.height}px`,
+              objectFit: 'cover',
+              objectPosition: 'center',
+              display: 'block',
+              pointerEvents: 'none',
+              filter: backdropFilter,
+              transform: `scale(${BLUR_OVERSCAN})`,
+            }}
+          />
+        </div>
+      </foreignObject>
+      <foreignObject x={photoBox.x} y={photoBox.y} width={photoBox.width} height={photoBox.height}>
+        <div
+          style={{
+            width: `${photoBox.width}px`,
+            height: `${photoBox.height}px`,
+            overflow: 'hidden',
+          }}
+        >
+          <img
+            src={src}
+            alt={alt || ''}
+            className={kbStyle?.className}
+            style={{
+              width: `${photoBox.width}px`,
+              height: `${photoBox.height}px`,
+              objectFit: 'cover',
+              objectPosition: 'center',
+              display: 'block',
+              pointerEvents: 'none',
+              transformOrigin: 'center center',
+              ...(treatment ? { filter: treatment } : {}),
+              ...kbStyle?.style,
+            }}
+          />
+        </div>
+      </foreignObject>
+    </g>
+  );
+}
+
 /** How far a blurred photo is over-scanned, so its soft edge stays outside the frame. */
 const BLUR_OVERSCAN = 1.06;
+
+/** A whole picture's backdrop: blur radius as a share of the box's long side, and brightness. */
+const WHOLE_BACKDROP_BLUR = 0.025;
+const WHOLE_BACKDROP_BRIGHTNESS = 0.5;
+
+const CENTRE: ImageFocus = { x: 0.5, y: 0.5 };
+
+/** `object-position` for fractions of the photo: `center` at the centre. */
+function cssPosition(position: ImageFocus): string {
+  if (position.x === 0.5 && position.y === 0.5) return 'center';
+  const pct = (value: number) => `${Math.round(value * 1000) / 10}%`;
+  return `${pct(position.x)} ${pct(position.y)}`;
+}
+
+/** Whether a layer is the slide's main picture (as the portrait pan judges it). */
+function isDominant(
+  viewport: { width: number; height: number },
+  width: number,
+  height: number,
+): boolean {
+  return width >= viewport.width * 0.7 && height >= viewport.height * 0.7;
+}
+
+/** An SVG source: drawn sanitized, and has no photo shape to frame. */
+function isSvgSource(src: string | undefined): boolean {
+  return (
+    typeof src === 'string' &&
+    (/\.svg(?:[?#]|$)/i.test(src) || /^data:image\/svg\+xml[;,]/i.test(src))
+  );
+}
 
 /**
  * Map fit mode to SVG preserveAspectRatio.

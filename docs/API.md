@@ -154,6 +154,15 @@ interface ImageLayer extends BaseLayer {
     license?: string;
     treatment?: ImageTreatment; // theme-derived photographic grade
     blur?: number; // gaussian blur radius (px)
+    // Where the subject is, as fractions of the photo (0–1). A cover crop keeps
+    // that point in view and Ken Burns zooms about it. Without it, a cover photo
+    // is framed from its measured shape (resolveImageFraming in
+    // @bendyline/squisq/doc): a slide's main picture that a crop would cut to
+    // less than 60% of its height (a standing portrait in 16:9) is shown whole
+    // over a blurred copy of itself; a moderately tall one is cropped toward its
+    // top. Offline render mode measures every photo before publishing its
+    // render API, so first frames are framed like the rest.
+    focus?: { x: number; y: number };
   };
 }
 

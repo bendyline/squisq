@@ -589,7 +589,23 @@ export interface ImageLayer extends BaseLayer {
     treatment?: ImageTreatment;
     /** Gaussian blur radius in px (background/atmosphere imagery). */
     blur?: number;
+    /**
+     * Where the picture's subject is, as fractions of the source image
+     * (`{ x: 0.5, y: 0.2 }`: centred, a fifth of the way down). A cover crop
+     * keeps that point in view, at the same relative place in the frame, and
+     * Ken Burns motion zooms about it. Without it the renderer frames the
+     * photo from its own shape (`resolveImageFraming`): a much taller or
+     * wider main picture is shown whole over a blurred copy of itself, and a
+     * moderately tall one is cropped toward its upper part.
+     */
+    focus?: ImageFocus;
   };
+}
+
+/** A point in a source image, as fractions of its width (`x`) and height (`y`), 0–1. */
+export interface ImageFocus {
+  x: number;
+  y: number;
 }
 
 /**
