@@ -12,7 +12,7 @@ block draws it again as real boxes and arrows in your theme. The fence stays the
 diagram still reads as a sketch anywhere Markdown is shown.
 
 ````markdown preview
-## How a manuscript reaches print {[diagram background=surface]}
+## How a manuscript reaches print {[diagram]}
 
 ```diagram
 ┌────────────┐      ┌─────────────┐      ┌────────────┐
@@ -55,7 +55,7 @@ you.
 ### Labeled connections
 
 ````markdown preview
-## Who handles a submission {[diagram background=surface]}
+## Who handles a submission {[diagram]}
 
 ```diagram
 ┌──────────┐              ┌──────────┐
@@ -74,7 +74,7 @@ you.
 A box around other boxes becomes a translucent group card with its label at the top.
 
 ````markdown preview
-## The sensor network {[diagram background=surface]}
+## The sensor network {[diagram]}
 
 ```diagram
 ┌──────────────────────────────────────────┐
@@ -95,7 +95,7 @@ A box around other boxes becomes a translucent group card with its label at the 
 Bare words joined by `|` rails and `+---+` branches are drawn as boxes too.
 
 ````markdown preview
-## From station to forecast {[diagram background=surface]}
+## From station to forecast {[diagram]}
 
 ```diagram
 Weather stations
@@ -113,7 +113,7 @@ Forecast    Archive
 ### Restyling the nodes and lines
 
 ````markdown preview
-## From seed to harvest {[diagram background=surface nodeShape=pill colorScheme=green lineStyle=dashed]}
+## From seed to harvest {[diagram nodeShape=pill colorScheme=green lineStyle=dashed]}
 
 ```diagram
 ┌──────────┐     ┌──────────┐     ┌──────────┐
@@ -138,16 +138,15 @@ The template reads these keys from the tag:
 | `lineStyle`   | Line pattern for every connection                      | `solid` (default), `dashed`, `dotted`                  |
 | `endStyle`    | Marker at the end of each arrow (default `arrow`)      | `arrow`, `open`, `diamond`, `circle`, `square`, `none` |
 | `startStyle`  | Marker at the start of every line (default `none`)     | `arrow`, `open`, `diamond`, `circle`, `square`, `none` |
-| `background`  | Paints the theme's surface behind the diagram          | `surface`                                              |
+| `background`  | `none` leaves the diagram without a background         | `surface` (default), `none`                            |
 
 Lines without an arrowhead in your art never get an end marker. Connections in a fence always
 run in right-angled segments, the way you drew them.
 
 ## Tips
 
-- **Add `background=surface` for a slide of its own.** A diagram paints no background, so in the
-  slideshow it sits on a black backdrop, where a light theme's dark title is hard to read.
-  `background=surface` paints the theme's surface behind it, as every example on this page does.
+- **A diagram slide paints the theme's surface**, as the deck's other slides do. `background=none`
+  leaves it without one, over whatever is behind the slide.
 - **Line up your box edges.** Each box needs straight sides and four corners. When the art is
   too ragged to read, the fence is shown as code instead; in the editor's Write view, a
   **Repair as diagram** button offers to redraw it cleanly.

@@ -866,7 +866,11 @@ function richMediaLayers(
       ? timelineBlock({ ...base, template: 'timeline' } as TimelineBlockInput, context)
       : item.template === 'tree'
         ? treeBlock({ ...base, template: 'tree' } as TreeBlockInput, context)
-        : diagramBlock({ ...base, template: 'diagram' } as DiagramBlockInput, context);
+        : // Drawn over the host slide's own background.
+          diagramBlock(
+            { ...base, template: 'diagram', background: 'none' } as DiagramBlockInput,
+            context,
+          );
   // The figure's labels sit against its drawn marks and are sized for its box:
   // growing them with the slide's words detached them — and, by colliding,
   // held a slide with a timeline at its base size while one with a tree grew.

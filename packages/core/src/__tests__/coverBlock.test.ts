@@ -126,8 +126,12 @@ describe('coverBlock without hero image', () => {
     expect(bg!.type).toBe('shape');
     expect(bg!.content.fill).toBe(DEFAULT_THEME.colors.background);
     expect(tint).toBeDefined();
-    expect(tint!.content.fill).toContain('radial-gradient');
-    expect(tint!.content.fill).toContain('rgba(37, 99, 235, 0.16)');
+    // A light theme's wash: clear where the title sits, a pastel at the edges.
+    const fill = String(tint!.content.fill);
+    expect(fill.startsWith('radial-gradient(ellipse at 50% ')).toBe(true);
+    expect(fill).toContain(', 0) 30%, #');
+    expect(fill.endsWith(' 100%)')).toBe(true);
+    expect(fill).not.toContain('rgba(37, 99, 235');
   });
 
   it('produces decorative accent line', () => {
@@ -207,20 +211,38 @@ describe('coverBlock without hero image', () => {
     expect(subtitle!.content.style.color).toBe('rgba(15, 23, 42, 0.78)');
   });
 
-  it('keeps non-Standard themes on the existing dramatic cover background', () => {
-    const nonStandardContext = createTemplateContext(
+  // The dramatic primary radial put dark text on a brown (Morning Light) or
+  // slate (Minimalist) hotspot. Every light theme — built-in or custom — now
+  // keeps its surface and frames the title instead.
+  it('gives every light theme the light cover, not the dark primary radial', () => {
+    const customLight = createTemplateContext(
       { ...DEFAULT_THEME, id: 'custom-light' },
       0,
       1,
       VIEWPORT_PRESETS.landscape,
     );
-    const layers = coverBlock(input, nonStandardContext);
+    for (const ctx of [
+      customLight,
+      createTemplateContext(THEMES['morning-light'], 0, 1, VIEWPORT_PRESETS.landscape),
+      createTemplateContext(THEMES.minimalist, 0, 1, VIEWPORT_PRESETS.landscape),
+    ]) {
+      const layers = coverBlock(input, ctx);
+      expect(findShape(layers, 'cover-bg')!.content.fill).toBe(ctx.theme.colors.background);
+      expect(findShape(layers, 'cover-bg-tint')!.content.fill).not.toContain(
+        ctx.theme.colors.primary,
+      );
+      expect(findText(layers, 'cover-title')!.content.style.shadow).toBe(false);
+    }
+  });
+
+  it('keeps dark themes on the dramatic cover background', () => {
+    const dark = createTemplateContext(THEMES['standard-dark'], 0, 1, VIEWPORT_PRESETS.landscape);
+    const layers = coverBlock(input, dark);
     const bg = findShape(layers, 'cover-bg');
-    const title = findText(layers, 'cover-title');
     expect(findShape(layers, 'cover-bg-tint')).toBeUndefined();
     expect(bg!.content.fill).toContain('radial-gradient');
-    expect(bg!.content.fill).toContain(`${DEFAULT_THEME.colors.primary} 0%`);
-    expect(title!.content.style.shadow).toBe(true);
+    expect(bg!.content.fill).toContain(`${THEMES['standard-dark'].colors.primary} 0%`);
+    expect(findText(layers, 'cover-title')!.content.style.shadow).toBe(true);
   });
 });
 

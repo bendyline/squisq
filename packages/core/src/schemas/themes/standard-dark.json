@@ -28,7 +28,8 @@
   "style": {
     "textShadow": true,
     "overlayOpacity": 0.45,
-    "animationSpeed": 1.0
+    "animationSpeed": 1.0,
+    "caption": { "backdrop": "glass" }
   },
   "renderStyle": {
     "name": "standard",

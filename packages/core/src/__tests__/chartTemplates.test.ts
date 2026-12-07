@@ -10,6 +10,7 @@ import { parseMarkdown } from '../markdown/parse.js';
 import { materializeLayers } from './materializeTestUtils.js';
 import { materializeBlockLayers } from '../doc/materializeBlockLayers.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
+import { THEMES } from '../schemas/themeLibrary.js';
 import type { DocBlock } from '../schemas/BlockTemplates.js';
 import type { Layer, ShapeLayer, TextLayer, PathLayer, TableLayer } from '../schemas/Doc.js';
 
@@ -345,5 +346,44 @@ describe('chart data via structured data fences', () => {
     ].join('\n');
     const layers = materializeLayers(firstBlock(md));
     expect(shapes(layers, 'mark-')).toHaveLength(1);
+  });
+});
+
+describe('chart series colors follow the theme', () => {
+  const seriesFills = (themeId: string, params = '') =>
+    shapes(
+      materializeLayers(chartBlock('columnChart', params), { theme: THEMES[themeId] }),
+      'mark-',
+    )
+      .filter((mark) => mark.id.endsWith('-0'))
+      .map((mark) => String(mark.content.fill).toLowerCase());
+
+  it('leads with the theme accents when no scheme is named', () => {
+    // Series 0 and 1 of the first row: Bold red then orange, Magazine red then
+    // blue, Cinematic gold — not every theme's leading blue and green schemes.
+    expect(seriesFills('bold')).toEqual([THEMES.bold.colors.primary, THEMES.bold.colors.secondary]);
+    expect(seriesFills('magazine')).toEqual([
+      THEMES.magazine.colors.primary,
+      THEMES.magazine.colors.secondary,
+    ]);
+    expect(seriesFills('cinematic')[0]).toBe(THEMES.cinematic.colors.primary);
+  });
+
+  it('keeps the default theme on its blue and green', () => {
+    expect(seriesFills('standard')).toEqual([
+      THEMES.standard.colorSchemes.blue.accent.toLowerCase(),
+      THEMES.standard.colorSchemes.green.accent.toLowerCase(),
+    ]);
+  });
+
+  it('skips a theme accent that does not stand off the background', () => {
+    // Documentary's muted navy primary is ~2.3:1 on its navy ground.
+    expect(seriesFills('documentary')[0]).not.toBe(THEMES.documentary.colors.primary);
+  });
+
+  it('starts from a named scheme as before', () => {
+    expect(seriesFills('bold', 'colorScheme=green')[0]).toBe(
+      THEMES.bold.colorSchemes.green.accent.toLowerCase(),
+    );
   });
 });

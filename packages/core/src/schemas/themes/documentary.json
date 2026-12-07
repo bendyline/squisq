@@ -29,6 +29,14 @@
     "imageTreatment": {
       "type": "mono",
       "strength": 0.35
+    },
+    "caption": {
+      "backdrop": "label",
+      "fill": "background",
+      "color": "text",
+      "accent": "highlight",
+      "align": "left",
+      "cornerRadius": 0
     }
   },
   "renderStyle": {

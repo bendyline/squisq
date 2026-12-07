@@ -27,7 +27,14 @@ import {
   motionDelay,
   motionEntrance,
 } from '../../utils/themeUtils.js';
-import { pickContrastingText, withAlpha } from '../../../schemas/colorUtils.js';
+import {
+  contrastRatio,
+  hexToOklch,
+  isHex,
+  oklabDistance,
+  pickContrastingText,
+  withAlpha,
+} from '../../../schemas/colorUtils.js';
 import { createBackgroundLayer } from '../captionUtils.js';
 import { contentBlock } from '../contentBlock.js';
 import { extractTableFromContents } from '../../templateInputs.js';
@@ -324,31 +331,89 @@ function resolveLegendLabels(kind: ChartKind, input: ChartRenderInput, data: Cha
   return [];
 }
 
+/** Series marks must stand off the background at least this much (WCAG non-text is 3:1). */
+const MIN_MARK_CONTRAST = 2.5;
+/** A theme color grayer than this is a neutral, not a series color. */
+const MIN_SERIES_CHROMA = 0.06;
+/** Two theme accents closer than this in OKLab read as one color. */
+const MIN_ACCENT_DISTANCE = 0.12;
+/** A scheme accent within this many degrees of a chosen color is the same hue family. */
+const SAME_HUE_DEGREES = 25;
+
+function sameHueFamily(a: string, b: string): boolean {
+  const x = hexToOklch(a);
+  const y = hexToOklch(b);
+  if (!x || !y || x.C < 0.04 || y.C < 0.04) return false;
+  const d = Math.abs(x.h - y.h) % 360;
+  return Math.min(d, 360 - d) < SAME_HUE_DEGREES;
+}
+
 /**
- * Rotate series/slice colors through the theme's color-scheme accents,
- * starting from the requested scheme. Overflow beyond the distinct
- * accents wraps with translucent variants so long series stay legible.
+ * The theme's own series palette: its accents first — primary, secondary,
+ * highlight, each kept only when it stands off the background, is a color
+ * rather than a gray, and differs from the accents already taken — then its
+ * color-scheme accents, skipping any in a hue family already used (until
+ * the series need them). Most themes list their schemes blue, green, … so
+ * starting from the schemes drew Bold, Magazine or Cinematic charts in blue
+ * and green beside red or gold accents.
+ */
+function themeSeriesPalette(context: TemplateContext, count: number): string[] {
+  const { colors, colorSchemes } = context.theme;
+  const background = colors.background;
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const palette: string[] = [];
+  for (const color of [colors.primary, colors.secondary, colors.highlight]) {
+    if (!color || !isHex(color) || !isHex(background)) continue;
+    if (contrastRatio(color, background) < MIN_MARK_CONTRAST) continue;
+    if ((hexToOklch(color)?.C ?? 0) < MIN_SERIES_CHROMA) continue;
+    if (palette.some((taken) => (oklabDistance(taken, color) ?? 0) < MIN_ACCENT_DISTANCE)) {
+      continue;
+    }
+    palette.push(color);
+  }
+  const deferred: string[] = [];
+  for (const { accent } of Object.values(colorSchemes)) {
+    if (palette.some((taken) => same(taken, accent))) continue;
+    if (palette.some((taken) => sameHueFamily(taken, accent))) deferred.push(accent);
+    else palette.push(accent);
+  }
+  for (const accent of deferred) {
+    if (palette.length >= count) break;
+    if (!palette.some((taken) => same(taken, accent))) palette.push(accent);
+  }
+  return palette.length ? palette : [resolveColorScheme(context, undefined).accent];
+}
+
+/**
+ * Series/slice colors. With no scheme named, the theme's own palette
+ * (`themeSeriesPalette`); with one named, its color-scheme accents starting
+ * from that scheme. Overflow beyond the distinct colors wraps with
+ * translucent variants so long series stay legible.
  */
 function seriesColors(
   context: TemplateContext,
   schemeName: string | undefined,
   count: number,
 ): string[] {
-  const schemes = context.theme.colorSchemes;
-  const names = Object.keys(schemes);
-  const primary = resolveColorScheme(context, schemeName).accent;
-
-  const palette: string[] = [primary];
-  const start = schemeName && names.includes(schemeName) ? names.indexOf(schemeName) : 0;
-  for (let i = 1; i < names.length && palette.length < count; i++) {
-    const accent = schemes[names[(start + i) % names.length]].accent;
-    if (!palette.some((c) => c.toLowerCase() === accent.toLowerCase())) palette.push(accent);
+  let palette: string[];
+  if (schemeName === undefined) {
+    palette = themeSeriesPalette(context, count);
+  } else {
+    const schemes = context.theme.colorSchemes;
+    const names = Object.keys(schemes);
+    palette = [resolveColorScheme(context, schemeName).accent];
+    const start = names.includes(schemeName) ? names.indexOf(schemeName) : 0;
+    for (let i = 1; i < names.length && palette.length < count; i++) {
+      const accent = schemes[names[(start + i) % names.length]].accent;
+      if (!palette.some((c) => c.toLowerCase() === accent.toLowerCase())) palette.push(accent);
+    }
   }
+  palette = palette.slice(0, Math.max(1, count));
   const distinct = palette.length;
   for (let i = 0; palette.length < count; i++) {
     palette.push(withAlpha(palette[i % distinct], 0.55));
   }
-  return palette.slice(0, Math.max(1, count));
+  return palette;
 }
 
 function computeGutters(

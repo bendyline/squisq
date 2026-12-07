@@ -134,6 +134,72 @@ export function oklchSetChroma(hex: string, multiplier: number): string {
 }
 
 /**
+ * A hex color in OKLCh: lightness `L` (0..1), chroma `C` (0 for a gray;
+ * vivid sRGB colors reach ~0.25–0.32) and hue `h` in degrees. Null on
+ * parse failure.
+ */
+export function hexToOklch(hex: string): { L: number; C: number; h: number } | null {
+  const rgb = parseHex(hex);
+  return rgb ? rgbToOklch(rgb) : null;
+}
+
+/** Whether OKLCh `lch` lies inside sRGB (before any channel clamping). */
+function inSrgbGamut({ L, C, h }: OKLCh): boolean {
+  const hr = (h * Math.PI) / 180;
+  const a = C * Math.cos(hr);
+  const bb = C * Math.sin(hr);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * bb) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * bb) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * bb) ** 3;
+  const eps = 1e-4;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].every((channel) => channel >= -eps && channel <= 1 + eps);
+}
+
+/**
+ * The `#rrggbb` color for OKLCh lightness `L` (0..1), chroma `C` and hue `h`
+ * in degrees — the inverse of {@link hexToOklch}. A color outside sRGB loses
+ * chroma until it fits, keeping its lightness and hue (clamping the channels
+ * instead bends the hue: a pale royal blue clips toward sky blue).
+ */
+export function oklchToHex(L: number, C: number, h: number): string {
+  const lch: OKLCh = { L: Math.max(0, Math.min(1, L)), C: Math.max(0, C), h };
+  if (!inSrgbGamut(lch)) {
+    let lo = 0;
+    let hi = lch.C;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (inSrgbGamut({ ...lch, C: mid })) lo = mid;
+      else hi = mid;
+    }
+    lch.C = lo;
+  }
+  return toHex(oklchToRgb(lch));
+}
+
+/**
+ * Perceptual distance between two hex colors: Euclidean distance in OKLab
+ * (about 0.02 is a just-noticeable difference; two hues that read as
+ * different colors are typically 0.12+ apart). Null on parse failure.
+ */
+export function oklabDistance(a: string, b: string): number | null {
+  const ra = parseHex(a);
+  const rb = parseHex(b);
+  if (!ra || !rb) return null;
+  const toLab = (rgb: [number, number, number]) => {
+    const { L, C, h } = rgbToOklch(rgb);
+    const hr = (h * Math.PI) / 180;
+    return [L, C * Math.cos(hr), C * Math.sin(hr)] as const;
+  };
+  const [L1, a1, b1] = toLab(ra);
+  const [L2, a2, b2] = toLab(rb);
+  return Math.hypot(L1 - L2, a1 - a2, b1 - b2);
+}
+
+/**
  * WCAG relative luminance of a hex color, returned as 0..1.
  */
 export function relativeLuminance(hex: string): number {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createTemplateContext } from '../../../schemas/BlockTemplates.js';
 import type { QuoteBlockInput } from '../../../schemas/BlockTemplates.js';
 import type { Layer, TextLayer } from '../../../schemas/Doc.js';
-import { DEFAULT_THEME } from '../../../schemas/themeLibrary.js';
+import { DEFAULT_THEME, THEMES } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
 import { quoteBlock } from '../quoteBlock.js';
@@ -228,4 +228,23 @@ describe('quoteBlock swatch geometry', () => {
     );
     expect(textLayers(layers).some((l) => l.id === 'quote' && l.content.text)).toBe(true);
   });
+
+  // The ornament's box is the face's ascent + descent (up to ~1.5em for
+  // Oswald); sized for 1.2em it climbed into the title in Bold, Tech Dark,
+  // Documentary, Magazine, Cinematic and Warm Earth.
+  for (const [themeId, theme] of Object.entries(THEMES)) {
+    it(`keeps the whole ornament box between title and quote (${themeId})`, () => {
+      const layers = quoteBlock(
+        { ...base, quote: SENTENCE } as QuoteBlockInput,
+        createTemplateContext(theme, 0, 8, VIEWPORT_PRESETS.landscape),
+      );
+      const deco = layers.find((l): l is TextLayer => l.type === 'text' && l.id === 'deco-quote');
+      if (!deco) return;
+      const halfPct = ((deco.content.style.fontSize * 1.55) / 2 / 1080) * 100;
+      expect(pctOf(deco.position.y) - halfPct).toBeGreaterThanOrEqual(
+        boxOf(layers, 'quote-title').bottom,
+      );
+      expect(pctOf(deco.position.y) + halfPct).toBeLessThanOrEqual(boxOf(layers, 'quote').top);
+    });
+  }
 });

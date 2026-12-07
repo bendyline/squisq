@@ -4,9 +4,12 @@ import { TEMPLATE_METADATA, expandDocBlocks, templateRegistry } from '@bendyline
 import {
   VIEWPORT_PRESETS,
   buildGoogleFontsUrl,
+  getFontStack,
   getThemeSummaries,
   resolveTheme,
   type Block,
+  type FontFamily,
+  type ThemeColorPalette,
 } from '@bendyline/squisq/schemas';
 import '@bendyline/squisq-react/styles';
 import { TEMPLATE_SCREENSHOT_FIXTURES } from './templateSamples';
@@ -27,11 +30,7 @@ export interface TemplateScreenshotManifest {
     width: number;
     height: number;
   };
-  themes: Array<{
-    id: string;
-    name: string;
-    description?: string;
-  }>;
+  themes: TemplateScreenshotTheme[];
   templates: Array<{
     id: string;
     label: string;
@@ -39,6 +38,47 @@ export interface TemplateScreenshotManifest {
   }>;
   missingFixtureIds: string[];
   extraFixtureIds: string[];
+}
+
+/**
+ * What the catalog page shows beside a theme's cards, so a reviewer can judge
+ * the cards against the palette and type the theme declares.
+ */
+export interface TemplateScreenshotTheme {
+  id: string;
+  name: string;
+  description?: string;
+  colors: ThemeColorPalette;
+  colorSchemes: Array<{ name: string; bg: string; text: string; accent: string }>;
+  fonts: { title: string; body: string; mono?: string };
+  renderStyle: string;
+  pageFamily?: string;
+}
+
+function fontLabel(family: FontFamily | undefined): string | undefined {
+  if (!family) return undefined;
+  if ('stackId' in family) return getFontStack(family.stackId)?.label ?? family.stackId;
+  return family.custom.name;
+}
+
+function describeTheme(summary: { id: string; name: string; description?: string }) {
+  const theme = resolveTheme(summary.id);
+  const mono = fontLabel(theme.typography.monoFont);
+  return {
+    ...summary,
+    colors: theme.colors,
+    colorSchemes: Object.entries(theme.colorSchemes ?? {}).map(([name, scheme]) => ({
+      name,
+      ...scheme,
+    })),
+    fonts: {
+      title: fontLabel(theme.typography.titleFont) ?? 'default',
+      body: fontLabel(theme.typography.bodyFont) ?? 'default',
+      ...(mono ? { mono } : {}),
+    },
+    renderStyle: theme.renderStyle.name,
+    ...(theme.pageStyle?.family ? { pageFamily: theme.pageStyle.family } : {}),
+  } satisfies TemplateScreenshotTheme;
 }
 
 declare global {
@@ -72,7 +112,7 @@ function buildManifest(): TemplateScreenshotManifest {
       height: TEMPLATE_SCREENSHOT_VIEWPORT.height,
     },
     cssSize: TEMPLATE_SCREENSHOT_CSS_SIZE,
-    themes: getThemeSummaries(),
+    themes: getThemeSummaries().map(describeTheme),
     templates: templateIds.map((id) => {
       const metadata = TEMPLATE_METADATA[id];
       return {
@@ -122,6 +162,10 @@ export function ScreenshotApp() {
   const templateId = getQueryParam('template', initialTemplateId);
   const themeId = getQueryParam('theme', initialThemeId);
   const theme = resolveTheme(themeId);
+  // 'slideshow' (default) draws a card as DocPlayer's slideshow does, growing
+  // its text to fill the frame; 'video' draws it as video export does, at the
+  // template's base size.
+  const rendition = getQueryParam('rendition', 'slideshow') === 'video' ? 'video' : 'slideshow';
 
   const result = useMemo(() => resolveExpandedBlock(templateId, themeId), [templateId, themeId]);
 
@@ -221,10 +265,14 @@ export function ScreenshotApp() {
       >
         <BlockRenderer
           block={result.block}
-          blockTime={2}
+          // The last moment of the slide: count-ups, builds and entrances
+          // have settled (a theme's animationSpeed stretches them past any
+          // fixed early instant), as a viewer sees it before advancing.
+          blockTime={Math.max(2, result.block.duration - 0.1)}
           basePath="/"
           viewport={TEMPLATE_SCREENSHOT_VIEWPORT}
           isPlaying={false}
+          growTextToFit={rendition === 'slideshow'}
           staticMedia
         />
       </section>

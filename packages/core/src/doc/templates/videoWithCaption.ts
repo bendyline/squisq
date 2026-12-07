@@ -23,9 +23,10 @@
 
 import type { Layer } from '../../schemas/Doc.js';
 import type { VideoWithCaptionInput, TemplateContext } from '../../schemas/BlockTemplates.js';
-import { getThemeFont, shouldUseShadow, themedFontSize } from '../utils/themeUtils.js';
+import { getThemeFont, themedFontSize } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
-import { CAPTION_BASELINE_SHIFT_EM, cleanCaption, createBackgroundLayer } from './captionUtils.js';
+import { cleanCaption, createBackgroundLayer } from './captionUtils.js';
+import { CAPTION_CENTER_Y_PCT, captionLayers } from './captionBackdrop.js';
 import { isVideoEmbedUrl } from '../../markdown/videoEmbed.js';
 
 export function videoWithCaption(input: VideoWithCaptionInput, context: TemplateContext): Layer[] {
@@ -45,7 +46,10 @@ export function videoWithCaption(input: VideoWithCaptionInput, context: Template
   const { theme } = context;
   const resolvedClipEnd = Math.max(clipStart, clipEnd ?? clipStart + Math.max(0, input.duration));
 
-  const captionFontSize = themedFontSize(30, context, false);
+  // Captions over the clip keep this size on a plate (see imageWithCaption);
+  // a hosted player's caption sits below the frame and grows like body text.
+  const captionFontSize = themedFontSize(40, context, false);
+  const embedCaptionFontSize = themedFontSize(30, context, false);
   const creditFontSize = themedFontSize(16, context, false);
 
   if (isVideoEmbedUrl(videoSrc)) {
@@ -67,7 +71,7 @@ export function videoWithCaption(input: VideoWithCaptionInput, context: Template
         content: {
           text: caption,
           style: {
-            fontSize: captionFontSize,
+            fontSize: embedCaptionFontSize,
             fontFamily: getThemeFont(context, 'body'),
             color: theme.colors.text,
             textAlign: 'center',
@@ -102,55 +106,21 @@ export function videoWithCaption(input: VideoWithCaptionInput, context: Template
     },
   ];
 
-  // Caption text with a compact translucent band. Long archival captions are
-  // clamped so they don't collide with player controls or cover the frame.
+  // The caption on the theme's caption backdrop (frosted glass, a label or a
+  // fade; see captionBackdrop.ts), placed as imageWithCaption places it. Long
+  // archival captions are clamped so they don't collide with player controls
+  // or cover the frame.
   if (caption) {
-    const bg = theme.colors.background;
-    const captionBgY =
-      captionPosition === 'top' ? '8%' : captionPosition === 'center' ? '43%' : '69%';
-    const captionY =
-      captionPosition === 'top' ? '13%' : captionPosition === 'center' ? '48%' : '74%';
-
-    layers.push({
-      type: 'shape',
-      id: 'caption-gradient',
-      content: {
-        shape: 'rect',
-        fill: `linear-gradient(90deg, ${withAlpha(bg, 0)}, ${withAlpha(bg, 0.78)} 16%, ${withAlpha(bg, 0.78)} 84%, ${withAlpha(bg, 0)})`,
-      },
-      position: {
-        x: 0,
-        y: captionBgY,
-        width: '100%',
-        height: '10%',
-      },
-    });
-
-    layers.push({
-      type: 'text',
-      id: 'caption',
-      content: {
+    layers.push(
+      ...captionLayers(context, {
         text: caption,
-        style: {
-          fontSize: captionFontSize,
-          fontFamily: getThemeFont(context, 'body'),
-          color: theme.colors.text,
-          textAlign: 'center',
-          shadow: shouldUseShadow(context),
-          lineHeight: 1.18,
-          // Capitals read as centred on the band (CAPTION_BASELINE_SHIFT_EM)
-          baselineShift: CAPTION_BASELINE_SHIFT_EM,
-          maxLines: 2,
-        },
-      },
-      position: {
-        x: '50%',
-        y: captionY,
-        anchor: 'center',
-        width: '78%',
-      },
-      animation: { type: 'fadeIn', duration: 1.5, delay: 0.5 },
-    });
+        position: captionPosition,
+        centerYPct: CAPTION_CENTER_Y_PCT[captionPosition],
+        fontSize: captionFontSize,
+        maxLines: 2,
+        animation: { type: 'fadeIn', duration: 1.5, delay: 0.5 },
+      }),
+    );
   }
 
   // Small credit text in bottom-right corner

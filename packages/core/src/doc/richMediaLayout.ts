@@ -13,7 +13,7 @@
 import type { Layer, Position, TextLayer } from '../schemas/Doc.js';
 import type { ViewportConfig, ViewportOrientation } from '../schemas/Viewport.js';
 import { getViewportOrientation } from '../schemas/Viewport.js';
-import { estimateTextHeight, fitProse } from './templates/captionUtils.js';
+import { estimateProseLineCount, estimateTextHeight, fitProse } from './templates/captionUtils.js';
 import { fitWrapWidth } from './templates/featureBlock.js';
 import { featureMediaSlot } from './templates/featureMediaSlot.js';
 import {
@@ -559,7 +559,10 @@ function mapForegroundLayers(
     }
     return { ...layer, position } as Layer;
   });
-  return arrangeTitleFamily(mapped, template, contentRect, viewport);
+  const arranged = arrangeTitleFamily(mapped, template, contentRect, viewport);
+  return template === 'transcript'
+    ? arrangeTranscriptBubble(arranged, contentRect, viewport)
+    : arranged;
 }
 
 /**
@@ -591,6 +594,56 @@ function markerPosition(
     x: resolvePositionValue(mapped.x, viewport.width) - shift,
     width: needed,
   };
+}
+
+/**
+ * A transcript beat's message rewraps in the narrower column (its box shrinks
+ * faster than its type), so the bubble sized for its full-frame lines no longer
+ * held it: the message was clamped, or ran out of the bubble. Re-measure it in
+ * its new box, grow the bubble to hold it within the column, clamp only what
+ * the column cannot hold, and keep a tool result line under the bubble.
+ */
+function arrangeTranscriptBubble(
+  layers: Layer[],
+  contentRect: LayerRect,
+  viewport: ViewportConfig,
+): Layer[] {
+  const message = layers.find(
+    (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'message',
+  );
+  const bubble = layers.find((layer) => layer.type === 'shape' && layer.id === 'bubble');
+  // The handoff variant centres its message in a fixed box; leave it be.
+  if (!message || !bubble || message.position.anchor === 'center') return layers;
+  const { fontSize } = message.content.style;
+  const lineHeight = (message.content.style.lineHeight ?? 1.35) * fontSize;
+  const width = resolvePositionValue(message.position.width ?? 0, viewport.width);
+  const messageTop = resolvePositionValue(message.position.y, viewport.height);
+  const bubbleTop = resolvePositionValue(bubble.position.y, viewport.height);
+  const bubbleHeight = resolvePositionValue(bubble.position.height ?? 0, viewport.height);
+  if (!(width > 0) || !(lineHeight > 0)) return layers;
+  const padding = fontSize * 0.8;
+  const result = layers.find((layer) => layer.type === 'text' && layer.id === 'tool-result');
+  const resultRoom = result ? fontSize * 2.5 : 0;
+  const bottom = contentRect.y + contentRect.height * 0.96 - resultRoom;
+  const capacity = Math.max(1, Math.floor((bottom - padding - messageTop) / lineHeight));
+  const lines = Math.min(capacity, estimateProseLineCount(message.content.text, fontSize, width));
+  const height = Math.max(bubbleHeight, messageTop + lines * lineHeight + padding - bubbleTop);
+  return layers.map((layer) => {
+    if (layer === message) {
+      return {
+        ...message,
+        content: { ...message.content, style: { ...message.content.style, maxLines: capacity } },
+      };
+    }
+    if (layer === bubble) return { ...bubble, position: { ...bubble.position, height } } as Layer;
+    if (layer === result) {
+      return {
+        ...layer,
+        position: { ...layer.position, y: bubbleTop + height + fontSize * 0.6 },
+      } as Layer;
+    }
+    return layer;
+  });
 }
 
 /** Recompose title-family lockups after their foreground has a smaller region. */

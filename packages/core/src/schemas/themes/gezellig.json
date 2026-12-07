@@ -34,7 +34,8 @@
     "imageTreatment": {
       "type": "warm",
       "strength": 0.3
-    }
+    },
+    "caption": { "backdrop": "label", "fill": "text", "color": "background" }
   },
   "renderStyle": {
     "name": "gezellig",

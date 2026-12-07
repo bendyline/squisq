@@ -24,12 +24,14 @@ import type { TemplateContext } from '../../schemas/BlockTemplates.js';
 import type { StartBlockConfig } from '../../schemas/Doc.js';
 import {
   getThemeFont,
+  isLightSurface,
+  lightHeadlineWash,
   themedFontSize,
   themedImageTreatment,
   getMotionProfile,
   motionEntrance,
 } from '../utils/themeUtils.js';
-import { relativeLuminance, withAlpha } from '../../schemas/colorUtils.js';
+import { withAlpha } from '../../schemas/colorUtils.js';
 import { mapAmbientMotion } from './accentImage.js';
 import { estimateProseLineCount, estimateTextHeight } from './captionUtils.js';
 import { estimateDisplayTextWidth } from '../utils/textMetrics.js';
@@ -99,11 +101,6 @@ export function fitCoverTitleSize(title: string): number {
   if (len <= COVER_TITLE_COMFORTABLE_CHARS) return COVER_TITLE_BASE_PX;
   const scaled = COVER_TITLE_BASE_PX * Math.sqrt(COVER_TITLE_COMFORTABLE_CHARS / len);
   return Math.max(COVER_TITLE_MIN_BASE_PX, Math.round(scaled));
-}
-
-function isStandardLightCover(context: TemplateContext): boolean {
-  const { theme } = context;
-  return theme.id === 'standard' && relativeLuminance(theme.colors.background) > 0.85;
 }
 
 /** One stop of the hero scrim. `pos` is the distance from the frame's BOTTOM (0..100). */
@@ -534,7 +531,9 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
   const treatment = themedImageTreatment(context, input.imageTreatment);
   const { heroSrc, heroAlt, title, subtitle, ambientMotion, heroCredit, heroLicense } = input;
   const { theme, layout, viewport } = context;
-  const standardLightCover = !heroSrc && isStandardLightCover(context);
+  // A light theme's photo-less cover keeps its surface and frames the title
+  // with a pastel of its accent; dark themes keep the dramatic primary radial.
+  const lightCover = !heroSrc && isLightSurface(context);
 
   // Scale font sizes for viewport - cover titles are larger than regular title blocks.
   // The cover title wraps within maxTextWidth but does not otherwise shrink, so a long
@@ -615,10 +614,12 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
       position: { x: 0, y: 0, width: '100%', height: '100%' },
     });
   } else {
-    if (standardLightCover) {
-      // Standard Light needs a restrained cover-poster treatment; a
-      // full-strength primary radial hotspot overwhelms dark serif text
-      // and makes the subtitle muddy.
+    if (lightCover) {
+      // A light theme needs a restrained cover-poster treatment: the dark
+      // themes' full-strength primary radial put dark text on a brown (Morning
+      // Light) or slate (Minimalist) hotspot, and even a translucent primary
+      // bloom reads as a smudge behind the words. The surface stays clear
+      // where the title sits and a pastel of the accent gathers at the edges.
       layers.push(
         {
           type: 'shape',
@@ -634,13 +635,13 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
           id: 'cover-bg-tint',
           content: {
             shape: 'rect',
-            fill: `radial-gradient(ellipse at 50% 40%, ${withAlpha(theme.colors.primary, 0.16)} 0%, ${withAlpha(theme.colors.primary, 0.07)} 38%, ${withAlpha(theme.colors.primary, 0)} 78%)`,
+            fill: lightHeadlineWash(context, { centerY: titleYPct }),
           },
           position: { x: 0, y: 0, width: '100%', height: '100%' },
         },
       );
     } else {
-      // Non-Standard themes keep the existing dramatic radial cover look.
+      // Dark themes keep the dramatic radial cover look.
       layers.push({
         type: 'shape',
         id: 'cover-bg',
@@ -658,9 +659,7 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
       id: 'cover-accent',
       content: {
         shape: 'rect',
-        fill: standardLightCover
-          ? withAlpha(theme.colors.primary, 0.24)
-          : 'rgba(255, 255, 255, 0.2)',
+        fill: lightCover ? withAlpha(theme.colors.primary, 0.24) : 'rgba(255, 255, 255, 0.2)',
       },
       position: {
         x: '35%',
@@ -683,7 +682,7 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
         fontWeight: 'bold',
         color: theme.colors.text,
         textAlign: 'center',
-        shadow: !standardLightCover,
+        shadow: !lightCover,
         shrinkToFit: true,
       },
     },
@@ -711,8 +710,8 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
         style: {
           fontSize: subtitleFontSize,
           fontFamily: getThemeFont(context, 'body'),
-          fontWeight: standardLightCover ? 'bold' : 'normal',
-          color: standardLightCover ? withAlpha(theme.colors.text, 0.78) : theme.colors.textMuted,
+          fontWeight: lightCover ? 'bold' : 'normal',
+          color: lightCover ? withAlpha(theme.colors.text, 0.78) : theme.colors.textMuted,
           textAlign: 'center',
           lineHeight: 1.5,
         },

@@ -561,10 +561,12 @@ function nodesFromTemplateData(
 export function diagramBlock(input: DiagramBlockInput, context: TemplateContext): Layer[] {
   const { theme, viewport, children = [] } = context;
   const colors = input.colorScheme ? resolveColorScheme(context, input.colorScheme) : undefined;
+  // Without its own surface a diagram slide showed the theme's translucent
+  // atmosphere instead of the surface every other slide paints.
   const background =
-    input.background === 'surface'
-      ? [createBackgroundLayer('diagram-bg', themedSurfaceGradient(context, 170))]
-      : [];
+    input.background === 'none'
+      ? []
+      : [createBackgroundLayer('diagram-bg', themedSurfaceGradient(context, 170))];
 
   const resolved =
     children.length > 0

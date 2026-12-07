@@ -174,13 +174,25 @@ export function accentColor(input: Headed, context: TemplateContext): string {
     : context.theme.colors.highlight || context.theme.colors.primary;
 }
 
+/**
+ * Where the lockup sets its type, in px, when something else (an accent
+ * image) owns part of the frame. Unset edges keep the lockup's margins.
+ */
+export interface FrameRegion {
+  left?: number;
+  right?: number;
+  bottom?: number;
+}
+
 /** Background, accent rule and headline; returns the region beneath them. */
-export function frame(input: Headed, context: TemplateContext): Frame {
+export function frame(input: Headed, context: TemplateContext, region: FrameRegion = {}): Frame {
   const { theme, viewport } = context;
   const { width: W, height: H } = viewport;
   const portrait = H > W;
   const accent = accentColor(input, context);
   const margin = Math.round(W * (portrait ? 0.08 : 0.07));
+  const left = region.left ?? margin;
+  const right = region.right ?? W - margin;
   const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
   const title = (input.title ?? '').trim();
   let top = H * 0.1;
@@ -191,7 +203,7 @@ export function frame(input: Headed, context: TemplateContext): Frame {
       text: title,
       baseFontSize: base,
       minFontSize: Math.min(base, themedFontSize(HEADLINE_MIN, context, true)),
-      maxWidthPx: W - margin * 2,
+      maxWidthPx: right - left,
       maxHeightPx: base * HEADLINE_LINE_HEIGHT * 2,
       lineHeight: HEADLINE_LINE_HEIGHT,
     });
@@ -200,7 +212,7 @@ export function frame(input: Headed, context: TemplateContext): Frame {
       type: 'shape',
       id: 'accent-rule',
       position: {
-        x: margin,
+        x: left,
         y: headlineTop - ruleH - fit.fontSize * 0.55,
         width: W * 0.045,
         height: ruleH,
@@ -209,7 +221,7 @@ export function frame(input: Headed, context: TemplateContext): Frame {
       animation: entrance(context, 'rule', 0),
     });
     layers.push({
-      ...textLayer('title', title, box(margin, headlineTop, W - margin * 2, fit.heightPx), {
+      ...textLayer('title', title, box(left, headlineTop, right - left, fit.heightPx), {
         fontSize: fit.fontSize,
         fontFamily: getThemeFont(context, 'title'),
         fontWeight: 'bold',
@@ -225,10 +237,10 @@ export function frame(input: Headed, context: TemplateContext): Frame {
   return {
     layers,
     accent,
-    left: margin,
-    right: W - margin,
+    left,
+    right,
     top,
-    bottom: H * (portrait ? 0.92 : 0.9),
+    bottom: region.bottom ?? H * (portrait ? 0.92 : 0.9),
     portrait,
   };
 }

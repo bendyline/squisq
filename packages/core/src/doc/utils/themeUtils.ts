@@ -12,7 +12,13 @@ import type { Animation, AnimationType, ImageTreatment } from '../../schemas/Doc
 import { MOTION_PROFILES, type MotionProfile } from '../../schemas/Motion.js';
 import { resolveFontFamily } from '../../schemas/fontStacks.js';
 import { titleTypeScale } from '../../schemas/LayoutStrategy.js';
-import { oklchDarken, withAlpha } from '../../schemas/colorUtils.js';
+import {
+  hexToOklch,
+  oklchDarken,
+  oklchToHex,
+  relativeLuminance,
+  withAlpha,
+} from '../../schemas/colorUtils.js';
 
 // ============================================
 // Color Scheme Resolution
@@ -267,6 +273,79 @@ export function themedSurfaceGradient(context: TemplateContext, angleDeg = 160):
 export function themedScrim(context: TemplateContext, alpha?: number): string {
   const a = alpha ?? Math.max(0.55, getOverlayOpacity(context));
   return withAlpha(context.theme.colors.background, a);
+}
+
+/**
+ * Whether the theme's slides are light: dark text on a pale surface (the
+ * same luminance split `compileTheme` uses to derive a theme's panels).
+ */
+export function isLightSurface(context: TemplateContext): boolean {
+  return relativeLuminance(context.theme.colors.background) > 0.5;
+}
+
+/** How far below the surface, in OKLCh lightness, the light wash's tint sits. */
+const LIGHT_WASH_DEPTH = 0.055;
+/** The wash is a pastel: its chroma never exceeds this. */
+const LIGHT_WASH_MAX_CHROMA = 0.045;
+/** A color with less chroma than this has no hue worth tinting with. */
+const LIGHT_WASH_MIN_CHROMA = 0.03;
+/** The theme's primary leads the wash when it has at least this much color. */
+const LIGHT_WASH_PRIMARY_CHROMA = 0.06;
+/** Share of the ellipse, from its centre, the wash leaves clear. */
+const LIGHT_WASH_CLEAR_PCT = 30;
+
+/** The hue a light wash tints with: `accent`, else the theme's most colorful accent. */
+function lightWashHue(context: TemplateContext, accent?: string): { C: number; h: number } | null {
+  if (accent) {
+    const own = hexToOklch(accent);
+    return own && own.C >= LIGHT_WASH_MIN_CHROMA ? own : null;
+  }
+  const { primary, highlight, secondary } = context.theme.colors;
+  const lead = hexToOklch(primary);
+  if (lead && lead.C >= LIGHT_WASH_PRIMARY_CHROMA) return lead;
+  // A neutral primary (Minimalist's slate) is a theme choosing restraint: the
+  // wash borrows the hue of the accent that has one, at half the pastel's
+  // chroma, so the frame reads cool or warm rather than colored.
+  let best: { C: number; h: number } | null = null;
+  for (const lch of [lead, hexToOklch(highlight), hexToOklch(secondary)]) {
+    if (lch && lch.C >= LIGHT_WASH_MIN_CHROMA && (!best || lch.C > best.C)) best = lch;
+  }
+  return best && { C: Math.min(best.C, LIGHT_WASH_MAX_CHROMA) / 2, h: best.h };
+}
+
+/**
+ * The backdrop a LIGHT theme gives a headline slide (title, big text, the
+ * cover without a photo), painted over the theme background: a clear pool of
+ * the surface where the words sit, with a pale tint of the theme's accent
+ * gathering toward the frame's edges.
+ *
+ * Dark themes glow the accent BEHIND the headline. That glow cannot carry
+ * over: a translucent dark primary on a pale surface is a shade, not a light,
+ * and reads as a gray-brown smudge behind the words (Morning Light's brown,
+ * Minimalist's slate). Here the tint is a pastel built in OKLCh — a little
+ * darker than the surface, at most {@link LIGHT_WASH_MAX_CHROMA} — so the
+ * frame takes the theme's color while the text keeps the plain surface.
+ * One radial gradient in the `ellipse at X% Y%` form PowerPoint export reads.
+ *
+ * @param centerY Where the clear pool is centred, in percent of the frame height.
+ * @param accent  An author's color to tint with instead of the theme's accent.
+ */
+export function lightHeadlineWash(
+  context: TemplateContext,
+  { centerY = 40, accent }: { centerY?: number; accent?: string } = {},
+): string {
+  const { background } = context.theme.colors;
+  const surface = hexToOklch(background);
+  const hue = lightWashHue(context, accent);
+  const tint =
+    surface && hue
+      ? oklchToHex(surface.L - LIGHT_WASH_DEPTH, Math.min(hue.C, LIGHT_WASH_MAX_CHROMA), hue.h)
+      : oklchDarken(background, LIGHT_WASH_DEPTH);
+  const y = Math.round(Math.max(0, Math.min(100, centerY)) * 10) / 10;
+  return (
+    `radial-gradient(ellipse at 50% ${y}%, ${withAlpha(tint, 0)} ${LIGHT_WASH_CLEAR_PCT}%, ` +
+    `${tint} 100%)`
+  );
 }
 
 // ============================================

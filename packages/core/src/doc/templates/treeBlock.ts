@@ -21,6 +21,7 @@ import {
 } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { createBackgroundLayer } from './captionUtils.js';
+import { wideGlyphCount } from './featureBlock.js';
 
 /** Defensive coercion of untyped `templateData.items` into valid tree items. */
 function coerceItems(raw: unknown): TreeLayerItem[] {
@@ -51,6 +52,14 @@ function slug(s: string): string {
   );
 }
 
+/**
+ * A label's width in 0.6em characters: CJK and emoji paint about 1em, so
+ * each counts for more.
+ */
+function labelChars(text: string): number {
+  return [...text].length + wideGlyphCount(text) * (1 / 0.6 - 1);
+}
+
 /** Rows, deepest level and longest line (in characters, a comment included) of a tree. */
 function treeExtent(
   items: readonly TreeLayerItem[],
@@ -58,7 +67,7 @@ function treeExtent(
 ): { rows: number; depth: number; chars: number } {
   let extent = { rows: 0, depth, chars: 0 };
   for (const item of items) {
-    const own = item.label.length + (item.comment ? item.comment.length * 0.85 + 2 : 0);
+    const own = labelChars(item.label) + (item.comment ? labelChars(item.comment) * 0.85 + 2 : 0);
     const below = treeExtent(item.children ?? [], depth + 1);
     extent = {
       rows: extent.rows + 1 + below.rows,
@@ -72,21 +81,49 @@ function treeExtent(
 /** TreeLayer's row line height, and its indent per level, in em. */
 const TREE_ROW_EM = 1.7;
 const TREE_INDENT_EM = 1.4;
+/** TreeLayer's padding inside its box, in px. */
+const TREE_PAD_X = 32;
+const TREE_PAD_Y = 24;
+/**
+ * How far a small tree's rows may grow past their base size: the slideshow
+ * cannot grow them (a tree is geometry-bound), so a five-row tree sat small
+ * at the frame's left edge. Rows grow while the tree fills no more than this
+ * share of its box's height, and never past this share of the title.
+ */
+const TREE_GROWN_FONT_PX = 44;
+const TREE_FILL_SHARE = 0.85;
+const TREE_TITLE_SHARE = 0.8;
+
+interface TreeFit {
+  fontSize: number;
+  /** The tree's widest row (indent, chevron, icon, label, comment), in em. */
+  widthEm: number;
+}
 
 /**
- * The row size: the template's own, shrunk only as far as the tree needs to
- * fit its box — rows at 1.7em, each level indented 1.4em, a label after an
- * icon. A long tree in a small panel otherwise ran off its bottom.
+ * The row size: a long tree shrinks only as far as it needs to fit its box —
+ * rows at 1.7em, each level indented 1.4em, a label after an icon — or it
+ * ran off the panel's bottom; a small one grows (see TREE_GROWN_FONT_PX).
  */
-function fittedRowFontSize(
+function fitTreeRows(
   items: readonly TreeLayerItem[],
   base: number,
+  grown: number,
   box: { width: number; height: number },
-): number {
+): TreeFit {
   const extent = treeExtent(items);
-  const fitHeight = box.height / (Math.max(1, extent.rows) * TREE_ROW_EM);
-  const fitWidth = box.width / (extent.chars * 0.6 + extent.depth * TREE_INDENT_EM + 2.5);
-  return Math.max(10, Math.round(Math.min(base, fitHeight, fitWidth)));
+  const rowsEm = Math.max(1, extent.rows) * TREE_ROW_EM;
+  const widthEm = extent.chars * 0.6 + extent.depth * TREE_INDENT_EM + 2.5;
+  const shrunk = Math.max(10, Math.round(Math.min(base, box.height / rowsEm, box.width / widthEm)));
+  if (shrunk < base) return { fontSize: shrunk, widthEm };
+  const roomy = Math.floor(
+    Math.min(
+      grown,
+      ((box.height - TREE_PAD_Y * 2) * TREE_FILL_SHARE) / rowsEm,
+      (box.width - TREE_PAD_X * 2) / widthEm,
+    ),
+  );
+  return { fontSize: Math.max(shrunk, roomy), widthEm };
 }
 
 export function treeBlock(input: TreeBlockInput, context: TemplateContext): Layer[] {
@@ -96,10 +133,20 @@ export function treeBlock(input: TreeBlockInput, context: TemplateContext): Laye
 
   const titleFontSize = themedFontSize(48, context, true);
   const titleBand = input.title ? (titleFontSize * 2.2 * 100) / viewport.height : 0;
-  const rowFontSize = fittedRowFontSize(items, themedFontSize(28, context, false), {
-    width: viewport.width * 0.8,
-    height: (viewport.height * Math.max(60, 90 - titleBand)) / 100,
-  });
+  const boxWidthPx = viewport.width * 0.8;
+  const { fontSize: rowFontSize, widthEm } = fitTreeRows(
+    items,
+    themedFontSize(28, context, false),
+    Math.min(
+      themedFontSize(TREE_GROWN_FONT_PX, context, false),
+      input.title ? Math.floor(titleFontSize * TREE_TITLE_SHARE) : Infinity,
+    ),
+    { width: boxWidthPx, height: (viewport.height * Math.max(60, 90 - titleBand)) / 100 },
+  );
+  // The rows sit at their box's left edge, so a box as wide as the tree (plus
+  // two ems of slack for the width estimate — the box clips) centres it under
+  // the title.
+  const treeWidthPx = Math.min(boxWidthPx, (widthEm + 2) * rowFontSize + TREE_PAD_X * 2);
 
   const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
 
@@ -161,9 +208,9 @@ export function treeBlock(input: TreeBlockInput, context: TemplateContext): Laye
       },
     },
     position: {
-      x: '10%',
+      x: `${Number((50 - (treeWidthPx / viewport.width) * 50).toFixed(2))}%`,
       y: `${8 + titleBandPct}%`,
-      width: '80%',
+      width: `${Number(((treeWidthPx / viewport.width) * 100).toFixed(2))}%`,
       height: `${Math.max(60, 90 - titleBandPct)}%`,
     },
     animation: { type: 'fadeIn', duration: 1, delay: input.title ? 0.4 : 0 },

@@ -19,6 +19,8 @@ import type { TitleBlockInput, TemplateContext } from '../../schemas/BlockTempla
 import {
   getTemplateHint,
   getThemeFont,
+  isLightSurface,
+  lightHeadlineWash,
   shouldUseShadow,
   motionEntrance,
   themedFontSize,
@@ -117,10 +119,12 @@ export function titleBlock(input: TitleBlockInput, context: TemplateContext): La
   const subtitleCentrePct = subtitleTopPct + px(subH / 2);
 
   const layers: Layer[] = [
-    // Background — theme surface with a soft radial accent tint. The tint
-    // is translucent so the theme's text color keeps its contrast with the
-    // surface; a full-strength `primary` hotspot behind the title made
-    // dark-primary light themes unreadable.
+    // Background — theme surface with a soft radial accent tint. On a dark
+    // theme the accent glows behind the title, translucent so the text keeps
+    // its contrast (a full-strength `primary` hotspot made dark-primary themes
+    // unreadable). A light theme keeps the surface clear under the lockup and
+    // gathers a pastel of its accent toward the edges instead: a translucent
+    // dark primary on a pale surface reads as a gray-brown smudge.
     {
       type: 'shape',
       id: 'bg',
@@ -135,7 +139,12 @@ export function titleBlock(input: TitleBlockInput, context: TemplateContext): La
       id: 'bg-tint',
       content: {
         shape: 'rect',
-        fill: `radial-gradient(ellipse at 50% 40%, ${withAlpha(baseBg, 0.32)} 0%, ${withAlpha(baseBg, 0)} 75%)`,
+        fill: isLightSurface(context)
+          ? lightHeadlineWash(context, {
+              centerY: stackTopPct + px(stackH / 2),
+              accent: backgroundColor,
+            })
+          : `radial-gradient(ellipse at 50% 40%, ${withAlpha(baseBg, 0.32)} 0%, ${withAlpha(baseBg, 0)} 75%)`,
       },
       position: { x: 0, y: 0, width: '100%', height: '100%' },
     },

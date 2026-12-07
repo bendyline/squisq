@@ -35,7 +35,8 @@
     "imageTreatment": {
       "type": "cool",
       "strength": 0.45
-    }
+    },
+    "caption": { "backdrop": "label", "fill": "background", "color": "text", "border": "primary" }
   },
   "renderStyle": {
     "name": "tech-dark",

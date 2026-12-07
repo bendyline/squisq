@@ -24,7 +24,13 @@
   "style": {
     "textShadow": true,
     "overlayOpacity": 0.5,
-    "animationSpeed": 1.1
+    "animationSpeed": 1.1,
+    "caption": {
+      "backdrop": "label",
+      "fill": "textMuted",
+      "color": "background",
+      "cornerRadius": 999
+    }
   },
   "renderStyle": {
     "name": "warm-earth",

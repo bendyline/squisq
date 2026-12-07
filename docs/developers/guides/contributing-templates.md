@@ -156,6 +156,12 @@ Rules every built-in follows:
 
 - Use `theme.colors.*`, `resolveColorScheme(context, name)`, `themedSurfaceGradient`, and
   `themedScrim` instead of literal colors or black scrims, which break light and warm themes.
+- A glow behind a headline is for dark themes. On a light surface (`isLightSurface(context)`) a
+  translucent `primary` darkens the paper into a smudge; frame the headline with
+  `lightHeadlineWash(context, { centerY })` instead.
+- Put a caption over a picture with `captionLayers(context, options)`, which draws the theme's
+  own caption backdrop (frosted glass, a label, or a fade). A translucent band of the theme's
+  background turns muddy over a colorful photo.
 - Size type with `themedFontSize(basePx, context, isTitle)`, designed against 1920 × 1080; it
   respects the theme's type scale and the viewport.
 - Use `shouldUseShadow(context)` rather than `shadow: true`.
@@ -310,7 +316,11 @@ read `summary.md` for the worklist of problems. `--keep` re-renders the subset y
 merges it into the previous report, which is the loop for fixing one template. Variants your
 template cannot use structurally are skipped unless you pass `--all-variants`.
 
-`npm run screenshots:templates` is the quicker contact sheet: one hand-built fixture per template.
+`npm run screenshots:templates` is the quicker contact sheet: one hand-built fixture per template
+in every theme. Its `index.html` (in `reports/template-screenshots/latest/`) groups the cards by
+theme, with each theme's palette, color schemes and fonts above them, or by template, so you can
+see your template in every theme side by side. Cards are drawn as the slideshow draws them, with
+text grown to fill the frame; pass `--rendition video` to see them at video export's base size.
 
 ## Before you finish
 

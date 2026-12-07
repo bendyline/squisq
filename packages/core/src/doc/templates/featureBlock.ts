@@ -51,6 +51,13 @@ const WIDE_GLYPH_RE =
   /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|\p{Extended_Pictographic}/u;
 const MONO_FAMILY_RE = /mono|courier|consolas|menlo|fira code|source code/i;
 
+/** How many characters of `text` paint about 1em wide (CJK ideographs, kana, Hangul, emoji). */
+export function wideGlyphCount(text: string): number {
+  let count = 0;
+  for (const char of text) if (WIDE_GLYPH_RE.test(char)) count += 1;
+  return count;
+}
+
 function isMonoFamily(fontFamily: string): boolean {
   return MONO_FAMILY_RE.test(fontFamily);
 }

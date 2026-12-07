@@ -26,17 +26,24 @@ function makeInput(overrides: Partial<DiagramBlockInput> = {}): DiagramBlockInpu
 }
 
 describe('diagramBlock template', () => {
-  it('can paint a themed opaque surface for standalone slides, including empty diagrams', () => {
+  it('paints the themed surface on a diagram slide, including an empty one', () => {
     const theme = resolveTheme('warm-earth');
     const ctx = createTemplateContext(theme, 0, 1, VIEWPORT_PRESETS.landscape);
     for (const nodes of [[], [{ id: 'a', label: 'First', x: 0, y: 0, w: 180, h: 64 }]]) {
-      const layers = diagramBlock(makeInput({ background: 'surface', nodes }), ctx);
+      const layers = diagramBlock(makeInput({ nodes }), ctx);
       const background = layers[0] as ShapeLayer;
       expect(background.id).toBe('diagram-bg');
       expect(background.content.fill).toContain(theme.colors.backgroundLight);
       expect(background.position).toEqual({ x: 0, y: 0, width: '100%', height: '100%' });
+      // The old opt-in spelling still paints it; `none` leaves a diagram drawn
+      // inside another slide's region transparent.
+      expect(diagramBlock(makeInput({ background: 'surface', nodes }), ctx)[0]?.id).toBe(
+        'diagram-bg',
+      );
       expect(
-        diagramBlock(makeInput({ nodes }), ctx).some((layer) => layer.id === 'diagram-bg'),
+        diagramBlock(makeInput({ background: 'none', nodes }), ctx).some(
+          (layer) => layer.id === 'diagram-bg',
+        ),
       ).toBe(false);
     }
   });
@@ -47,7 +54,8 @@ describe('diagramBlock template', () => {
       makeBlock({ id: 'b', title: 'Beta', x: 400, y: 100 }),
     ];
     const layers = diagramBlock(makeInput(), ctx);
-    const cards = layers.filter((l) => l.type === 'shape') as ShapeLayer[];
+    // Node cards: every shape but the slide's surface.
+    const cards = layers.filter((l) => l.type === 'shape' && l.id !== 'diagram-bg') as ShapeLayer[];
     const texts = layers.filter((l) => l.type === 'text') as TextLayer[];
     expect(cards.length).toBe(2);
     expect(texts.length).toBe(2);
@@ -115,8 +123,8 @@ describe('diagramBlock template', () => {
     const ctx = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
     ctx.children = [];
     const layers = diagramBlock(makeInput({ title: 'Empty' }), ctx);
-    expect(layers.length).toBe(1);
-    expect(layers[0].type).toBe('text');
+    expect(layers.map((layer) => layer.id)).toEqual(['diagram-bg', 'diagram-empty']);
+    expect(layers[1].type).toBe('text');
   });
 
   it('emits a title layer when input.title is set', () => {
@@ -136,7 +144,7 @@ describe('diagramBlock template', () => {
       makeBlock({ id: 'c', title: 'C' }),
     ];
     const layers = diagramBlock(makeInput(), ctx);
-    const cards = layers.filter((l) => l.type === 'shape');
+    const cards = layers.filter((l) => l.type === 'shape' && l.id !== 'diagram-bg');
     expect(cards.length).toBe(3);
   });
 });
