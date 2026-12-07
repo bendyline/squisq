@@ -409,7 +409,7 @@ To pin any of these, pass `colors` alongside `seedColors`; explicit colors win o
 
 ### Color schemes
 
-`colorSchemes` are the accent families templates draw on: the big number of a `{[statHighlight]}` uses one, and chart series cycle through them. A block can ask for one by name with a `colorScheme=` parameter; without one, or with a name the theme lacks, it gets the theme's first scheme. Leave out `colorSchemes` and the brand slides would keep `standard`'s blue.
+`colorSchemes` are the accent families templates draw on: the big number of a `{[statHighlight]}` uses one, and chart series cycle through them after the theme's own primary, secondary and highlight colors. A block can ask for one by name with a `colorScheme=` parameter; without one, or with a name the theme lacks, it gets the theme's first scheme. Leave out `colorSchemes` and the brand slides would keep `standard`'s blue.
 
 Each scheme is `{ bg, text, accent }`. Built-in light themes use a pale fill, a deep text color, and a mid-tone accent, and so does this one. `accentToColorScheme(hex)` from the same module builds a scheme from one color, but its result has a dark fill and light text, made for dark themes; on a cream background its text color is too light to read.
 

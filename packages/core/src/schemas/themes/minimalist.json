@@ -23,7 +23,8 @@
     "textShadow": false,
     "overlayOpacity": 0.3,
     "animationSpeed": 1.2,
-    "borderRadius": 8
+    "borderRadius": 8,
+    "caption": { "backdrop": "label", "fill": "background", "align": "left" }
   },
   "renderStyle": {
     "name": "minimalist",

@@ -36,7 +36,7 @@
     "test:e2e:ci": "node scripts/run-ci-e2e-tests.mjs",
     "playwright:install": "node scripts/ensure-playwright-browsers.mjs",
     "test:published": "vitest run --config vitest.published.config.ts",
-    "screenshots:templates": "node scripts/generate-template-screenshots.mjs",
+    "screenshots:templates": "tsx scripts/generate-template-screenshots.mjs",
     "screenshots:swatches": "tsx scripts/generate-swatches.ts",
     "screenshots:decks": "tsx scripts/generate-deck-review.ts",
     "screenshots:cross-browser": "tsx scripts/generate-cross-browser-review.ts",

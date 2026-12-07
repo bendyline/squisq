@@ -179,6 +179,61 @@ export interface ThemeStyle {
    * `pipStyleVars()`. See {@link PipStyle}.
    */
   pip?: PipStyle;
+  /**
+   * What sits behind a caption laid over a picture (imageWithCaption,
+   * videoWithCaption, photoGrid), so a caption reads on any photo in a way
+   * that suits the theme. Omitted → frosted glass; anything else omitted is
+   * derived from the palette by `resolveCaptionStyle()`. See {@link CaptionStyle}.
+   */
+  caption?: CaptionStyle;
+}
+
+/** How a caption over a picture gets its contrast (see {@link CaptionStyle.backdrop}). */
+export type CaptionBackdrop = 'glass' | 'label' | 'fade';
+
+/**
+ * A theme color for a caption: a palette role (`'text'`, `'primary'`, …), which
+ * follows the palette when a theme is customized, or a `#rrggbb` hex color.
+ */
+export type CaptionColor = keyof ThemeColorPalette | (string & {});
+
+/**
+ * Theme-driven caption backdrop for captions laid over pictures. Every field
+ * is optional; `resolveCaptionStyle()` fills the gaps from the rest of the theme.
+ */
+export interface CaptionStyle {
+  /**
+   * - `'glass'` (default): a frosted plate hugging the caption. Neutral smoked
+   *   glass under light text, the theme's own background frosted under dark
+   *   text. It blurs the picture where the renderer can (the player, headless
+   *   capture); its tint alone keeps the caption readable where it cannot
+   *   (PowerPoint, browser video export).
+   * - `'label'`: an opaque plate hugging the caption, in `fill` with `color`
+   *   text — a paper label, a lower third, a highlighter block.
+   * - `'fade'`: no plate; the picture deepens into the theme background toward
+   *   the frame edge under the caption, like film subtitles.
+   */
+  backdrop?: CaptionBackdrop;
+  /** Label face. Default `'text'` (an inverted label). Labels only. */
+  fill?: CaptionColor;
+  /**
+   * Caption text color on a label. Default: whichever of the theme's text and
+   * background colors stands out more against `fill`. Labels only.
+   */
+  color?: CaptionColor;
+  /** A bar along the plate's leading edge (a lower third's rule). Plates only. */
+  accent?: CaptionColor;
+  /** A hairline around the plate. Plates only. */
+  border?: CaptionColor;
+  /** `'center'` (default) or `'left'`: the plate sits at the content margin. Plates only. */
+  align?: 'center' | 'left';
+  /**
+   * Plate corner radius in px; at least half the plate's height draws a pill.
+   * Default: the theme's `borderRadius`. Plates only.
+   */
+  cornerRadius?: number;
+  /** Caption weight. Default `'normal'`. */
+  fontWeight?: 'normal' | 'bold';
 }
 
 /**

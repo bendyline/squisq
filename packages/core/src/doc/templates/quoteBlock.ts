@@ -49,6 +49,13 @@ const LOCKUP_CENTRE = 0.5;
 const BODY_FILL = 0.94;
 /** Smallest size the ornament renders at before it is dropped. */
 const MIN_DECO_PX = 90;
+/**
+ * The ornament's box height, in ems. The renderer sizes a text box by its
+ * face's ascent and descent, which runs to ~1.3em (Playfair Display, JetBrains
+ * Mono) and ~1.5em (Oswald); sizing the mark for 1.2em let its box — and the
+ * mark, which sits near the top of it — climb into the title above.
+ */
+const DECO_BOX_EM = 1.55;
 
 export function quoteBlock(input: QuoteBlockInput, context: TemplateContext): Layer[] {
   const { title, quote, attribution } = input;
@@ -181,15 +188,15 @@ export function quoteBlock(input: QuoteBlockInput, context: TemplateContext): La
   const quoteTopPx = lockupTopPx;
   const quoteBottomPx = quoteTopPx + quoteFit.heightPx;
 
-  // Decorative opening quotation mark — oversized, low-opacity, sitting in
-  // the gap between the title and the quote with its em box hugging the
-  // quote's top edge. Derived from the theme text color so it stays a
-  // subtle ornament on light and dark surfaces alike. Shrunk to the gap and
-  // dropped when the gap is too small to hold it without touching text.
+  // Decorative opening quotation mark — oversized, low-opacity, centred in
+  // the gap between the title and the quote. Derived from the theme text
+  // color so it stays a subtle ornament on light and dark surfaces alike.
+  // Shrunk until its whole box fits the gap, and dropped when the gap is too
+  // small to hold it without touching text.
   const decoGapTopPx = title ? titleBottomPx : Math.max(0, bandTopPx - 0.05 * H);
   const decoMarginPx = 12;
   const decoRoomPx = quoteTopPx - decoGapTopPx - 2 * decoMarginPx;
-  const decoFontSize = Math.min(decorativeQuoteFontSize, decoRoomPx / 1.2);
+  const decoFontSize = Math.min(decorativeQuoteFontSize, decoRoomPx / DECO_BOX_EM);
   if (decoFontSize >= MIN_DECO_PX) {
     layers.push({
       type: 'text',
@@ -205,7 +212,7 @@ export function quoteBlock(input: QuoteBlockInput, context: TemplateContext): La
       },
       position: {
         x: accentLayout.textCenterX,
-        y: pct(quoteTopPx - decoMarginPx - decoFontSize * 0.6),
+        y: pct((decoGapTopPx + quoteTopPx) / 2),
         anchor: 'center',
       },
     });

@@ -32,7 +32,7 @@ Draw boxes with box-drawing characters, join them with lines, and point the line
 Squiggly Square reads the boxes as nodes and the lines as connections:
 
 ````markdown preview
-## How a survey reaches the archive {[diagram background=surface]}
+## How a survey reaches the archive {[diagram]}
 
 ```diagram
 ┌───────────┐            ┌───────────┐
@@ -61,7 +61,7 @@ Squiggly Square reads the boxes as nodes and the lines as connections:
 The same diagram in plain ASCII works just as well:
 
 ````markdown preview
-## Sensor network {[diagram background=surface]}
+## Sensor network {[diagram]}
 
 ```diagram
 +---------+       +---------+       +-----------+
@@ -73,7 +73,7 @@ The same diagram in plain ASCII works just as well:
 A container holds the boxes drawn inside it:
 
 ````markdown preview
-## Who handles a berth request {[diagram background=surface]}
+## Who handles a berth request {[diagram]}
 
 ```diagram
 ┌─ Harbor office ──────────────────────┐
@@ -91,7 +91,7 @@ them — `|` and `v`, or a `+----+` bus — are the only structure. Squiggly Squ
 text a rail reaches as a node and draws it as a box:
 
 ````markdown preview
-## Nightly tide pipeline {[diagram background=surface]}
+## Nightly tide pipeline {[diagram]}
 
 ```diagram
 tide gauges
@@ -124,10 +124,8 @@ box art as code, give it one of those tags.
 
 A section becomes a diagram slide automatically when its body is that one fence, with no table,
 image, or video beside it and at most a few sentences of prose. You can also tag the heading
-`` `{[diagram]}` `` yourself, which lets you add settings. The examples on this page use
-`background=surface`, which paints the theme's surface behind the diagram; without it the diagram
-has no background of its own. The [diagram block](../blocks/diagram.md) lists its other
-settings, such as node shapes and edge styles.
+`` `{[diagram]}` `` yourself, which lets you add settings. The [diagram block](../blocks/diagram.md)
+lists them, such as node shapes and edge styles.
 
 ### Editing on the canvas
 

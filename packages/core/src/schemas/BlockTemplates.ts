@@ -889,8 +889,12 @@ export interface DiagramTemplateEdge {
  */
 export interface DiagramBlockInput extends BaseTemplateBlock {
   template: 'diagram';
-  /** Paint an opaque themed surface for standalone slides; omitted stays transparent. */
-  background?: 'surface';
+  /**
+   * A diagram slide paints the themed surface its sibling slides do (the
+   * default, also spelled `'surface'`). `'none'` leaves it transparent — for a
+   * diagram drawn inside another slide's media region, over that slide's own.
+   */
+  background?: 'surface' | 'none';
   /** Optional diagram title displayed above the canvas. */
   title?: string;
   /** Color scheme for nodes and edges. */

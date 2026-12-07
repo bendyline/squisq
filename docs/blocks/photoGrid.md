@@ -24,8 +24,9 @@ becomes a photo grid on its own:
 - **Images** — the first four images in the body, in the order you wrote them. Each fills its
   tile and is cropped to fit. The alt text isn't shown; it describes the photo for screen
   readers.
-- **Heading** — the caption, in a translucent band across the lower part of the grid. Long
-  captions shrink to fit on one line (two on a portrait slide).
+- **Heading** — the caption, over the lower part of the grid on the theme's caption backdrop (as
+  on [Image with Caption](imageWithCaption.md)). A long caption is clamped to one line (two on a
+  portrait slide).
 - **Other text** — not drawn on the slide. A section with prose besides the images isn't picked
   as a photo grid automatically.
 

@@ -86,7 +86,8 @@ The context carries everything a template needs besides its input. Create one wi
 Templates read the theme through helpers in `@bendyline/squisq/doc` rather than hard-coding colors
 or sizes: `resolveColorScheme(context, name)`, `themedFontSize(px, context, isTitle)`,
 `getThemeFont(context, 'title' | 'body' | 'mono')`, `themedSurfaceGradient(context)`,
-`themedScrim(context)`, `shouldUseShadow(context)`, `themedEntrance(context, layerType, fallback)`,
+`themedScrim(context)`, `lightHeadlineWash(context)`, `captionLayers(context, options)`,
+`shouldUseShadow(context)`, `themedEntrance(context, layerType, fallback)`,
 `themedImageTreatment(context, override)`, and `getTemplateHint(context, template, key, fallback)`.
 That is what lets one template look native in every [theme](themes.md).
 

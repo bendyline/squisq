@@ -33,6 +33,16 @@ const TABLE_WIDTH_PCT = 80;
  * while its cells wrap. Below it the table keeps that size and scrolls.
  */
 const MIN_WRAPPED_TYPE_SHARE = 0.6;
+/**
+ * How far a short table's type may grow past its base size: the slideshow
+ * cannot grow it (a table is geometry-bound), so a three-row table stayed a
+ * thin band in the middle of an empty frame. It grows to the largest size at
+ * which it still fits its width unwrapped and this share of the frame's
+ * height, and never past this share of the title above it.
+ */
+const TABLE_GROWN_FONT_PX = 40;
+const TABLE_GROW_HEIGHT_SHARE = 0.62;
+const TABLE_TITLE_SHARE = 0.8;
 
 export function dataTable(input: DataTableInput, context: TemplateContext): Layer[] {
   const { title, headers, rows, align, colorScheme } = input;
@@ -46,7 +56,8 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
 
   const colors = resolveColorScheme(context, colorScheme);
   const titleFontSize = themedFontSize(48, context, true);
-  let tableFontSize = themedFontSize(28, context, false);
+  const baseTableFontSize = themedFontSize(28, context, false);
+  let tableFontSize = baseTableFontSize;
 
   const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
 
@@ -63,11 +74,8 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
   // by a few pixels, which scrolled the table and clipped its last row. The
   // extra pixel absorbs sub-pixel row rounding.
   const ruleHeight = (hasHeader ? 2 : 0) + Math.max(0, visibleRows - 1) + 2 + 1;
-  let naturalTableHPct = Math.min(
-    MAX_TABLE_HEIGHT_PCT,
-    ((rowCount * tableFontSize * 2.4 + ruleHeight) / viewport.height) * 100,
-  );
   const titleBandPct = title ? (titleFontSize * 2.2 * 100) / viewport.height : 0;
+  const tableHeightPx = (fontSize: number) => rowCount * fontSize * 2.4 + ruleHeight;
 
   // A table wider than its box ran off the slide's right edge: one-line cells
   // in a sideways scroller, which a still slide, a video, or a phone in
@@ -81,11 +89,28 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
       .slice(0, MAX_VISIBLE_ROWS)
       .map((row) => (Array.isArray(row) ? row.map(String) : [])),
   };
+  const hasCells = visibleTable.headers.length + visibleTable.rows.length > 0;
+  const widthEm = hasCells ? featureTableWidthEm(visibleTable) : 0;
+  // Grow a short, narrow table (see TABLE_GROWN_FONT_PX).
+  const grownFontSize = Math.min(
+    themedFontSize(TABLE_GROWN_FONT_PX, context, false),
+    title ? Math.floor(titleFontSize * TABLE_TITLE_SHARE) : Infinity,
+  );
+  for (let size = Math.floor(grownFontSize); hasCells && size > baseTableFontSize; size--) {
+    if (
+      widthEm * size <= tableWidthPx &&
+      tableHeightPx(size) <= viewport.height * TABLE_GROW_HEIGHT_SHARE
+    ) {
+      tableFontSize = size;
+      break;
+    }
+  }
+  let naturalTableHPct = Math.min(
+    MAX_TABLE_HEIGHT_PCT,
+    (tableHeightPx(tableFontSize) / viewport.height) * 100,
+  );
   let wrap = false;
-  if (
-    visibleTable.headers.length + visibleTable.rows.length > 0 &&
-    featureTableWidthEm(visibleTable) * tableFontSize > tableWidthPx
-  ) {
+  if (hasCells && widthEm * tableFontSize > tableWidthPx) {
     const fit = fitFeatureTable(
       visibleTable,
       { width: tableWidthPx, height: (MAX_TABLE_HEIGHT_PCT / 100) * viewport.height },

@@ -272,6 +272,14 @@ describe('listBlock', () => {
       expect(lastBottomPct).toBeGreaterThan(100);
     });
 
+    // Three words under a headline sat in the top corner of an empty slide.
+    it('sets a short list in the middle of the room beneath the headline', () => {
+      const short = render(['One', 'Two', 'Three']);
+      const dense = render(LONG_ITEMS);
+      expect(short.firstItemTopPct).toBeGreaterThan(dense.firstItemTopPct + 10);
+      expect(short.lastBottomPct).toBeLessThan(84);
+    });
+
     it('grows a short list no further than the ramp’s top step', () => {
       const { context, fontSize, baseFontSize } = render(['One', 'Two', 'Three']);
       expect(fontSize).toBeGreaterThan(baseFontSize);
@@ -290,14 +298,41 @@ describe('listBlock', () => {
         },
       );
 
-      // The condensed title still lands at 8% AFTER the strip's upward shift
-      // (adjustY clamps at 5%, which would otherwise stack it on item 1).
-      expect(titleTopPct).toBe(8);
-      expect(firstItemTopPct).toBeGreaterThan(8);
+      expect(firstItemTopPct).toBeGreaterThan(titleTopPct!);
       expect(fontSize).toBeLessThan(baseFontSize);
       // The strip occupies the bottom 35%; the list ends above it with clearance.
       expect(lastBottomPct).toBeLessThanOrEqual(63);
     });
+
+    // An accent image used to keep a list on the relaxed plan (a 44px title
+    // over small items in the top half); it now sets in the lockup beside it.
+    for (const position of ['left-strip', 'right-strip', 'corner-inset'] as const) {
+      it(`sets a short list in the lockup beside a ${position} image`, () => {
+        const { context, layers, itemLayers, titleLayer, fontSize, baseFontSize } = render(
+          LONG_ITEMS.slice(0, 3),
+          { accentImage: { src: 'media/a.jpg', alt: 'A', position } },
+        );
+        const W = context.viewport.width;
+        const image = layers.find((layer) => layer.type === 'image')!;
+        const imageLeft = (pct(image.position.x, W) / 100) * W;
+        const imageRight = imageLeft + (pct(image.position.width, W) / 100) * W;
+        expect(fontSize).toBeGreaterThan(baseFontSize);
+        expect(layers.some((layer) => layer.id === 'accent-rule')).toBe(true);
+        // Title box (centre-anchored) and every item clear the image.
+        const titleLeft = Number(titleLayer!.position.x) - Number(titleLayer!.position.width) / 2;
+        const titleRight = titleLeft + Number(titleLayer!.position.width);
+        for (const [left, right] of [
+          [titleLeft, titleRight],
+          ...itemLayers.map((item) => [
+            Number(item.position.x),
+            Number(item.position.x) + Number(item.position.width),
+          ]),
+        ]) {
+          if (position === 'left-strip') expect(left).toBeGreaterThan(imageRight);
+          else expect(right).toBeLessThan(imageLeft);
+        }
+      });
+    }
   });
 
   it('marks task items with their box, ticked when done', () => {

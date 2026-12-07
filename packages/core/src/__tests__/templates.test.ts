@@ -9,11 +9,23 @@ import {
   VIEWPORT_PRESETS,
 } from '../doc/templates/index';
 import type { TemplateBlock } from '../schemas/BlockTemplates';
+import { resolveTheme } from '../schemas/themeLibrary';
 import type { Block, Layer, TextLayer } from '../schemas/Doc';
 import type { RuntimeTemplateRegistry } from '../doc/templates/index';
 import { materializeBlockLayersWithRuntime } from '../doc/materializeBlockLayers';
 import { CAPTION_BASELINE_SHIFT_EM } from '../doc/templates/captionUtils';
 import { materializeLayers } from './materializeTestUtils';
+
+/** A percentage position value as a number (`'74%'` → 74). */
+function pctOf(value: string | number | undefined): number {
+  return parseFloat(String(value));
+}
+
+/** Vertical centre of a layer's box, % of the frame: its anchor, or the middle of a top-left box. */
+function boxCenterY(layer: Layer): number {
+  const { y, height, anchor } = layer.position;
+  return anchor === 'center' || height === undefined ? pctOf(y) : pctOf(y) + pctOf(height) / 2;
+}
 import { markdownToDoc } from '../doc/markdownToDoc';
 import { parseMarkdown } from '../markdown/parse';
 
@@ -365,6 +377,38 @@ describe('canonical template materialization', () => {
     expect(header?.content.style.textAlign).toBe('center');
   });
 
+  // A monospace header paints ~0.6em a character against the renderer's
+  // half-em wrap estimate, so in Tech Dark a long one ran off the frame.
+  it('keeps a long two-column header inside the band in a monospace theme', () => {
+    const header =
+      'How the Harbor Waterfront Redesign Doubled Weekend Foot Traffic Without Slowing the Bypass or Cutting Evening Ferry Service';
+    const block: TemplateBlock = {
+      template: 'twoColumn',
+      id: 'tc-long',
+      duration: 8,
+      audioSegment: 0,
+      header,
+      left: { label: 'Manual review', sublabel: 'Slow, thoughtful' },
+      right: { label: 'Visual sweep', sublabel: 'Fast, repeatable' },
+    };
+    const headerOf = (themeId: string) =>
+      (
+        materializeTemplateForTest(
+          block,
+          createTemplateContext(resolveTheme(themeId), 0, 5, VIEWPORT_PRESETS.landscape),
+        ).layers ?? []
+      ).find((l): l is TextLayer => l.type === 'text' && l.id === 'header')!;
+    const mono = headerOf('tech-dark');
+    const left = parseFloat(String(mono.position.x));
+    const width = parseFloat(String(mono.position.width));
+    expect(width).toBeLessThan(90);
+    expect(left + width / 2).toBeCloseTo(50, 2);
+    // A proportional face keeps the full band.
+    const standard = headerOf('standard');
+    expect(standard.position.x).toBe('5%');
+    expect(standard.position.width).toBe('90%');
+  });
+
   it('keeps the definition card separator on the text column left edge', () => {
     const context = createTemplateContext(DEFAULT_THEME, 0, 5, VIEWPORT_PRESETS.landscape);
     const block: TemplateBlock = {
@@ -485,19 +529,16 @@ describe('canonical template materialization', () => {
     const captionLayer = layers.find(
       (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'caption',
     );
-    const captionBand = layers.find((layer) => layer.id === 'caption-bg');
+    const captionBackdrop = layers.find((layer) => layer.id === 'caption-backdrop');
 
     expect(layers.some((layer) => layer.id.startsWith('grid-alt-'))).toBe(false);
     expect(captionLayer).toBeDefined();
-    expect(captionBand).toBeDefined();
+    expect(captionBackdrop).toBeDefined();
     expect(captionLayer!.content.style.maxLines).toBe(1);
-    expect(captionLayer!.position.width).toBe('78%');
-    expect(captionBand!.position.y).toBe('70%');
-    expect(captionBand!.position.height).toBe('8%');
-    expect(
-      parseFloat(String(captionBand!.position.y)) +
-        parseFloat(String(captionBand!.position.height)) / 2,
-    ).toBe(parseFloat(String(captionLayer!.position.y)));
+    // A compact plate centred on the caption, never wider than the frame allows.
+    expect(boxCenterY(captionBackdrop!)).toBeCloseTo(74, 1);
+    expect(boxCenterY(captionLayer!)).toBeCloseTo(74, 1);
+    expect(pctOf(captionBackdrop!.position.width)).toBeLessThanOrEqual(84);
   });
 
   it('clamps full-bleed media captions above playback controls', () => {
@@ -531,10 +572,10 @@ describe('canonical template materialization', () => {
       (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'caption',
     );
     const imageBand = (materializeTemplateForTest(imageBlock, context).layers ?? []).find(
-      (layer) => layer.id === 'caption-gradient',
+      (layer) => layer.id === 'caption-backdrop',
     );
     const videoBand = (materializeTemplateForTest(videoBlock, context).layers ?? []).find(
-      (layer) => layer.id === 'caption-gradient',
+      (layer) => layer.id === 'caption-backdrop',
     );
 
     expect(imageCaption).toBeDefined();
@@ -543,19 +584,19 @@ describe('canonical template materialization', () => {
     expect(videoBand).toBeDefined();
     expect(imageCaption!.content.style.maxLines).toBe(2);
     expect(videoCaption!.content.style.maxLines).toBe(2);
-    expect(imageCaption!.position.y).toBe('74%');
-    expect(videoCaption!.position.y).toBe('74%');
-    // Anchored on the band's centre; the drawn text drops a hair so capitals read as centred.
+    expect(boxCenterY(imageCaption!)).toBeCloseTo(74, 1);
+    expect(boxCenterY(videoCaption!)).toBeCloseTo(74, 1);
+    // Centred on its plate; the drawn text drops a hair so capitals read as centred.
     expect(imageCaption!.content.style.baselineShift).toBe(CAPTION_BASELINE_SHIFT_EM);
     expect(videoCaption!.content.style.baselineShift).toBe(CAPTION_BASELINE_SHIFT_EM);
     expect(CAPTION_BASELINE_SHIFT_EM).toBeGreaterThan(0);
     expect(CAPTION_BASELINE_SHIFT_EM).toBeLessThan(0.15);
-    expect(imageCaption!.position.width).toBe('78%');
-    expect(videoCaption!.position.width).toBe('78%');
-    expect(imageBand!.position.y).toBe('69%');
-    expect(videoBand!.position.y).toBe('69%');
-    expect(imageBand!.position.height).toBe('10%');
-    expect(videoBand!.position.height).toBe('10%');
+    // Two clamped lines on the plate still end clear of playback controls.
+    for (const band of [imageBand!, videoBand!]) {
+      expect(boxCenterY(band)).toBeCloseTo(74, 1);
+      expect(pctOf(band.position.y) + pctOf(band.position.height)).toBeLessThan(82);
+    }
+    expect(imageBand!.position).toEqual(videoBand!.position);
   });
 });
 
@@ -1052,31 +1093,30 @@ describe('template input defects (regressions)', () => {
       ...(captionPosition ? { captionPosition } : {}),
     });
 
-    const captionY = (block: TemplateBlock): string | number | undefined =>
-      layersOf(block).find((l) => l.type === 'text' && l.id === 'caption')?.position.y;
-    const bandY = (block: TemplateBlock): string | number | undefined =>
-      layersOf(block).find((l) => l.id === 'caption-gradient')?.position.y;
-    const bandHeight = (block: TemplateBlock): string | number | undefined =>
-      layersOf(block).find((l) => l.id === 'caption-gradient')?.position.height;
+    const caption = (block: TemplateBlock): Layer =>
+      layersOf(block).find((l) => l.type === 'text' && l.id === 'caption')!;
+    const backdrop = (block: TemplateBlock): Layer =>
+      layersOf(block).find((l) => l.id === 'caption-backdrop')!;
+    const captionY = (block: TemplateBlock): number => boxCenterY(caption(block));
+    const bandY = (block: TemplateBlock): string | number | undefined => backdrop(block).position.y;
 
     it('honours top / center / bottom', () => {
-      expect(captionY(imageBlock('top'))).toBe('13%');
-      expect(captionY(imageBlock('center'))).toBe('48%');
-      expect(captionY(imageBlock('bottom'))).toBe('74%');
+      expect(captionY(imageBlock('top'))).toBeCloseTo(13, 1);
+      expect(captionY(imageBlock('center'))).toBeCloseTo(48, 1);
+      expect(captionY(imageBlock('bottom'))).toBeCloseTo(74, 1);
     });
 
-    it('moves the caption band with the caption', () => {
-      expect(bandY(imageBlock('top'))).toBe('8%');
-      expect(bandY(imageBlock('center'))).toBe('43%');
-      expect(bandY(imageBlock('bottom'))).toBe('69%');
+    it('moves the caption backdrop with the caption', () => {
+      const tops = (['top', 'center', 'bottom'] as const).map((pos) =>
+        pctOf(bandY(imageBlock(pos))),
+      );
+      expect(tops[0]).toBeLessThan(tops[1]);
+      expect(tops[1]).toBeLessThan(tops[2]);
     });
 
-    it('centers the compact caption band on the caption text', () => {
+    it('centers the caption backdrop on the caption text', () => {
       for (const pos of ['top', 'center', 'bottom'] as const) {
-        const bandTop = parseFloat(String(bandY(imageBlock(pos))));
-        const height = parseFloat(String(bandHeight(imageBlock(pos))));
-        expect(height).toBe(10);
-        expect(bandTop + height / 2).toBe(parseFloat(String(captionY(imageBlock(pos)))));
+        expect(boxCenterY(backdrop(imageBlock(pos)))).toBeCloseTo(captionY(imageBlock(pos)), 1);
       }
     });
 

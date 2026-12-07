@@ -34,7 +34,7 @@ optional here.
 
 A hosted video plays in its provider's own player, framed on the slide with the caption beneath
 it, so the caption never covers the controls. A video file fills the whole slide and the caption
-sits in a translucent band over it.
+sits over it on the theme's caption backdrop, as on [Image with Caption](imageWithCaption.md).
 
 In [page view](../guide/display-modes.md#page) the section becomes a figure: the player with the
 caption under it.

@@ -863,3 +863,7 @@ export {
   DEFAULT_LAYOUT,
 } from './accentImage.js';
 export type { AccentLayout } from './accentImage.js';
+
+// Re-export the caption-over-a-picture layout (the theme's style.caption backdrop)
+export { captionLayers, CAPTION_CENTER_Y_PCT } from './captionBackdrop.js';
+export type { CaptionLayerOptions, CaptionPosition } from './captionBackdrop.js';

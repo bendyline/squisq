@@ -3,7 +3,8 @@ import type { MaterializeBlockLayersOptions } from '../doc/materializeBlockLayer
 import { materializeLayers } from './materializeTestUtils.js';
 import { DEFAULT_THEME } from '../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
-import type { TemplateBlock } from '../schemas/BlockTemplates.js';
+import { createTemplateContext, type TemplateBlock } from '../schemas/BlockTemplates.js';
+import { themedFontSize } from '../doc/utils/themeUtils.js';
 import type { TableLayer } from '../schemas/Doc.js';
 
 // ---------------------------------------------------------------------------
@@ -206,7 +207,12 @@ describe('dataTable width', () => {
     const fitted = table(wide, portrait);
     expect(fitted.content.wrap).toBe(true);
     expect(fitted.position.width).toBe('80%');
-    const base = table(makeDataTableBlock(), portrait).content.style.fontSize;
+    // The template's base size: a short table grows past it, a wrapped one never does.
+    const base = themedFontSize(
+      28,
+      createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.portrait),
+      false,
+    );
     expect(fitted.content.style.fontSize).toBeLessThanOrEqual(base);
     expect(fitted.content.style.fontSize).toBeGreaterThanOrEqual(Math.round(base * 0.6));
   });
@@ -215,5 +221,23 @@ describe('dataTable width', () => {
     const fits = table(makeDataTableBlock(), defaultContext);
     expect(fits.content.wrap).toBeUndefined();
     expect(fits.position.width).toBe('80%');
+  });
+});
+
+describe('dataTable growth', () => {
+  // A three-row table set at its 28px base stayed a thin band mid-frame; the
+  // slideshow cannot grow it (tables are geometry-bound), so the template does.
+  it('grows a short, narrow table, never past its title', () => {
+    const layers = materializeLayers(makeDataTableBlock(), defaultContext);
+    const tableLayer = layers.find((l) => l.type === 'table') as TableLayer;
+    const titleLayer = layers.find((l) => l.id === 'title');
+    const context = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
+    expect(tableLayer.content.style.fontSize).toBeGreaterThan(themedFontSize(28, context, false));
+    if (titleLayer?.type === 'text') {
+      expect(tableLayer.content.style.fontSize).toBeLessThanOrEqual(
+        titleLayer.content.style.fontSize * 0.8,
+      );
+    }
+    expect(tableLayer.content.wrap).toBeUndefined();
   });
 });

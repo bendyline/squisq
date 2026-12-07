@@ -1,6 +1,6 @@
 ---
 template: imageWithCaption
-description: The Image with Caption block fills the slide with one photo and lays a short caption across it on a soft band.
+description: The Image with Caption block fills the slide with one photo and lays a short caption over it, on a backdrop the theme chooses.
 ---
 
 # Image with Caption
@@ -22,9 +22,11 @@ with a full body beneath, [Top Feature](topFeature.md).
 On a slide, everything this block shows comes from the tag:
 
 - **`imageSrc=`** — the photo. It fills the slide, cropped to cover it.
-- **`caption=`** — the text, on a soft band tinted from the theme's background so it stays
-  readable. A long caption wraps to two lines. Without a caption, the photo stands alone.
-- **`captionPosition=`** — where the band sits: `bottom` (the default), `top`, or `center`.
+- **`caption=`** — the text, on the theme's caption backdrop so it stays readable on any photo:
+  frosted glass, a label in the theme's colors, or a fade toward the frame edge (see
+  [captions over pictures](../developers/concepts/themes.md#captions-over-pictures)). A long
+  caption wraps to two lines. Without a caption, the photo stands alone.
+- **`captionPosition=`** — where the caption sits: `bottom` (the default), `top`, or `center`.
 - **Body** — not drawn. It stays in your Markdown, and it counts toward the slide's timing.
 
 > [!IMPORTANT]

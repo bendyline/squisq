@@ -18,14 +18,13 @@
 import type { Layer } from '../../schemas/Doc.js';
 import type { PhotoGridInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import {
-  getThemeFont,
   themedFontSize,
   themedImageTreatment,
   getMotionProfile,
   motionEntrance,
 } from '../utils/themeUtils.js';
-import { withAlpha } from '../../schemas/colorUtils.js';
 import { cleanCaption } from './captionUtils.js';
+import { captionLayers } from './captionBackdrop.js';
 
 /** Gap between images as percentage */
 const GAP = 1.2;
@@ -105,49 +104,21 @@ export function photoGrid(input: PhotoGridInput, context: TemplateContext): Laye
     });
   }
 
-  // Caption in a compact translucent chip above player controls. Long
-  // archival/Wikimedia descriptions are intentionally clamped.
+  // The caption on the theme's caption backdrop (frosted glass, a label or a
+  // fade; see captionBackdrop.ts), above player controls. Long archival /
+  // Wikimedia descriptions are intentionally clamped.
   if (caption) {
-    const captionFontSize = themedFontSize(layout.stackColumns ? 24 : 26, context, false);
-    const captionY = layout.stackColumns ? '78%' : '74%';
-    const captionBgY = layout.stackColumns ? '73%' : '70%';
-    const captionHeight = layout.stackColumns ? '10%' : '8%';
-    const bg = theme.colors.background;
-
-    layers.push({
-      type: 'shape',
-      id: 'caption-bg',
-      content: {
-        shape: 'rect',
-        fill: `linear-gradient(90deg, ${withAlpha(bg, 0)}, ${withAlpha(bg, 0.78)} 16%, ${withAlpha(bg, 0.78)} 84%, ${withAlpha(bg, 0)})`,
-      },
-      position: { x: 0, y: captionBgY, width: '100%', height: captionHeight },
-    });
-
-    layers.push({
-      type: 'text',
-      id: 'caption',
-      content: {
+    layers.push(
+      ...captionLayers(context, {
         text: caption,
-        style: {
-          fontSize: captionFontSize,
-          fontFamily: getThemeFont(context, 'body'),
-          color: theme.colors.text,
-          textAlign: 'center',
-          shadow: true,
-          lineHeight: 1.18,
-          maxLines: layout.stackColumns ? 2 : 1,
-          shrinkToFit: true,
-        },
-      },
-      position: {
-        x: '50%',
-        y: captionY,
-        anchor: 'center',
-        width: '78%',
-      },
-      animation: motionEntrance(context, { type: 'fadeIn', duration: 1, delay: 0.5 }),
-    });
+        position: 'bottom',
+        centerYPct: layout.stackColumns ? 78 : 74,
+        // Kept at this size on a plate, so a step up from the old band's base.
+        fontSize: themedFontSize(layout.stackColumns ? 30 : 32, context, false),
+        maxLines: layout.stackColumns ? 2 : 1,
+        animation: motionEntrance(context, { type: 'fadeIn', duration: 1, delay: 0.5 }),
+      }),
+    );
   }
 
   return layers;

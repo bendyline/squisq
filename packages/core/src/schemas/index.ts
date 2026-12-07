@@ -9,6 +9,7 @@ export * from './CustomTemplates.js';
 export * from './Theme.js';
 export * from './Motion.js';
 export * from './pipStyle.js';
+export * from './captionStyle.js';
 export * from './PageStyle.js';
 export * from './pageStyleDefaults.js';
 export * from './themeLibrary.js';

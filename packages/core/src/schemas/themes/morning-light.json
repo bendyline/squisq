@@ -27,7 +27,8 @@
     "textShadow": false,
     "overlayOpacity": 0.35,
     "animationSpeed": 1.1,
-    "borderRadius": 4
+    "borderRadius": 4,
+    "caption": { "backdrop": "glass" }
   },
   "renderStyle": {
     "name": "morning-light",

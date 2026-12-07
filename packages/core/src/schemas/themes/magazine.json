@@ -28,7 +28,15 @@
     "textShadow": true,
     "overlayOpacity": 0.45,
     "animationSpeed": 1.0,
-    "borderRadius": 6
+    "borderRadius": 6,
+    "caption": {
+      "backdrop": "label",
+      "fill": "text",
+      "color": "background",
+      "accent": "primary",
+      "align": "left",
+      "cornerRadius": 0
+    }
   },
   "renderStyle": {
     "name": "magazine",

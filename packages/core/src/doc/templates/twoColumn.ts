@@ -25,7 +25,8 @@ import {
 } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { getTwoColumnPositions } from '../../schemas/LayoutStrategy.js';
-import { fitProse } from './captionUtils.js';
+import { estimateProseLineCount } from './captionUtils.js';
+import { fitWrapWidth } from './featureBlock.js';
 
 export function twoColumn(input: TwoColumnInput, context: TemplateContext): Layer[] {
   const { left, right, header, leftColor = 'green', rightColor = 'blue' } = input;
@@ -106,14 +107,18 @@ export function twoColumn(input: TwoColumnInput, context: TemplateContext): Laye
     const bandBottomPct = isStacked ? 13 : panelTop - 2;
     const bandWidthPct = 90;
     const headerLineHeight = 1.2;
-    const headerFit = fitProse({
-      text: header,
+    const headerFont = getThemeFont(context, 'title');
+    const headerFit = fitHeader(header, {
       baseFontSize: headerFontSize,
       minFontSize: themedFontSize(22, context, true),
-      maxWidthPx: (bandWidthPct / 100) * viewport.width,
-      maxHeightPx: ((bandBottomPct - bandTopPct) / 100) * viewport.height,
+      bandWidthPx: (bandWidthPct / 100) * viewport.width,
+      bandHeightPx: ((bandBottomPct - bandTopPct) / 100) * viewport.height,
       lineHeight: headerLineHeight,
+      fontFamily: headerFont,
     });
+    // Centred in a wrap box no wider than its painted lines can run, so a
+    // monospace or CJK header stays inside the band (it ran off the frame).
+    const wrapWidthPct = (headerFit.wrapWidthPx / viewport.width) * 100;
     const headerHeightPct = (headerFit.heightPx / viewport.height) * 100;
     const headerTopPct =
       bandTopPct + Math.max(0, (bandBottomPct - bandTopPct - headerHeightPct) / 2);
@@ -124,7 +129,7 @@ export function twoColumn(input: TwoColumnInput, context: TemplateContext): Laye
         text: header,
         style: {
           fontSize: headerFit.fontSize,
-          fontFamily: getThemeFont(context, 'title'),
+          fontFamily: headerFont,
           fontWeight: 'bold',
           color: theme.colors.text,
           textAlign: 'center',
@@ -133,9 +138,9 @@ export function twoColumn(input: TwoColumnInput, context: TemplateContext): Laye
         },
       },
       position: {
-        x: `${(100 - bandWidthPct) / 2}%`,
+        x: `${Number((50 - wrapWidthPct / 2).toFixed(3))}%`,
         y: `${headerTopPct}%`,
-        width: `${bandWidthPct}%`,
+        width: `${Number(wrapWidthPct.toFixed(3))}%`,
         anchor: 'top-left',
       },
       animation: motionEntrance(context, { type: 'fadeIn', duration: 0.8 }),
@@ -288,4 +293,44 @@ export function twoColumn(input: TwoColumnInput, context: TemplateContext): Laye
   }
 
   return layers;
+}
+
+interface HeaderFitOptions {
+  baseFontSize: number;
+  minFontSize: number;
+  bandWidthPx: number;
+  bandHeightPx: number;
+  lineHeight: number;
+  fontFamily: string;
+}
+
+/**
+ * The header's size and wrap box: `fitProse`'s step-down, but each size
+ * wraps in the box `fitWrapWidth` gives its face and script, so the lines
+ * the renderer paints (wider than its half-em estimate for monospace and
+ * CJK) stay inside the band. At the floor it reports how many lines fit.
+ */
+function fitHeader(
+  header: string,
+  {
+    baseFontSize,
+    minFontSize,
+    bandWidthPx,
+    bandHeightPx,
+    lineHeight,
+    fontFamily,
+  }: HeaderFitOptions,
+): { fontSize: number; wrapWidthPx: number; heightPx: number; maxLines?: number } {
+  const floor = Math.min(baseFontSize, minFontSize);
+  for (let fontSize = baseFontSize; ; fontSize = Math.max(floor, fontSize - 2)) {
+    const wrapWidthPx = fitWrapWidth(header, fontSize, bandWidthPx, fontFamily);
+    const lines = estimateProseLineCount(header, fontSize, wrapWidthPx);
+    if (lines * fontSize * lineHeight <= bandHeightPx) {
+      return { fontSize, wrapWidthPx, heightPx: lines * fontSize * lineHeight };
+    }
+    if (fontSize <= floor) {
+      const maxLines = Math.max(1, Math.floor(bandHeightPx / (fontSize * lineHeight)));
+      return { fontSize, wrapWidthPx, heightPx: maxLines * fontSize * lineHeight, maxLines };
+    }
+  }
 }

@@ -21,7 +21,8 @@
 import type { Layer } from '../../schemas/Doc.js';
 import type { TemplateContext, TranscriptBlockInput } from '../../schemas/BlockTemplates.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
-import { createBackgroundLayer, estimateTextHeight } from './captionUtils.js';
+import { createBackgroundLayer, estimateProseLineCount } from './captionUtils.js';
+import { fitWrapWidth } from './featureBlock.js';
 import {
   getThemeFont,
   resolveColorScheme,
@@ -29,6 +30,81 @@ import {
   themedFontSize,
   themedSurfaceGradient,
 } from '../utils/themeUtils.js';
+
+const MESSAGE_LINE_HEIGHT = 1.35;
+/**
+ * Smallest size a long message steps down to before it clamps (with an
+ * ellipsis). It used to clamp at seven lines whatever the room; the bubble
+ * holds about twice that at this size.
+ */
+const SPEECH_FLOOR_PX = 24;
+const HANDOFF_FLOOR_PX = 22;
+/** The bubble's tallest, as a share of the frame (less with a result line under it). */
+const BUBBLE_MAX_PCT = 56;
+const BUBBLE_MAX_WITH_RESULT_PCT = 46;
+/** The bubble's padding below the message, as a share of the frame. */
+const BUBBLE_BOTTOM_PAD_PCT = 4.5;
+
+/**
+ * The message's base size. A short beat reads larger: the slideshow grows
+ * SVG text only while its wrapped lines still fit their box, so a message
+ * set small with lines already filling the bubble could not grow at all.
+ */
+function messageBasePx(text: string): number {
+  return text.length <= 100 ? 48 : text.length <= 200 ? 42 : text.length <= 360 ? 36 : 32;
+}
+
+interface MessageFit {
+  fontSize: number;
+  /** The box the renderer wraps the message in, in px. */
+  wrapWidthPx: number;
+  /** Lines the message wraps to (at most `capacity`). */
+  lines: number;
+  /**
+   * Lines the room holds at this size: the layer's clamp. Not `lines` — a
+   * layout that remaps the layer into a narrower column (a picture beside the
+   * beat) rewraps it to more lines, and clamping at the full-frame count cut
+   * the message off there.
+   */
+  capacity: number;
+  heightPx: number;
+}
+
+/**
+ * Size and wrap the message so every painted line stays in its column: the
+ * renderer breaks at a half-em per character, and CJK, emoji and monospace
+ * text paint wider, so those get a narrower wrap box (`fitWrapWidth`). A
+ * message taller than `maxHeightPx` steps down toward `floorSize`; only
+ * past that does `lines` fall short of the text (the layer clamps there).
+ * The line count is the renderer's own for the box.
+ */
+function fitMessage(
+  text: string,
+  baseSize: number,
+  floorSize: number,
+  columnPx: number,
+  fontFamily: string,
+  maxHeightPx: number,
+): MessageFit {
+  const floor = Math.min(baseSize, floorSize);
+  for (let fontSize = baseSize; ; fontSize = Math.max(floor, fontSize - 2)) {
+    const wrapWidthPx = fitWrapWidth(text, fontSize, columnPx, fontFamily);
+    const wrapped = estimateProseLineCount(text, fontSize, wrapWidthPx);
+    const room = Math.max(1, Math.floor(maxHeightPx / (fontSize * MESSAGE_LINE_HEIGHT)));
+    if (wrapped <= room || fontSize <= floor) {
+      const lines = Math.min(room, wrapped);
+      return {
+        fontSize,
+        wrapWidthPx,
+        lines,
+        capacity: room,
+        heightPx: lines * fontSize * MESSAGE_LINE_HEIGHT,
+      };
+    }
+  }
+}
+
+const pct = (value: number) => `${Number(value.toFixed(2))}%`;
 
 export function transcriptBlock(rawInput: TranscriptBlockInput, context: TemplateContext): Layer[] {
   // Generic materialization (auto-templating, catalogs) reaches every
@@ -48,7 +124,6 @@ export function transcriptBlock(rawInput: TranscriptBlockInput, context: Templat
   const bodyFont = getThemeFont(context, 'body');
   const monoFont = getThemeFont(context, 'mono');
   const nameFontSize = themedFontSize(26, context, false);
-  const textFontSize = themedFontSize(32, context, true);
   const metaFontSize = themedFontSize(22, context, false);
 
   const bubbleFill =
@@ -65,13 +140,43 @@ export function transcriptBlock(rawInput: TranscriptBlockInput, context: Templat
     return [...layers, ...handoffLayers(input, context, scheme.accent, textColor, bubbleFill)];
   }
 
-  // Speaker column on the chosen side; the bubble takes the rest.
+  // Speaker column on the chosen side; the bubble takes the rest. The speaker
+  // row keeps one place from beat to beat (a recorded conversation plays as a
+  // run of these), and the bubble grows down from it.
+  const { width: W, height: H } = context.viewport;
   const avatarX = side === 'left' ? '12%' : '88%';
-  const columnX = side === 'left' ? '20%' : '18%';
+  const columnXPct = side === 'left' ? 20 : 18;
+  const columnX = `${columnXPct}%`;
   const bubbleWidthPct = 62;
+  const nameTopPct = 28;
+  const bubbleTopPct = 33;
+  const hasToolName = variant === 'tool' && !!input.toolName;
+  const messageTopPct = bubbleTopPct + (hasToolName ? 9 : 3.5);
+  const messageFont = variant === 'tool' ? monoFont : bodyFont;
+  const hasResult = variant === 'tool' && !!input.resultText;
+  // The bubble stays clear of the result line (when there is one) and the
+  // bottom margin; the message gets what is left inside it.
+  const bubbleMaxPct = hasResult ? BUBBLE_MAX_WITH_RESULT_PCT : BUBBLE_MAX_PCT;
+  const message = fitMessage(
+    input.text,
+    themedFontSize(messageBasePx(input.text), context, true),
+    themedFontSize(SPEECH_FLOOR_PX, context, true),
+    ((bubbleWidthPct - 4) / 100) * W,
+    messageFont,
+    ((bubbleTopPct + bubbleMaxPct - BUBBLE_BOTTOM_PAD_PCT - messageTopPct) / 100) * H,
+  );
+  const textFontSize = message.fontSize;
+  // Sized to the text so short lines don't float in an empty slab.
+  const bubbleHeightPct = Math.min(
+    bubbleMaxPct,
+    Math.max(
+      16,
+      messageTopPct - bubbleTopPct + (message.heightPx / H) * 100 + BUBBLE_BOTTOM_PAD_PCT,
+    ),
+  );
 
   layers.push(
-    ...avatarLayers('speaker', input.speaker, input.speakerImage, avatarX, '34%', context),
+    ...avatarLayers('speaker', input.speaker, input.speakerImage, avatarX, '38%', context),
   );
   layers.push({
     type: 'text',
@@ -87,18 +192,9 @@ export function transcriptBlock(rawInput: TranscriptBlockInput, context: Templat
         shadow: shouldUseShadow(context),
       },
     },
-    position: { x: columnX, y: '24%', width: `${bubbleWidthPct}%`, anchor: 'top-left' },
+    position: { x: columnX, y: pct(nameTopPct), width: `${bubbleWidthPct}%`, anchor: 'top-left' },
     animation: { type: 'fadeIn', duration: 0.4 },
   });
-
-  // Bubble sized to the text so short lines don't float in an empty slab.
-  const bubbleWidthPx = ((bubbleWidthPct - 5) / 100) * context.viewport.width;
-  const textHeightPct = Math.min(
-    46,
-    (estimateTextHeight(input.text, textFontSize, bubbleWidthPx, 1.35) / context.viewport.height) *
-      100 +
-      8,
-  );
   layers.push({
     type: 'shape',
     id: 'bubble',
@@ -110,19 +206,19 @@ export function transcriptBlock(rawInput: TranscriptBlockInput, context: Templat
     },
     position: {
       x: columnX,
-      y: '29%',
+      y: pct(bubbleTopPct),
       width: `${bubbleWidthPct}%`,
-      height: `${Math.max(16, textHeightPct)}%`,
+      height: pct(bubbleHeightPct),
       anchor: 'top-left',
     },
     animation: { type: 'fadeIn', duration: 0.4, delay: 0.1 },
   });
-  if (variant === 'tool' && input.toolName) {
+  if (hasToolName) {
     layers.push({
       type: 'text',
       id: 'tool-name',
       content: {
-        text: input.toolName,
+        text: input.toolName!,
         style: {
           fontSize: themedFontSize(28, context, false),
           fontFamily: monoFont,
@@ -130,7 +226,7 @@ export function transcriptBlock(rawInput: TranscriptBlockInput, context: Templat
           color: scheme.accent,
         },
       },
-      position: { x: `${parseFloat(columnX) + 2}%`, y: '32%', anchor: 'top-left' },
+      position: { x: `${columnXPct + 2}%`, y: pct(bubbleTopPct + 3), anchor: 'top-left' },
       animation: { type: 'fadeIn', duration: 0.4, delay: 0.15 },
     });
   }
@@ -141,27 +237,27 @@ export function transcriptBlock(rawInput: TranscriptBlockInput, context: Templat
       text: input.text,
       style: {
         fontSize: textFontSize,
-        fontFamily: variant === 'tool' ? monoFont : bodyFont,
+        fontFamily: messageFont,
         fontStyle: variant === 'thought' ? 'italic' : 'normal',
         color: textColor,
-        lineHeight: 1.35,
-        maxLines: 7,
+        lineHeight: MESSAGE_LINE_HEIGHT,
+        maxLines: message.capacity,
       },
     },
     position: {
-      x: `${parseFloat(columnX) + 2}%`,
-      y: variant === 'tool' && input.toolName ? '38%' : '32.5%',
-      width: `${bubbleWidthPct - 4}%`,
+      x: `${columnXPct + 2}%`,
+      y: pct(messageTopPct),
+      width: pct((message.wrapWidthPx / W) * 100),
       anchor: 'top-left',
     },
     animation: { type: 'typewriter', duration: Math.min(2.5, 0.4 + input.text.length / 120) },
   });
-  if (variant === 'tool' && input.resultText) {
+  if (hasResult) {
     layers.push({
       type: 'text',
       id: 'tool-result',
       content: {
-        text: input.resultText,
+        text: input.resultText!,
         style: {
           fontSize: themedFontSize(26, context, false),
           fontFamily: monoFont,
@@ -170,7 +266,12 @@ export function transcriptBlock(rawInput: TranscriptBlockInput, context: Templat
           maxLines: 3,
         },
       },
-      position: { x: columnX, y: '78%', width: `${bubbleWidthPct}%`, anchor: 'top-left' },
+      position: {
+        x: columnX,
+        y: pct(bubbleTopPct + bubbleHeightPct + 3),
+        width: `${bubbleWidthPct}%`,
+        anchor: 'top-left',
+      },
       animation: { type: 'fadeIn', duration: 0.4, delay: 0.3 },
     });
   }
@@ -228,6 +329,16 @@ function handoffLayers(
     },
   ];
   if (input.text.length > 0) {
+    const { width: W } = context.viewport;
+    const message = fitMessage(
+      input.text,
+      textFontSize,
+      themedFontSize(HANDOFF_FLOOR_PX, context, true),
+      W * 0.6,
+      bodyFont,
+      // The message box below the arrow (26% of the frame).
+      0.26 * context.viewport.height,
+    );
     layers.push(
       {
         type: 'shape',
@@ -242,15 +353,22 @@ function handoffLayers(
         content: {
           text: input.text,
           style: {
-            fontSize: textFontSize,
+            fontSize: message.fontSize,
             fontFamily: bodyFont,
             color: textColor,
             textAlign: 'center',
-            lineHeight: 1.35,
-            maxLines: 5,
+            lineHeight: MESSAGE_LINE_HEIGHT,
+            maxLines: message.capacity,
           },
         },
-        position: { x: '50%', y: '66%', width: '60%', height: '26%', anchor: 'center' },
+        // Centred, so a narrower wrap box keeps wide glyphs inside the 60% column.
+        position: {
+          x: '50%',
+          y: '66%',
+          width: pct((message.wrapWidthPx / W) * 100),
+          height: '26%',
+          anchor: 'center',
+        },
         animation: { type: 'typewriter', duration: 2, delay: 0.4 },
       },
     );

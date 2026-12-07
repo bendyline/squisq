@@ -3,6 +3,10 @@ import { createTemplateContext } from '../../../schemas/BlockTemplates.js';
 import type { ImageLayer, TextLayer } from '../../../schemas/Doc.js';
 import { DEFAULT_THEME } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
+import { estimateProseLineCount } from '../captionUtils.js';
+import { markdownToDoc } from '../../markdownToDoc.js';
+import { materializeBlockLayers } from '../../materializeBlockLayers.js';
+import { parseMarkdown } from '../../../markdown/parse.js';
 import { transcriptBlock } from '../transcriptBlock.js';
 
 const context = () => createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
@@ -96,5 +100,100 @@ describe('transcriptBlock', () => {
     const heightOf = (layers: ReturnType<typeof transcriptBlock>) =>
       parseFloat(String(layers.find((layer) => layer.id === 'bubble')?.position.height));
     expect(heightOf(long)).toBeGreaterThan(heightOf(short));
+  });
+
+  // The swatch generator's intl variant: CJK, Arabic and emoji paint wider
+  // than the renderer's half-em wrap estimate and ran off the right edge.
+  const INTL =
+    '港の再設計は六月に一般公開され、週末の歩行者数は一か月で倍増した。 أعيد تصميم الواجهة البحرية وافتُتحت للجمهور في يونيو، وتضاعفت حركة المشاة في عطلة نهاية الأسبوع خلال شهر. Η ανάπλαση της προκυμαίας άνοιξε τον Ιούνιο. 🚢⛴️🌊';
+
+  it('wraps wide-glyph text in a narrower box and sizes the bubble for its lines', () => {
+    const { width: W, height: H } = VIEWPORT_PRESETS.landscape;
+    const layers = transcriptBlock({ ...base, speaker: 'Ada', text: INTL }, context());
+    const message = layers.find((layer): layer is TextLayer => layer.id === 'message')!;
+    const bubble = layers.find((layer) => layer.id === 'bubble')!;
+    const wrapWidth = (parseFloat(String(message.position.width)) / 100) * W;
+    // Narrower than the 58% column, so the renderer breaks before the edge.
+    expect(wrapWidth).toBeLessThan(W * 0.58);
+    const { fontSize } = message.content.style;
+    const lines = Math.min(
+      message.content.style.maxLines ?? Infinity,
+      estimateProseLineCount(INTL, fontSize, wrapWidth),
+    );
+    const messageBottom =
+      (parseFloat(String(message.position.y)) / 100) * H + lines * fontSize * 1.35;
+    const bubbleBottom =
+      ((parseFloat(String(bubble.position.y)) + parseFloat(String(bubble.position.height))) / 100) *
+      H;
+    expect(bubbleBottom).toBeGreaterThan(messageBottom);
+  });
+
+  it('sets a short beat larger than a long one, keeping the speaker row in place', () => {
+    const short = transcriptBlock({ ...base, speaker: 'A', text: 'Ship it.' }, context());
+    const long = transcriptBlock(
+      { ...base, speaker: 'A', text: 'word '.repeat(120).trim() },
+      context(),
+    );
+    const message = (layers: ReturnType<typeof transcriptBlock>) =>
+      layers.find((layer): layer is TextLayer => layer.id === 'message')!;
+    const name = (layers: ReturnType<typeof transcriptBlock>) =>
+      layers.find((layer) => layer.id === 'speaker-name')!;
+    expect(message(short).content.style.fontSize).toBeGreaterThan(
+      message(long).content.style.fontSize,
+    );
+    expect(name(short).position.y).toBe(name(long).position.y);
+  });
+
+  // A long beat clamped at seven lines whatever the room; the bubble holds
+  // about twice that once the type steps down.
+  it('shows a long message whole, stepping its type down inside the bubble', () => {
+    const { width: W, height: H } = VIEWPORT_PRESETS.landscape;
+    const text = Array.from(
+      { length: 9 },
+      () => 'The counts told a different story, and the bypass held steady at the evening peak.',
+    ).join(' ');
+    const layers = transcriptBlock({ ...base, speaker: 'Ada', text }, context());
+    const message = layers.find((layer): layer is TextLayer => layer.id === 'message')!;
+    const bubble = layers.find((layer) => layer.id === 'bubble')!;
+    const { fontSize, maxLines } = message.content.style;
+    const wrapWidth = (parseFloat(String(message.position.width)) / 100) * W;
+    const lines = estimateProseLineCount(text, fontSize, wrapWidth);
+    expect(lines).toBeGreaterThan(7);
+    expect(maxLines).toBeGreaterThanOrEqual(lines);
+    const messageBottom =
+      (parseFloat(String(message.position.y)) / 100) * H + lines * fontSize * 1.35;
+    const bubbleBottomPct =
+      parseFloat(String(bubble.position.y)) + parseFloat(String(bubble.position.height));
+    expect((bubbleBottomPct / 100) * H).toBeGreaterThan(messageBottom);
+    expect(bubbleBottomPct).toBeLessThanOrEqual(90);
+  });
+
+  // A picture beside the beat maps its layers into a narrower column, where
+  // the message rewraps to more lines than its full-frame bubble held: it was
+  // clamped after two lines ("…and…").
+  it('keeps the whole message in its bubble when a picture narrows the column', () => {
+    const md = [
+      '## Beat 3 {[transcript speaker="Ada Lovelace" meta=00:12]}',
+      '',
+      '![Harbor study at dusk](media/hero.svg)',
+      '',
+      'The waterfront redesign opened to the public in June, and weekend foot traffic doubled within a month.',
+    ].join('\n');
+    const block = markdownToDoc(parseMarkdown(md), { generateCoverBlock: false }).blocks[0]!;
+    const { layers } = materializeBlockLayers(block, { persistentLayers: false });
+    const message = layers.find((layer): layer is TextLayer => layer.id === 'message')!;
+    const bubble = layers.find((layer) => layer.id === 'bubble')!;
+    const { fontSize, maxLines } = message.content.style;
+    const lines = estimateProseLineCount(
+      message.content.text,
+      fontSize,
+      Number(message.position.width),
+    );
+    expect(lines).toBeGreaterThan(2);
+    expect(maxLines).toBeGreaterThanOrEqual(lines);
+    const messageBottom = Number(message.position.y) + lines * fontSize * 1.35;
+    expect(Number(bubble.position.y) + Number(bubble.position.height)).toBeGreaterThan(
+      messageBottom,
+    );
   });
 });

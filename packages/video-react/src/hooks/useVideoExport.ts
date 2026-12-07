@@ -933,6 +933,10 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
           doc,
           {
             images,
+            // The preload holds what the provider lists. A host can resolve
+            // media it cannot list (beside the document, or read from disk for
+            // a document opened on its own); the capture asks it for those.
+            ...(config.mediaProvider ? { mediaProvider: config.mediaProvider } : {}),
             audio: config.audio,
             width,
             height,

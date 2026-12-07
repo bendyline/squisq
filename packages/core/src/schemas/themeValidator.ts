@@ -14,6 +14,7 @@ import type { Theme, ThemeColorPalette } from './Theme.js';
 import { isMotionProfileName } from './Motion.js';
 import { THEME_SCHEMA_VERSION } from './themeConstants.js';
 import { isHex } from './colorUtils.js';
+import { CAPTION_COLOR_ROLES } from './captionStyle.js';
 import { isTransitionType } from './Transitions.js';
 import {
   PAGE_SECTION_KINDS,
@@ -49,6 +50,7 @@ export interface ValidationResult {
 }
 
 const VALID_FALLBACK = new Set(['serif', 'sans-serif', 'monospace', 'system-ui']);
+const CAPTION_BACKDROPS = new Set(['glass', 'label', 'fade']);
 const VALID_SECTION_KINDS = new Set<string>(PAGE_SECTION_KINDS);
 const VALID_DESIGN_FAMILIES = new Set<string>(PAGE_DESIGN_FAMILIES);
 const VALID_PAGE_EMPHASES = new Set<string>(PAGE_EMPHASES);
@@ -237,6 +239,38 @@ class V {
     }
     if (v.pip !== undefined) {
       this.pip(`${path}.pip`, v.pip);
+    }
+    if (v.caption !== undefined) {
+      this.caption(`${path}.caption`, v.caption);
+    }
+  }
+
+  caption(path: string, v: unknown): void {
+    if (!this.isObject(v)) {
+      this.err(path, 'expected object');
+      return;
+    }
+    if (
+      v.backdrop !== undefined &&
+      !(this.isString(v.backdrop) && CAPTION_BACKDROPS.has(v.backdrop))
+    ) {
+      this.err(`${path}.backdrop`, 'expected "glass", "label" or "fade"');
+    }
+    for (const k of ['fill', 'color', 'accent', 'border']) {
+      const c = v[k];
+      if (c === undefined) continue;
+      if (!this.isString(c) || !(CAPTION_COLOR_ROLES.has(c) || isHex(c))) {
+        this.err(`${path}.${k}`, 'expected a palette role (e.g. "text") or #rgb/#rrggbb hex color');
+      }
+    }
+    if (v.align !== undefined && v.align !== 'center' && v.align !== 'left') {
+      this.err(`${path}.align`, 'expected "center" or "left"');
+    }
+    if (v.cornerRadius !== undefined && !(this.isNumber(v.cornerRadius) && v.cornerRadius >= 0)) {
+      this.err(`${path}.cornerRadius`, 'expected a number >= 0');
+    }
+    if (v.fontWeight !== undefined && v.fontWeight !== 'normal' && v.fontWeight !== 'bold') {
+      this.err(`${path}.fontWeight`, 'expected "normal" or "bold"');
     }
   }
 

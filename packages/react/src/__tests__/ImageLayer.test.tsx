@@ -3,6 +3,14 @@ import { render } from '@testing-library/react';
 import { ImageLayer } from '../layers/ImageLayer';
 import { paintsForeignObjectLayersUnscaled } from '../utils/foreignObjectPaint';
 import type { ImageLayer as ImageLayerType } from '@bendyline/squisq/schemas';
+import { tallCropTop } from '@bendyline/squisq/doc';
+import { DEFAULT_INTERACTIVE_RESOURCE_POLICY } from '@bendyline/squisq/markdown';
+import {
+  collectCoverImageSources,
+  knownImageAspect,
+  measureDocImageAspects,
+  rememberImageAspect,
+} from '../utils/imageAspects';
 
 const viewport = { width: 1920, height: 1080 };
 
@@ -151,4 +159,174 @@ describe('ImageLayer graded cover on WebKit', () => {
     expect(container.querySelector('foreignObject img')).not.toBeNull();
     expect(container.querySelector('filter')).toBeNull();
   });
+});
+
+/**
+ * A cover crop about the centre cut the heads off standing portraits in 16:9
+ * slides (Buffalo Bill's cabinet cards). A measured photo is now framed from
+ * its shape: shown whole over a blurred copy when a crop would lose most of
+ * it, cropped high when moderately tall, about its subject when told.
+ */
+describe("ImageLayer framing from the photo's shape", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const photo = (src: string, extra: Partial<ImageLayerType> = {}): ImageLayerType => ({
+    id: 'photo',
+    type: 'image',
+    position: { x: 0, y: 0, width: '100%', height: '100%' },
+    content: { src, alt: 'Cody', fit: 'cover' },
+    ...extra,
+  });
+
+  it('crops about the centre while the shape is unknown', () => {
+    const container = renderLayer(photo('unmeasured.jpg'));
+    const img = container.querySelector<HTMLImageElement>('foreignObject img')!;
+    expect(img.style.objectPosition).toBe('center');
+    expect(container.querySelector('[data-image-framing="whole"]')).toBeNull();
+  });
+
+  it('shows a standing portrait whole over a blurred, darkened copy of itself', () => {
+    rememberImageAspect('/media/standing.jpg', 1000, 1500);
+    const container = renderLayer(
+      photo('standing.jpg', { animation: { type: 'slowZoom', direction: 'in', duration: 8 } }),
+    );
+    const group = container.querySelector('[data-image-framing="whole"]')!;
+    expect(group).not.toBeNull();
+    const [backdrop, picture] = Array.from(group.querySelectorAll('foreignObject'));
+    expect(backdrop.getAttribute('width')).toBe('1920');
+    const backdropImg = backdrop.querySelector<HTMLImageElement>('img')!;
+    expect(backdropImg.style.filter).toMatch(/blur\(48px\).*brightness\(0\.5\)/);
+    expect(backdropImg.getAttribute('aria-hidden')).toBe('true');
+    // As tall as the frame, centred: 720 px wide at x 600.
+    expect(Number(picture.getAttribute('x'))).toBeCloseTo(600);
+    expect(Number(picture.getAttribute('width'))).toBeCloseTo(720);
+    expect(picture.getAttribute('height')).toBe('1080');
+    const img = picture.querySelector<HTMLImageElement>('img')!;
+    expect(img.getAttribute('alt')).toBe('Cody');
+    // Ken Burns moves the photo inside its own rectangle.
+    expect(img.getAttribute('class')).toBe('anim-slowZoom-in');
+  });
+
+  it('draws the whole picture as SVG images on WebKit', () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(UA.iphoneSafari);
+    rememberImageAspect('/media/standing-webkit.jpg', 1000, 1500);
+    const container = renderLayer(photo('standing-webkit.jpg'));
+    const group = container.querySelector('[data-image-framing="whole"]')!;
+    expect(group.querySelector('foreignObject')).toBeNull();
+    const clips = group.querySelectorAll(':scope > svg');
+    expect(clips).toHaveLength(2);
+    expect(clips[1].getAttribute('width')).toBe('720');
+    expect(container.querySelector('filter feGaussianBlur')).not.toBeNull();
+  });
+
+  it('keeps a tall photo in a grid tile cropped, toward its top', () => {
+    rememberImageAspect('/media/tile.jpg', 1000, 1500);
+    const container = renderLayer(
+      photo('tile.jpg', { position: { x: 0, y: 0, width: '50%', height: '50%' } }),
+    );
+    expect(container.querySelector('[data-image-framing="whole"]')).toBeNull();
+    const img = container.querySelector<HTMLImageElement>('foreignObject img')!;
+    expect(img.style.objectPosition).toBe('50% 30%');
+  });
+
+  it('crops a 4:3 photo a little high, and zooms about the point it keeps', () => {
+    rememberImageAspect('/media/four-three.jpg', 1600, 1200);
+    const container = renderLayer(
+      photo('four-three.jpg', { animation: { type: 'slowZoom', direction: 'in', duration: 8 } }),
+    );
+    const img = container.querySelector<HTMLImageElement>('foreignObject img')!;
+    const top = Math.round(tallCropTop(0.75) * 1000) / 10;
+    expect(img.style.objectPosition).toBe(`50% ${top}%`);
+    expect(img.style.transformOrigin).toBe(`50% ${top}%`);
+  });
+
+  it('crops about a given focus without measuring the photo', () => {
+    const container = renderLayer({
+      ...photo('focused.jpg'),
+      content: { src: 'focused.jpg', alt: 'Cody', fit: 'cover', focus: { x: 0.4, y: 0.2 } },
+    });
+    const img = container.querySelector<HTMLImageElement>('foreignObject img')!;
+    expect(img.style.objectPosition).toBe('40% 20%');
+  });
+
+  it('places a cropped photo exactly on WebKit when its shape is known', () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(UA.iphoneSafari);
+    rememberImageAspect('/media/four-three-webkit.jpg', 1600, 1200);
+    const container = renderLayer(
+      photo('four-three-webkit.jpg', {
+        animation: { type: 'slowZoom', direction: 'in', duration: 8 },
+      }),
+    );
+    const image = container.querySelector('[data-image-framing="svg-ken-burns"] image')!;
+    expect(image.getAttribute('preserveAspectRatio')).toBe('none');
+    expect(Number(image.getAttribute('width'))).toBeCloseTo(1920);
+    expect(Number(image.getAttribute('height'))).toBeCloseTo(1440);
+    expect(Number(image.getAttribute('y'))).toBeCloseTo(-360 * tallCropTop(0.75));
+  });
+
+  it('leaves blurred atmosphere layers alone', () => {
+    rememberImageAspect('/media/fog.jpg', 1000, 1500);
+    const container = renderLayer({
+      ...photo('fog.jpg'),
+      content: { src: 'fog.jpg', alt: '', fit: 'cover', blur: 12 },
+    });
+    expect(container.querySelector('[data-image-framing="whole"]')).toBeNull();
+    expect(
+      container.querySelector<HTMLImageElement>('foreignObject img')!.style.objectPosition,
+    ).toBe('center');
+  });
+});
+
+describe('measureDocImageAspects', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('measures every cover photo the blocks show, resolved through the provider', async () => {
+    class LoadingImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(url: string) {
+        this.naturalWidth = url.includes('tall') ? 600 : 1600;
+        this.naturalHeight = 900;
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', LoadingImage);
+    const blocks = [
+      {
+        id: 'a',
+        startTime: 0,
+        duration: 5,
+        audioSegment: 0,
+        layers: [
+          photo('tall-cabinet-card.jpg'),
+          {
+            ...photo('wide-plains.jpg'),
+            content: { src: 'wide-plains.jpg', alt: '', fit: 'contain' },
+          },
+        ],
+      },
+    ];
+    expect(collectCoverImageSources(blocks as never)).toEqual(['tall-cabinet-card.jpg']);
+    const provider = {
+      resolveUrl: async (src: string) => `data:image/jpeg;base64,${src}`,
+    } as never;
+    await measureDocImageAspects(
+      blocks as never,
+      provider,
+      '/',
+      DEFAULT_INTERACTIVE_RESOURCE_POLICY,
+    );
+    expect(knownImageAspect('data:image/jpeg;base64,tall-cabinet-card.jpg')).toBeCloseTo(600 / 900);
+  });
+
+  function photo(src: string): ImageLayerType {
+    return {
+      id: src,
+      type: 'image',
+      position: { x: 0, y: 0, width: '100%', height: '100%' },
+      content: { src, alt: '', fit: 'cover' },
+    };
+  }
 });

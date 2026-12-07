@@ -373,6 +373,13 @@ function validateImageContent(v: TemplateValidator, value: unknown, path: string
       optionalString(v, value.treatment, 'color', treatmentPath);
     }
   }
+  if (value.focus !== undefined) {
+    const focusPath = `${path}.focus`;
+    if (v.object(value.focus, focusPath)) {
+      v.number(value.focus.x, `${focusPath}.x`);
+      v.number(value.focus.y, `${focusPath}.y`);
+    }
+  }
 }
 
 function validateShapeContent(v: TemplateValidator, value: unknown, path: string): void {

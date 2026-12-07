@@ -16,7 +16,7 @@ import type { MarkdownBlockNode } from '../../markdown/types.js';
  */
 
 import { taskMarker, type Layer, type TextLayer } from '../../schemas/Doc.js';
-import type { ListBlockInput, TemplateContext } from '../../schemas/BlockTemplates.js';
+import type { AccentImage, ListBlockInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import { extractRichListItems } from '../templateInputs.js';
 import {
   getThemeFont,
@@ -30,13 +30,12 @@ import {
   createAccentLayers,
   getAccentLayout,
   adjustY,
-  DEFAULT_LAYOUT,
   accentForViewport,
 } from './accentImage.js';
-import { estimateProseLineCount, estimateWrappedLineCount } from './captionUtils.js';
+import { estimateProseLineCount } from './captionUtils.js';
 // conceptBlocks imports this module too; `frame` is only called at render
 // time, so the cycle never reads an uninitialized binding.
-import { frame } from './conceptBlocks.js';
+import { frame, type FrameRegion } from './conceptBlocks.js';
 
 /** Flow id tying the marker and item layers into one native list (see TextFlow). */
 const LIST_ITEMS_FLOW = 'list-items';
@@ -50,29 +49,8 @@ const LIST_ITEM_GAP_PX = 18;
  * pixels — so 16px is the 8pt minimum a projected slide is still readable at.
  */
 const LIST_ITEM_MIN_FONT_PX = 16;
-/** Bottom margin the list must clear, mirroring the 8% left margin. */
-const LIST_BOTTOM_MARGIN_PCT = 8;
 /** Breathing room between the last item and a bottom accent strip. */
 const LIST_STRIP_CLEARANCE_PCT = 2;
-/**
- * Relaxed vertical layout: the title parked at 20% of the frame and the
- * items starting at 34% (26% when untitled). Right for the 3-5 item lists
- * the template was designed around, where the air above the title is part
- * of the composition.
- */
-const LIST_RELAXED_TITLE_TOP_PCT = 20;
-const LIST_RELAXED_ITEMS_TOP_PCT = 34;
-const LIST_RELAXED_UNTITLED_TOP_PCT = 26;
-/**
- * Condensed vertical layout for dense lists: the title hugs the top of the
- * frame and the items begin directly beneath it. Chosen only once the list
- * at its base size would overflow the relaxed layout — the top margin is the
- * first thing to give, before the shrink-to-fit pass spends any type size.
- */
-const LIST_CONDENSED_TOP_PCT = 8;
-const LIST_CONDENSED_TITLE_GAP_PX = 22;
-const LIST_TITLE_LINE_HEIGHT = 1.15;
-
 // The wrap estimator now lives with the other shared text-metric helpers so
 // every prose template reserves space the same way; re-exported here because
 // the list tests (and any external caller) import it from this module.
@@ -122,6 +100,39 @@ const LIST_ITEM_GROWN_FONT_PX = 45;
 const LIST_GROW_SHARE = 0.9;
 /** The largest an item may be as a share of the headline above it. */
 const LIST_ITEM_HEADLINE_SHARE = 0.8;
+/**
+ * A list filling less than this share of the room beneath its headline sits
+ * in the middle of that room, as a short content body does, rather than in
+ * its top corner; the middle is lifted this share of the frame for optics.
+ */
+const SHORT_LIST_SHARE = 0.45;
+const SHORT_LIST_LIFT = 0.06;
+
+/** Room between an accent image and the type beside it, as a share of the width. */
+const ACCENT_GUTTER = 0.04;
+/** The corner inset's left edge (`createAccentLayers` places it at 70%). */
+const CORNER_INSET_LEFT = 0.7;
+
+/**
+ * The part of the frame an accent image leaves for the lockup: beside a side
+ * strip, left of a corner inset, or above a bottom strip.
+ */
+function accentTextRegion(accent: AccentImage, context: TemplateContext): FrameRegion {
+  const { width: W, height: H } = context.viewport;
+  const strip = ACCENT_STRIP_SIZE / 100;
+  switch (accent.position) {
+    case 'left-strip':
+      return { left: W * (strip + ACCENT_GUTTER) };
+    case 'right-strip':
+      return { right: W * (1 - strip - ACCENT_GUTTER) };
+    case 'corner-inset':
+      return { right: W * (CORNER_INSET_LEFT - ACCENT_GUTTER / 2) };
+    case 'bottom-strip':
+      return { bottom: H * (1 - strip - LIST_STRIP_CLEARANCE_PCT / 100) };
+    default:
+      return {};
+  }
+}
 
 /**
  * A list slide in the shared lockup the concept slides use (`frame`: themed
@@ -138,13 +149,26 @@ function lockupListLayers(
   richItems: ReturnType<typeof extractRichListItems>,
   ordered: boolean,
   context: TemplateContext,
+  accent: AccentImage | undefined,
 ): Layer[] {
   const { theme } = context;
-  const lockup = frame({ title: input.title, colorScheme: input.colorScheme }, context);
+  const lockup = frame(
+    { title: input.title, colorScheme: input.colorScheme },
+    context,
+    accent ? accentTextRegion(accent, context) : {},
+  );
   // The list's headline keeps the layer id it has always had.
   const layers: Layer[] = lockup.layers.map((layer) =>
     layer.id === 'title' ? { ...layer, id: 'list-title' } : layer,
   );
+  // An accent image sits just above the background, under the type.
+  if (accent) {
+    layers.splice(
+      1,
+      0,
+      ...createAccentLayers(accent, input.id, themedImageTreatment(context, input.imageTreatment)),
+    );
+  }
   const widthPx = lockup.right - lockup.left;
   const baseFontSize = themedFontSize(LIST_ITEM_BASE_FONT_PX, context, false);
   // Items never grow past this share of the headline, so the heading stays
@@ -196,7 +220,12 @@ function lockupListLayers(
     ordered,
   );
   const checks = itemChecks(context, items.length);
-  let itemTop = top;
+  const listHeightPx = heightAt(fontSize) - gapPx;
+  const roomPx = lockup.bottom - H * SHORT_LIST_LIFT - top;
+  let itemTop =
+    listHeightPx < availablePx * SHORT_LIST_SHARE
+      ? top + Math.max(0, (roomPx - listHeightPx) / 2)
+      : top;
   for (let i = 0; i < items.length; i++) {
     const itemText = items[i]!;
     const itemHtml = richItems[i]?.text === itemText ? richItems[i]?.html : undefined;
@@ -290,7 +319,6 @@ function measureListHeightPx(
 }
 
 export function listBlock(input: ListBlockInput, context: TemplateContext): Layer[] {
-  const { title } = input;
   const items: string[] = Array.isArray(input.items) ? input.items : [];
   // No items is no list: the block is shown as content instead
   // (`materializeBlockLayers`), so a `{[list]}` over prose keeps its prose.
@@ -361,230 +389,22 @@ export function listBlock(input: ListBlockInput, context: TemplateContext): Laye
     }
     return layers;
   }
-  const accentImage = accentForViewport(input.accentImage, context.viewport);
   // `items` is required by the schema, but malformed / partially-authored
   // blocks (e.g. someone wrote `template: list` with no items yet) reach
-  // this code path during live preview. Treat missing/non-array as empty
-  // so we render the title-and-background frame instead of blowing up
-  // every keystroke with a TypeError.
+  // this code path during live preview; `items` above is already [] then.
   // Unordered Markdown lists render bullets; ordered (and legacy unflagged)
   // inputs keep the `1.` markers.
   const ordered = input.ordered !== false;
   const richItems = extractRichListItems(context.block?.contents);
-  // An accent image shares the frame; its layouts keep the relaxed plan below.
-  if (!accentImage) return lockupListLayers(input, items, richItems, ordered, context);
-  const { theme } = context;
-
-  // Get layout adjustments if accent image is present
-  const accentLayout = accentImage ? getAccentLayout(accentImage.position) : DEFAULT_LAYOUT;
-
-  const titleFontSize = themedFontSize(44, context, true);
-  const baseItemFontSize = themedFontSize(LIST_ITEM_BASE_FONT_PX, context, false);
-  const minItemFontSize = Math.min(
-    baseItemFontSize,
-    themedFontSize(LIST_ITEM_MIN_FONT_PX, context, false),
-  );
-
-  const layers: Layer[] = [
-    // Background — gradient
-    {
-      type: 'shape',
-      id: 'bg',
-      content: {
-        shape: 'rect',
-        fill: `linear-gradient(155deg, ${theme.colors.backgroundLight} 0%, ${theme.colors.background} 100%)`,
-      },
-      position: { x: 0, y: 0, width: '100%', height: '100%' },
-    },
-  ];
-
-  // Add accent image layers
-  if (accentImage) {
-    layers.push(
-      ...createAccentLayers(
-        accentImage,
-        input.id,
-        themedImageTreatment(context, input.imageTreatment),
-      ),
-    );
-  }
-
-  // Left edge of the text column — derived from the center+width pair so
-  // the title and items share one left axis instead of a centered title
-  // floating over a left-aligned column. Falls back to a safe 8% if the
-  // layout strings ever turn out unparseable (they're authored, but
-  // defensive against future edits to the accent-layout types).
-  const centerX = parseFloat(accentLayout.textCenterX);
-  const widthPct = parseFloat(accentLayout.textWidth);
-  const leftPct =
-    Number.isFinite(centerX) && Number.isFinite(widthPct) ? centerX - widthPct / 2 : 8;
-  const leftX = `${leftPct}%`;
-
-  // Vertical plan. Item y values are computed in the un-adjusted space that
-  // `adjustY` later shifts (a bottom strip moves everything up by
-  // `textYAdjust`), so every limit here is expressed in that same space: the
-  // bottom margin, or the top of a bottom strip, minus the shift that will be
-  // applied — and likewise the condensed top edge, which must still land at
-  // 8% AFTER the shift or adjustY's 5% clamp would stack the title on the
-  // first item.
-  const textWidthPx = (Number.isFinite(widthPct) ? widthPct / 100 : 0.85) * context.viewport.width;
-  const bottomLimitPct =
-    (accentImage?.position === 'bottom-strip'
-      ? 100 - ACCENT_STRIP_SIZE - LIST_STRIP_CLEARANCE_PCT
-      : 100 - LIST_BOTTOM_MARGIN_PCT) - accentLayout.textYAdjust;
-
-  // Relaxed first: a short list keeps its air. Once the list at its base size
-  // would overflow that layout, condense — pull the title up to the top of
-  // the frame and start the items right under it — so a dense list spends
-  // the frame on content before the shrink-to-fit pass below spends type.
-  const baseGeometry = listItemGeometry(
-    baseItemFontSize,
-    baseItemFontSize,
-    items.length,
-    textWidthPx,
+  // Every list, with or without an accent image, sets in the lockup: the
+  // relaxed plan image lists used to keep put a 44px title over small items
+  // in the top half of the frame.
+  return lockupListLayers(
+    input,
+    items,
+    richItems,
     ordered,
+    context,
+    accentForViewport(input.accentImage, context.viewport),
   );
-  const relaxedStartY = title ? LIST_RELAXED_ITEMS_TOP_PCT : LIST_RELAXED_UNTITLED_TOP_PCT;
-  const relaxedBottomPct =
-    relaxedStartY +
-    (measureListHeightPx(items, baseItemFontSize, baseGeometry) / context.viewport.height) * 100;
-  const condensed = relaxedBottomPct > bottomLimitPct;
-  const condensedTopPct = LIST_CONDENSED_TOP_PCT - accentLayout.textYAdjust;
-  const titleTopPct = condensed ? condensedTopPct : LIST_RELAXED_TITLE_TOP_PCT;
-  let startY = relaxedStartY;
-  if (condensed) {
-    const titleHeightPx = title
-      ? estimateWrappedLineCount(title, titleFontSize, textWidthPx) *
-          titleFontSize *
-          LIST_TITLE_LINE_HEIGHT +
-        LIST_CONDENSED_TITLE_GAP_PX
-      : 0;
-    startY = condensedTopPct + (titleHeightPx / context.viewport.height) * 100;
-  }
-
-  // Title if provided
-  if (title) {
-    layers.push({
-      type: 'text',
-      id: 'list-title',
-      content: {
-        text: title,
-        style: {
-          fontSize: titleFontSize,
-          fontFamily: getThemeFont(context, 'title'),
-          fontWeight: 'bold',
-          color: theme.colors.text,
-          textAlign: 'left',
-          shadow: shouldUseShadow(context),
-        },
-      },
-      position: {
-        x: leftX,
-        y: adjustY(`${titleTopPct}%`, accentLayout),
-        width: accentLayout.textWidth,
-      },
-      animation: motionEntrance(context, { type: 'fadeIn', duration: 1 }),
-    });
-  }
-
-  // Shrink to fit whatever the condensed layout still cannot hold.
-  const availablePx = Math.max(0, ((bottomLimitPct - startY) / 100) * context.viewport.height);
-
-  let itemFontSize = baseItemFontSize;
-  let geometry = baseGeometry;
-  while (
-    itemFontSize > minItemFontSize &&
-    measureListHeightPx(items, itemFontSize, geometry) > availablePx
-  ) {
-    itemFontSize -= 1;
-    geometry = listItemGeometry(itemFontSize, baseItemFontSize, items.length, textWidthPx, ordered);
-  }
-
-  // Render the number and body in separate columns. The body is therefore a
-  // single text layer whose wrapped lines all share the same x coordinate,
-  // producing a hanging indent instead of wrapping underneath the number.
-  const { markerWidthPx, bodyIndentPx, bodyWidthPx, gapPx } = geometry;
-  const bodyLeftX = `${leftPct + (bodyIndentPx / context.viewport.width) * 100}%`;
-  const checks = itemChecks(context, items.length);
-  let itemY = startY;
-
-  // List items with staggered animation
-  for (let i = 0; i < items.length; i++) {
-    const itemText = items[i]!;
-    const itemHtml = richItems[i]?.text === itemText ? richItems[i]?.html : undefined;
-    const lineCount = estimateProseLineCount(itemText, itemFontSize, bodyWidthPx);
-    const animation = motionEntrance(context, {
-      type: 'fadeIn',
-      duration: 0.8,
-      delay: 0.3 + 0.3 * i,
-    });
-
-    layers.push({
-      type: 'text',
-      id: `item-${i}-marker`,
-      content: {
-        // Bullets stay bullets; only ordered (or legacy, unflagged) lists count.
-        text: checks[i] !== undefined ? taskMarker(checks[i]!) : ordered ? `${i + 1}.` : '•',
-        flow: { id: LIST_ITEMS_FLOW, role: 'marker' },
-        style: {
-          fontSize: itemFontSize,
-          fontFamily: getThemeFont(context, 'body'),
-          color: theme.colors.text,
-          textAlign: 'right',
-          lineHeight: LIST_ITEM_LINE_HEIGHT,
-          shadow: shouldUseShadow(context),
-        },
-      },
-      position: {
-        x: leftX,
-        y: adjustY(`${itemY}%`, accentLayout),
-        width: markerWidthPx,
-      },
-      animation,
-    });
-
-    layers.push({
-      type: 'text',
-      id: `item-${i}`,
-      content: {
-        text: itemText,
-        ...(itemHtml ? { html: itemHtml } : {}),
-        paragraphs: [
-          {
-            text: itemText,
-            list: {
-              ordered,
-              level: 0,
-              ...(ordered ? { number: i + 1 } : {}),
-              ...(checks[i] !== undefined ? { checked: checks[i] } : {}),
-            },
-          },
-        ],
-        flow: { id: LIST_ITEMS_FLOW },
-        style: {
-          fontSize: itemFontSize,
-          fontFamily: getThemeFont(context, 'body'),
-          color: theme.colors.text,
-          textAlign: 'left',
-          lineHeight: LIST_ITEM_LINE_HEIGHT,
-          shadow: shouldUseShadow(context),
-        },
-      },
-      position: {
-        x: bodyLeftX,
-        y: adjustY(`${itemY}%`, accentLayout),
-        width: bodyWidthPx,
-        // Rich (HTML) items render in a hidden-overflow box the renderer
-        // sizes from the plain text; size it here from the same line count
-        // that reserved the vertical space so nested sub-items are not cut off.
-        height: lineCount * itemFontSize * LIST_ITEM_LINE_HEIGHT + itemFontSize * 0.5,
-      },
-      animation,
-    });
-
-    const itemHeightPx = lineCount * itemFontSize * LIST_ITEM_LINE_HEIGHT;
-    itemY += ((itemHeightPx + gapPx) / context.viewport.height) * 100;
-  }
-
-  return layers;
 }

@@ -46,7 +46,7 @@ shape.
 | `id`, `name`       | The id documents select and the display name; optional `description`                                                                                                                      |
 | `colors`           | `primary`, `secondary`, `background`, `backgroundLight`, `text`, `textMuted`, `highlight`, `warning`                                                                                      |
 | `typography`       | `titleFont`, `bodyFont`, optional `monoFont` and `captionFont`, as `{ stackId }` (a curated font stack) or `{ custom: { name, fallback } }`; scales, line heights, title weight           |
-| `style`            | `borderRadius`, `textShadow`, `overlayOpacity`, `animationSpeed`, `blockPadding`, an `imageTreatment` photo grade, picture-in-picture framing                                             |
+| `style`            | `borderRadius`, `textShadow`, `overlayOpacity`, `animationSpeed`, `blockPadding`, an `imageTreatment` photo grade, picture-in-picture framing, a `caption` backdrop                       |
 | `renderStyle`      | `name`; default text and image animations; `ambientMotion` (slow Ken Burns on cover imagery); `motionProfile`; `defaultTransition`; `layoutOverrides`; per-template `templateHints`       |
 | `colorSchemes`     | Named `{ bg, text, accent }` sets — `blue`, `green`, … — that blocks select with `colorScheme=`                                                                                           |
 | `persistentLayers` | Atmosphere drawn on every slide: `bottomLayers` and `topLayers` such as a gradient, a pattern, film grain, a vignette                                                                     |
@@ -55,6 +55,38 @@ shape.
 | `basedOn`          | The built-in a custom theme was compiled from                                                                                                                                             |
 
 The full type is in the [API reference](../../API.md#subpath-schemas).
+
+### Captions over pictures
+
+`style.caption` decides what sits behind a caption laid over a picture — Image with Caption,
+Video with Caption and Photo Grid — so the words read on any photo in a way that suits the theme:
+
+| `backdrop`        | Draws                                                                                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `glass` (default) | A frosted plate hugging the caption: neutral smoked glass under light text, the theme's background frosted under dark text. Where nothing can blur (PowerPoint), its tint alone keeps the caption readable |
+| `label`           | An opaque plate hugging the caption, in `fill` with `color` text: a paper label, a lower third, a highlighter block                                                                                        |
+| `fade`            | No plate: the picture deepens into the theme background toward the edge the caption sits by, like film subtitles                                                                                           |
+
+A plate also takes `accent` (a rule along its leading edge), `border` (a hairline), `align`
+(`center`, or `left` to sit at the content margin), `cornerRadius` (default the theme's
+`borderRadius`; half the plate's height or more draws a pill) and `fontWeight`. Colors name a
+palette role (`"text"`, `"highlight"`, …), which follows the palette when the theme is customized,
+or a hex color. A label's text color defaults to whichever of the theme's text and background
+stands out more against its face.
+
+```json
+"style": {
+  "borderRadius": 6,
+  "caption": { "backdrop": "label", "fill": "text", "color": "background" }
+}
+```
+
+The built-ins each choose one: frosted glass in Standard, Standard Dark and Morning Light; a cream
+label in Gezellig; a sand tag in Warm Earth; a white label at the margin in Minimalist; lower thirds
+with a rule in Documentary and Magazine; a yellow block in Bold; a terminal box with a cyan
+hairline in Tech Dark; and a fade in Cinematic. `resolveCaptionStyle(theme)` returns the resolved
+choice, and `captionLayers(context, options)` from `@bendyline/squisq/doc` draws it for a custom
+template.
 
 ## Resolving a theme
 
@@ -182,6 +214,8 @@ Templates never hard-code a color, font, or shadow; they ask the theme through h
 | `themedFontSize(px, context, isTitle)`                   | A size designed at 1920×1080, scaled for the viewport and theme typography |
 | `getThemeFont(context, role)`                            | The CSS font stack for `'title'`, `'body'`, or `'mono'`                    |
 | `themedSurfaceGradient(context)`, `themedScrim(context)` | Surfaces and scrims that suit light and dark themes alike                  |
+| `isLightSurface(context)`, `lightHeadlineWash(context)`  | A light theme's headline backdrop: clear behind the words, accent at edges |
+| `captionLayers(context, options)`                        | A caption over a picture, on the theme's `style.caption` backdrop          |
 | `shouldUseShadow(context)`                               | Whether this theme wants shadows                                           |
 | `themedEntrance(context, layerType, fallback)`           | The theme's default entrance animation, keeping the template's timing      |
 | `themedImageTreatment(context, override)`                | The photo grade for an image layer                                         |

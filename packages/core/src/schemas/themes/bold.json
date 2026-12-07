@@ -24,7 +24,14 @@
   "style": {
     "textShadow": true,
     "overlayOpacity": 0.6,
-    "animationSpeed": 0.8
+    "animationSpeed": 0.8,
+    "caption": {
+      "backdrop": "label",
+      "fill": "highlight",
+      "color": "background",
+      "fontWeight": "bold",
+      "cornerRadius": 0
+    }
   },
   "renderStyle": {
     "name": "bold",

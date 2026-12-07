@@ -54,6 +54,7 @@ import { MediaClipLayer } from './MediaClipLayer';
 import { useMediaClipDurations } from './hooks/useMediaClipDurations';
 import { applySurface, pipStyleVars } from '@bendyline/squisq/schemas';
 import { ProcessedAudioContext } from './hooks/MediaContext';
+import { useRenderImageAspects } from './hooks/useRenderImageAspects';
 import { BlockRenderer } from './BlockRenderer';
 import { CaptionOverlay } from './CaptionOverlay';
 import { useAutoSurface } from './hooks/useAutoSurface';
@@ -1018,20 +1019,21 @@ function DocPlayerContent({
     activeViewport,
   ]);
 
-  // Publish/clean up only when the host callback or API availability changes;
-  // ordinary playback state changes update the implementation ref above
-  // without replacing the object consumers already hold.
+  const imagesReady = useRenderImageAspects(renderMode, expandedBlocks, coverBlock, basePath);
+  // Publish/clean up only when the host callback or API availability changes
+  // (render mode: once its cover photos are measured); ordinary playback state
+  // changes update the implementation ref above without replacing the object.
   useEffect(() => {
     // Dashboard mode: DashboardView publishes (and cleans up) its own API;
     // touching the callback here would clobber the child's publication.
     if (isDashboardMode) return;
-    if ((!renderMode && !isDebugMode) || !containerRef.current) {
+    if ((!renderMode && !isDebugMode) || !containerRef.current || !imagesReady) {
       onRenderAPIReady?.(null);
       return;
     }
     onRenderAPIReady?.(stableRenderAPI);
     return () => onRenderAPIReady?.(null);
-  }, [renderMode, isDebugMode, isDashboardMode, onRenderAPIReady, stableRenderAPI]);
+  }, [renderMode, isDebugMode, isDashboardMode, onRenderAPIReady, stableRenderAPI, imagesReady]);
 
   // Caption mode state: cycles through off → standard → social → off
   // The captionStyle prop sets the default active style; captionsEnabledProp

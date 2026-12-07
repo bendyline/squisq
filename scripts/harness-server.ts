@@ -1,6 +1,7 @@
 /**
  * The Vite dev server behind the visual-review harnesses
- * (`generate-swatches.ts`, `generate-deck-review.ts`). It renders workspace
+ * (`generate-swatches.ts`, `generate-deck-review.ts`,
+ * `generate-template-screenshots.mjs`). It renders workspace
  * *source* through package aliases, so a template, theme or planner edit shows
  * on the next capture without rebuilding any package, and serves the site's
  * public folder so pages load the self-hosted theme fonts.
@@ -29,6 +30,7 @@ function workspaceSourceAliases(): Array<{ find: RegExp; replacement: string }> 
     'versions',
     'jsonForm',
     'imageEdit',
+    'mediaEdit',
     'icons',
     'recommend',
     'narration',
@@ -44,6 +46,12 @@ function workspaceSourceAliases(): Array<{ find: RegExp; replacement: string }> 
       replacement: core(`${s}/index.ts`),
     })),
     { find: /^@bendyline\/squisq$/, replacement: core('index.ts') },
+    // Core draws diagrams through the graph layout; alias it too, so a layout
+    // edit shows on the next capture like a template edit does.
+    {
+      find: /^@bendyline\/squisq-graph$/,
+      replacement: path.join(REPO_ROOT, 'packages', 'graph', 'src', 'index.ts'),
+    },
     { find: /^@bendyline\/squisq-react\/styles$/, replacement: reactPkg('styles/index.css') },
     ...reactSubpaths.map((s) => ({
       find: new RegExp(`^@bendyline/squisq-react/${s}$`),

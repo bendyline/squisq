@@ -19,7 +19,12 @@ import {
   renderMarkdownBlocksHtml,
 } from '../templateInputs.js';
 import { getThemeFont, shouldUseShadow, themedFontSize } from '../utils/themeUtils.js';
-import { createBackgroundLayer } from './captionUtils.js';
+import {
+  createBackgroundLayer,
+  estimateProseLineCount,
+  estimateWrappedLineCount,
+} from './captionUtils.js';
+import { fitWrapWidth } from './featureBlock.js';
 
 /**
  * Slide text reads a wrapped source line as one line: the text layer turns
@@ -160,14 +165,88 @@ function bodyFontSize(body: string, context: TemplateContext): number {
 /**
  * The headline: the concept slides' lockup size (60px at 1080p), so a content
  * slide's heading reads as clearly larger than its body (a 40px body at most),
- * with an accent rule above it as theirs have. Its box keeps room for the
- * slideshow's 2× grow — a tight box would hold the whole slide at its base
- * size, since every box must fit at the shared scale.
+ * with an accent rule above it as theirs have. It holds its size while the
+ * slideshow grows the body, so its box is sized to the lines it wraps to.
  */
 const HEADLINE_PX = 60;
+const HEADLINE_LINE_HEIGHT = 1.15;
 const HEADLINE_TOP_PCT = 9;
-const HEADLINE_BOX_PCT = 14;
+/** A headline longer than three lines steps down toward this size first. */
+const HEADLINE_MIN_PX = 44;
+const HEADLINE_MAX_LINES = 3;
+/** Extra headline-box height beyond its lines, in ems (see the title layer). */
+const HEADLINE_BOX_SLACK_EM = 0.6;
+/** The body starts here, or below a headline that runs deeper, by this many headline ems. */
 const BODY_TOP_PCT = 24;
+const BODY_GAP_EM = 0.6;
+
+interface HeadlineFit {
+  fontSize: number;
+  /** The box the renderer wraps the headline in, in px. */
+  wrapWidthPx: number;
+  lines: number;
+  /** Whether the renderer should scale the painted lines into the box. */
+  shrinkToFit: boolean;
+}
+
+/**
+ * Size and wrap the headline so the body can start beneath it. The renderer
+ * breaks plain text at an estimated half-em per character; monospace and CJK
+ * headlines get a narrower wrap box (`fitWrapWidth`) so their wider glyphs
+ * stay in the column, and a proportional headline — whose bold face also
+ * paints wider than the estimate — is scaled into its box by the renderer.
+ */
+function fitHeadline(title: string, context: TemplateContext): HeadlineFit {
+  const columnPx = context.viewport.width * 0.84;
+  const font = getThemeFont(context, 'title');
+  const base = themedFontSize(HEADLINE_PX, context, true);
+  const floor = Math.min(base, themedFontSize(HEADLINE_MIN_PX, context, true));
+  for (let fontSize = base; ; fontSize = Math.max(floor, fontSize - 2)) {
+    const wrapWidthPx = fitWrapWidth(title, fontSize, columnPx, font);
+    const lines = estimateWrappedLineCount(title, fontSize, wrapWidthPx);
+    if (lines <= HEADLINE_MAX_LINES || fontSize <= floor) {
+      return { fontSize, wrapWidthPx, lines, shrinkToFit: wrapWidthPx >= columnPx };
+    }
+  }
+}
+
+const pct = (value: number) => `${Number(value.toFixed(2))}%`;
+
+const BODY_LINE_HEIGHT = 1.35;
+/** The slideshow grows a body at most 2×, and never past this share of a held headline. */
+const BODY_GROW_MAX = 2;
+const BODY_HOLD_SHARE = 0.75;
+/**
+ * A body that fills less than this share of its room even at its largest is
+ * set in the middle of that room, not in its top corner: a sentence under the
+ * headline left two thirds of the slide empty. Its box ends here, a little
+ * above the bottom margin, so the middle reads as the optical middle.
+ */
+const SHORT_BODY_SHARE = 0.45;
+const CENTERED_BODY_BOTTOM_PCT = 84;
+
+/**
+ * Whether the body is short enough to centre. Tables and progressive builds
+ * keep the top edge: a table's height is not a line count, and a build's
+ * body changes as it reveals.
+ */
+function centersBody(
+  body: string,
+  paragraphs: readonly TextParagraph[],
+  fontSize: number,
+  headlineSize: number | undefined,
+  hasBuilds: boolean,
+  regionPx: number,
+  widthPx: number,
+): boolean {
+  if (hasBuilds || paragraphs.some((paragraph) => paragraph.table)) return false;
+  const largest = Math.min(
+    fontSize * BODY_GROW_MAX,
+    headlineSize ? headlineSize * BODY_HOLD_SHARE : Infinity,
+  );
+  const lines = estimateProseLineCount(body, largest, widthPx);
+  return lines * largest * BODY_LINE_HEIGHT < regionPx * SHORT_BODY_SHARE;
+}
 
 export function contentBlock(input: ContentBlockInput, context: TemplateContext): Layer[] {
   const { theme } = context;
@@ -178,10 +257,16 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
   const builds = planContentBuilds(markdown, input.build ?? context.block?.build);
   const bodyHtml = renderMarkdownBlocksHtml(markdown, builds);
   const layers: Layer[] = [createBackgroundLayer('bg', theme.colors.background)];
+  const { width: W, height: H } = context.viewport;
+  const headline = title ? fitHeadline(title, context) : undefined;
+  const headlineHeightPct = headline
+    ? ((headline.lines * headline.fontSize * HEADLINE_LINE_HEIGHT) / H) * 100
+    : 0;
+  const bodyGapPct = headline ? ((BODY_GAP_EM * headline.fontSize) / H) * 100 : 0;
+  const bodyTopPct = Math.max(BODY_TOP_PCT, HEADLINE_TOP_PCT + headlineHeightPct + bodyGapPct);
 
-  if (title) {
-    const titleFontSize = themedFontSize(HEADLINE_PX, context, true);
-    const { height: H } = context.viewport;
+  if (title && headline) {
+    const titleFontSize = headline.fontSize;
     const ruleHeight = Math.max(4, Math.round(H * 0.006));
     const ruleTopPct = HEADLINE_TOP_PCT - ((ruleHeight + titleFontSize * 0.3) / H) * 100;
     layers.push({
@@ -211,25 +296,42 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
           fontWeight: 'bold',
           color: theme.colors.text,
           textAlign: 'left',
-          lineHeight: 1.15,
+          lineHeight: HEADLINE_LINE_HEIGHT,
           shadow: shouldUseShadow(context),
           // Headings match across the deck: the slideshow grows a slide's
           // body to fill it, by as much as that slide allows, and a growing
           // headline made one slide's heading twice another's.
           holdSize: true,
+          ...(headline.shrinkToFit ? { shrinkToFit: true } : {}),
         },
       },
       position: {
         x: '8%',
         y: `${HEADLINE_TOP_PCT}%`,
-        width: '84%',
-        height: `${HEADLINE_BOX_PCT}%`,
+        width: pct((headline.wrapWidthPx / W) * 100),
+        // Slack for faces whose glyphs stand taller than the line (Oswald's run
+        // ~1.45em): a box the painted headline overflows held the whole slide at
+        // its base size, since the slideshow grows text only while every box
+        // still holds it. The body is placed from the line height, not this box.
+        height: pct(headlineHeightPct + ((HEADLINE_BOX_SLACK_EM * titleFontSize) / H) * 100),
         anchor: 'top-left',
       },
     });
   }
 
   if (body) {
+    const bodySize = bodyFontSize(body, context);
+    const topPct = title ? bodyTopPct : 10;
+    const centered = centersBody(
+      body,
+      paragraphs,
+      bodySize,
+      headline?.fontSize,
+      builds.steps.length > 0,
+      ((92 - topPct) / 100) * H,
+      0.84 * W,
+    );
+    const bottomPct = centered ? CENTERED_BODY_BOTTOM_PCT : 92;
     layers.push({
       type: 'text',
       id: 'body',
@@ -242,19 +344,20 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
           ? { paragraphs }
           : {}),
         style: {
-          fontSize: bodyFontSize(body, context),
+          fontSize: bodySize,
           fontFamily: getThemeFont(context, 'body'),
           color: theme.colors.text,
           textAlign: 'left',
-          lineHeight: 1.35,
+          lineHeight: BODY_LINE_HEIGHT,
           shadow: shouldUseShadow(context),
+          ...(centered ? { verticalAlign: 'middle' as const } : {}),
         },
       },
       position: {
         x: '8%',
-        y: title ? `${BODY_TOP_PCT}%` : '10%',
+        y: pct(topPct),
         width: '84%',
-        height: title ? `${92 - BODY_TOP_PCT}%` : '82%',
+        height: pct(bottomPct - topPct),
         anchor: 'top-left',
       },
     });

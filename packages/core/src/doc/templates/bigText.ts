@@ -31,7 +31,13 @@
 import type { Layer } from '../../schemas/Doc.js';
 import type { BigTextInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import type { ViewportConfig } from '../../schemas/Viewport.js';
-import { getThemeFont, motionEntrance, themedImageTreatment } from '../utils/themeUtils.js';
+import {
+  getThemeFont,
+  isLightSurface,
+  lightHeadlineWash,
+  motionEntrance,
+  themedImageTreatment,
+} from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { mapAmbientMotion } from './accentImage.js';
 import { isVideoEmbedUrl } from '../../markdown/videoEmbed.js';
@@ -321,7 +327,9 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
     }
   } else {
     // Clean theme surface with a soft primary bloom so the card still has
-    // depth without an image.
+    // depth without an image. A light theme frames the title with a pastel
+    // of its accent at the edges instead (see `lightHeadlineWash`): a dark
+    // primary bloom on a pale surface reads as a smudge behind the words.
     layers.push(
       {
         type: 'shape',
@@ -337,7 +345,9 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
         id: 'bigtext-tint',
         content: {
           shape: 'rect',
-          fill: `radial-gradient(ellipse at 50% ${Math.round(band.y * 100)}%, ${withAlpha(theme.colors.primary, 0.38)} 0%, ${withAlpha(theme.colors.primary, 0.14)} 48%, ${withAlpha(theme.colors.primary, 0)} 78%)`,
+          fill: isLightSurface(context)
+            ? lightHeadlineWash(context, { centerY: band.y * 100 })
+            : `radial-gradient(ellipse at 50% ${Math.round(band.y * 100)}%, ${withAlpha(theme.colors.primary, 0.38)} 0%, ${withAlpha(theme.colors.primary, 0.14)} 48%, ${withAlpha(theme.colors.primary, 0)} 78%)`,
         },
         position: { x: 0, y: 0, width: '100%', height: '100%' },
       },

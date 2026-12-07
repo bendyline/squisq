@@ -31,7 +31,8 @@
     "imageTreatment": {
       "type": "warm",
       "strength": 0.5
-    }
+    },
+    "caption": { "backdrop": "fade" }
   },
   "renderStyle": {
     "name": "cinematic",

@@ -84,8 +84,8 @@ template-params
 - `valueColumns` accepts a header name (any capitalization) or a column position counted from 0.
   A pie uses only the first column it names.
 - The legend lists every slice and is on by default; `showLegend=false` hides it.
-- Slice colors start from the theme's first color scheme, or from `colorScheme` when you set one,
-  and move through the theme's other schemes.
+- Slice colors start from the theme's own accents (its primary, secondary and highlight colors)
+  and move on through its color schemes. Set `colorScheme` to start from one scheme instead.
 - `stacked` and `unit` don't apply to pies.
 
 ## Tips
