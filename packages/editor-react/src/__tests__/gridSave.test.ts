@@ -158,12 +158,11 @@ describe('saveCsvEdits', () => {
     const { bytes, csv } = await ingestCsv(source);
     const container = new MemoryContentContainer();
     // Pre-seed three older backups for the same sidecar (sortable stamps).
-    for (const year of [2020, 2021, 2022]) {
-      await container.writeFile(
-        buildDataBackupPath(PATH, new Date(Date.UTC(year, 0, 1))),
-        encode('old'),
-        'text/csv',
-      );
+    const seeded = [2020, 2021, 2022].map((year) =>
+      buildDataBackupPath(PATH, new Date(Date.UTC(year, 0, 1))),
+    );
+    for (const seededPath of seeded) {
+      await container.writeFile(seededPath, encode('old'), 'text/csv');
     }
 
     const journal = new EditJournal();
@@ -181,8 +180,11 @@ describe('saveCsvEdits', () => {
     expect(result.ok).toBe(true);
     const backups = (await container.listFiles(DATA_BACKUP_PREFIX)).map((entry) => entry.path);
     expect(backups).toHaveLength(3);
-    // The oldest was pruned; the newest holds the ORIGINAL bytes.
-    expect(backups.some((path) => path.includes('2020'))).toBe(false);
+    // The oldest was pruned; the newest holds the ORIGINAL bytes. Compare
+    // whole paths: the new backup's stamp is the wall clock, and a time like
+    // 22:02:09 (`…T220209Z`) contains the substring "2020".
+    expect(backups).not.toContain(seeded[0]);
+    expect(backups).toEqual(expect.arrayContaining([seeded[1], seeded[2]]));
     const newest = [...backups].sort().pop()!;
     expect(decode((await container.readFile(newest))!)).toBe(source);
     // Backup names flatten the sidecar path.
