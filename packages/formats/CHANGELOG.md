@@ -1,3 +1,10 @@
+## @bendyline/squisq-formats [2.8.32](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.8.31...@bendyline/squisq-formats@2.8.32) (2026-12-07)
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.9
+
 ## @bendyline/squisq-formats [2.8.31](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.8.30...@bendyline/squisq-formats@2.8.31) (2026-12-03)
 
 

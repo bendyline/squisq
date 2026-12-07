@@ -1,3 +1,9 @@
+## @bendyline/squisq [2.14.9](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.8...@bendyline/squisq@2.14.9) (2026-12-07)
+
+### Bug Fixes
+
+* Fallback media resolution in frame capture ([#145](https://github.com/bendyline/squisq/issues/145)) ([275915f](https://github.com/bendyline/squisq/commit/275915fca0f6a54fa11b6f08da62bd1e9f24cce0))
+
 ## @bendyline/squisq [2.14.8](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.7...@bendyline/squisq@2.14.8) (2026-12-03)
 
 ### Bug Fixes

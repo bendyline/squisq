@@ -1,3 +1,14 @@
+## @bendyline/squisq-react [2.12.43](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.42...@bendyline/squisq-react@2.12.43) (2026-12-07)
+
+### Bug Fixes
+
+* Fallback media resolution in frame capture ([#145](https://github.com/bendyline/squisq/issues/145)) ([275915f](https://github.com/bendyline/squisq/commit/275915fca0f6a54fa11b6f08da62bd1e9f24cce0))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.9
+
 ## @bendyline/squisq-react [2.12.42](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.41...@bendyline/squisq-react@2.12.42) (2026-12-03)
 
 ### Bug Fixes
