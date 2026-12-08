@@ -52,6 +52,31 @@ describe('parseCellNumber', () => {
     expect(parseCellNumber('12 units')).toBeNull();
     expect(parseCellNumber('5m')).toBeNull(); // ambiguous suffix, deliberately unparsed
     expect(parseCellNumber('two')).toBeNull();
+    expect(parseCellNumber('5 M')).toBeNull(); // a scale, not a unit
+    expect(parseCellNumber('12 GBP')).toBeNull();
+  });
+
+  it('reads a number followed by a unit of measure', () => {
+    expect(parseCellNumber('17.6 GB')).toBeCloseTo(17.6);
+    expect(parseCellNumber('512MB')).toBe(512);
+    expect(parseCellNumber('120 ms')).toBe(120);
+    expect(parseCellNumber('22.5 °C')).toBeCloseTo(22.5);
+    expect(parseCellNumber('3.2x')).toBeCloseTo(3.2);
+    expect(parseCellNumber('1,200 kWh')).toBe(1200);
+    expect(parseCellNumber('45 tok/s')).toBe(45);
+  });
+
+  it('reads a value written with its range or margin as the value', () => {
+    expect(parseCellNumber('88.0 (87–89)')).toBeCloseTo(88);
+    expect(parseCellNumber('87.1 (85.8 - 88.2)')).toBeCloseTo(87.1);
+    expect(parseCellNumber('89.5 (88.4-90.6)')).toBeCloseTo(89.5);
+    expect(parseCellNumber('45% (40%–50%)')).toBe(45);
+    expect(parseCellNumber('$1,200 [$1,100, $1,300]')).toBe(1200);
+    expect(parseCellNumber('4.2 ± 0.3')).toBeCloseTo(4.2);
+    expect(parseCellNumber('4.2 +/- 0.3')).toBeCloseTo(4.2);
+    // Still an accounting negative, not a range.
+    expect(parseCellNumber('(1,234)')).toBe(-1234);
+    expect(parseCellNumber('Qwen (27B-A3B)')).toBeNull();
   });
 });
 
@@ -73,6 +98,12 @@ describe('isNumericColumn', () => {
 
   it('rejects a column with no parseable cells', () => {
     expect(isNumericColumn([['a'], ['b']], 0)).toBe(false);
+  });
+
+  it('counts placeholder cells as missing, not as text', () => {
+    const scores = [['88.0'], ['--'], ['—'], ['N/A'], ['75.7'], ['66.4']];
+    expect(isNumericColumn(scores, 0)).toBe(true);
+    expect(isNumericColumn([['--'], ['N/A']], 0)).toBe(false);
   });
 });
 

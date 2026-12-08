@@ -18,6 +18,37 @@ import type { ChartData, ChartTableData } from './types.js';
 /** Share of non-empty cells that must parse for a column to count as numeric. */
 const NUMERIC_COLUMN_THRESHOLD = 0.6;
 
+/** A number as a range or margin writes its bounds: `87`, `-1.5`, `1,200`, `$40`, `12%`. */
+const BOUND = String.raw`[+\-−]?[$€£¥]?\d[\d,]*(?:\.\d+)?%?`;
+
+/** `88.0 (87–89)`, `88.0 [87, 89]`: a value followed by the range it lies in. */
+const VALUE_WITH_RANGE = new RegExp(
+  String.raw`^(.*?\d.*?)\s*[([]\s*${BOUND}\s*(?:[\-–—]|to|,)\s*${BOUND}\s*[)\]]$`,
+  'iu',
+);
+
+/** `4.2 ± 0.3`, `4.2 +/- 0.3`: a value and its margin. */
+const VALUE_WITH_MARGIN = new RegExp(String.raw`^(.*?\d.*?)\s*(?:±|\+/-|\+-)\s*${BOUND}$`, 'u');
+
+/** A number followed by a word that may be a unit: `17.6 GB`, `120ms`. */
+const TRAILING_UNIT = /^(.*\d\.?)\s*([^\d\s.,%()]{1,5})$/u;
+
+/**
+ * Units of measure a cell may carry after its number: sizes, durations,
+ * rates, frequencies, power, mass, length and temperature. Never a bare
+ * scale letter (`K`, `m`, `B`), which would multiply the value, not label it.
+ */
+const MEASUREMENT_UNIT =
+  /^(?:[KMGTP]i?B|[kmgt]b|bytes?|bps|[KMG]bps|ns|µs|us|ms|sec|secs|min|mins|hrs?|[kMG]?Hz|[kMG]?W|[kM]?Wh|kg|mg|lbs?|oz|km|cm|mm|mi|ft|°[CF]|°|pts?|x|×|fps|tok\/s|t\/s)$/u;
+
+/** Cells that stand for "no value": a gap, not text. */
+const PLACEHOLDER_CELL = /^(?:[-–—]+|n\/?a|tbd|tba|\?+|…|\.\.\.)$/iu;
+
+/** True when `cell` is a placeholder for a missing value (`--`, `—`, `N/A`). */
+export function isPlaceholderCell(cell: string): boolean {
+  return PLACEHOLDER_CELL.test(cell.trim());
+}
+
 function cellText(cell: unknown): string {
   if (typeof cell === 'string') return cell;
   if (cell === null || cell === undefined) return '';
@@ -42,14 +73,26 @@ export function normalizeChartTable(table: { headers?: unknown; rows?: unknown }
  * Parse one table cell to a number, or null when it isn't numeric.
  *
  * Handles: `$1,234.56`, `45%`, `(300)` (accounting negative), `1 234`
- * (thin-space grouping), leading `+`/`-`. Placeholder cells (`—`, `N/A`,
- * empty) and mixed text (`12 units`) return null. K/M/B suffixes are
- * deliberately not parsed — "5m" is ambiguous between millions and metres.
+ * (thin-space grouping), leading `+`/`-`, a unit of measure after the
+ * number (`17.6 GB`, `120 ms`, `22.5 °C`), and a value written with its
+ * range or margin (`88.0 (87–89)`, `4.2 ± 0.3`), which reads as the value.
+ * Placeholder cells (`—`, `--`, `N/A`, empty) and mixed text (`12 units`)
+ * return null. K/M/B suffixes are deliberately not parsed — "5m" is
+ * ambiguous between millions and metres — and neither is any word outside
+ * `MEASUREMENT_UNIT`, so a scale word never passes as a unit.
  */
 export function parseCellNumber(raw: string): number | null {
   if (typeof raw !== 'string') return null;
   let text = raw.trim();
   if (!text) return null;
+
+  // A value with its range or margin: the value is the number.
+  const ranged = VALUE_WITH_RANGE.exec(text) ?? VALUE_WITH_MARGIN.exec(text);
+  if (ranged) text = ranged[1].trim();
+
+  // A unit of measure after the number is formatting, like a currency sign.
+  const unit = TRAILING_UNIT.exec(text);
+  if (unit && MEASUREMENT_UNIT.test(unit[2])) text = unit[1].trim();
 
   // Accounting negative: (1,234) → -1234
   let negative = false;
@@ -81,7 +124,8 @@ export function isNumericColumn(rows: string[][], colIndex: number): boolean {
   let numeric = 0;
   for (const row of rows) {
     const cell = (row[colIndex] ?? '').trim();
-    if (!cell) continue;
+    // A placeholder ("--", "N/A") marks a missing value, not text.
+    if (!cell || isPlaceholderCell(cell)) continue;
     nonEmpty += 1;
     if (parseCellNumber(cell) !== null) numeric += 1;
   }

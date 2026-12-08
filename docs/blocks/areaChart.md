@@ -33,8 +33,8 @@ color. For several series that cross each other often, a plain line chart stays 
 - **Values** — every other column that holds numbers, unless `valueColumns` lists the ones to
   use. Each becomes a line with a translucent fill beneath it; with two or more, a legend names
   them and the fills overlap.
-- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign, or
-  accounting parentheses. A cell that isn't a number, such as `—`, breaks the line and its fill
+- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign,
+  accounting parentheses, a unit of measure (`17.6 GB`), or a range (`88.0 (87–89)` reads as 88). A cell that isn't a number, such as `—`, breaks the line and its fill
   there.
 - **Heading** — the chart's title.
 - **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the

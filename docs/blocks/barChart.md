@@ -28,9 +28,10 @@ bottom, [Column Chart](columnChart.md) reads more naturally; for parts of a whol
 - **Labels** — the first column, unless `labelColumn` names another.
 - **Values** — every other column that holds numbers, unless `valueColumns` lists the ones to
   use. Two or more value columns draw grouped bars, one color per column, with a legend.
-- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign, or
-  accounting parentheses: `$48,200`, `12%`, and `(300)` all read as numbers. A cell that isn't a
-  number, such as `—` or `n/a`, leaves a gap. Suffixes like `5K` aren't read.
+- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign,
+  accounting parentheses, a unit of measure, or a range: `$48,200`, `12%`, `(300)`, `17.6 GB` and
+  `88.0 (87–89)` all read as numbers. A cell that isn't a number, such as `—` or `n/a`, leaves a
+  gap. Suffixes like `5K` aren't read.
 - **Heading** — the chart's title.
 - **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
   chart, so a caption or the point the chart makes belongs here.

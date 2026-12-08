@@ -260,6 +260,7 @@ export {
 export {
   buildChartData,
   isNumericColumn,
+  isPlaceholderCell,
   normalizeChartTable,
   parseCellNumber,
   resolveColumnRef,
