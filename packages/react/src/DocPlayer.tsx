@@ -45,6 +45,7 @@ import type {
 } from '@bendyline/squisq/schemas';
 import {
   isTemplateBlock,
+  getBlockAtTime,
   getCaptionAtTime,
   resolveMediaSchedule,
   getDocPlaybackDuration,
@@ -818,19 +819,18 @@ function DocPlayerContent({
       // React has committed the requested block/captions. Advance CSS
       // animations (Ken Burns, transitions) to the same timeline position.
       // Without this, animations restart from zero on each seek.
-      // Find the active block (and the block before it, the only one that can
-      // be exiting underneath it during a crossfade) by start time.
-      let activeIndex = -1;
-      for (let i = expandedBlocks.length - 1; i >= 0; i--) {
-        if (time >= expandedBlocks[i].startTime) {
-          activeIndex = i;
-          break;
-        }
-      }
+      // The active block (and the one before it, the only one that can be
+      // exiting) is the one React rendered: getBlockAtTime, clock clamped at zero
+      // like `blockTime`. A strict `time >= startTime` disagreed in the
+      // millisecond before a start, which getBlockAtTime counts as the new block:
+      // its entrance was seeked on the outgoing block's clock, long finished, so
+      // a frame landing there flashed the incoming slide at full opacity.
+      const activeBlock = getBlockAtTime(expandedBlocks, time);
+      const activeIndex = activeBlock ? expandedBlocks.indexOf(activeBlock) : -1;
       const blockStartTime = activeIndex >= 0 ? expandedBlocks[activeIndex].startTime : 0;
       const previousStartTime =
         activeIndex > 0 ? expandedBlocks[activeIndex - 1].startTime : blockStartTime;
-      const elapsedMs = (time - blockStartTime) * 1000;
+      const elapsedMs = Math.max(0, time - blockStartTime) * 1000;
       const previousElapsedMs = (time - previousStartTime) * 1000;
       // A capture host may supply decoded frames for some videos; anything it
       // declines is seeked on the element itself.
@@ -877,7 +877,7 @@ function DocPlayerContent({
 
       // Seek <video> elements in the active block to the correct clip position,
       // read from the data-clip-*/data-start-at/data-cuts attributes VideoLayer sets.
-      const blockElapsed = time - blockStartTime;
+      const blockElapsed = Math.max(0, time - blockStartTime);
       const videoSeekPromises: Promise<void>[] = [];
       const activeBlockEl = root.querySelector('.doc-player__block--active');
       if (activeBlockEl) {
