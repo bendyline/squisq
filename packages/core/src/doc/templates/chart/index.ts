@@ -4,6 +4,7 @@ export * from './types.js';
 export {
   parseCellNumber,
   isNumericColumn,
+  isPlaceholderCell,
   resolveColumnRef,
   buildChartData,
   normalizeChartTable,

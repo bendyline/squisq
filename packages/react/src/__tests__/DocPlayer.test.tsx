@@ -1263,6 +1263,45 @@ describe('DocPlayer smoke test', () => {
     requestFrame.mockRestore();
   });
 
+  it('seeks an entering block on its own clock in the millisecond before its start', async () => {
+    // At 30 fps a frame lands just before a start like 24.634 (frame 739 is
+    // 24.63333). getBlockAtTime already counts it as the new block, so React
+    // draws that block entering; its entrance must be seeked to zero, not on
+    // the outgoing block's clock, where it had long finished and the slide
+    // flashed at full opacity for one frame before its crossfade.
+    const observed: Array<SquisqRenderAPI | null> = [];
+    const { container } = render(
+      <DocPlayer
+        doc={docWithTransition()}
+        renderMode
+        audioController={controller({ currentTime: 0, totalDuration: 10 })}
+        onRenderAPIReady={(api) => observed.push(api)}
+      />,
+    );
+    const api = observed[observed.length - 1]!;
+    const entrance = {
+      effect: {
+        get target() {
+          return container.querySelector('[data-block-id="second"]');
+        },
+      },
+      currentTime: null as number | null,
+      playState: 'running',
+      pause: vi.fn(),
+    };
+    Object.defineProperty(container.querySelector('.doc-player')!, 'getAnimations', {
+      configurable: true,
+      value: () => [entrance],
+    });
+
+    await act(async () => api.seekTo(5 - 0.000667));
+
+    expect(
+      container.querySelector('.doc-player__block--active [data-block-id="second"]'),
+    ).toBeTruthy();
+    expect(entrance.currentTime).toBe(0);
+  });
+
   it('keeps the paint gate for block changes but not for seeks within a block', async () => {
     const requestFrame = vi
       .spyOn(window, 'requestAnimationFrame')

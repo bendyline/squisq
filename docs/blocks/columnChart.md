@@ -30,8 +30,8 @@ room; to show a trend over many periods, [Line Chart](lineChart.md) is clearer.
   when there are too many to fit, every other one (or fewer) is shown.
 - **Values** — every other column that holds numbers, unless `valueColumns` lists the ones to
   use. Two or more value columns draw grouped columns, one color per column, with a legend.
-- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign, or
-  accounting parentheses. A cell that isn't a number leaves a gap. Negative values hang below
+- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign,
+  accounting parentheses, a unit of measure (`17.6 GB`), or a range (`88.0 (87–89)` reads as 88). A cell that isn't a number leaves a gap. Negative values hang below
   the baseline.
 - **Heading** — the chart's title.
 - **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the

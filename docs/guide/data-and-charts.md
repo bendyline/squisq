@@ -189,10 +189,14 @@ the same settings and shows the summary as a table.
 
 Cells are text, so the chart reads each one as a number when it can. Currency symbols (`$ € £ ¥`),
 a trailing `%`, thousands separators (`1,234` or `1 234`), a leading `+` or `-`, and accounting
-negatives (`(300)`) are all understood. `K`, `M`, and `B` suffixes are not — `5m` could be millions
-or meters. A cell that isn't a number (`—`, `N/A`, `12 units`) is a gap, never a zero.
+negatives (`(300)`) are all understood. So is a unit of measure after the number — `17.6 GB`,
+`120 ms`, `22.5 °C`, `3 lb`, `45 tok/s` — and a value written with its range or margin, which reads
+as the value: `88.0 (87–89)` is 88, `4.2 ± 0.3` is 4.2. `K`, `M`, and `B` suffixes are not read —
+`5m` could be millions or meters — and neither is a word that isn't a unit of measure. A cell that
+isn't a number (`—`, `N/A`, `12 units`) is a gap, never a zero.
 
-A column counts as numeric when at least 60% of its filled cells are numbers. A pie or donut skips
+A column counts as numeric when at least 60% of its filled cells are numbers. Placeholder cells
+(`--`, `—`, `N/A`, `TBD`) count as empty, not as text, so a column with a few of them still charts. A pie or donut skips
 rows that are zero or negative.
 
 If no column of numbers is found, the block shows its body as an ordinary content slide, so a

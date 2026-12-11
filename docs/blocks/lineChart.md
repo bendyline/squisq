@@ -38,8 +38,8 @@ line, use [Area Chart](areaChart.md).
   so the rows should already be in order and evenly spaced in time.
 - **Values** — every other column that holds numbers, unless `valueColumns` lists the ones to
   use. Each becomes a line in its own color; with two or more, a legend names them.
-- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign, or
-  accounting parentheses. A cell that isn't a number, such as `—`, breaks the line there.
+- **Numbers** — cells can carry currency symbols, thousands separators, a percent sign,
+  accounting parentheses, a unit of measure (`17.6 GB`), or a range (`88.0 (87–89)` reads as 88). A cell that isn't a number, such as `—`, breaks the line there.
 - **Heading** — the chart's title.
 - **Other text** — not drawn on the slide. Page view and Word and PDF exports show it under the
   chart, so a caption or the point the chart makes belongs here.
