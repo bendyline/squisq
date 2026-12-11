@@ -1,3 +1,14 @@
+## @bendyline/squisq-editor-react [2.14.10](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.14.9...@bendyline/squisq-editor-react@2.14.10) (2026-12-11)
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.10
+* **@bendyline/squisq-formats:** upgraded to 2.8.33
+* **@bendyline/squisq-grid-react:** upgraded to 2.11.60
+* **@bendyline/squisq-react:** upgraded to 2.12.44
+* **@bendyline/squisq-video-react:** upgraded to 2.5.47
+
 ## @bendyline/squisq-editor-react [2.14.9](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.14.8...@bendyline/squisq-editor-react@2.14.9) (2026-12-07)
 
 ### Bug Fixes

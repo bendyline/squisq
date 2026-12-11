@@ -1,3 +1,9 @@
+## @bendyline/squisq [2.14.10](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.9...@bendyline/squisq@2.14.10) (2026-12-11)
+
+### Bug Fixes
+
+* Chart parsing improvements ([#146](https://github.com/bendyline/squisq/issues/146)) ([c0c066b](https://github.com/bendyline/squisq/commit/c0c066bd6ec480ebc5c2de4e3c30e55dd4fad19a))
+
 ## @bendyline/squisq [2.14.9](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.8...@bendyline/squisq@2.14.9) (2026-12-07)
 
 ### Bug Fixes

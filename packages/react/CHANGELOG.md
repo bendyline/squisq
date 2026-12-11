@@ -1,3 +1,14 @@
+## @bendyline/squisq-react [2.12.44](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.43...@bendyline/squisq-react@2.12.44) (2026-12-11)
+
+### Bug Fixes
+
+* Chart parsing improvements ([#146](https://github.com/bendyline/squisq/issues/146)) ([c0c066b](https://github.com/bendyline/squisq/commit/c0c066bd6ec480ebc5c2de4e3c30e55dd4fad19a))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.14.10
+
 ## @bendyline/squisq-react [2.12.43](https://github.com/bendyline/squisq/compare/@bendyline/squisq-react@2.12.42...@bendyline/squisq-react@2.12.43) (2026-12-07)
 
 ### Bug Fixes
