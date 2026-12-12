@@ -93,6 +93,7 @@ import {
   Move,
   MoveRight,
   PaintBucket,
+  PanelTopBottomDashed,
   Paperclip,
   Pause,
   Pencil,
@@ -256,6 +257,7 @@ export const CHROME_ICONS: Readonly<Record<string, LucideIcon>> = {
   // Lucide-only glyphs, named directly by a call site
   'layout-template': LayoutTemplate,
   'file-cog': FileCog,
+  'panel-top-bottom-dashed': PanelTopBottomDashed,
   'settings-2': Settings2,
   'flip-horizontal': FlipHorizontal2,
   'picture-in-picture': PictureInPicture2,

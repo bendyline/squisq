@@ -91,6 +91,11 @@ export function PaginatedDocView({
             startBlock: index === 0 ? doc.startBlock : undefined,
           }}
           thinMargins={linearViewProps?.thinMargins ?? true}
+          headerFooter={
+            linearViewProps?.headerFooter === false
+              ? false
+              : { ...linearViewProps?.headerFooter, page: index + 1, pages: doc.blocks.length }
+          }
         />
       ),
     }));

@@ -50,6 +50,8 @@ import { buildContainer } from '../shared/container.js';
 import { extToMime } from '../shared/images.js';
 import type { ExtractedFileTheme } from '../infer/types.js';
 import type { AnalyzedLayout, PptxLayoutInference } from './layouts.js';
+import { SlideChromeCollector } from './headerFooterImport.js';
+import { HEADER_FOOTER_FRONTMATTER_KEYS } from '@bendyline/squisq/doc';
 
 /** Conventional main part path; the root `officeDocument` rel wins when present. */
 const PPTX_MAIN_PART = 'ppt/presentation.xml';
@@ -91,6 +93,8 @@ interface ImportContext {
   inference?: PptxLayoutInference;
   /** Generated custom templates actually referenced by ≥1 slide annotation. */
   usedCustomTemplates: Map<string, CustomTemplateDefinition>;
+  /** Header/footer shapes, kept out of the slides' body text. */
+  chrome: SlideChromeCollector;
 }
 
 async function orderedSlidePaths(pkg: OoxmlPackage, mainPart: string): Promise<string[]> {
@@ -372,6 +376,7 @@ async function convertSlide(
   const shapes = doc.getElementsByTagNameNS(NS_PML, 'sp');
   for (let s = 0; s < shapes.length; s++) {
     const sp = shapes[s]!;
+    if (ctx.chrome.take(sp, index)) continue;
     const txBody = sp.getElementsByTagNameNS(NS_PML, 'txBody');
     if (!txBody.length) continue;
     const paras = txBody[0]!.getElementsByTagNameNS(NS_DRAWINGML, 'p');
@@ -484,6 +489,7 @@ async function importDocument(
     extractedImages: new Map(),
     imageCounter: 0,
     usedCustomTemplates: new Map(),
+    chrome: new SlideChromeCollector(),
   };
 
   const inferTheme = options.inferTheme !== false;
@@ -523,7 +529,8 @@ async function importDocument(
     }
   }
 
-  const paths = await orderedSlidePaths(pkg, requireMainPartPath(pkg, PPTX_MAIN_PART, 'PPTX'));
+  const mainPart = requireMainPartPath(pkg, PPTX_MAIN_PART, 'PPTX');
+  const paths = await orderedSlidePaths(pkg, mainPart);
   const children: MarkdownBlockNode[] = [];
   for (let i = 0; i < paths.length; i++) {
     children.push(...(await convertSlide(paths[i]!, i, ctx)));
@@ -552,6 +559,14 @@ async function importDocument(
       if (payload) frontmatter[FRONTMATTER_CUSTOM_TEMPLATES_KEY] = payload;
     }
   }
+  // A deck numbered from 0 has an unnumbered cover first.
+  const firstSlideNum = (await getPartXml(pkg, mainPart))?.documentElement?.getAttribute(
+    'firstSlideNum',
+  );
+  const numbered = paths.length - (firstSlideNum === '0' ? 1 : 0);
+  const { header, footer } = ctx.chrome.result(paths.length, numbered);
+  if (header) frontmatter[HEADER_FOOTER_FRONTMATTER_KEYS.header] = header;
+  if (footer) frontmatter[HEADER_FOOTER_FRONTMATTER_KEYS.footer] = footer;
   if (Object.keys(frontmatter).length > 0) doc.frontmatter = frontmatter;
 
   return { doc, ctx };

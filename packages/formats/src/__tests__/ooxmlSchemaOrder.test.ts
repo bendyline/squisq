@@ -260,6 +260,25 @@ describe('DOCX w:rPr child order (ECMA-376 EG_RPrBase)', () => {
     expect(collectViolations(xml, ['w:pPr'], W_PPR_SEQUENCE)).toEqual([]);
   });
 
+  it('orders the header and footer parts, and their styles, by the schema', async () => {
+    const doc = {
+      ...RICH_DOC,
+      frontmatter: {
+        'squisq-header': '**Acme** | *Q3*',
+        'squisq-footer': '| {[date]} | Page {[page]} of {[pages]}',
+      },
+    };
+    const zip = await JSZip.loadAsync(await markdownDocToDocx(doc));
+    for (const part of ['word/header1.xml', 'word/footer1.xml', 'word/styles.xml']) {
+      const xml = await zip.file(part)!.async('text');
+      expect(collectViolations(xml, ['w:pPr'], W_PPR_SEQUENCE), part).toEqual([]);
+      // The footer's runs are plain (no theme color): nothing to order there.
+      if (part !== 'word/footer1.xml') {
+        expect(collectViolations(xml, ['w:rPr'], W_RPR_SEQUENCE), part).toEqual([]);
+      }
+    }
+  });
+
   it('puts w:rFonts before w:b/w:i/w:color on a bold inline-code run', async () => {
     const buffer = await markdownDocToDocx(RICH_DOC);
     const zip = await JSZip.loadAsync(buffer);

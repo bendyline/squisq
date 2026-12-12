@@ -252,7 +252,12 @@ describe('<Toolbar> document actions', () => {
     renderToolbar(<HostExport onPdf={() => {}} />);
 
     const menu = openDocumentMenu();
-    expect(menuRows(menu)).toEqual(['Document settings', 'Custom layouts', 'Export']);
+    expect(menuRows(menu)).toEqual([
+      'Document settings',
+      'Header and footer',
+      'Custom layouts',
+      'Export',
+    ]);
 
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Document settings' }));
     expect(document.querySelector('.squisq-toolbar-document-menu')).toBeNull();
@@ -271,7 +276,12 @@ describe('<Toolbar> document actions', () => {
     expect(menu.getAttribute('aria-label')).toBe('Export');
 
     fireEvent.click(within(menu).getByRole('menuitem', { name: /back to document actions/i }));
-    expect(menuRows(menu)).toEqual(['Document settings', 'Custom layouts', 'Export']);
+    expect(menuRows(menu)).toEqual([
+      'Document settings',
+      'Header and footer',
+      'Custom layouts',
+      'Export',
+    ]);
 
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Export' }));
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'PDF' }));
@@ -286,7 +296,12 @@ describe('<Toolbar> document actions', () => {
     const menu = openDocumentMenu();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Export' }));
     fireEvent.keyDown(within(menu).getByRole('menuitem', { name: 'PDF' }), { key: 'Escape' });
-    expect(menuRows(menu)).toEqual(['Document settings', 'Custom layouts', 'Export']);
+    expect(menuRows(menu)).toEqual([
+      'Document settings',
+      'Header and footer',
+      'Custom layouts',
+      'Export',
+    ]);
 
     fireEvent.keyDown(document.activeElement ?? menu, { key: 'Escape' });
     expect(document.querySelector('.squisq-toolbar-document-menu')).toBeNull();
@@ -394,7 +409,12 @@ describe('<Toolbar> document actions', () => {
 
     expect(overflowed('Version history')).toBe(true);
     const menu = openDocumentMenu();
-    expect(menuRows(menu)).toEqual(['Document settings', 'Custom layouts', 'Version history']);
+    expect(menuRows(menu)).toEqual([
+      'Document settings',
+      'Header and footer',
+      'Custom layouts',
+      'Version history',
+    ]);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Version history' }));
     expect(await screen.findByRole('dialog', { name: 'Version history' })).toBeTruthy();
   });

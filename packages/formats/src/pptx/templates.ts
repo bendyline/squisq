@@ -32,6 +32,8 @@ export function buildPresentationXml(
   embeddedFonts: Array<{ typeface: string; relId: string }> = [],
   /** Present when any slide carries speaker notes. */
   notesMasterRelId?: string,
+  /** The first slide's number, when not 1. */
+  firstSlideNumber?: number,
 ): string {
   const sldIdList: string[] = [];
   for (let i = 0; i < slideCount; i++) {
@@ -54,6 +56,9 @@ export function buildPresentationXml(
   return (
     xmlDeclaration() +
     `<p:presentation xmlns:a="${NS_DRAWINGML}" xmlns:r="${NS_R}" xmlns:p="${NS_PML}"` +
+    (firstSlideNumber !== undefined && firstSlideNumber !== 1
+      ? ` firstSlideNum="${Math.round(firstSlideNumber)}"`
+      : '') +
     ` saveSubsetFonts="1">` +
     `<p:sldMasterIdLst>` +
     `<p:sldMasterId id="2147483648" r:id="${slideMasterRelId}"/>` +

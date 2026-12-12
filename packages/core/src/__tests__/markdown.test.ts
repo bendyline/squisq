@@ -1352,6 +1352,30 @@ describe('setFrontmatterValues — list values', () => {
   });
 });
 
+describe('setFrontmatterValues — text that only looks like a flow collection', () => {
+  // Only a real JSON object/array goes out bare; anything else that starts
+  // with a bracket or a sequence dash is quoted so other YAML parsers read it.
+  it.each([
+    ['{[page]} of {[pages]}', '"{[page]} of {[pages]}"'],
+    ['[Draft] Plan', '"[Draft] Plan"'],
+    ['- {[page]} -', '"- {[page]} -"'],
+    ['{not json', '"{not json"'],
+  ])('quotes %j and reads it back unchanged', (value, written) => {
+    const out = setFrontmatterValues('# Body\n', { 'squisq-footer': value });
+    expect(out).toBe(`---\nsquisq-footer: ${written}\n---\n# Body\n`);
+    expect(parseMarkdown(out).frontmatter).toEqual({ 'squisq-footer': value });
+  });
+
+  it('still writes a compact JSON payload bare', () => {
+    const out = setFrontmatterValues('# Body\n', { payload: '[{"a":1}]' });
+    expect(out).toBe('---\npayload: [{"a":1}]\n---\n# Body\n');
+  });
+
+  it('leaves a dash inside a word unquoted', () => {
+    expect(setFrontmatterValues('# Body\n', { k: '-5x' })).toBe('---\nk: -5x\n---\n# Body\n');
+  });
+});
+
 describe('renameFrontmatterKeys', () => {
   it('renames a key in place, keeping its value and position', () => {
     const source = '---\ntitle: T\nauthor: Ines\ndate: 2026-01-02\n---\n\n# Body\n';

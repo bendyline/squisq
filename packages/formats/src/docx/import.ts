@@ -20,7 +20,13 @@
  */
 
 import type { Doc } from '@bendyline/squisq/schemas';
-import { markdownToDoc } from '@bendyline/squisq/doc';
+import {
+  HEADER_FOOTER_FRONTMATTER_KEYS,
+  formatHeaderFooterSource,
+  markdownToDoc,
+  splitHeaderFooterZones,
+  type HeaderFooterAlign,
+} from '@bendyline/squisq/doc';
 import { findBlockVideoEmbed, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import { readWordVideo } from './videoEmbed.js';
 import type {
@@ -48,7 +54,6 @@ import type {
   MarkdownBreak,
   MarkdownFootnoteReference,
   MarkdownFootnoteDefinition,
-  MarkdownContainerDirective,
 } from '@bendyline/squisq/markdown';
 
 import {
@@ -118,9 +123,9 @@ export async function docxToMarkdownDoc(
     return { type: 'document', children: [] };
   }
 
-  const blocks = await convertDocumentStories(body, ctx);
+  const { blocks, frontmatter } = await convertDocumentStories(body, ctx);
 
-  const doc: MarkdownDocument = { type: 'document', children: blocks };
+  const doc: MarkdownDocument = { type: 'document', children: blocks, ...frontmatter };
   // Word numbers its notes and gives them no label, so the identifiers above
   // are this importer's invention (`fn1`, `endnote2`). Renumber to what a
   // reader expects — and to what the author most likely typed — so a
@@ -173,8 +178,8 @@ export async function docxToContainer(
   const body = getFirstElement(documentXml, 'body');
   if (!body) return buildContainer('', []);
 
-  const blocks = await convertDocumentStories(body, ctx);
-  const markdownDoc: MarkdownDocument = { type: 'document', children: blocks };
+  const { blocks, frontmatter } = await convertDocumentStories(body, ctx);
+  const markdownDoc: MarkdownDocument = { type: 'document', children: blocks, ...frontmatter };
 
   return buildContainer(stringifyMarkdown(markdownDoc), ctx.extractedImages);
 }
@@ -184,6 +189,11 @@ export async function docxToContainer(
 // ============================================
 
 interface ImportContext {
+  /**
+   * Converting a header or footer story: tabs mark zone boundaries and
+   * PAGE / NUMPAGES / DATE fields become placeholders.
+   */
+  headerFooterStory?: boolean;
   /** Style ID → heading depth mapping (from styles.xml) */
   headingStyles: Map<string, number>;
   /** Style IDs that represent blockquotes */
@@ -413,68 +423,173 @@ async function parseEndnotes(pkg: OoxmlPackage, ctx: ImportContext): Promise<voi
 // ============================================
 
 /**
- * Convert the main story plus the related header/footer stories. Header and
- * footer blocks live in named directives so Markdown consumers can distinguish
- * them from body content and the DOCX exporter can put them back in the right
- * OOXML parts.
+ * Convert the main story, plus the document's header and footer: those
+ * become the `squisq-header` / `squisq-footer` frontmatter every rendition
+ * draws, rather than body content.
  */
 async function convertDocumentStories(
   body: Element,
   ctx: ImportContext,
-): Promise<MarkdownBlockNode[]> {
+): Promise<{ blocks: MarkdownBlockNode[]; frontmatter: { frontmatter?: Record<string, string> } }> {
   const bodyBlocks = await convertBody(body, ctx);
-  const headers = await convertRelatedStories(body, ctx, 'header');
-  const footers = await convertRelatedStories(body, ctx, 'footer');
+  const stories: Record<string, string> = {};
+  for (const kind of ['header', 'footer'] as const) {
+    const source = await readHeaderFooterStory(body, ctx, kind);
+    if (source) stories[HEADER_FOOTER_FRONTMATTER_KEYS[kind]] = source;
+  }
   const noteDefinitions = await convertNoteDefinitions(ctx);
-  return [...bodyBlocks, ...headers, ...footers, ...noteDefinitions];
+  return {
+    blocks: [...bodyBlocks, ...noteDefinitions],
+    frontmatter: Object.keys(stories).length > 0 ? { frontmatter: stories } : {},
+  };
 }
 
-async function convertRelatedStories(
+/** Marks a tab in a header or footer paragraph: where one zone ends and the next begins. */
+const ZONE_BREAK = '\uE0F0';
+
+/** The placeholder a header/footer field stands for, or null for any other field. */
+function fieldPlaceholder(instruction: string | null): string | null {
+  const trimmed = instruction?.trim() ?? '';
+  const name = trimmed.split(/\s+/)[0]?.toUpperCase();
+  if (name === 'PAGE') return '{[page]}';
+  if (name === 'NUMPAGES' || name === 'SECTIONPAGES') return '{[pages]}';
+  if (name === 'DATE') {
+    const picture = /\\@\s*"([^"]*)"/.exec(trimmed)?.[1] ?? '';
+    if (/y{4}-M{2}-d{2}/.test(picture)) return '{[date:iso]}';
+    if (/M{3,}/.test(picture)) return '{[date]}';
+    // Word's DATE with no picture is the short form.
+    return '{[date:short]}';
+  }
+  return null;
+}
+
+/**
+ * One header or footer story as `squisq-header` / `squisq-footer` source:
+ * Word's default story (else its first-page, then even-page one), one row
+ * per paragraph or table row. Word's first-page and even-page variants are
+ * not carried.
+ */
+async function readHeaderFooterStory(
   body: Element,
   ctx: ImportContext,
   kind: 'header' | 'footer',
-): Promise<MarkdownContainerDirective[]> {
-  const relationshipTypeSuffix = `/${kind}`;
-  const referenceName = `${kind}Reference`;
+): Promise<string | null> {
   const referenceTypes = new Map<string, string>();
-  for (const reference of getAllElements(body, referenceName)) {
+  for (const reference of getAllElements(body, `${kind}Reference`)) {
     const id = reference.getAttributeNS(NS_R, 'id') ?? reference.getAttribute('r:id');
-    if (id) referenceTypes.set(id, getAttr(reference, 'type') ?? 'default');
+    if (id && !referenceTypes.has(id))
+      referenceTypes.set(id, getAttr(reference, 'type') ?? 'default');
   }
+  const rank = (id: string): number =>
+    ({ default: 0, first: 1, even: 2 })[referenceTypes.get(id) ?? ''] ?? 3;
+  const candidates = [...ctx.documentRels.values()]
+    .filter((rel) => rel.type.endsWith(`/${kind}`))
+    .sort((a, b) => rank(a.id) - rank(b.id));
 
   const documentRelationships = ctx.documentRels;
   const previousPartPath = ctx.currentPartPath;
-  const results: MarkdownContainerDirective[] = [];
-
-  for (const relationship of documentRelationships.values()) {
-    if (!relationship.type.endsWith(relationshipTypeSuffix)) continue;
-
+  for (const relationship of candidates) {
     const partPath = resolveTarget(baseDirOf(ctx.mainPartPath), relationship.target);
     const part = await getPartXml(ctx.pkg, partPath);
     if (!part?.documentElement) continue;
-
     const partRelationships = await getPartRelationships(ctx.pkg, partPath);
     ctx.documentRels = new Map(partRelationships.map((rel) => [rel.id, rel]));
     ctx.currentPartPath = partPath;
+    ctx.headerFooterStory = true;
     try {
-      const children = await convertBody(part.documentElement, ctx);
-      if (children.length === 0) continue;
-      results.push({
-        type: 'containerDirective',
-        name: `docx-${kind}`,
-        attributes: {
-          type: referenceTypes.get(relationship.id) ?? 'default',
-          source: partPath,
-        },
-        children,
-      });
+      const source = formatHeaderFooterSource(await storyRows(part.documentElement, ctx));
+      if (source) return source;
     } finally {
       ctx.documentRels = documentRelationships;
       ctx.currentPartPath = previousPartPath;
+      ctx.headerFooterStory = false;
     }
   }
+  return null;
+}
 
-  return results;
+type ZoneRow = Partial<Record<HeaderFooterAlign, string>>;
+
+async function storyRows(container: Element, ctx: ImportContext): Promise<ZoneRow[]> {
+  const rows: ZoneRow[] = [];
+  for (const child of Array.from(container.children)) {
+    if (child.localName === 'p') {
+      const row = await paragraphRow(child, ctx);
+      if (row) rows.push(row);
+    } else if (child.localName === 'tbl') {
+      // A header laid out as a table: its cells are the zones.
+      for (const tr of Array.from(child.children).filter((el) => el.localName === 'tr')) {
+        const cells: MarkdownInlineNode[][] = [];
+        for (const tc of Array.from(tr.children).filter((el) => el.localName === 'tc')) {
+          const nodes: MarkdownInlineNode[] = [];
+          for (const p of Array.from(tc.children).filter((el) => el.localName === 'p')) {
+            const inlines = (await convertRuns(p, ctx)).filter((node) => node.type !== 'break');
+            if (inlines.length === 0) continue;
+            if (nodes.length > 0) nodes.push({ type: 'text', value: ' ' });
+            nodes.push(...inlines);
+          }
+          cells.push(nodes);
+        }
+        const row = zonesToRow(cells.map(zoneSource), null);
+        if (row) rows.push(row);
+      }
+    } else if (child.localName === 'sdt') {
+      const content = getFirstChildElement(child, 'sdtContent');
+      if (content) rows.push(...(await storyRows(content, ctx)));
+    }
+  }
+  return rows;
+}
+
+async function paragraphRow(p: Element, ctx: ImportContext): Promise<ZoneRow | null> {
+  const nodes = (await convertRuns(p, ctx)).filter((node) => node.type !== 'break');
+  const zones: MarkdownInlineNode[][] = [[]];
+  for (const node of nodes) {
+    if (node.type !== 'text' || !node.value.includes(ZONE_BREAK)) {
+      zones[zones.length - 1].push(node);
+      continue;
+    }
+    node.value.split(ZONE_BREAK).forEach((value, index) => {
+      if (index > 0) zones.push([]);
+      if (value) zones[zones.length - 1].push({ type: 'text', value });
+    });
+  }
+  const pPr = getFirstChildElement(p, 'pPr');
+  const jc = pPr ? getAttr(getFirstChildElement(pPr, 'jc') ?? pPr, 'val') : null;
+  return zonesToRow(zones.map(zoneSource), jc);
+}
+
+/** Zone sources → aligned zones: by tab count, else by the paragraph's alignment. */
+function zonesToRow(parts: string[], justification: string | null): ZoneRow | null {
+  if (parts.every((part) => !part)) return null;
+  if (parts.length === 1) {
+    const align: HeaderFooterAlign =
+      justification === 'center'
+        ? 'center'
+        : justification === 'right' || justification === 'end'
+          ? 'right'
+          : 'left';
+    return { [align]: parts[0] };
+  }
+  const row: ZoneRow = {};
+  if (parts[0]) row.left = parts[0];
+  const middle = parts.slice(1, -1).filter(Boolean).join(' ');
+  if (middle) row.center = middle;
+  if (parts[parts.length - 1]) row.right = parts[parts.length - 1];
+  return row;
+}
+
+/** One zone's inline content as Markdown, its own ` | ` escaped so it stays one zone. */
+function zoneSource(nodes: MarkdownInlineNode[]): string {
+  if (nodes.length === 0) return '';
+  const markdown = stringifyMarkdown({
+    type: 'document',
+    children: [{ type: 'paragraph', children: nodes }],
+  })
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = splitHeaderFooterZones(markdown);
+  return parts.length > 1 ? parts.join(' \\| ') : markdown;
 }
 
 async function convertBody(body: Element, ctx: ImportContext): Promise<MarkdownBlockNode[]> {
@@ -632,9 +747,46 @@ async function convertInlineElements(
   ctx: ImportContext,
 ): Promise<MarkdownInlineNode[]> {
   const result: MarkdownInlineNode[] = [];
+  // A complex field (begin → instruction → separate → cached result → end)
+  // in a header or footer: PAGE, NUMPAGES and DATE become placeholders and
+  // their cached result is dropped; any other field keeps its result.
+  let field: { instruction: string; placeholder: string | null; inResult: boolean } | null = null;
 
   for (const child of children) {
     const localName = child.localName;
+
+    if (localName === 'r' && ctx.headerFooterStory) {
+      const fldChar = getFirstChildElement(child, 'fldChar');
+      const charType = fldChar ? getAttr(fldChar, 'fldCharType') : null;
+      if (charType === 'begin') {
+        field = { instruction: '', placeholder: null, inResult: false };
+        continue;
+      }
+      if (field && !field.inResult) {
+        field.instruction += getFirstChildElement(child, 'instrText')?.textContent ?? '';
+        if (charType === 'separate' || charType === 'end') {
+          field.placeholder = fieldPlaceholder(field.instruction);
+          if (field.placeholder) result.push({ type: 'text', value: field.placeholder });
+          field = charType === 'end' ? null : { ...field, inResult: true };
+        }
+        continue;
+      }
+      if (field?.inResult) {
+        if (charType === 'end') {
+          field = null;
+          continue;
+        }
+        if (field.placeholder) continue;
+      }
+    }
+
+    if (localName === 'fldSimple' && ctx.headerFooterStory) {
+      const placeholder = fieldPlaceholder(getAttr(child, 'instr'));
+      if (placeholder) {
+        result.push({ type: 'text', value: placeholder });
+        continue;
+      }
+    }
 
     if (localName === 'r') {
       const inlines = await convertRun(child, ctx);
@@ -707,11 +859,15 @@ async function convertRun(runEl: Element, ctx: ImportContext): Promise<MarkdownI
       }
     } else if (localName === 'br' || localName === 'cr') {
       result.push({ type: 'break' } satisfies MarkdownBreak);
-    } else if (localName === 'tab') {
+    } else if (localName === 'tab' || (localName === 'ptab' && ctx.headerFooterStory)) {
       // Tabs are visible separators in Word. A literal tab is unstable when
       // serialized through Markdown (it may become indentation), so retain the
-      // word boundary as a regular space.
-      result.push({ type: 'text', value: ' ' } satisfies MarkdownText);
+      // word boundary as a regular space. In a header or footer a tab moves
+      // to the next zone (left → center → right).
+      result.push({
+        type: 'text',
+        value: ctx.headerFooterStory ? ZONE_BREAK : ' ',
+      } satisfies MarkdownText);
     } else if (localName === 'footnoteReference') {
       const fnId = getAttr(child, 'id');
       if (fnId && fnId !== '0' && fnId !== '-1') {

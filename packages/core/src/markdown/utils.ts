@@ -668,6 +668,17 @@ export function splitFrontmatterBlock(source: string): {
   return { frontmatter: match[0], body: source.slice(match[0].length) };
 }
 
+/** Whether a single-line string is a JSON object or array (a compact payload). */
+function isJsonCollection(value: string): boolean {
+  if (!/^[{[]/.test(value)) return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'object' && parsed !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** Quote a frontmatter scalar so it round-trips cleanly through `parseFrontmatter`. */
 export function formatFrontmatterValue(value: string | number | boolean): string {
   if (typeof value === 'boolean' || typeof value === 'number') return String(value);
@@ -682,14 +693,18 @@ export function formatFrontmatterValue(value: string | number | boolean): string
   // human-readable and diffable — the compact custom-templates /
   // custom-themes payloads depend on this. `[]` / `{}` are excluded: those
   // are the one flow form the parser *does* read, so a string that happens
-  // to be `"[]"` must be quoted to stay a string.
-  if (value !== '[]' && value !== '{}' && /^[{[]/.test(value)) return value;
+  // to be `"[]"` must be quoted to stay a string. Only actual JSON goes out
+  // bare: other text that merely starts with a bracket (`{[page]} of
+  // {[pages]}`, `[Draft] Plan`) would be invalid YAML for any other parser.
+  if (value !== '[]' && value !== '{}' && isJsonCollection(value)) return value;
   // Quote when needed: leading/trailing whitespace, leading punctuation that
-  // could trigger YAML modes, or values that would otherwise be read back as
-  // a non-string (reserved literals, empty collections, anything numeric).
+  // could trigger YAML modes (a flow collection, a sequence entry), or values
+  // that would otherwise be read back as a non-string (reserved literals,
+  // empty collections, anything numeric).
   const needsQuote =
     /^\s|\s$/.test(value) ||
-    /^[!&*?|>%@`~]/.test(value) ||
+    /^[!&*?|>%@`~{[]/.test(value) ||
+    /^-(\s|$)/.test(value) ||
     /[:#]/.test(value) ||
     value === '' ||
     value === '[]' ||

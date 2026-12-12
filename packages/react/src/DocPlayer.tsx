@@ -65,7 +65,6 @@ import { useDocPlayback } from './hooks/useDocPlayback';
 import { useViewportOrientation } from './hooks/useViewportOrientation';
 import { useSlideSwipe } from './hooks/useSlideSwipe';
 import {
-  coverRepeatsLeadingBlock,
   expandCoverBlock,
   createTemplateContext,
   markdownToDoc,
@@ -74,6 +73,8 @@ import {
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { PlaybackControls } from './DocControlsOverlay';
 import { SlideshowControls } from './DocControlsSlideshow';
+import { useCoverPlaybackDoc } from './docPlayer/coverPlayback';
+import { useHeaderFooterBandVars } from './docPlayer/headerFooterBands';
 import { DocProgressBar } from './DocProgressBar';
 import { LinearDocView } from './LinearDocView';
 import { DashboardView } from './DashboardView';
@@ -509,7 +510,9 @@ function DocPlayerContent({
   // Theme-driven picture-in-picture frame (border / shadow / corner radius),
   // exposed as CSS custom properties on the player root for the PiP stylesheet.
   const resolvedPipStyle = useMemo(() => pipStyleVars(effectiveTheme), [effectiveTheme]);
-  const pipVars = resolvedPipStyle as CSSProperties;
+  // Header/footer band extents, so captions and slideshow controls clear them.
+  const bandVars = useHeaderFooterBandVars(doc, activeViewport);
+  const pipVars = { ...resolvedPipStyle, ...bandVars } as CSSProperties;
   const pipFrameStyle = useMemo(
     () => ({
       border: resolvedPipStyle['--squisq-pip-border'],
@@ -536,27 +539,8 @@ function DocPlayerContent({
     appearance.coverSlideTemplate,
   ]);
 
-  // A plain document's first section is only its title and opening sentence,
-  // the cover's own words. Draw that slide as the cover, rather than the cover
-  // and then the same words again, small, as slide one.
-  const coverIsFirstSlide = !!coverLayers && coverRepeatsLeadingBlock(doc);
-  const playbackDoc = useMemo((): Doc => {
-    if (!coverIsFirstSlide || !coverLayers) return doc;
-    const [first, ...rest] = doc.blocks;
-    return {
-      ...doc,
-      blocks: [
-        {
-          ...first,
-          template: undefined,
-          autoTemplate: undefined,
-          templateData: undefined,
-          layers: coverLayers,
-        },
-        ...rest,
-      ],
-    };
-  }, [doc, coverIsFirstSlide, coverLayers]);
+  // A first slide that only repeats the cover's words is drawn as the cover.
+  const { coverIsFirstSlide, playbackDoc } = useCoverPlaybackDoc(doc, coverLayers);
 
   // Doc playback hook - pass viewport for responsive template expansion
   // Narrated docs carry blocks anchored to their audio segments; an unnarrated

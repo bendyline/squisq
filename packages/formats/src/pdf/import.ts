@@ -21,7 +21,7 @@
  */
 
 import type { Doc } from '@bendyline/squisq/schemas';
-import { markdownToDoc } from '@bendyline/squisq/doc';
+import { HEADER_FOOTER_FRONTMATTER_KEYS, markdownToDoc } from '@bendyline/squisq/doc';
 import { stringifyMarkdown } from '@bendyline/squisq/markdown';
 import type {
   MarkdownDocument,
@@ -46,6 +46,7 @@ import type {
 
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { buildContainer } from '../shared/container.js';
+import { detectRunningHeaderFooter } from './runningLines.js';
 import { upngEncoder } from './upng.js';
 
 import {
@@ -119,16 +120,21 @@ export async function pdfToMarkdownDoc(
 
   const loaded = await loadPdfDocument(bytes, options.signal);
   try {
-    const textLines = await extractTextLines(loaded.pdf, options);
+    const running = detectRunningHeaderFooter(
+      await extractTextLines(loaded.pdf, options),
+      loaded.pdf.numPages,
+    );
+    const textLines = running.body;
+    const frontmatter = runningFrontmatter(running);
 
     if (textLines.length === 0) {
-      return { type: 'document', children: [] };
+      return { type: 'document', children: [], ...frontmatter };
     }
 
     const bodySize = options.bodyFontSize ?? detectBodyFontSize(textLines);
     const blocks = classifyLines(textLines, bodySize, options);
 
-    return { type: 'document', children: blocks };
+    return { type: 'document', children: blocks, ...frontmatter };
   } finally {
     await loaded.pdf.destroy?.();
   }
@@ -176,6 +182,7 @@ export async function pdfToContainer(
   const loaded = await loadPdfDocument(bytes, options.signal);
   let textLines: TextLine[];
   let images: ExtractedImage[];
+  const pageCount = loaded.pdf.numPages;
   try {
     [textLines, images] = await Promise.all([
       extractTextLines(loaded.pdf, options),
@@ -184,6 +191,8 @@ export async function pdfToContainer(
   } finally {
     await loaded.pdf.destroy?.();
   }
+  const running = detectRunningHeaderFooter(textLines, pageCount);
+  textLines = running.body;
 
   const bodySize = options.bodyFontSize ?? detectBodyFontSize(textLines);
 
@@ -196,7 +205,11 @@ export async function pdfToContainer(
     blocks = insertImageBlocks(blocks, blockPages, images);
   }
 
-  const markdownDoc: MarkdownDocument = { type: 'document', children: blocks };
+  const markdownDoc: MarkdownDocument = {
+    type: 'document',
+    children: blocks,
+    ...runningFrontmatter(running),
+  };
 
   // PDF image extraction only ever produces PNG (lossless re-encode), so every
   // entry gets image/png.
@@ -204,6 +217,16 @@ export async function pdfToContainer(
     stringifyMarkdown(markdownDoc),
     images.map((img) => [img.path, { data: img.data, mimeType: 'image/png' }] as const),
   );
+}
+
+/** A detected running header/footer as `squisq-header` / `squisq-footer` frontmatter. */
+function runningFrontmatter(running: { header?: string; footer?: string }): {
+  frontmatter?: Record<string, string>;
+} {
+  const frontmatter: Record<string, string> = {};
+  if (running.header) frontmatter[HEADER_FOOTER_FRONTMATTER_KEYS.header] = running.header;
+  if (running.footer) frontmatter[HEADER_FOOTER_FRONTMATTER_KEYS.footer] = running.footer;
+  return Object.keys(frontmatter).length > 0 ? { frontmatter } : {};
 }
 
 /**
@@ -508,6 +531,9 @@ interface TextLine {
   minX: number;
   /** Full concatenated text. */
   text: string;
+  /** The page's size in points, when the reader reports it. */
+  pageWidth?: number;
+  pageHeight?: number;
 }
 
 /**
@@ -583,6 +609,8 @@ interface LoadedPdf {
 }
 
 interface PdfjsPage {
+  /** The page's box, `[x1, y1, x2, y2]` in points. */
+  view?: number[];
   getTextContent(): Promise<{
     items: Array<{
       str: string;
@@ -654,6 +682,11 @@ async function extractTextLines(
     options.signal?.throwIfAborted();
     const page = await pdf.getPage(pageNum);
     const content = await page.getTextContent();
+    const view = page.view;
+    const pageSize =
+      view && view.length === 4
+        ? { pageWidth: Math.abs(view[2] - view[0]), pageHeight: Math.abs(view[3] - view[1]) }
+        : {};
 
     // Build a fontName → fontFamily lookup from pdfjs styles
     const styleMap = content.styles || {};
@@ -716,6 +749,7 @@ async function extractTextLines(
         fontName,
         minX,
         text,
+        ...pageSize,
       });
     }
   }

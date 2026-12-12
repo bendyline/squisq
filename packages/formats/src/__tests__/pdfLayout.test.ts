@@ -116,3 +116,31 @@ describe('PDF footnotes', () => {
 function hex(text: string): string {
   return [...text].map((c) => c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')).join('');
 }
+
+describe('PDF header and footer', () => {
+  const now = new Date(2026, 11, 12);
+
+  it('draws the header and footer on every page, numbered', async () => {
+    const markdown =
+      '---\nsquisq-header: Acme | Q3\nsquisq-footer: "{[date]} | Page {[page]} of {[pages]}"\n---\n\n' +
+      filler(120);
+    const pages = (await pageContents(markdown, { now })).map(drawnText);
+    expect(pages.length).toBeGreaterThan(1);
+    pages.forEach((text, index) => {
+      expect(text).toContain('Acme');
+      expect(text).toContain('Q3');
+      expect(text).toContain('December 12, 2026');
+      expect(text).toContain(`Page ${index + 1} of ${pages.length}`);
+    });
+  });
+
+  it('draws a legacy docx footer as the footer, not as body text', async () => {
+    const pages = (await pageContents('Body.\n\n:::docx-footer\nConfidential\n:::\n', { now })).map(
+      drawnText,
+    );
+    expect(pages).toHaveLength(1);
+    expect(pages[0].match(/Confidential/g)).toHaveLength(1);
+    // Drawn last, after the body.
+    expect(pages[0].indexOf('Confidential')).toBeGreaterThan(pages[0].indexOf('Body.'));
+  });
+});

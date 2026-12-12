@@ -47,6 +47,8 @@ import { parseMarkdown, type HtmlPolicy } from '@bendyline/squisq/markdown';
 import { fenceRendererLangs, type FenceRendererMap } from '@bendyline/squisq/fence';
 import { PageViewContext, type PageViewContextValue } from './page/PageViewContext';
 import { PageSectionView } from './page/PageSectionView';
+import { RunningHeaderFooter } from './page/RunningHeaderFooter';
+import { useRunningHeaderFooter } from './page/useRunningHeaderFooter';
 import type { CodeBlockCopyHandler } from './MarkdownRenderer';
 
 // ── Props ──────────────────────────────────────────────────────────
@@ -136,6 +138,13 @@ export interface LinearDocViewProps {
   htmlPolicy?: HtmlPolicy;
   /** Extra link URL schemes allowed in markdown sections. */
   linkSchemes?: readonly string[];
+  /**
+   * The document's header and footer (`squisq-header` / `squisq-footer`),
+   * drawn once above and once below the page (default: shown, as page 1 of
+   * 1, dated when the view mounted). `false` hides them; a paginated host
+   * passes its own page numbers.
+   */
+  headerFooter?: false | { page?: number; pages?: number; now?: Date; locale?: string };
 }
 
 export type ImageDisplayMode = 'inline' | 'thumbnail';
@@ -170,6 +179,7 @@ export function LinearDocView({
   fenceRenderers,
   htmlPolicy,
   linkSchemes,
+  headerFooter,
 }: LinearDocViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const activeViewport = viewport ?? VIEWPORT_PRESETS.landscape;
@@ -193,6 +203,9 @@ export function LinearDocView({
     () => resolvePageStyle(activeTheme, transformPage, variant),
     [activeTheme, transformPage, variant],
   );
+
+  // The document's header and footer, drawn above and below the sections.
+  const running = useRunningHeaderFooter(resolvedDoc?.frontmatter, headerFooter);
 
   // Claimed fence languages must survive typed-template slot extraction —
   // without this, a host widget inside a callout/card section is dropped
@@ -394,6 +407,9 @@ export function LinearDocView({
         {/* Structural page stylesheet (theme-independent; values via vars). */}
         <style data-squisq-page="">{PAGE_BASE_CSS}</style>
         <PageViewContext.Provider value={pageContext}>
+          {running.header && (
+            <RunningHeaderFooter kind="header" content={running.header} values={running.values} />
+          )}
           {sections.map((entry) => {
             const ordinal = featureOrdinals.get(entry.section.index) ?? 0;
             const flip = !!entry.section.hints?.alternate && ordinal % 2 === 1;
@@ -406,6 +422,9 @@ export function LinearDocView({
               />
             );
           })}
+          {running.footer && (
+            <RunningHeaderFooter kind="footer" content={running.footer} values={running.values} />
+          )}
         </PageViewContext.Provider>
       </div>
     </div>

@@ -109,6 +109,8 @@ squisq-auto-templates: false
 | `display-mode`            | Editor opens in `slideshow`, `video`, `page`, `document`, `dashboard`, `flashcards`, or `narrate` |
 | `document-render-as`      | `landscape`, `portrait`, `square`, or `standard`                                                  |
 | `squisq-cover-slide`      | `false` hides the cover                                                                           |
+| `squisq-header`           | Text at the top of every slide and page; `Left \| Center \| Right`                                |
+| `squisq-footer`           | Text at the bottom; `{[page]}`, `{[pages]}`, `{[date]}` fill in                                   |
 | `squisq-auto-templates`   | `false` turns off automatic templates                                                             |
 | `squisq-dashboard-layout` | `auto` or a layout id such as `grid-2x2`                                                          |
 | `squisq-proof-dialect`    | `American`, `British`, `Australian`, `Canadian`, `Indian`                                         |

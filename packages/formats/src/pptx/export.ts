@@ -45,6 +45,7 @@ import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import {
   buildPreviewDoc,
   coverRepeatsLeadingBlock,
+  readDocHeaderFooter,
   createTemplateContext,
   docToMarkdown,
   expandCoverBlock,
@@ -256,6 +257,8 @@ export interface PptxExportOptions {
    * MarkdownDocument export is unaffected because it has no managed cover.
    */
   includeCoverSlide?: boolean;
+  /** "Today" for the header/footer `{[date]}` (default: the time of export). */
+  now?: Date;
 }
 
 /**
@@ -374,7 +377,12 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
       mediaAspectRatios[source] = picture.width / picture.height;
     }
   }
+  // The document's header and footer, numbered from the first authored slide.
+  const { header, footer } = readDocHeaderFooter(doc.frontmatter);
+  const headerFooter =
+    header || footer ? { header, footer, now: effectiveOptions.now ?? new Date() } : null;
   const expanded = expandDocBlocks(flatBlocks, {
+    headerFooter,
     audioSegments,
     viewport: VIEWPORT_PRESETS.landscape,
     persistentLayers,
@@ -390,6 +398,7 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
   });
 
   const slideBlocks: Block[] = [];
+  let separateCover = false;
   if (shouldIncludeCoverSlide(doc, effectiveOptions) && doc.startBlock) {
     const coverContext = createTemplateContext(
       theme,
@@ -403,6 +412,7 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
     if (coverRepeatsLeadingBlock(doc) && expanded[0] && expanded[0].id === doc.blocks[0]?.id) {
       expanded[0] = { ...expanded[0], layers: coverLayers };
     } else {
+      separateCover = true;
       slideBlocks.push({
         id: 'cover-block',
         startTime: -1,
@@ -483,6 +493,9 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
           dark: isDarkTheme(theme),
         }),
       themeXml: buildDeckThemeXml(theme),
+      // The cover is not numbered: PowerPoint's slide-number field then
+      // agrees with the player's (and the header/footer's) "slide 1".
+      firstSlideNumber: headerFooter && separateCover ? 0 : undefined,
     },
     slideNotes,
   );
@@ -1988,6 +2001,8 @@ interface DeckStructure {
   /** The master, given the relationship id of each layout from it. */
   masterXml: (layoutRelIds: string[]) => string;
   themeXml: string;
+  /** `firstSlideNum`, when the deck numbers its slides from other than 1. */
+  firstSlideNumber?: number;
 }
 
 /** The semantic path's structure: one Title and Content layout, Office's theme. */
@@ -2042,6 +2057,7 @@ async function buildPptxPackage(
     themeRelId,
     embeddedIconFonts.map(({ face, relId }) => ({ typeface: face.typeface, relId })),
     notesMasterRelId,
+    structure.firstSlideNumber,
   );
   pkg.addPart('ppt/presentation.xml', presentationXml, CONTENT_TYPE_PPTX_PRESENTATION);
 

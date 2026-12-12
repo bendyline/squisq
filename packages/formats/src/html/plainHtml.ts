@@ -39,9 +39,16 @@ import { withoutAccessorySections } from '@bendyline/squisq/markdown';
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { resolveFontFamily, buildGoogleFontsUrl } from '@bendyline/squisq/schemas';
 import {
+  HEADER_FOOTER_ALIGNS,
+  fillHeaderFooterPlaceholders,
   isMediaAnnotationName,
   parseStandaloneAnnotation,
+  resolveDocHeaderFooter,
   resolveThemeForDoc,
+  withoutHeaderFooterDirectives,
+  type HeaderFooterContent,
+  type HeaderFooterKind,
+  type HeaderFooterValues,
 } from '@bendyline/squisq/doc';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex, footnoteIds } from '../shared/footnotes.js';
@@ -136,6 +143,13 @@ export interface PlainHtmlExportOptions {
    * {@link iconsCss}).
    */
   icons?: ReadonlyMap<string, PlainHtmlIcon>;
+  /**
+   * The document's header and footer (`squisq-header` / `squisq-footer`, or
+   * the `:::docx-*` blocks an earlier DOCX import wrote), drawn once above
+   * and once below the body as page 1 of 1. `now` is the date `{[date]}`
+   * shows (default: the time of the call). `false` leaves them out.
+   */
+  headerFooter?: false | { now?: Date; locale?: string };
 }
 
 /** One icon's outline: an SVG path in a `0 0 width height` box whose height is 1em. */
@@ -186,10 +200,8 @@ export function markdownDocToPlainHtml(
   doc: MarkdownDocument,
   options: PlainHtmlExportOptions = {},
 ): string {
-  const { title, body, fontsLink, iconsLink, themedCss, featureCss } = renderPlainHtml(
-    doc,
-    options,
-  );
+  const { title, body, headerHtml, footerHtml, fontsLink, iconsLink, themedCss, featureCss } =
+    renderPlainHtml(doc, options);
   // A <style> element is an HTML raw-text context: `</style>` closes it even
   // when those bytes occur inside a quoted CSS value. Escape every literal
   // less-than sign as a CSS code point so caller-owned theme values cannot
@@ -207,7 +219,7 @@ ${safeCss}
 </style>
 </head>
 <body>
-${body}
+${headerHtml}${body}${footerHtml}
 </body>
 </html>`;
 }
@@ -222,6 +234,14 @@ export interface PlainHtmlParts {
   title: string;
   /** The rendered document body, footnotes included. */
   bodyHtml: string;
+  /**
+   * The document's header (`squisq-header`) as a `<header>` element, `''`
+   * when it has none. Not part of {@link bodyHtml}: a host page template
+   * decides where it goes.
+   */
+  headerHtml: string;
+  /** The document's footer (`squisq-footer`) as a `<footer>` element, or `''`. */
+  footerHtml: string;
   /**
    * `<head>` markup for the CSS the body's own constructs need — feature
    * sections, video embeds, SVG islands, icons — and nothing that styles the
@@ -240,10 +260,15 @@ export function markdownDocToPlainHtmlParts(
   doc: MarkdownDocument,
   options: PlainHtmlExportOptions = {},
 ): PlainHtmlParts {
-  const { title, body, iconsLink, featureCss } = renderPlainHtml(doc, options);
+  const { title, body, headerHtml, footerHtml, iconsLink, featureCss } = renderPlainHtml(
+    doc,
+    options,
+  );
   return {
     title,
     bodyHtml: body,
+    headerHtml,
+    footerHtml,
     featureHeadHtml: `${iconsLink}<style data-squisq>\n${escapeStyleText(featureCss)}\n</style>\n`,
   };
 }
@@ -251,6 +276,8 @@ export function markdownDocToPlainHtmlParts(
 interface RenderedPlainHtml {
   title: string;
   body: string;
+  headerHtml: string;
+  footerHtml: string;
   fontsLink: string;
   iconsLink: string;
   /** Theme (or default) page CSS, unescaped. */
@@ -303,8 +330,25 @@ function renderPlainHtml(
   };
   // Block tags type content for the player; on a page they would print as
   // prose. Media tags stay: each becomes its file's player.
-  const blocks = withoutBlockTags(doc, { keepMedia: true }).children;
+  // The header and footer are drawn apart from the body; the legacy
+  // `:::docx-*` blocks they may come from are not body text.
+  const running = options.headerFooter === false ? {} : resolveDocHeaderFooter(doc);
+  const blocks = withoutHeaderFooterDirectives(withoutBlockTags(doc, { keepMedia: true }).children);
   const body = renderTopLevel(blocks, ctx) + renderFootnotesSection(footnotes, ctx);
+  const runningValues: HeaderFooterValues = {
+    page: 1,
+    pages: 1,
+    now: (options.headerFooter && options.headerFooter.now) || new Date(),
+    ...(options.headerFooter && options.headerFooter.locale
+      ? { locale: options.headerFooter.locale }
+      : {}),
+  };
+  const headerHtml = running.header
+    ? renderRunning('header', running.header, runningValues, ctx)
+    : '';
+  const footerHtml = running.footer
+    ? renderRunning('footer', running.footer, runningValues, ctx)
+    : '';
   const fontsLink = theme && externalResources === 'allow' ? renderFontsLink(theme) : '';
   // Resolve how to load FontAwesome — only when an icon was drawn with it
   // rather than as SVG. When the host supplies `iconsCss` (typical for
@@ -324,15 +368,51 @@ function renderPlainHtml(
   const svgCss = docUsesSvgIslands(doc) ? `\n${SVG_ISLAND_CSS}` : '';
   const mediaCss = ctx.usesMediaPlayers ? `\n${MEDIA_PLAYER_CSS}` : '';
   const iconCss = ctx.usesSvgIcons ? `\n${SVG_ICON_CSS}` : '';
+  const runningCss =
+    headerHtml || footerHtml
+      ? `
+${RUNNING_CSS}`
+      : '';
   return {
     title,
     body,
+    headerHtml,
+    footerHtml,
     fontsLink,
     iconsLink,
     themedCss,
-    featureCss: `${FEATURE_CSS}${videoCss}${svgCss}${mediaCss}${iconCss}`,
+    featureCss: `${FEATURE_CSS}${videoCss}${svgCss}${mediaCss}${iconCss}${runningCss}`,
   };
 }
+
+/** The document's header or footer: rows of left / center / right zones. */
+function renderRunning(
+  kind: HeaderFooterKind,
+  content: HeaderFooterContent,
+  values: HeaderFooterValues,
+  ctx: RenderCtx,
+): string {
+  const rows = content.rows.map((row) => {
+    const zones = HEADER_FOOTER_ALIGNS.map((align) => {
+      const nodes = row[align];
+      const inner = nodes
+        ? childrenToHtml({ children: fillHeaderFooterPlaceholders(nodes, values) }, ctx)
+        : '';
+      return `<div class="squisq-running-zone squisq-running-zone--${align}">${inner}</div>`;
+    }).join('');
+    return `<div class="squisq-running-row">${zones}</div>`;
+  });
+  return `<${kind} class="squisq-running squisq-running--${kind}">${rows.join('')}</${kind}>
+`;
+}
+
+const RUNNING_CSS = `  .squisq-running { color: color-mix(in srgb, currentColor 62%, transparent); font-size: 0.85em; line-height: 1.4; }
+  .squisq-running--header { padding-bottom: 0.6em; margin-bottom: 1.5em; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+  .squisq-running--footer { padding-top: 0.6em; margin-top: 2em; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+  .squisq-running-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1em; align-items: baseline; }
+  .squisq-running-zone--left { text-align: left; }
+  .squisq-running-zone--center { text-align: center; }
+  .squisq-running-zone--right { text-align: right; }`;
 
 function escapeStyleText(css: string): string {
   return css.replace(/</g, '\\3c ');

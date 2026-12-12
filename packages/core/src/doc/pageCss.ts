@@ -643,6 +643,32 @@ export const PAGE_BASE_CSS = `
 .squisq-page--thumbnail-images .squisq-page-prose img,
 .squisq-page--thumbnail-images .squisq-page-figure img { max-width: 100px; max-height: 100px; object-fit: cover; }
 
+/* ── Running header and footer ────────────────────────────────────── */
+/* The document's squisq-header / squisq-footer, once above everything and
+ * once below. <header>/<footer>, never <section>, so the section rules keyed
+ * on :first-of-type / :last-of-type are unaffected. */
+.squisq-page-running {
+  max-width: var(--squisq-page-wide-max);
+  margin-inline: auto;
+  padding: 0.85rem 24px;
+  color: var(--squisq-page-text-muted);
+  font-size: 0.82em;
+  line-height: 1.4;
+}
+.squisq-page-running--header { border-bottom: 1px solid var(--squisq-page-divider-color); }
+.squisq-page-running--footer { border-top: 1px solid var(--squisq-page-divider-color); }
+.squisq-page-running-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 1rem;
+  align-items: baseline;
+}
+.squisq-page-running-zone--left { text-align: left; }
+.squisq-page-running-zone--center { text-align: center; }
+.squisq-page-running-zone--right { text-align: right; }
+.squisq-page .squisq-page-running p { margin: 0; }
+.squisq-page--thin .squisq-page-running { padding-inline: 0; }
+
 /* ── Document variant ─────────────────────────────────────────────── */
 /* The working-document register (reports, notes, previews). Sizes are in em
  * so one host font-size scales the whole page, and a section's title is
