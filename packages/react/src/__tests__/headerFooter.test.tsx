@@ -90,6 +90,36 @@ describe('useDocPlayback header and footer', () => {
     expect(result.current.blocks.map((block) => chromeTexts(block.layers))).toEqual([[], ['2/2']]);
   });
 
+  // DocPlayer passes `uncountedSlides: 1` when the cover is drawn as the
+  // first block's slide, so the slide after the cover is slide 1.
+  it('leaves uncounted leading slides out of the numbering', () => {
+    const blocks = [templateBlock('a', 0), templateBlock('b', 5), templateBlock('c', 10)];
+    const doc: Doc = {
+      articleId: 'd',
+      duration: 15,
+      frontmatter: { 'squisq-footer': 'Page {[page]} of {[pages]}' },
+      blocks: [{ ...blocks[0], useHeaderFooter: false }, blocks[1], blocks[2]],
+      audio: { segments: [] },
+    };
+    const options = { viewport: VIEWPORT_PRESETS.landscape, headerFooter: { uncountedSlides: 1 } };
+    const templated = renderHook(() => useDocPlayback(doc, 0, options));
+    expect(templated.result.current.blocks.map((block) => chromeTexts(block.layers))).toEqual([
+      [],
+      ['Page 1 of 2'],
+      ['Page 2 of 2'],
+    ]);
+    const raw: Doc = {
+      ...doc,
+      blocks: [rawBlock('a', 0, { useHeaderFooter: false }), rawBlock('b', 5), rawBlock('c', 10)],
+    };
+    const authored = renderHook(() => useDocPlayback(raw, 0, options));
+    expect(authored.result.current.blocks.map((block) => chromeTexts(block.layers))).toEqual([
+      [],
+      ['Page 1 of 2'],
+      ['Page 2 of 2'],
+    ]);
+  });
+
   it('draws nothing when the host turns it off or the document has none', () => {
     const doc: Doc = {
       articleId: 'd',

@@ -73,7 +73,11 @@ import {
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { PlaybackControls } from './DocControlsOverlay';
 import { SlideshowControls } from './DocControlsSlideshow';
-import { useCoverPlaybackDoc } from './docPlayer/coverPlayback';
+import {
+  slideshowBlockLabel,
+  slideshowCounter,
+  useCoverPlaybackDoc,
+} from './docPlayer/coverPlayback';
 import { useHeaderFooterBandVars } from './docPlayer/headerFooterBands';
 import { DocProgressBar } from './DocProgressBar';
 import { LinearDocView } from './LinearDocView';
@@ -585,6 +589,8 @@ function DocPlayerContent({
     // gap between anchored blocks would pull the rest earlier, so the render
     // would no longer match live playback.
     useAudioSegmentTiming: audioMode !== 'synthetic' || (renderMode && hasAnchoredBlocks),
+    // A cover drawn as the first slide is not numbered, as a separate one is not.
+    headerFooter: coverIsFirstSlide ? { uncountedSlides: 1 } : undefined,
   });
 
   // The managed cover (startBlock), shown before the first slide -- unless it
@@ -710,6 +716,8 @@ function DocPlayerContent({
       : !!coverBlock && coverVisible;
 
   const slideshowHasCover = !!(isSlideshowMode && !renderMode && coverBlock);
+  // Counted as a cover of its own is (see slideshowCounter).
+  const slideshowCoverIsFirstSlide = !!(isSlideshowMode && !renderMode && coverIsFirstSlide);
   const slideshowSlideIndex = slideshowHasCover
     ? effectiveSlideshowCoverVisible
       ? 0
@@ -1136,10 +1144,13 @@ function DocPlayerContent({
       currentSegmentName:
         segmentTitleMap.get(currentSegment) ?? doc.audio.segments[currentSegment]?.name ?? null,
       currentBlock: showSlideshowCover ? coverBlock : (currentBlock ?? null),
-      currentSlideLabel: showSlideshowCover ? 'Cover' : undefined,
-      currentSlideNumber:
-        slideshowHasCover && !showSlideshowCover ? currentBlockIndex + 1 : undefined,
-      totalSlideNumber: slideshowHasCover ? expandedBlocks.length : undefined,
+      ...slideshowCounter({
+        separateCover: slideshowHasCover,
+        coverShown: showSlideshowCover,
+        coverIsFirstSlide: slideshowCoverIsFirstSlide,
+        index: currentBlockIndex,
+        blocks: expandedBlocks.length,
+      }),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- doc.audio.segments is stable within a given doc
     [
@@ -1165,6 +1176,7 @@ function DocPlayerContent({
       showSlideshowCover,
       coverBlock,
       slideshowHasCover,
+      slideshowCoverIsFirstSlide,
       expandedBlocks.length,
     ],
   );
@@ -1377,7 +1389,7 @@ function DocPlayerContent({
   const slideshowPickerItems = useMemo(() => {
     const blockItems = expandedBlocks.map((block, index) => ({
       id: block.id,
-      label: String(index + 1),
+      label: slideshowBlockLabel(index, slideshowCoverIsFirstSlide),
       summary: getBlockTitle(block),
     }));
 
@@ -1390,7 +1402,7 @@ function DocPlayerContent({
       },
       ...blockItems,
     ];
-  }, [coverBlock, expandedBlocks, getBlockTitle, slideshowHasCover]);
+  }, [coverBlock, expandedBlocks, getBlockTitle, slideshowHasCover, slideshowCoverIsFirstSlide]);
 
   // Compute block markers for progress bar (using expanded blocks)
   const blockMarkers = useMemo(() => {

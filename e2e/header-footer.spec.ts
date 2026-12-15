@@ -13,8 +13,22 @@ async function sourceText(page: Page): Promise<string> {
   await switchView(page, 'Markdown');
   const lines = page.locator('[data-testid="raw-editor"] .monaco-editor .view-lines').first();
   await lines.waitFor({ state: 'visible', timeout: 15_000 });
+  // Shown again after the source changed, Monaco lays its lines out over a
+  // few frames (the first read was "-"): read once two reads agree.
+  let text = '';
+  await expect
+    .poll(
+      async () => {
+        const next = await lines.innerText();
+        const settled = next === text && next.length > 1;
+        text = next;
+        return settled;
+      },
+      { timeout: 10_000, intervals: [150] },
+    )
+    .toBe(true);
   // Monaco renders spaces as non-breaking ones.
-  return (await lines.innerText()).replaceAll(String.fromCharCode(160), ' ');
+  return text.replaceAll(String.fromCharCode(160), ' ');
 }
 
 test.describe('Header and footer', () => {
@@ -42,6 +56,20 @@ test.describe('Header and footer', () => {
     const preview = dialog.getByLabel('Footer preview');
     await expect(preview.locator('.squisq-header-footer-preview-zone--left')).toHaveText('Acme');
     await expect(preview.locator('.squisq-header-footer-preview-zone--right')).toHaveText('Page 3');
+
+    // The field's toolbar is inline-only and works inside the dialog: Insert
+    // offers what a line can hold, opens above the dialog (it once opened
+    // behind it), and leaves the dialog open (a toolbar button once submitted
+    // the dialog's form, saving and closing it).
+    const insert = footerField.getByRole('button', { name: 'Insert', exact: true });
+    await insert.click();
+    const insertMenu = page.locator('.squisq-insert-menu');
+    await expect(insertMenu.getByRole('menuitem')).toHaveText(['Link', 'Emoji']);
+    await insertMenu.getByRole('menuitem', { name: 'Link' }).click({ trial: true });
+    await insert.click();
+    await expect(insertMenu).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(footerField.getByRole('button', { name: 'Heading 1' })).toHaveCount(0);
 
     // Escape closes the dialog without writing. (Inside an editor, the editor
     // keeps Escape for its own menus, so it never discards the draft.)

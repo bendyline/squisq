@@ -712,7 +712,14 @@ const HEADER_FOOTER_FRONTMATTER_KEYS: { header: 'squisq-header'; footer: 'squisq
 interface HeaderFooterRow { left?: MarkdownInlineNode[]; center?: MarkdownInlineNode[]; right?: MarkdownInlineNode[] }
 interface HeaderFooterContent { rows: HeaderFooterRow[] }
 interface HeaderFooterValues { page: number; pages: number; now: Date; locale?: string }
-interface SlideHeaderFooter { header?: HeaderFooterContent; footer?: HeaderFooterContent; now: Date; locale?: string }
+interface SlideHeaderFooter {
+  header?: HeaderFooterContent;
+  footer?: HeaderFooterContent;
+  now: Date;
+  locale?: string;
+  uncountedSlides?: number; // leading slides left unnumbered (1 = a cover drawn as the first block)
+}
+interface SlideChromePlacement { theme: Theme; viewport: ViewportConfig; index: number; total: number }
 
 function readDocHeaderFooter(frontmatter): { header?: HeaderFooterContent; footer?: HeaderFooterContent };
 function resolveDocHeaderFooter(doc: MarkdownDocument): { header?; footer? }; // + legacy :::docx-* blocks
@@ -724,6 +731,8 @@ function splitHeaderFooterPlaceholders(text: string): Array<string | HeaderFoote
 function fillHeaderFooterPlaceholders(nodes: MarkdownInlineNode[], values: HeaderFooterValues): MarkdownInlineNode[];
 function formatHeaderFooterDate(now: Date, format?: 'long' | 'short' | 'iso', locale?: string): string;
 function buildSlideChromeLayers(headerFooter: SlideHeaderFooter, options: SlideChromeOptions): TextLayer[];
+function slideChromeNumbering(headerFooter, index: number, total: number): { page: number; pages: number } | null;
+function withSlideChrome(layers: Layer[], headerFooter: SlideHeaderFooter, placement: SlideChromePlacement): Layer[];
 ```
 
 `squisq-header` / `squisq-footer` hold one row of inline Markdown per line; a
@@ -733,11 +742,18 @@ one is centered, two are left and right, three are left, center, and right.
 Zones are parsed with `parseMarkdown` only, so a zone that is just `{[date]}`
 never reads as a block tag. Nothing reads the clock: every caller passes `now`.
 
-`materializeBlockLayers` draws the band with `{[page]}` = `blockIndex + 1` and
-`{[pages]}` = `totalBlocks`, between the content and the theme's top persistent
-layers; a block with `useHeaderFooter: false` opts out. Layers are `keepSize`
-text layers with ids starting `header-footer-` (`SLIDE_CHROME_LAYER_PREFIX`);
-paragraphs carry `TextParagraph.fields` ranges so PPTX can write live fields.
+`materializeBlockLayers` draws the band through `withSlideChrome` with
+`{[page]}` = `blockIndex + 1` and `{[pages]}` = `totalBlocks`, both less
+`uncountedSlides` (an uncounted slide gets no band), between the content and
+the theme's top persistent layers; a block with `useHeaderFooter: false` opts
+out. Players and the PPTX exporter pass `uncountedSlides: 1` when the cover is
+drawn as the first block's slide (`coverRepeatsLeadingBlock`), so the slide
+after the cover is slide 1 either way. Under a header, `withSlideChrome` also
+moves each `accent-rule` layer down to sit just above its headline, so the bar
+belongs to the headline rather than reading as an underline of the header.
+Layers are `keepSize` text layers with ids starting `header-footer-`
+(`SLIDE_CHROME_LAYER_PREFIX`); paragraphs carry `TextParagraph.fields` ranges so
+PPTX can write live fields.
 
 #### Page Section Resolution
 

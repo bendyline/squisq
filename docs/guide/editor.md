@@ -462,9 +462,10 @@ document:
 ## Header and footer
 
 **Header and footer**, beside **Document settings**, opens two small editors: one for the text at
-the top of every slide and page, one for the text at the bottom. Each has the formatting
-buttons, **Insert**, and three buttons of its own: **Page number**, **Page count**, and **Date**,
-which insert `{[page]}`, `{[pages]}`, and `{[date]}`. Under each editor a preview shows the line
+the top of every slide and page, one for the text at the bottom. Each line is inline text, so
+each editor has the inline formatting buttons (bold, italics, and the like), **Insert** for links
+and emoji, and three buttons of its own: **Page number**, **Page count**, and **Date**, which
+insert `{[page]}`, `{[pages]}`, and `{[date]}`. Under each editor a preview shows the line
 as it will look, with sample page numbers and today's date.
 
 Type `|` (a pipe with a space each side) to split a line: `Acme | Q3` puts `Acme` on the left

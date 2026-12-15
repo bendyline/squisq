@@ -377,10 +377,23 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
       mediaAspectRatios[source] = picture.width / picture.height;
     }
   }
-  // The document's header and footer, numbered from the first authored slide.
+  const includeCover = shouldIncludeCoverSlide(doc, effectiveOptions) && !!doc.startBlock;
+  // A first slide holding only the cover's words is drawn as the cover,
+  // keeping its notes, rather than following it as the same words again.
+  const coverIsFirstSlide =
+    includeCover && coverRepeatsLeadingBlock(doc) && flatBlocks[0]?.id === doc.blocks[0]?.id;
+  // The document's header and footer, numbered from the first slide after the
+  // cover, whether the cover is a slide of its own or the first block's.
   const { header, footer } = readDocHeaderFooter(doc.frontmatter);
   const headerFooter =
-    header || footer ? { header, footer, now: effectiveOptions.now ?? new Date() } : null;
+    header || footer
+      ? {
+          header,
+          footer,
+          now: effectiveOptions.now ?? new Date(),
+          ...(coverIsFirstSlide ? { uncountedSlides: 1 } : {}),
+        }
+      : null;
   const expanded = expandDocBlocks(flatBlocks, {
     headerFooter,
     audioSegments,
@@ -398,8 +411,7 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
   });
 
   const slideBlocks: Block[] = [];
-  let separateCover = false;
-  if (shouldIncludeCoverSlide(doc, effectiveOptions) && doc.startBlock) {
+  if (includeCover && doc.startBlock) {
     const coverContext = createTemplateContext(
       theme,
       0,
@@ -407,12 +419,9 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
       VIEWPORT_PRESETS.landscape,
     );
     const coverLayers = expandCoverBlock(doc.startBlock, coverContext);
-    // A first slide holding only the cover's words is drawn as the cover,
-    // keeping its notes, rather than following it as the same words again.
-    if (coverRepeatsLeadingBlock(doc) && expanded[0] && expanded[0].id === doc.blocks[0]?.id) {
+    if (coverIsFirstSlide && expanded[0] && expanded[0].id === doc.blocks[0]?.id) {
       expanded[0] = { ...expanded[0], layers: coverLayers };
     } else {
-      separateCover = true;
       slideBlocks.push({
         id: 'cover-block',
         startTime: -1,
@@ -494,8 +503,8 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
         }),
       themeXml: buildDeckThemeXml(theme),
       // The cover is not numbered: PowerPoint's slide-number field then
-      // agrees with the player's (and the header/footer's) "slide 1".
-      firstSlideNumber: headerFooter && separateCover ? 0 : undefined,
+      // agrees with the header/footer's "slide 1" on the slide after it.
+      firstSlideNumber: headerFooter && includeCover ? 0 : undefined,
     },
     slideNotes,
   );

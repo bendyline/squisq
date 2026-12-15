@@ -42,6 +42,28 @@ export interface SlideHeaderFooter {
   now: Date;
   /** BCP 47 locale for the date; `en-US` when omitted. */
   locale?: string;
+  /**
+   * Slides at the start of the deck that are not counted and carry no band:
+   * `1` when the cover is drawn as the first block's slide, so the slide
+   * after it is slide 1 just as it is after a cover of its own, and
+   * `{[pages]}` counts the slides after it.
+   */
+  uncountedSlides?: number;
+}
+
+/**
+ * A slide's `{[page]}` and the deck's `{[pages]}`, from its zero-based index
+ * in the deck and the deck's length; null for a slide that is not counted.
+ */
+export function slideChromeNumbering(
+  headerFooter: Pick<SlideHeaderFooter, 'uncountedSlides'>,
+  index: number,
+  total: number,
+): { page: number; pages: number } | null {
+  const uncounted = Math.max(0, Math.floor(headerFooter.uncountedSlides ?? 0));
+  const page = index + 1 - uncounted;
+  if (page < 1) return null;
+  return { page, pages: Math.max(total - uncounted, page) };
 }
 
 export interface SlideChromeOptions {
@@ -268,6 +290,81 @@ function bandLayers(
     }
   });
   return layers;
+}
+
+/**
+ * How far an accent rule sits above its headline under a header, in the
+ * headline's em, measured to the headline's box.
+ */
+const RULE_TO_HEADLINE_EM = 0.1;
+
+/** A position moved down by `delta` canvas px, in the units it was written in. */
+function movedDown(position: Layer['position'], delta: number, viewport: ViewportConfig) {
+  const { y } = position;
+  const percent = typeof y === 'string' ? y.match(/^\s*(-?\d+(?:\.\d+)?)%\s*$/) : null;
+  const next = percent
+    ? `${Number((Number(percent[1]) + (delta / viewport.height) * 100).toFixed(4))}%`
+    : resolvePositionValue(y, viewport.height) + delta;
+  return { ...position, y: next };
+}
+
+/**
+ * Under a header, each accent rule (`accent-rule`: the short bar a template
+ * draws above its headline) sits just above that headline. Where templates
+ * put it, nearer the band than the headline, it read as an underline of the
+ * header's left words. It only ever moves down, toward its own headline.
+ */
+function keepAccentRulesWithHeadlines(layers: Layer[], viewport: ViewportConfig): Layer[] {
+  if (!layers.some((layer) => layer.type === 'shape' && layer.id === 'accent-rule')) {
+    return layers;
+  }
+  return layers.map((layer) => {
+    if (layer.type !== 'shape' || layer.id !== 'accent-rule') return layer;
+    const rule = mediaRect(layer, viewport);
+    let headline: { y: number; fontSize: number } | undefined;
+    for (const other of layers) {
+      if (other.type !== 'text') continue;
+      const box = mediaRect(other, viewport);
+      const below = box.y >= rule.y + rule.height - 1;
+      const overlaps = box.x < rule.x + rule.width && box.x + box.width > rule.x;
+      if (below && overlaps && (!headline || box.y < headline.y)) {
+        headline = { y: box.y, fontSize: other.content.style.fontSize };
+      }
+    }
+    if (!headline) return layer;
+    const top = headline.y - headline.fontSize * RULE_TO_HEADLINE_EM - rule.height;
+    if (top <= rule.y + 0.5) return layer;
+    return { ...layer, position: movedDown(layer.position, top - rule.y, viewport) };
+  });
+}
+
+/** Where a slide sits in its deck, for {@link withSlideChrome}. */
+export interface SlideChromePlacement {
+  theme: Theme;
+  viewport: ViewportConfig;
+  /** The slide's zero-based index in the deck. */
+  index: number;
+  /** The number of slides in the deck. */
+  total: number;
+}
+
+/**
+ * A slide's layers with the document's header and footer drawn on them: its
+ * accent rules kept with their headlines under a header, then the band
+ * layers above everything else. A slide that is not counted gets none.
+ */
+export function withSlideChrome(
+  layers: Layer[],
+  headerFooter: SlideHeaderFooter,
+  placement: SlideChromePlacement,
+): Layer[] {
+  if (!headerFooter.header && !headerFooter.footer) return layers;
+  const numbering = slideChromeNumbering(headerFooter, placement.index, placement.total);
+  if (!numbering) return layers;
+  const { theme, viewport } = placement;
+  const content = headerFooter.header ? keepAccentRulesWithHeadlines(layers, viewport) : layers;
+  const chrome = buildSlideChromeLayers(headerFooter, { theme, viewport, ...numbering, content });
+  return chrome.length > 0 ? [...content, ...chrome] : content;
 }
 
 /** The header and footer layers for one slide (empty when neither is set). */

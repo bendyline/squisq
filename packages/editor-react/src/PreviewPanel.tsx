@@ -220,7 +220,9 @@ export function PreviewPanel({
       if (audienceFollows) setPlaybackState(next);
       if (!namesActiveSlide) return;
       // The managed cover is reported as a block of its own; it is no section.
-      const isCover = next.currentSlideLabel === 'Cover';
+      // (A cover drawn as the first block's slide is that block's section, so
+      // its "Cover" label alone does not make it one.)
+      const isCover = !!next.isCoverVisible;
       reportActiveSlide({
         blockId: isCover ? null : (next.currentBlock?.id ?? null),
         template: isCover ? undefined : next.currentBlock?.template,

@@ -1448,9 +1448,11 @@ function buildStartBlock(
       ? markdownDoc.frontmatter.subtitle.trim()
       : undefined;
   const subtitleBlock = headingBlock ?? rootBlocks.find((block) => !isAccessoryBlock(block));
+  // A wrapped source line is one line of the subtitle: the cover breaks only
+  // where the author did (a hard break), not mid-sentence after "the new".
   const inferredSubtitle =
     subtitleBlock?.contents?.[0]?.type === 'paragraph'
-      ? extractPlainText(subtitleBlock.contents[0])
+      ? extractPlainText(subtitleBlock.contents[0], { softBreaks: 'space' })
       : undefined;
   const subtitle = frontmatterSubtitle || inferredSubtitle;
 

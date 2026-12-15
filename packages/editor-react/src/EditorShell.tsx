@@ -267,10 +267,12 @@ export interface EditorShellProps {
   /**
    * Show the toolbar's built-in text, block, and contextual formatting
    * controls. The toolbar, Insert menu, and host-provided slots remain
-   * visible when false. Defaults to true in document mode and false in chat
-   * mode.
+   * visible when false. `'inline'` is for one line of inline Markdown (a
+   * header, a footer): inline marks, links and emoji only — no headings,
+   * lists, quotes, code blocks or block inserts. Defaults to true in document
+   * mode and false in chat mode.
    */
-  showFormattingControls?: boolean;
+  showFormattingControls?: boolean | 'inline';
   /**
    * Show the toolbar's built-in Insert button and menu independently of the
    * formatting controls. Defaults to true.
@@ -1138,7 +1140,7 @@ interface EditorShellInnerProps {
   workspaceContainer?: ContentContainer | null;
   filesToggleEnabled: boolean;
   showFilesWhenNotEmpty: boolean;
-  showFormattingControls: boolean;
+  showFormattingControls: boolean | 'inline';
   showInsertControls: boolean;
   allowBinaryDownloads: boolean;
   toolbarSlotLeft?: ReactNode;

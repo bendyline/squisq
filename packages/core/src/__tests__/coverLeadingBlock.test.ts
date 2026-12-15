@@ -29,6 +29,33 @@ describe('coverRepeatsLeadingBlock', () => {
   it('is false when the cover takes its title from elsewhere', () => {
     expect(repeats('---\ntitle: Report\n---\n\n# Summary\n\nOpening.\n')).toBe(false);
   });
+
+  // A source wrapped at 80 columns: the cover's subtitle reads the wrap as a
+  // space, and the first section still repeats it.
+  it('is true for an opening sentence wrapped across source lines', () => {
+    const markdown =
+      '# Quarterly review\n\nRevenue grew in every region, the new\nonboarding flow cut tickets.\n\n## Next\n\nMore.\n';
+    const doc = markdownToDoc(parseMarkdown(markdown));
+    expect(doc.startBlock?.subtitle).toBe(
+      'Revenue grew in every region, the new onboarding flow cut tickets.',
+    );
+    expect(coverRepeatsLeadingBlock(doc)).toBe(true);
+  });
+
+  it('keeps an author line break in the subtitle', () => {
+    const doc = markdownToDoc(parseMarkdown('# Notes\n\nFirst line\\\nsecond line\n'));
+    expect(doc.startBlock?.subtitle).toBe('First line\nsecond line');
+    expect(coverRepeatsLeadingBlock(doc)).toBe(true);
+  });
+
+  it('still matches a saved doc whose subtitle kept the wrap as a newline', () => {
+    const doc = markdownToDoc(parseMarkdown('# Notes\n\nOne wrapped\nsentence.\n\n## A\n\nB.\n'));
+    const saved = {
+      ...doc,
+      startBlock: { ...doc.startBlock!, subtitle: 'One wrapped\nsentence.' },
+    };
+    expect(coverRepeatsLeadingBlock(saved)).toBe(true);
+  });
 });
 
 // The player, the video exporter and the PowerPoint exporter are all handed

@@ -5710,6 +5710,13 @@ button.squisq-view-menu-radio-row:focus-visible {
   width: min(100%, 760px);
 }
 
+/* Its editors' Insert, ··· and emoji popovers portal to the body, outside the
+   dialog: while it is open they stack above its overlay (z-index 200), not
+   behind it where they opened unseen. */
+body:has(.squisq-header-footer-overlay) {
+  --squisq-popover-z: 210;
+}
+
 .squisq-header-footer-hint {
   margin: 0;
   font-size: 12px;

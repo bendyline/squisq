@@ -86,7 +86,8 @@ export const EMOJI_PICKER_MAX_HEIGHT = 560;
 function buildPopoverStyle(palette: PickerPalette): CSSProperties {
   return {
     position: 'absolute',
-    zIndex: 100,
+    // Raised above a dialog whose editor opened it (see --squisq-popover-z).
+    zIndex: 'var(--squisq-popover-z, 100)',
     background: palette.bg,
     border: `1px solid ${palette.border}`,
     borderRadius: 6,
