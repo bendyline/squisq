@@ -12,7 +12,7 @@
  * without dragging in monaco-editor or Tiptap. The RawEditor stub records
  * the props it receives so we can assert `monacoTheme` reaches it.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { RawEditorProps } from '../RawEditor';
 import type { WysiwygEditorProps } from '../WysiwygEditor';
@@ -42,6 +42,15 @@ vi.mock('../PreviewPanel', () => ({
 import { EditorShell } from '../EditorShell';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { Toolbar } from '../Toolbar';
+
+// The Record media dialog is lazy (RecorderPanel imports it on first open),
+// and that first import compiles the whole recorder graph. On a loaded CI
+// runner that outlasted findByRole's 1s default, so the first test to open the
+// dialog timed out waiting for the compiler, not the shell. Load it once here:
+// the tests then time the dialog opening, which is what they are about.
+beforeAll(async () => {
+  await import('../recorder/RecorderModal');
+}, 30_000);
 
 function MarkdownSourceProbe() {
   const { markdownSource } = useEditorContext();
