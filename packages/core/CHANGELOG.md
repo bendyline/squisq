@@ -1,3 +1,9 @@
+## @bendyline/squisq [2.15.0](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.10...@bendyline/squisq@2.15.0) (2026-12-15)
+
+### Features
+
+* Header and footer support ([#147](https://github.com/bendyline/squisq/issues/147)) ([f211343](https://github.com/bendyline/squisq/commit/f21134316112bd6f6e53eac1593ccbedbf2d7854))
+
 ## @bendyline/squisq [2.14.10](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.14.9...@bendyline/squisq@2.14.10) (2026-12-11)
 
 ### Bug Fixes
