@@ -19,7 +19,18 @@
 
 import type { Doc, Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { resolveFontFamily } from '@bendyline/squisq/schemas';
-import { docToMarkdown, resolveThemeForDoc } from '@bendyline/squisq/doc';
+import {
+  HEADER_FOOTER_ALIGNS,
+  docToMarkdown,
+  formatHeaderFooterDate,
+  readDocHeaderFooter,
+  resolveThemeForDoc,
+  splitHeaderFooterPlaceholders,
+  type HeaderFooterContent,
+  type HeaderFooterDateFormat,
+  type HeaderFooterPlaceholder,
+  type HeaderFooterRow,
+} from '@bendyline/squisq/doc';
 import type {
   MarkdownDocument,
   MarkdownBlockNode,
@@ -174,6 +185,11 @@ export interface DocxExportOptions {
     string,
     { data: ArrayBuffer | Uint8Array; width: number; height: number }
   >;
+  /**
+   * "Today" for the document's header and footer: the date a `{[date]}`
+   * field shows until Word updates it. Default: the time of export.
+   */
+  now?: Date;
 }
 
 /**
@@ -212,10 +228,18 @@ export async function markdownDocToDocx(
   }
   ctx.setRelationshipSource('document');
   const bodyXml = convertBlocks(stories.body, ctx);
+  // `squisq-header` / `squisq-footer` win; a document an earlier import
+  // wrote `:::docx-header` / `:::docx-footer` blocks into keeps those.
+  const headerFooter = readDocHeaderFooter(doc.frontmatter);
+  const now = options.now ?? new Date();
   ctx.setRelationshipSource('header');
-  const headerXml = convertBlocks(stories.header, ctx);
+  const headerXml = headerFooter.header
+    ? convertHeaderFooter(headerFooter.header, 'Header', ctx, now)
+    : convertBlocks(stories.header, ctx);
   ctx.setRelationshipSource('footer');
-  const footerXml = convertBlocks(stories.footer, ctx);
+  const footerXml = headerFooter.footer
+    ? convertHeaderFooter(headerFooter.footer, 'Footer', ctx, now)
+    : convertBlocks(stories.footer, ctx);
   ctx.setRelationshipSource('document');
   return buildDocxPackage(bodyXml, headerXml, footerXml, ctx, resolvedOptions);
 }
@@ -238,6 +262,73 @@ function partitionDocumentStories(nodes: MarkdownBlockNode[]): DocumentStories {
     }
   }
   return stories;
+}
+
+/** Word's DATE field picture for each `{[date]}` form. */
+const DATE_FIELD_PICTURES: Record<HeaderFooterDateFormat, string> = {
+  long: 'MMMM d, yyyy',
+  short: 'M/d/yyyy',
+  iso: 'yyyy-MM-dd',
+};
+
+/** A header/footer placeholder as a Word field, its value as of `now` cached inside. */
+function makeFieldRun(placeholder: HeaderFooterPlaceholder, format: InlineFormat, now: Date) {
+  const instruction =
+    placeholder.kind === 'page'
+      ? 'PAGE'
+      : placeholder.kind === 'pages'
+        ? 'NUMPAGES'
+        : `DATE \\@ "${DATE_FIELD_PICTURES[placeholder.format ?? 'long']}"`;
+  const cached =
+    placeholder.kind === 'date' ? formatHeaderFooterDate(now, placeholder.format) : '1';
+  return `<w:fldSimple w:instr=" ${escapeXml(instruction)} ">${makeRun(cached, format)}</w:fldSimple>`;
+}
+
+/**
+ * A header or footer: one paragraph per row in Word's Header / Footer style,
+ * whose center and right tab stops place the zones (left, tab, center, tab,
+ * right); a row with only a center or right zone is aligned instead. Page,
+ * page-count and date placeholders become PAGE, NUMPAGES and DATE fields.
+ */
+function convertHeaderFooter(
+  content: HeaderFooterContent,
+  styleId: 'Header' | 'Footer',
+  ctx: ExportContext,
+  now: Date,
+): string {
+  ctx.usesHeaderFooterStyles = true;
+  const base: InlineFormat = {
+    ...bodyFormat(ctx),
+    ...(ctx.mutedColor ? { color: ctx.mutedColor } : {}),
+  };
+  const handlers: InlineRunHandlers = {
+    ...docxRunHandlers(ctx),
+    run: (text, format) =>
+      splitHeaderFooterPlaceholders(text)
+        .map((part) =>
+          typeof part === 'string' ? makeRun(part, format) : makeFieldRun(part, format, now),
+        )
+        .join(''),
+  };
+  const zone = (row: HeaderFooterRow, align: 'left' | 'center' | 'right') =>
+    row[align] ? inlineNodesToRuns(row[align]!, handlers, base) : '';
+  const tab = '<w:r><w:tab/></w:r>';
+  return content.rows
+    .map((row) => {
+      const zones = HEADER_FOOTER_ALIGNS.filter((align) => row[align]);
+      const aligned = zones.length === 1 && !row.left ? zones[0] : null;
+      const runs = aligned
+        ? zone(row, aligned)
+        : zones.length === 1
+          ? zone(row, 'left')
+          : zone(row, 'left') +
+            tab +
+            zone(row, 'center') +
+            (row.right ? tab + zone(row, 'right') : '');
+      const jc = aligned ? `<w:jc w:val="${aligned}"/>` : '';
+      return `<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${jc}</w:pPr>${runs}</w:p>`;
+    })
+    .join('');
 }
 
 /**
@@ -304,6 +395,8 @@ class ExportContext {
 
   /** Whether we have any lists (determines if numbering.xml is needed) */
   hasLists = false;
+  /** A header or footer was written from `squisq-header` / `squisq-footer`. */
+  usesHeaderFooterStyles = false;
 
   /** Whether we have any footnotes */
   hasFootnotes = false;
@@ -1451,6 +1544,22 @@ function buildStylesXml(options: DocxExportOptions, ctx: ExportContext): string 
     `<w:name w:val="Hyperlink"/>` +
     `<w:rPr><w:color w:val="${HYPERLINK_COLOR}"/><w:u w:val="single"/></w:rPr>` +
     `</w:style>` +
+    // Header / Footer: Word's own tab stops, center and right of the text
+    // column (Letter, 1" margins), which place a header's zones.
+    (ctx.usesHeaderFooterStyles
+      ? ['Header', 'Footer']
+          .map(
+            (styleId) =>
+              `<w:style w:type="paragraph" w:styleId="${styleId}">` +
+              `<w:name w:val="${styleId.toLowerCase()}"/>` +
+              `<w:basedOn w:val="Normal"/>` +
+              `<w:pPr><w:tabs>` +
+              `<w:tab w:val="center" w:pos="4680"/><w:tab w:val="right" w:pos="9360"/>` +
+              `</w:tabs><w:spacing w:after="0"/></w:pPr>` +
+              `</w:style>`,
+          )
+          .join('')
+      : '') +
     // FootnoteReference character style
     `<w:style w:type="character" w:styleId="FootnoteReference">` +
     `<w:name w:val="footnote reference"/>` +

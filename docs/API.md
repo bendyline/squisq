@@ -461,6 +461,7 @@ interface BaseTemplateBlock {
   transition?: Transition;
   useBottomLayer?: boolean; // default true
   useTopLayer?: boolean; // default true
+  useHeaderFooter?: boolean; // default true — the document's header/footer band
   sourceStartTime?: number;
   sourceDuration?: number;
   imageTreatment?: 'none' | 'mono' | 'duotone' | 'warm' | 'cool';
@@ -671,6 +672,7 @@ interface MaterializeBlockLayersOptions {
   totalBlocks?: number;
   customTemplates?: readonly CustomTemplateDefinition[];
   failureMode?: 'fallback' | 'empty'; // default 'fallback'
+  headerFooter?: SlideHeaderFooter | null; // off unless passed
 }
 
 interface BlockLayerMaterialization {
@@ -698,9 +700,44 @@ the result carries a `template-drew-nothing` diagnostic naming the template.
 Treat it as information ("this section has no columns yet"), not as an error.
 
 `expandDocBlocks` adds timeline scheduling and transitions around the canonical
-materializer. Its `persistentLayers`, `failureMode`, and `customTemplates`
-options have identical semantics, and `onDiagnostic` receives failures with the
-source block and block index.
+materializer. Its `persistentLayers`, `failureMode`, `customTemplates`, and
+`headerFooter` options have identical semantics, and `onDiagnostic` receives
+failures with the source block and block index.
+
+#### Header and Footer
+
+```ts
+const HEADER_FOOTER_FRONTMATTER_KEYS: { header: 'squisq-header'; footer: 'squisq-footer' };
+
+interface HeaderFooterRow { left?: MarkdownInlineNode[]; center?: MarkdownInlineNode[]; right?: MarkdownInlineNode[] }
+interface HeaderFooterContent { rows: HeaderFooterRow[] }
+interface HeaderFooterValues { page: number; pages: number; now: Date; locale?: string }
+interface SlideHeaderFooter { header?: HeaderFooterContent; footer?: HeaderFooterContent; now: Date; locale?: string }
+
+function readDocHeaderFooter(frontmatter): { header?: HeaderFooterContent; footer?: HeaderFooterContent };
+function resolveDocHeaderFooter(doc: MarkdownDocument): { header?; footer? }; // + legacy :::docx-* blocks
+function withoutHeaderFooterDirectives(children: MarkdownBlockNode[]): MarkdownBlockNode[];
+function parseHeaderFooter(source: string): HeaderFooterContent;
+function formatHeaderFooterSource(rows: Array<{ left?: string; center?: string; right?: string }>): string;
+function escapeHeaderFooterText(text: string): string;
+function splitHeaderFooterPlaceholders(text: string): Array<string | HeaderFooterPlaceholder>;
+function fillHeaderFooterPlaceholders(nodes: MarkdownInlineNode[], values: HeaderFooterValues): MarkdownInlineNode[];
+function formatHeaderFooterDate(now: Date, format?: 'long' | 'short' | 'iso', locale?: string): string;
+function buildSlideChromeLayers(headerFooter: SlideHeaderFooter, options: SlideChromeOptions): TextLayer[];
+```
+
+`squisq-header` / `squisq-footer` hold one row of inline Markdown per line; a
+`|` (spaces both sides, outside code, not escaped) splits a row into zones —
+one is centered, two are left and right, three are left, center, and right.
+`{[page]}`, `{[pages]}`, and `{[date]}` (`:short`, `:iso`) are placeholders.
+Zones are parsed with `parseMarkdown` only, so a zone that is just `{[date]}`
+never reads as a block tag. Nothing reads the clock: every caller passes `now`.
+
+`materializeBlockLayers` draws the band with `{[page]}` = `blockIndex + 1` and
+`{[pages]}` = `totalBlocks`, between the content and the theme's top persistent
+layers; a block with `useHeaderFooter: false` opts out. Layers are `keepSize`
+text layers with ids starting `header-footer-` (`SLIDE_CHROME_LAYER_PREFIX`);
+paragraphs carry `TextParagraph.fields` ranges so PPTX can write live fields.
 
 #### Page Section Resolution
 

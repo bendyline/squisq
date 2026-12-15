@@ -362,7 +362,8 @@ components there can call `useEditorContext()`.
 
 The toolbar row ends in two clusters. Quick tools — dictation, view options, then
 `toolbarSlotQuickTools` (a Find button, say) — stay on the row however narrow it gets. Document
-actions — Document settings, Custom layouts, Version history, then `toolbarSlotDocumentActions`
+actions — Document settings, Header and footer, Custom layouts, Version history, then
+`toolbarSlotDocumentActions`
 (AI, read aloud, export…) — sit behind one divider and, when the row runs short, fold into a single
 Document actions menu. A control in that slot calls `useToolbarDocumentAction` to register its row
 in the folded menu. It gets back `folded` (hide your own button, but keep dialogs and progress

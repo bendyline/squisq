@@ -36,7 +36,6 @@ import type {
   MarkdownStrikethrough,
   MarkdownLink,
   MarkdownInlineNode,
-  MarkdownContainerDirective,
 } from '@bendyline/squisq/markdown';
 
 // ============================================
@@ -448,40 +447,96 @@ describe('docxToMarkdownDoc', () => {
     expect(docText(await docxToMarkdownDoc(data))).toContain('Outer Nested A Nested B');
   });
 
-  it('imports headers and footers as explicit DOCX story directives', async () => {
+  it('imports the default header and footer as squisq-header / squisq-footer', async () => {
     const headerXml =
       xmlDeclaration() +
       `<w:hdr xmlns:w="${NS_WML}"><w:p><w:r><w:t>Header text</w:t></w:r></w:p></w:hdr>`;
     const footerXml =
       xmlDeclaration() +
-      `<w:ftr xmlns:w="${NS_WML}"><w:p><w:r><w:t>Footer text</w:t></w:r></w:p></w:ftr>`;
+      `<w:ftr xmlns:w="${NS_WML}"><w:p><w:pPr><w:jc w:val="center"/></w:pPr>` +
+      `<w:r><w:t>Footer text</w:t></w:r></w:p></w:ftr>`;
+    const firstXml =
+      xmlDeclaration() +
+      `<w:hdr xmlns:w="${NS_WML}"><w:p><w:r><w:t>Title page</w:t></w:r></w:p></w:hdr>`;
     const data = await buildTestDocx({
       bodyXml:
         `<w:p><w:r><w:t>Body text</w:t></w:r></w:p>` +
-        `<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/>` +
+        `<w:sectPr><w:headerReference w:type="first" r:id="rIdFirst"/>` +
+        `<w:headerReference w:type="default" r:id="rIdHeader"/>` +
         `<w:footerReference w:type="default" r:id="rIdFooter"/></w:sectPr>`,
       documentRels: [
+        { id: 'rIdFirst', type: REL_HEADER, target: 'header2.xml' },
         { id: 'rIdHeader', type: REL_HEADER, target: 'header1.xml' },
         { id: 'rIdFooter', type: REL_FOOTER, target: 'footer1.xml' },
       ],
       extraParts: [
         { path: 'word/header1.xml', content: headerXml, contentType: CONTENT_TYPE_DOCX_HEADER },
+        { path: 'word/header2.xml', content: firstXml, contentType: CONTENT_TYPE_DOCX_HEADER },
         { path: 'word/footer1.xml', content: footerXml, contentType: CONTENT_TYPE_DOCX_FOOTER },
       ],
     });
 
     const doc = await docxToMarkdownDoc(data);
-    const header = doc.children.find(
-      (node): node is MarkdownContainerDirective =>
-        node.type === 'containerDirective' && node.name === 'docx-header',
-    );
-    const footer = doc.children.find(
-      (node): node is MarkdownContainerDirective =>
-        node.type === 'containerDirective' && node.name === 'docx-footer',
-    );
-    expect(header?.attributes?.type).toBe('default');
-    expect(footer?.attributes?.type).toBe('default');
-    expect(docText(doc)).toContain('Body text Header text Footer text');
+    expect(doc.frontmatter).toEqual({
+      'squisq-header': 'Header text |',
+      'squisq-footer': 'Footer text',
+    });
+    expect(doc.children.some((node) => node.type === 'containerDirective')).toBe(false);
+    expect(docText(doc)).toBe('Body text');
+  });
+
+  it('reads tabs as zones and PAGE / NUMPAGES / DATE fields as placeholders', async () => {
+    const run = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+    const complexField = (instr: string, cached: string) =>
+      `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
+      `<w:r><w:instrText xml:space="preserve"> ${instr} </w:instrText></w:r>` +
+      `<w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
+      run(cached) +
+      `<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const footerXml =
+      xmlDeclaration() +
+      `<w:ftr xmlns:w="${NS_WML}"><w:p>` +
+      `<w:r><w:rPr><w:b/></w:rPr><w:t>Acme</w:t></w:r><w:r><w:tab/></w:r>` +
+      `<w:fldSimple w:instr=' DATE \\@ "MMMM d, yyyy" '>${run('May 1, 2026')}</w:fldSimple>` +
+      `<w:r><w:tab/></w:r>` +
+      run('Page ') +
+      complexField('PAGE', '4') +
+      run(' of ') +
+      complexField('NUMPAGES', '9') +
+      `</w:p></w:ftr>`;
+    const data = await buildTestDocx({
+      bodyXml:
+        `<w:p><w:r><w:t>Body</w:t></w:r></w:p>` +
+        `<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/></w:sectPr>`,
+      documentRels: [{ id: 'rIdFooter', type: REL_FOOTER, target: 'footer1.xml' }],
+      extraParts: [
+        { path: 'word/footer1.xml', content: footerXml, contentType: CONTENT_TYPE_DOCX_FOOTER },
+      ],
+    });
+
+    const doc = await docxToMarkdownDoc(data);
+    expect(doc.frontmatter).toEqual({
+      'squisq-footer': '**Acme** | {[date]} | Page {[page]} of {[pages]}',
+    });
+  });
+
+  it('keeps a literal pipe in a header zone as text', async () => {
+    const headerXml =
+      xmlDeclaration() +
+      `<w:hdr xmlns:w="${NS_WML}"><w:p><w:pPr><w:jc w:val="right"/></w:pPr>` +
+      `<w:r><w:t>Q3 | Q4</w:t></w:r></w:p></w:hdr>`;
+    const data = await buildTestDocx({
+      bodyXml:
+        `<w:p><w:r><w:t>Body</w:t></w:r></w:p>` +
+        `<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/></w:sectPr>`,
+      documentRels: [{ id: 'rIdHeader', type: REL_HEADER, target: 'header1.xml' }],
+      extraParts: [
+        { path: 'word/header1.xml', content: headerXml, contentType: CONTENT_TYPE_DOCX_HEADER },
+      ],
+    });
+    expect((await docxToMarkdownDoc(data)).frontmatter).toEqual({
+      'squisq-header': '| Q3 \\| Q4',
+    });
   });
 
   // ============================================

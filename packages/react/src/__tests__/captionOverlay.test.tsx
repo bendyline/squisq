@@ -24,12 +24,17 @@ function overlayStyle(container: HTMLElement, className: string): CSSStyleDeclar
 describe('CaptionOverlay placement', () => {
   it('standard captions sit at the top by default and move to the bottom on request', () => {
     const top = render(<CaptionOverlay captions={captions} currentTime={1} />);
-    expect(overlayStyle(top.container, 'caption-overlay').top).toBe('6px');
+    // Below the document's header band, when the player sets one.
+    expect(overlayStyle(top.container, 'caption-overlay').top).toBe(
+      'calc(6px + var(--squisq-header-band, 0px))',
+    );
 
     const bottom = render(
       <CaptionOverlay captions={captions} currentTime={1} captionPosition="bottom" />,
     );
-    expect(overlayStyle(bottom.container, 'caption-overlay').bottom).toBe('6px');
+    expect(overlayStyle(bottom.container, 'caption-overlay').bottom).toBe(
+      'calc(6px + var(--squisq-footer-band, 0px))',
+    );
   });
 
   it('social captions sit in the lower band by default and move to the top on request', () => {

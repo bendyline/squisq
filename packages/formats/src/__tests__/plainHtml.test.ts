@@ -571,3 +571,40 @@ describe('markdownDocToPlainHtml', () => {
     });
   });
 });
+
+describe('markdownDocToPlainHtml — header and footer', () => {
+  const NOW = new Date(2026, 11, 12);
+
+  it('draws the frontmatter header above the body and footer below it', () => {
+    const doc = parseMarkdown(
+      '---\nsquisq-header: "**Acme** | Q3"\nsquisq-footer: "{[date]} | Page {[page]} of {[pages]}"\n---\n\n# Report\n\nBody.\n',
+    );
+    const html = markdownDocToPlainHtml(doc, { headerFooter: { now: NOW } });
+    const header = html.indexOf('<header class="squisq-running squisq-running--header">');
+    const body = html.indexOf('Body.');
+    const footer = html.indexOf('<footer class="squisq-running squisq-running--footer">');
+    expect(header).toBeGreaterThan(-1);
+    expect(header).toBeLessThan(body);
+    expect(footer).toBeGreaterThan(body);
+    expect(html).toContain(
+      '<div class="squisq-running-zone squisq-running-zone--left"><strong>Acme</strong></div>',
+    );
+    expect(html).toContain('December 12, 2026');
+    expect(html).toContain('Page 1 of 1');
+    expect(html).toContain('.squisq-running-row');
+  });
+
+  it('draws a legacy docx footer once, as the footer, not as body text', () => {
+    const doc = parseMarkdown('Body.\n\n:::docx-footer\nConfidential\n:::\n');
+    const html = markdownDocToPlainHtml(doc);
+    expect(html.match(/Confidential/g)).toHaveLength(1);
+    expect(html).toContain('squisq-running--footer');
+  });
+
+  it('leaves them out when asked, and ships no running CSS without them', () => {
+    const doc = parseMarkdown('---\nsquisq-footer: Acme\n---\n\nBody.\n');
+    const off = markdownDocToPlainHtml(doc, { headerFooter: false });
+    expect(off).not.toContain('squisq-running--footer');
+    expect(markdownDocToPlainHtml(parseMarkdown('Body.\n'))).not.toContain('.squisq-running');
+  });
+});

@@ -334,6 +334,13 @@ export interface Block {
    */
   layers?: Layer[];
 
+  /**
+   * Whether the document's header and footer (`squisq-header` /
+   * `squisq-footer`) draw on this slide. Default true; a slide that stands in
+   * for the cover sets false.
+   */
+  useHeaderFooter?: boolean;
+
   /** Entry transition from previous block */
   transition?: Transition;
 
@@ -668,6 +675,22 @@ export interface TextParagraph {
    * consumers that write native tables (PPTX) draw this structure instead.
    */
   table?: TextParagraphTable;
+  /**
+   * Ranges of `text` that are a live value — a header or footer's slide
+   * number or date. `text` already holds the value as rendered now;
+   * consumers with native fields (PPTX `<a:fld>`) write a field there instead.
+   */
+  fields?: TextParagraphField[];
+}
+
+/** A live value inside a {@link TextParagraph}'s text, as a half-open UTF-16 range. */
+export interface TextParagraphField {
+  start: number;
+  end: number;
+  /** `page` = the slide's number, `pages` = the slide count, `date` = today. */
+  kind: 'page' | 'pages' | 'date';
+  /** How a `date` is written. */
+  format?: 'long' | 'short' | 'iso';
 }
 
 /** A table's cells for a {@link TextParagraph}, as plain text per cell. */

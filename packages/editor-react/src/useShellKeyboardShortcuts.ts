@@ -36,6 +36,9 @@ export function useShellKeyboardShortcuts({
   const onKeyDownCapture = useCallback<ShellKeyHandler>(
     (e) => {
       if ((!e.ctrlKey && !e.metaKey) || !e.shiftKey || e.altKey) return;
+      // A dialog portaled out of this shell (Header and footer's own editors)
+      // still bubbles through it in React; its keys are not this shell's.
+      if (!e.currentTarget.contains(e.target as Node)) return;
       // Shift changes event.key to !/@/# on common layouts; the digit's
       // physical code keeps Ctrl/Cmd+Shift+1/2/3 usable across layouts.
       const key = /^Digit[1-3]$/.test(e.code) ? e.code.slice(-1) : e.key;

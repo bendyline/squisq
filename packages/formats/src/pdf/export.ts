@@ -24,7 +24,15 @@ import { PDFDocument, StandardFonts, rgb, PDFFont, PDFImage, PDFPage, PDFString 
 
 import type { Doc, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { paperPalette } from '../shared/paperPalette.js';
-import { docToMarkdown, resolveThemeForDoc } from '@bendyline/squisq/doc';
+import {
+  HEADER_FOOTER_ALIGNS,
+  docToMarkdown,
+  fillHeaderFooterPlaceholders,
+  resolveDocHeaderFooter,
+  resolveThemeForDoc,
+  withoutHeaderFooterDirectives,
+  type DocHeaderFooter,
+} from '@bendyline/squisq/doc';
 import type {
   MarkdownDocument,
   MarkdownBlockNode,
@@ -175,6 +183,11 @@ export interface PdfExportOptions {
    * fonts alone and replace those characters.
    */
   unicodeFonts?: PdfUnicodeFonts | false;
+  /**
+   * "Today" for the document's header and footer `{[date]}`. Default: the
+   * time of export.
+   */
+  now?: Date;
 }
 
 /**
@@ -186,21 +199,34 @@ export async function markdownDocToPdf(
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
   // `{[…]}` block tags type content for the player; on a page they would print.
-  const doc = withoutBlockTags(source);
+  const tagged = withoutBlockTags(source);
+  // The header and footer are drawn on every page in a last pass; the legacy
+  // `:::docx-*` blocks they may come from are not body text.
+  const running = resolveDocHeaderFooter(tagged);
+  const doc: MarkdownDocument = {
+    ...tagged,
+    children: withoutHeaderFooterDirectives(tagged.children),
+  };
+  const now = options.now ?? new Date();
   const pdfDoc = await PDFDocument.create();
 
   // Metadata
   if (options.title) pdfDoc.setTitle(options.title);
   if (options.author) pdfDoc.setAuthor(options.author);
-  pdfDoc.setCreationDate(new Date());
-  pdfDoc.setModificationDate(new Date());
+  pdfDoc.setCreationDate(now);
+  pdfDoc.setModificationDate(now);
 
-  const ctx = await createExportContext(pdfDoc, options, doc);
+  // Fonts and icons are chosen up front, so the header and footer take part.
+  const runningRows = runningParagraphs(running, now);
+  const scanned: MarkdownDocument = { ...doc, children: [...doc.children, ...runningRows] };
+  const ctx = await createExportContext(pdfDoc, options, scanned);
+  ctx.footnotes = new FootnoteIndex(doc);
   // Embedding is async and drawing is not, so every image is embedded first.
   ctx.images = await embedDocumentImages(pdfDoc, doc, options.images);
 
   renderBlocks(doc.children, ctx, 0);
   renderFootnotesSection(ctx);
+  drawRunningHeaderFooter(ctx, running, now);
 
   // Report unencodable-character substitution ONCE for the whole export,
   // rather than per character (a CJK document would emit thousands).
@@ -779,61 +805,173 @@ function drawSpans(
   for (const line of lines) {
     const lineHeight = getLineHeight(line);
     ensureSpace(ctx, lineHeight);
-
-    let x = x0;
-    for (const span of line) {
-      const spanBaseline = ctx.y - span.fontSize + (span.baselineShift ?? 0);
-      ctx.page.drawText(span.text, {
-        x,
-        y: spanBaseline, // pdf-lib y is baseline
-        size: span.fontSize,
-        font: span.font,
-        color: rgb(span.color.r, span.color.g, span.color.b),
-      });
-
-      const textWidth = drawnWidth(span.font, span.text, span.fontSize);
-
-      // Underline for links
-      if (span.link) {
-        const baseline = spanBaseline;
-        ctx.page.drawLine({
-          start: { x, y: baseline - 1 },
-          end: { x: x + textWidth, y: baseline - 1 },
-          thickness: 0.5,
-          color: rgb(span.color.r, span.color.g, span.color.b),
-        });
-        const annotation = ctx.pdfDoc.context.register(
-          ctx.pdfDoc.context.obj({
-            Type: 'Annot',
-            Subtype: 'Link',
-            Rect: [x, baseline - 2, x + textWidth, baseline + span.fontSize + 2],
-            Border: [0, 0, 0],
-            A: {
-              Type: 'Action',
-              S: 'URI',
-              URI: PDFString.of(span.link),
-            },
-          }),
-        );
-        ctx.page.node.addAnnot(annotation);
-      }
-
-      // Strikethrough
-      if (span.strikethrough) {
-        const midY = spanBaseline + span.fontSize * 0.4;
-        ctx.page.drawLine({
-          start: { x, y: midY },
-          end: { x: x + textWidth, y: midY },
-          thickness: 0.5,
-          color: rgb(span.color.r, span.color.g, span.color.b),
-        });
-      }
-
-      x += textWidth;
-    }
-
+    drawLineAt(ctx, line, x0);
     ctx.y -= lineHeight;
   }
+}
+
+/**
+ * Draw one already-wrapped line on `ctx.page` with its top at `ctx.y`:
+ * text, link underlines and annotations, strikethrough. Never adds a page.
+ */
+function drawLineAt(ctx: ExportContext, line: TextSpan[], x0: number): void {
+  let x = x0;
+  for (const span of line) {
+    const spanBaseline = ctx.y - span.fontSize + (span.baselineShift ?? 0);
+    ctx.page.drawText(span.text, {
+      x,
+      y: spanBaseline, // pdf-lib y is baseline
+      size: span.fontSize,
+      font: span.font,
+      color: rgb(span.color.r, span.color.g, span.color.b),
+    });
+
+    const textWidth = drawnWidth(span.font, span.text, span.fontSize);
+
+    // Underline for links
+    if (span.link) {
+      const baseline = spanBaseline;
+      ctx.page.drawLine({
+        start: { x, y: baseline - 1 },
+        end: { x: x + textWidth, y: baseline - 1 },
+        thickness: 0.5,
+        color: rgb(span.color.r, span.color.g, span.color.b),
+      });
+      const annotation = ctx.pdfDoc.context.register(
+        ctx.pdfDoc.context.obj({
+          Type: 'Annot',
+          Subtype: 'Link',
+          Rect: [x, baseline - 2, x + textWidth, baseline + span.fontSize + 2],
+          Border: [0, 0, 0],
+          A: {
+            Type: 'Action',
+            S: 'URI',
+            URI: PDFString.of(span.link),
+          },
+        }),
+      );
+      ctx.page.node.addAnnot(annotation);
+    }
+
+    // Strikethrough
+    if (span.strikethrough) {
+      const midY = spanBaseline + span.fontSize * 0.4;
+      ctx.page.drawLine({
+        start: { x, y: midY },
+        end: { x: x + textWidth, y: midY },
+        thickness: 0.5,
+        color: rgb(span.color.r, span.color.g, span.color.b),
+      });
+    }
+
+    x += textWidth;
+  }
+}
+
+// ============================================
+// Running Header and Footer
+// ============================================
+
+/** Header/footer type, as a share of the body size. */
+const RUNNING_FONT_SCALE = 0.8;
+
+/**
+ * The header and footer zones as paragraphs, placeholders filled with sample
+ * values: only so the up-front font and icon choice sees their text.
+ */
+function runningParagraphs(running: DocHeaderFooter, now: Date): MarkdownBlockNode[] {
+  const sample = { page: 10, pages: 10, now };
+  const paragraphs: MarkdownBlockNode[] = [];
+  for (const content of [running.header, running.footer]) {
+    for (const row of content?.rows ?? []) {
+      for (const align of HEADER_FOOTER_ALIGNS) {
+        const nodes = row[align];
+        if (nodes) {
+          paragraphs.push({
+            type: 'paragraph',
+            children: fillHeaderFooterPlaceholders(nodes, sample),
+          });
+        }
+      }
+    }
+  }
+  return paragraphs;
+}
+
+/** A zone's inline content for one line: pictures as their alt text, breaks as spaces. */
+function runningInlines(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
+  return nodes.map((node): MarkdownInlineNode => {
+    if (node.type === 'image') return { type: 'text', value: node.alt ?? '' };
+    if (node.type === 'break') return { type: 'text', value: ' ' };
+    if ('children' in node && Array.isArray(node.children)) {
+      return {
+        ...node,
+        children: runningInlines(node.children as MarkdownInlineNode[]),
+      } as typeof node;
+    }
+    return node;
+  });
+}
+
+/**
+ * Draw the header and footer on every page, now that the page count is
+ * known: the header's rows centered in the top margin, the footer's in the
+ * bottom one; left, center and right zones at the margins and the middle. A
+ * zone too wide for its share of the line is set smaller.
+ */
+function drawRunningHeaderFooter(ctx: ExportContext, running: DocHeaderFooter, now: Date): void {
+  if (!running.header && !running.footer) return;
+  const pages = ctx.pdfDoc.getPages();
+  const size = ctx.fontSize * RUNNING_FONT_SCALE;
+  const { r, g, b } = ctx.colors.text;
+  // Muted: the body ink, 45% of the way to white.
+  const color = { r: r + (1 - r) * 0.45, g: g + (1 - g) * 0.45, b: b + (1 - b) * 0.45 };
+  const rowHeight = size * 1.4;
+
+  pages.forEach((page, index) => {
+    const values = { page: index + 1, pages: pages.length, now };
+    ctx.page = page;
+    for (const [content, isHeader] of [
+      [running.header, true],
+      [running.footer, false],
+    ] as const) {
+      if (!content) continue;
+      const block = rowHeight * content.rows.length;
+      // Centered in its margin.
+      let top = isHeader ? ctx.pageHeight - (ctx.margin - block) / 2 : (ctx.margin + block) / 2;
+      for (const row of content.rows) {
+        const zones = HEADER_FOOTER_ALIGNS.filter((align) => row[align]);
+        const share = zones.length === 1 ? 1 : row.center ? 1 / 3 : 1 / 2;
+        const maxWidth = ctx.contentWidth * share - (zones.length > 1 ? size : 0);
+        for (const align of zones) {
+          const nodes = runningInlines(fillHeaderFooterPlaceholders(row[align]!, values));
+          let spans = flattenInlines(nodes, ctx, {
+            bold: false,
+            italic: false,
+            code: false,
+            color,
+          })
+            .filter((span) => span.text !== '\n')
+            .map((span) => ({ ...span, fontSize: span.fontSize * RUNNING_FONT_SCALE }));
+          let width = spans.reduce((sum, s) => sum + drawnWidth(s.font, s.text, s.fontSize), 0);
+          if (width > maxWidth && width > 0) {
+            const scale = Math.max(0.6, maxWidth / width);
+            spans = spans.map((span) => ({ ...span, fontSize: span.fontSize * scale }));
+            width *= scale;
+          }
+          const x =
+            align === 'left'
+              ? ctx.margin
+              : align === 'right'
+                ? ctx.pageWidth - ctx.margin - width
+                : (ctx.pageWidth - width) / 2;
+          ctx.y = top;
+          drawLineAt(ctx, spans, x);
+        }
+        top -= rowHeight;
+      }
+    }
+  });
 }
 
 /**

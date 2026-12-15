@@ -291,7 +291,11 @@ function escapeInlineHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function renderInlineHtml(nodes: MarkdownInlineNode[]): string {
+/**
+ * Render inline Markdown as the sanitized HTML subset `TextLayer.content.html`
+ * accepts: emphasis, links (sanitized), inline icons; images become their alt text.
+ */
+export function renderInlineHtml(nodes: MarkdownInlineNode[]): string {
   return nodes
     .map((node) => {
       switch (node.type) {

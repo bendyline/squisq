@@ -9,6 +9,7 @@ export * from './utils/imageFraming.js';
 export * from './utils/diagramText.js';
 export * from './templateInputs.js';
 export * from './coverSlideSettings.js';
+export * from './headerFooter/index.js';
 export { coverRepeatsLeadingBlock } from './coverLeadingBlock.js';
 export {
   isUntouchedScenePlaceholder,

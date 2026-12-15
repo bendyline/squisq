@@ -176,8 +176,9 @@ More controls appear when the caret is somewhere that needs them:
 
 On the right are the quick tools — the microphone for dictation and **Transform** (Source view
 only) — then the paperclip that shows and hides **Attachments**. After a divider
-come the document actions: **Document settings**, **Custom layouts** (your own block designs), and
-**Version history** when the app keeps versions, followed by any the app adds, such as export.
+come the document actions: **Document settings**, **Header and footer**, **Custom layouts** (your
+own block designs), and **Version history** when the app keeps versions, followed by any the app
+adds, such as export.
 
 When the toolbar runs out of room, formatting buttons fold into a **···** menu, least-used first.
 The document actions fold together into a single **Document actions** menu; choosing an action
@@ -457,6 +458,19 @@ document:
 | Field                         | Sets                                                                                          |
 | ----------------------------- | --------------------------------------------------------------------------------------------- |
 | **Editor styling from theme** | How much the Write view looks like the document: Don't inherit, Fonts only, or Fonts & colors |
+
+## Header and footer
+
+**Header and footer**, beside **Document settings**, opens two small editors: one for the text at
+the top of every slide and page, one for the text at the bottom. Each has the formatting
+buttons, **Insert**, and three buttons of its own: **Page number**, **Page count**, and **Date**,
+which insert `{[page]}`, `{[pages]}`, and `{[date]}`. Under each editor a preview shows the line
+as it will look, with sample page numbers and today's date.
+
+Type `|` (a pipe with a space each side) to split a line: `Acme | Q3` puts `Acme` on the left
+and `Q3` on the right; `Acme | Q3 | Draft` adds a center. **Save** writes the
+[`squisq-header` and `squisq-footer` keys](frontmatter.md#header-and-footer) as one change, which
+one Undo reverses. Clearing an editor removes its key.
 
 ## Status bar
 

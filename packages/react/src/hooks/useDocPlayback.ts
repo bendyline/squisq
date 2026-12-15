@@ -13,7 +13,7 @@ import { resolveDocBuildTiming } from '@bendyline/squisq/doc';
  * - Automatic expansion of template blocks
  */
 
-import { useMemo, useCallback, useRef } from 'react';
+import { useMemo, useCallback, useRef, useState } from 'react';
 import { resolveMotionForDoc, type MotionSpec } from '@bendyline/squisq/schemas';
 import type { Doc, Block, DocBlock } from '@bendyline/squisq/schemas';
 import type { Theme } from '@bendyline/squisq/schemas';
@@ -24,8 +24,10 @@ import {
   resolveTransitionDuration,
 } from '@bendyline/squisq/schemas';
 import {
+  buildSlideChromeLayers,
   expandDocBlocks,
   flattenRenderableBlocks,
+  readDocHeaderFooter,
   isAccessoryBlock,
   isTemplateBlock,
   resolvePersistentLayers,
@@ -98,6 +100,12 @@ export interface UseDocPlaybackOptions {
    * `squisq-motion`, then the theme's `renderStyle.motionProfile`, then `calm`.
    */
   motion?: MotionSpec | null;
+  /**
+   * The document's header and footer (`squisq-header` / `squisq-footer`),
+   * drawn on every slide. `false` leaves them off; `now` fixes the date
+   * `{[date]}` shows (default: when the player mounted, so every slide agrees).
+   */
+  headerFooter?: false | { now?: Date; locale?: string };
 }
 
 export function useDocPlayback(
@@ -113,7 +121,19 @@ export function useDocPlayback(
     deterministicTransitions = false,
     motion: motionOverride,
     basePath = '.',
+    headerFooter: headerFooterOption,
   } = options;
+  const [mountedAt] = useState(() => new Date());
+  const frontmatter = script?.frontmatter;
+  const headerFooterNow =
+    headerFooterOption === false ? undefined : (headerFooterOption?.now ?? mountedAt);
+  const headerFooterLocale = headerFooterOption ? headerFooterOption.locale : undefined;
+  const slideHeaderFooter = useMemo(() => {
+    if (!headerFooterNow) return null;
+    const { header, footer } = readDocHeaderFooter(frontmatter);
+    if (!header && !footer) return null;
+    return { header, footer, now: headerFooterNow, locale: headerFooterLocale };
+  }, [frontmatter, headerFooterNow, headerFooterLocale]);
   const mediaAspectRatios = useFeatureMediaAspectRatios(
     script?.blocks,
     basePath,
@@ -174,17 +194,42 @@ export function useDocPlayback(
         // built-in registry so blocks annotated with `{[myhero]}`
         // resolve through the user's design.
         customTemplates: script.customTemplates,
+        headerFooter: slideHeaderFooter,
       });
       return resolveDocBuildTiming(script, expanded);
     }
 
     // All raw blocks — used as-is except for the theme's default transition
-    // fallback (copies, never mutations: these blocks are caller-owned).
+    // fallback and the document's header/footer (copies, never mutations:
+    // these blocks are caller-owned).
     return flatBlocks.map((block, index) => {
       const transition = resolveBlockTransition(block, resolvedTheme, index);
-      return transition !== block.transition ? { ...block, transition } : block;
+      const chrome =
+        slideHeaderFooter && (block as { useHeaderFooter?: boolean }).useHeaderFooter !== false
+          ? buildSlideChromeLayers(slideHeaderFooter, {
+              theme: resolvedTheme,
+              viewport,
+              page: index + 1,
+              pages: flatBlocks.length,
+              content: block.layers,
+            })
+          : [];
+      if (transition === block.transition && chrome.length === 0) return block;
+      return {
+        ...block,
+        transition,
+        ...(chrome.length > 0 ? { layers: [...(block.layers ?? []), ...chrome] } : {}),
+      };
     });
-  }, [script, motionOverride, mediaAspectRatios, viewport, theme, useAudioSegmentTiming]);
+  }, [
+    script,
+    motionOverride,
+    mediaAspectRatios,
+    viewport,
+    theme,
+    useAudioSegmentTiming,
+    slideHeaderFooter,
+  ]);
 
   // Find current block based on time
   const currentBlock = useMemo(() => getBlockAtTime(blocks, currentTime), [blocks, currentTime]);

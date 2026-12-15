@@ -42,6 +42,7 @@ import { applyRenderStyleToLayers } from './utils/applyRenderStyle.js';
 import { coerceTemplateParams } from './templates/inputDescriptors.js';
 import { fallbackBlockLayers } from './templates/fallbackBlock.js';
 import { expandPersistentLayers, wrapWithPersistentLayers } from './templates/persistentLayers.js';
+import { buildSlideChromeLayers, type SlideHeaderFooter } from './headerFooter/slideChrome.js';
 import { resolveTemplateName, TABLE_FED_TEMPLATES } from './templates/templateNames.js';
 import { extractTableData, type ExtractedTableData } from './structuredData.js';
 import { featureTableAspect, featureTableLayer } from './featureTable.js';
@@ -159,6 +160,14 @@ export interface MaterializeBlockLayersOptions {
   motion?: MotionSpec | null;
   /** Intrinsic media aspect ratios, keyed by image/video URL or Mermaid source. */
   mediaAspectRatios?: Readonly<Record<string, number>>;
+  /**
+   * The document's header and footer, drawn as a band at the slide's top and
+   * bottom edge with `{[page]}` = `blockIndex + 1` and `{[pages]}` =
+   * `totalBlocks`. Off unless passed: only consumers that show a document's
+   * slides (player, video, PPTX) draw it, never dashboard cells or page embeds.
+   * A block with `useHeaderFooter: false` opts out.
+   */
+  headerFooter?: SlideHeaderFooter | null;
 }
 
 /** Pre-expanded scheduling cache; not part of the public materialization API. */
@@ -205,6 +214,16 @@ export function materializeBlockLayersWithRuntime(
     options.persistentLayers === false
       ? undefined
       : (options.persistentLayers ?? theme.persistentLayers);
+  // Every finished path goes through here: header/footer above the slide's
+  // content, persistent layers around both.
+  const finish = (layers: Layer[]): Layer[] =>
+    injectPersistentLayers(
+      withHeaderFooter(layers, block, options, theme, viewport, blockIndex, totalBlocks),
+      block,
+      theme,
+      effectivePersistentLayers,
+      runtime.expandedPersistentLayers,
+    );
 
   const existingLayers = (block as Block).layers;
   if (existingLayers && existingLayers.length > 0 && !isTemplateBlock(block)) {
@@ -217,13 +236,7 @@ export function materializeBlockLayersWithRuntime(
       runtime,
     );
     return {
-      layers: injectPersistentLayers(
-        layers,
-        block,
-        theme,
-        effectivePersistentLayers,
-        runtime.expandedPersistentLayers,
-      ),
+      layers: finish(layers),
       source: 'authored',
     };
   }
@@ -238,13 +251,7 @@ export function materializeBlockLayersWithRuntime(
       runtime,
     );
     return {
-      layers: injectPersistentLayers(
-        layers,
-        block,
-        theme,
-        effectivePersistentLayers,
-        runtime.expandedPersistentLayers,
-      ),
+      layers: finish(layers),
       source: layers.length > 0 ? 'rich-content' : 'empty',
     };
   }
@@ -287,13 +294,7 @@ export function materializeBlockLayersWithRuntime(
       runtime,
     );
     return {
-      layers: injectPersistentLayers(
-        layers,
-        block,
-        theme,
-        effectivePersistentLayers,
-        runtime.expandedPersistentLayers,
-      ),
+      layers: finish(layers),
       source: 'template',
       ...(hasBlockBuilds(block) && blockBuildSteps({ build: block.build, layers }).length === 0
         ? {
@@ -311,13 +312,7 @@ export function materializeBlockLayersWithRuntime(
   if ((options.failureMode ?? 'fallback') === 'empty') {
     const layers = appendRichContentLayers([], block as Block, theme, viewport, undefined, runtime);
     return {
-      layers: injectPersistentLayers(
-        layers,
-        block,
-        theme,
-        effectivePersistentLayers,
-        runtime.expandedPersistentLayers,
-      ),
+      layers: finish(layers),
       source: layers.length > 0 ? 'rich-content' : 'empty',
       diagnostic,
     };
@@ -332,13 +327,7 @@ export function materializeBlockLayersWithRuntime(
     runtime,
   );
   return {
-    layers: injectPersistentLayers(
-      fallbackLayers,
-      block,
-      theme,
-      effectivePersistentLayers,
-      runtime.expandedPersistentLayers,
-    ),
+    layers: finish(fallbackLayers),
     source: 'fallback',
     diagnostic,
   };
@@ -1209,6 +1198,34 @@ function toLayerMaterializationDiagnostic(
     cause: execution.error,
     message: `Template "${template}" failed`,
   };
+}
+
+/**
+ * The slide's layers with the document's header and footer above them. The
+ * band goes under the theme's top persistent layers (vignette, grain): PPTX
+ * export lifts only a trailing run of full-bleed paint off the slide, and a
+ * text box after it would pin a vignette onto every slide as a shape.
+ */
+function withHeaderFooter(
+  layers: Layer[],
+  block: DocBlock,
+  options: MaterializeBlockLayersOptions,
+  theme: Theme,
+  viewport: ViewportConfig,
+  blockIndex: number,
+  totalBlocks: number,
+): Layer[] {
+  const headerFooter = options.headerFooter;
+  if (!headerFooter || (!headerFooter.header && !headerFooter.footer)) return layers;
+  if ((block as { useHeaderFooter?: boolean }).useHeaderFooter === false) return layers;
+  const chrome = buildSlideChromeLayers(headerFooter, {
+    theme,
+    viewport,
+    page: blockIndex + 1,
+    pages: Math.max(totalBlocks, blockIndex + 1),
+    content: layers,
+  });
+  return chrome.length > 0 ? [...layers, ...chrome] : layers;
 }
 
 function injectPersistentLayers(

@@ -41,12 +41,22 @@ interface CaptionOverlayProps {
 /** Standard-style band placement. */
 function standardPositionStyle(position: CaptionPosition): React.CSSProperties {
   switch (position) {
+    // At an edge, clear the document's header or footer band (the player
+    // sets these to the band's share of the slide; unset when there is none).
     case 'bottom':
-      return { bottom: '6px', left: '50%', transform: 'translateX(-50%)' };
+      return {
+        bottom: 'calc(6px + var(--squisq-footer-band, 0px))',
+        left: '50%',
+        transform: 'translateX(-50%)',
+      };
     case 'center':
       return { top: '50%', left: '50%', transform: 'translate(-50%, -50%)' };
     default:
-      return { top: '6px', left: '50%', transform: 'translateX(-50%)' };
+      return {
+        top: 'calc(6px + var(--squisq-header-band, 0px))',
+        left: '50%',
+        transform: 'translateX(-50%)',
+      };
   }
 }
 

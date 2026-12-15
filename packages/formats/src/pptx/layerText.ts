@@ -4,7 +4,12 @@
  * rich-text block spacing.
  */
 
-import type { TextLayer, TextParagraph, TextStyle } from '@bendyline/squisq/schemas';
+import type {
+  TextLayer,
+  TextParagraph,
+  TextParagraphField,
+  TextStyle,
+} from '@bendyline/squisq/schemas';
 import { splitIconMarkers } from '@bendyline/squisq/icon-marker';
 import { escapeXml } from '../ooxml/xmlUtils.js';
 import { fontAwesomeFace, fontAwesomeGlyph } from '../shared/fontAwesome.js';
@@ -235,6 +240,7 @@ function buildStructuredParagraphs(
           (gap ?? 0) * style.fontSize + (paragraph.spaceBefore ?? 0) * options.spacingScale,
         list: plans[index],
         indentPx: options.indentPx,
+        fields: paragraph.fields,
       });
     })
     .join('');
@@ -245,6 +251,27 @@ interface LayerParagraphOptions {
   list?: ListParagraphPlan;
   /** Hanging indent of a list paragraph, in canvas px. */
   indentPx?: number;
+  /** Ranges of the text that are live values (a header/footer's slide number or date). */
+  fields?: readonly TextParagraphField[];
+}
+
+/**
+ * PowerPoint's field for a live value, or null where it has none (the slide
+ * count; an ISO date): those stay the text they were rendered as. The ids are
+ * PowerPoint's own for these field types, which it repeats on every slide.
+ */
+function officeField(field: TextParagraphField): { type: string; id: string } | null {
+  if (field.kind === 'page') {
+    return { type: 'slidenum', id: '{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}' };
+  }
+  if (field.kind === 'date' && field.format !== 'iso') {
+    // datetime1 = 12/12/2026, datetime4 = December 12, 2026 (en-US).
+    return {
+      type: field.format === 'short' ? 'datetime1' : 'datetime4',
+      id: '{1D8BD707-D9CF-40AE-B4C6-C98DA3205C09}',
+    };
+  }
+  return null;
 }
 
 function buildLayerTextParagraph(
@@ -289,9 +316,28 @@ function buildLayerTextParagraph(
         );
       })
       .join('');
+  // Live values are fields, which PowerPoint keeps current; the text around
+  // them is ordinary runs. (A paragraph with fields is one line.)
+  const fieldRuns = (fields: readonly TextParagraphField[]): string => {
+    let out = '';
+    let last = 0;
+    for (const field of [...fields].sort((a, b) => a.start - b.start)) {
+      const office = officeField(field);
+      if (!office || field.start < last) continue;
+      out += lineRuns(text.slice(last, field.start));
+      out +=
+        `<a:fld id="${office.id}" type="${office.type}"><a:rPr ${textRunProperties}>` +
+        `${solidColorXml(color)}<a:latin typeface="${escapeXml(typeface)}"/></a:rPr>` +
+        `<a:t>${escapeXml(text.slice(field.start, field.end))}</a:t></a:fld>`;
+      last = field.end;
+    }
+    return out + lineRuns(text.slice(last));
+  };
   // A `\n` inside one paragraph is a line break, not a new paragraph — a
   // new paragraph would give a list item's second line its own bullet.
-  const runs = text.split('\n').map(lineRuns).join(`<a:br><a:rPr ${textRunProperties}/></a:br>`);
+  const runs = options.fields?.length
+    ? fieldRuns(options.fields)
+    : text.split('\n').map(lineRuns).join(`<a:br><a:rPr ${textRunProperties}/></a:br>`);
   const spaceBefore = Math.round((options.spaceBefore ?? 0) * TEXT_PX_TO_CENTIPOINTS);
   const { attributes, bullet } = options.list
     ? listParagraphXml(options.list, options.indentPx ?? style.fontSize * LIST_INDENT_EM)

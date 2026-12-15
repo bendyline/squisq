@@ -28,6 +28,7 @@ import { resolveBlockTransition } from '../../schemas/Transitions.js';
 import { resolveTemplateName } from './templateNames.js';
 import { cloneData } from '../../internal/immutable.js';
 import type { ViewportConfig } from '../../schemas/Viewport.js';
+import type { SlideHeaderFooter } from '../headerFooter/slideChrome.js';
 import { VIEWPORT_PRESETS } from '../../schemas/Viewport.js';
 import { buildRegistry, templateRegistry, type RuntimeTemplateRegistry } from './registry.js';
 import {
@@ -201,6 +202,13 @@ export interface ExpandDocBlocksOptions {
   motion?: MotionSpec | null;
   /** Intrinsic media aspect ratios for adaptive feature summaries. */
   mediaAspectRatios?: Readonly<Record<string, number>>;
+  /**
+   * The document's header and footer, drawn on every slide as
+   * `MaterializeBlockLayersOptions.headerFooter` describes (`{[page]}` is
+   * the authored block's number; the parts a long block is split into repeat
+   * it). Off unless passed.
+   */
+  headerFooter?: SlideHeaderFooter | null;
 }
 
 /**
@@ -231,6 +239,7 @@ function materializeScheduledBlock(
   onDiagnostic?: ExpandDocBlocksOptions['onDiagnostic'],
   motion?: MotionSpec | null,
   mediaAspectRatios?: ExpandDocBlocksOptions['mediaAspectRatios'],
+  headerFooter?: SlideHeaderFooter | null,
 ): Block {
   const materialized = materializeBlockLayersWithRuntime(
     sourceBlock,
@@ -243,6 +252,7 @@ function materializeScheduledBlock(
       failureMode,
       motion,
       mediaAspectRatios,
+      headerFooter,
     },
     { registry, expandedPersistentLayers },
   );
@@ -333,6 +343,7 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
         onDiagnostic,
         motion,
         opts.mediaAspectRatios,
+        opts.headerFooter,
       );
       expandedBlock.startTime = currentTime;
       currentTime += expandedBlock.duration;
@@ -381,6 +392,7 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
           onDiagnostic,
           motion,
           opts.mediaAspectRatios,
+          opts.headerFooter,
         );
         expanded.startTime = (block as TemplateBlock).sourceStartTime ?? 0;
         expanded.duration = block.duration;
@@ -405,6 +417,7 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
           onDiagnostic,
           motion,
           opts.mediaAspectRatios,
+          opts.headerFooter,
         );
 
         expandedBlock.startTime = offsetTime;
@@ -470,6 +483,7 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
         onDiagnostic,
         motion,
         opts.mediaAspectRatios,
+        opts.headerFooter,
       );
 
       const templateBlock = block as TemplateBlock;

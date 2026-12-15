@@ -170,7 +170,8 @@ export function DocControlsSlideshow({
       data-testid="slideshow-controls"
       style={{
         position: 'absolute',
-        bottom: '16px',
+        // Above the document's footer band, when it has one.
+        bottom: 'calc(16px + var(--squisq-footer-band, 0px))',
         right: '16px',
         display: 'flex',
         alignItems: 'center',

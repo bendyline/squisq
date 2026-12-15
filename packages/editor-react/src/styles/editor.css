@@ -5696,6 +5696,116 @@ button.squisq-view-menu-radio-row:focus-visible {
   .squisq-doc-settings-dialog .squisq-doc-settings-section > :not(.squisq-doc-settings-field) {
     grid-column: 1 / -1;
   }
+
+  /* Header and footer stacks its two editors at any width. */
+  .squisq-doc-settings-dialog.squisq-header-footer-dialog .squisq-doc-settings-body {
+    display: flex;
+    align-items: stretch;
+  }
+}
+
+/* ─── Header and footer dialog ───────────────────────── */
+
+.squisq-doc-settings-dialog.squisq-header-footer-dialog {
+  width: min(100%, 760px);
+}
+
+.squisq-header-footer-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.squisq-header-footer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.squisq-header-footer-field > h3 {
+  margin: 0;
+}
+
+/* Room for the compact editor's toolbar and two or three lines of text. */
+.squisq-header-footer-editor {
+  height: 148px;
+  border: 1px solid var(--squisq-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--squisq-input-bg);
+}
+
+.squisq-header-footer-loading {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--squisq-text-muted);
+}
+
+.squisq-header-footer-inserts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 4px;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--squisq-border-subtle);
+}
+
+.squisq-header-footer-insert {
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--squisq-text-soft);
+  background: var(--squisq-surface-subtle);
+  border: 1px solid var(--squisq-border-subtle);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.squisq-header-footer-insert:hover {
+  background: var(--squisq-surface-hover);
+  color: var(--squisq-text);
+}
+
+.squisq-header-footer-insert:focus-visible {
+  outline: 2px solid var(--squisq-accent);
+  outline-offset: 1px;
+}
+
+/* The band as it renders: sample numbers, today's date. */
+.squisq-header-footer-preview {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--squisq-text-muted);
+  background: var(--squisq-surface-subtle);
+  border: 1px dashed var(--squisq-border-subtle);
+  border-radius: 4px;
+}
+
+.squisq-header-footer-preview--empty {
+  font-style: italic;
+}
+
+.squisq-header-footer-preview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+.squisq-header-footer-preview-zone--left {
+  text-align: left;
+}
+
+.squisq-header-footer-preview-zone--center {
+  text-align: center;
+}
+
+.squisq-header-footer-preview-zone--right {
+  text-align: right;
+}
+
+.squisq-header-footer-preview p {
+  margin: 0;
 }
 
 /* ── Transition picker ──────────────────────────────────────────────

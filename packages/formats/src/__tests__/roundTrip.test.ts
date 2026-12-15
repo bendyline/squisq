@@ -199,3 +199,44 @@ describe('DOCX round-trip', () => {
     expect(fullText).toContain('content');
   });
 });
+
+describe('DOCX round-trip — header and footer', () => {
+  it.each([
+    'Acme',
+    'Acme |',
+    '| Page {[page]}',
+    'Acme | Q3 Review',
+    '**Acme** | {[date]} | Page {[page]} of {[pages]}',
+    '{[date:short]}',
+    '{[date:iso]} | [acme.test](https://acme.test)',
+  ])('returns %j as written', async (value) => {
+    const original: MarkdownDocument = {
+      type: 'document',
+      frontmatter: { 'squisq-header': value, 'squisq-footer': value },
+      children: [{ type: 'paragraph', children: [{ type: 'text', value: 'Body' }] }],
+    };
+    const back = await roundTrip(original);
+    expect(back.frontmatter).toEqual({ 'squisq-header': value, 'squisq-footer': value });
+    expect(back.children.map(extractBlockText)).toEqual(['Body']);
+  });
+
+  it('keeps one row per line', async () => {
+    const original: MarkdownDocument = {
+      type: 'document',
+      frontmatter: { 'squisq-footer': 'Confidential\nPage {[page]} | Acme' },
+      children: [{ type: 'paragraph', children: [{ type: 'text', value: 'Body' }] }],
+    };
+    expect((await roundTrip(original)).frontmatter).toEqual({
+      'squisq-footer': 'Confidential\nPage {[page]} | Acme',
+    });
+  });
+
+  it('returns a center-only row in its short form', async () => {
+    const original: MarkdownDocument = {
+      type: 'document',
+      frontmatter: { 'squisq-footer': '| {[date:short]} |' },
+      children: [{ type: 'paragraph', children: [{ type: 'text', value: 'Body' }] }],
+    };
+    expect((await roundTrip(original)).frontmatter).toEqual({ 'squisq-footer': '{[date:short]}' });
+  });
+});

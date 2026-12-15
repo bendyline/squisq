@@ -125,6 +125,55 @@ describe('markdownDocToDocx', () => {
     expect(relationships).toContain('/relationships/footer');
   });
 
+  it('exports squisq-header / squisq-footer as Word header and footer with live fields', async () => {
+    const doc = parseMarkdown(
+      '---\n' +
+        'squisq-header: "**Acme** | Q3"\n' +
+        'squisq-footer: "{[date]} | Page {[page]} of {[pages]}"\n' +
+        '---\n\nBody\n',
+    );
+    const buffer = await markdownDocToDocx(doc, { now: new Date(2026, 11, 12) });
+    const zip = await JSZip.loadAsync(buffer);
+    const headerXml = await zip.file('word/header1.xml')!.async('text');
+    const footerXml = await zip.file('word/footer1.xml')!.async('text');
+    const stylesXml = await zip.file('word/styles.xml')!.async('text');
+    const documentXml = await zip.file('word/document.xml')!.async('text');
+
+    expect(documentXml).not.toContain('squisq-header');
+    // Left zone, then a tab to the right tab stop (no center zone).
+    expect(headerXml).toMatch(
+      /<w:pStyle w:val="Header"\/><\/w:pPr><w:r><w:rPr><w:b\/>.*Acme.*<w:r><w:tab\/><\/w:r><w:r><w:tab\/><\/w:r>.*Q3/,
+    );
+    expect(footerXml).toContain('<w:pStyle w:val="Footer"/>');
+    expect(footerXml).toContain('w:instr=" DATE \\@ &quot;MMMM d, yyyy&quot; "');
+    expect(footerXml).toContain('December 12, 2026');
+    expect(footerXml).toContain('<w:fldSimple w:instr=" PAGE ">');
+    expect(footerXml).toContain('<w:fldSimple w:instr=" NUMPAGES ">');
+    expect(stylesXml).toContain('<w:style w:type="paragraph" w:styleId="Header">');
+    expect(stylesXml).toContain('<w:tab w:val="right" w:pos="9360"/>');
+  });
+
+  it('aligns a centered or right-only row instead of tabbing to it', async () => {
+    const doc = parseMarkdown(
+      '---\nsquisq-header: Centered\nsquisq-footer: "| Right"\n---\n\nBody\n',
+    );
+    const zip = await JSZip.loadAsync(await markdownDocToDocx(doc));
+    expect(await zip.file('word/header1.xml')!.async('text')).toContain('<w:jc w:val="center"/>');
+    expect(await zip.file('word/footer1.xml')!.async('text')).toContain('<w:jc w:val="right"/>');
+  });
+
+  it('lets the frontmatter footer win over a legacy footer directive', async () => {
+    const doc = parseMarkdown(
+      '---\nsquisq-footer: New footer\n---\n\nBody\n\n:::docx-footer\nOld footer\n:::\n',
+    );
+    const zip = await JSZip.loadAsync(await markdownDocToDocx(doc));
+    const footerXml = await zip.file('word/footer1.xml')!.async('text');
+    const documentXml = await zip.file('word/document.xml')!.async('text');
+    expect(footerXml).toContain('New footer');
+    expect(footerXml).not.toContain('Old footer');
+    expect(documentXml).not.toContain('Old footer');
+  });
+
   // ============================================
   // Headings
   // ============================================

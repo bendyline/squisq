@@ -245,6 +245,11 @@ export const BASE_INPUT_DESCRIPTORS: readonly TemplateInputDescriptor[] = [
     coerce: 'boolean',
   },
   { key: 'useTopLayer', description: "Show the doc's top persistent layers", coerce: 'boolean' },
+  {
+    key: 'useHeaderFooter',
+    description: "Show the document's header and footer on this slide",
+    coerce: 'boolean',
+  },
 ];
 
 /**

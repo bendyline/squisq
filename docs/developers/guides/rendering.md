@@ -339,22 +339,32 @@ The north basin after the winter storms.
 - Replace the two damaged buoys
 ```
 
-| Prop                        | Default      | What it does                                                                            |
-| --------------------------- | ------------ | --------------------------------------------------------------------------------------- |
-| `doc` / `markdown`          | —            | As on `DocPlayer`.                                                                      |
-| `theme`                     | doc's theme  | A `Theme` that replaces the document's own, as on `DocPlayer`.                          |
-| `variant`                   | `'page'`     | `'document'` reads as a report: a title masthead, a heading scale, flat backgrounds.    |
-| `showCover`                 | `true`       | The hero section built from the document's cover.                                       |
-| `surface`                   | —            | Light or dark paper, or `'auto'`.                                                       |
-| `thinMargins`               | `false`      | Tight padding for chat replies and side panels.                                         |
-| `imageDisplayMode`          | `'inline'`   | `'thumbnail'` fits each image in a 100×100 box.                                         |
-| `viewport`                  | landscape    | The size diagrams, trees, and maps are composed at before they're scaled into the page. |
-| `basePath`                  | `'/'`        | Prefix for relative media paths. Note the default differs from `DocPlayer`'s `'.'`.     |
-| `htmlPolicy`, `linkSchemes` | `'sanitize'` | Raw HTML handling and extra link schemes for the Markdown sections.                     |
-| `fenceRenderers`            | —            | Your own components for claimed code-fence languages.                                   |
-| `globalKeyboardShortcuts`   | `false`      | Let the arrow keys scroll the page without focus.                                       |
+| Prop                        | Default      | What it does                                                                                         |
+| --------------------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
+| `doc` / `markdown`          | —            | As on `DocPlayer`.                                                                                   |
+| `theme`                     | doc's theme  | A `Theme` that replaces the document's own, as on `DocPlayer`.                                       |
+| `variant`                   | `'page'`     | `'document'` reads as a report: a title masthead, a heading scale, flat backgrounds.                 |
+| `showCover`                 | `true`       | The hero section built from the document's cover.                                                    |
+| `surface`                   | —            | Light or dark paper, or `'auto'`.                                                                    |
+| `thinMargins`               | `false`      | Tight padding for chat replies and side panels.                                                      |
+| `imageDisplayMode`          | `'inline'`   | `'thumbnail'` fits each image in a 100×100 box.                                                      |
+| `viewport`                  | landscape    | The size diagrams, trees, and maps are composed at before they're scaled into the page.              |
+| `basePath`                  | `'/'`        | Prefix for relative media paths. Note the default differs from `DocPlayer`'s `'.'`.                  |
+| `htmlPolicy`, `linkSchemes` | `'sanitize'` | Raw HTML handling and extra link schemes for the Markdown sections.                                  |
+| `fenceRenderers`            | —            | Your own components for claimed code-fence languages.                                                |
+| `globalKeyboardShortcuts`   | `false`      | Let the arrow keys scroll the page without focus.                                                    |
+| `headerFooter`              | shown        | The document's header and footer; `false` hides them, `{ page, pages, now }` numbers and dates them. |
 
 See [Page mode](../../guide/page-mode.md) for how themes art-direct the page.
+
+A document's `squisq-header` and `squisq-footer` ([frontmatter](../../guide/frontmatter.md#header-and-footer))
+draw on every slide in `DocPlayer` and video capture, and above and below the page in
+`LinearDocView`. To draw them yourself, `readDocHeaderFooter(frontmatter)` from
+`@bendyline/squisq/doc` parses them into rows of left, center, and right zones;
+`fillHeaderFooterPlaceholders` fills `{[page]}`, `{[pages]}`, and `{[date]}`; and
+`materializeBlockLayers(block, { headerFooter: { header, footer, now } })` adds the band to a
+slide's layers. `useDocPlayback` takes `headerFooter: false | { now }` to turn them off or fix the
+date.
 
 ## One-screen dashboards with `DashboardView`
 

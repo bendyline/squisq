@@ -182,6 +182,70 @@ view.
 These apply in the editor, the player, and video exports. PowerPoint export also honors
 `squisq-cover-slide`, written as `true`/`false`, `yes`/`no`, or `on`/`off`.
 
+## Header and footer
+
+A line of text at the top and bottom of every slide and page. The editor writes these keys from
+**Header and footer**, next to **Document settings** in the toolbar.
+
+| Key             | What it does                                    | Values          | Default | Applies    |
+| --------------- | ----------------------------------------------- | --------------- | ------- | ---------- |
+| `squisq-header` | Text at the top of every slide, page, and sheet | Inline Markdown | None    | Everywhere |
+| `squisq-footer` | Text at the bottom of the same                  | Inline Markdown | None    | Everywhere |
+
+```yaml
+---
+squisq-header: "**Acme** | Quarterly review"
+squisq-footer: "{[date]} | Page {[page]} of {[pages]}"
+---
+```
+
+Each value is one line of inline Markdown: bold, italics, links, and icons work. A `|` with a
+space on each side splits the line into places:
+
+| You write         | It shows                              |
+| ----------------- | ------------------------------------- |
+| `Acme`            | `Acme` centered                       |
+| `Acme \| Q3`      | `Acme` on the left, `Q3` on the right |
+| `Acme \| Q3 \| 4` | Left, center, and right               |
+| `Acme \|`         | Left only                             |
+| `\| Page 4`       | Right only                            |
+| `Q3 \\            | Q4`                                   | `Q3 \| Q4` centered: a backslash makes the pipe text |
+
+Three placeholders are filled in where the line is shown:
+
+| Placeholder      | Shows                                           |
+| ---------------- | ----------------------------------------------- |
+| `{[page]}`       | The slide or page number                        |
+| `{[pages]}`      | How many slides or pages there are              |
+| `{[date]}`       | Today's date, written out (`December 12, 2026`) |
+| `{[date:short]}` | Today's date as numbers (`12/12/2026`)          |
+| `{[date:iso]}`   | Today's date as `2026-12-12`                    |
+
+Write a value that starts with `{` or `[`, or holds `: `, in quotes, as above. For two lines, use a
+block:
+
+```yaml
+---
+squisq-footer: |-
+  Confidential
+  Page {[page]} of {[pages]}
+---
+```
+
+Where it shows:
+
+- **Slides and video**: a thin band at the top and bottom of every slide, but not the cover. The
+  first slide after the cover is slide 1. To leave it off one slide, tag the slide
+  `{[content useHeaderFooter=false]}`.
+- **Page view and HTML**: once above the document and once below it, as page 1 of 1.
+- **Word and PDF**: the page header and footer. In Word the page number, page count, and date are
+  live fields.
+- **PowerPoint**: the band on every slide, with a live slide number and date.
+
+Importing a Word document, a PDF with a running header or footer, or a PowerPoint deck that uses
+its footer, date, and slide-number boxes writes these keys for you. EPUB books and dashboards do
+not show them.
+
 ## Video and presentation
 
 | Key                         | What it does                                                                        | Values                                                                                                                   | Default        | Applies                                             |

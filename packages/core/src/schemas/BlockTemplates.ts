@@ -108,6 +108,8 @@ interface BaseTemplateBlock {
   useBottomLayer?: boolean;
   /** Show doc's top layers (default: true) */
   useTopLayer?: boolean;
+  /** Show the document's header and footer on this slide (default: true) */
+  useHeaderFooter?: boolean;
   /**
    * Start time within the audio segment when this content is spoken.
    * Used to sync the block appearance with the narration.

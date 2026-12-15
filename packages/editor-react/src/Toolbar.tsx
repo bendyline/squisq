@@ -73,6 +73,7 @@ import { filterVisibleMediaEntries } from './mediaEntries';
 import { MEDIA_FILE_ACCEPT } from './mediaDragMime';
 import { addFileToDocument } from './mediaInsertion';
 import { useVideoEmbedDialog } from './videoEmbed/useVideoEmbedDialog';
+import { useHeaderFooterDialog } from './headerFooter/useHeaderFooterDialog';
 import {
   selectionToTable,
   selectionToTableMarkdown,
@@ -338,6 +339,7 @@ export function Toolbar({
   } | null>(null);
 
   const { open: openVideoEmbedDialog, element: videoEmbedDialog } = useVideoEmbedDialog();
+  const { open: openHeaderFooter, element: headerFooterDialog } = useHeaderFooterDialog();
   // Emoji picker — toolbar-anchored popover. We track the trigger
   // button's screen rect so the picker can position itself just below
   // it via createPortal (the toolbar's overflow:hidden actions row
@@ -2331,6 +2333,14 @@ export function Toolbar({
           )}
           {showDocumentChrome && (
             <DocumentActionButton
+              id="headerFooter"
+              label="Header and footer"
+              icon="panel-top-bottom-dashed"
+              onSelect={openHeaderFooter}
+            />
+          )}
+          {showDocumentChrome && (
+            <DocumentActionButton
               id="layouts"
               label="Custom layouts"
               icon="layout-template"
@@ -2387,6 +2397,7 @@ export function Toolbar({
           />,
         )}
       {videoEmbedDialog && portalDialog(videoEmbedDialog)}
+      {showDocumentChrome && headerFooterDialog && portalDialog(headerFooterDialog)}
 
       {/* Insert menu — portaled to the document body so the overflow:hidden
           actions row doesn't clip it. Position computed from trigger rect. */}
