@@ -119,6 +119,70 @@ describe('chooseCollapsedItems', () => {
     expect(collapsed.has('quote')).toBe(true);
   });
 
+  describe('with the table controls showing', () => {
+    // The caret is in a table: its controls join the end of the lane.
+    function withTable(tableWidth: number): CollapseLayout {
+      return layout(0, {
+        groups: [...LANE, { items: ['contextual:table'], separated: false }],
+        widthOf: (id) => (id === 'contextual:table' ? tableWidth : 32),
+      });
+    }
+
+    it('moves the rarely used formatting out to keep them on the row', () => {
+      const table = withTable(150);
+      const target = new Set(['subscript', 'superscript', 'code', 'hr']);
+      const budget = requiredRowWidth(table, target);
+
+      expect(chooseCollapsedItems({ ...table, budget })).toEqual(target);
+    });
+
+    it('move out themselves before the everyday formatting would', () => {
+      // Too narrow for the table even once Blockquote and Strikethrough go:
+      // it moves out, and of what made way for it only what still does not
+      // fit stays in the menu.
+      const table = withTable(250);
+      const budget = requiredRowWidth(table, new Set(['contextual:table', 'subscript'])) - 1;
+
+      expect(chooseCollapsedItems({ ...table, budget })).toEqual(
+        new Set(['contextual:table', 'subscript', 'superscript']),
+      );
+    });
+
+    it('gives the formatting back when they do not fit either way', () => {
+      // Wider than everything ranked below it, so moving it out frees enough
+      // on its own: every button that made way for it returns.
+      const table = withTable(400);
+      const budget = requiredRowWidth(table, new Set(['contextual:table']));
+
+      expect(chooseCollapsedItems({ ...table, budget })).toEqual(new Set(['contextual:table']));
+    });
+
+    it('only ever displace the rarely used formatting, else leave the row as it was', () => {
+      const tableRank = TOOLBAR_COLLAPSE_ORDER.indexOf('contextual:table');
+      for (let budget = 700; budget >= 0; budget -= 5) {
+        const inTable = chooseCollapsedItems({ ...withTable(250), budget });
+        if (!inTable.has('contextual:table')) {
+          for (const id of inTable) {
+            expect(TOOLBAR_COLLAPSE_ORDER.indexOf(id)).toBeLessThan(tableRank);
+          }
+          continue;
+        }
+        // Once anything is in the ··· menu outside the table, its trigger is
+        // paid for, and the controls joining the menu change nothing else.
+        const outside = chooseCollapsedItems(layout(budget));
+        if (outside.size === 0) continue;
+        expect(inTable).toEqual(new Set([...outside, 'contextual:table']));
+      }
+    });
+
+    it('rank after Blockquote and before the document actions', () => {
+      const rank = (id: string) => TOOLBAR_COLLAPSE_ORDER.indexOf(id);
+      expect(rank('contextual:table')).toBeGreaterThan(rank('quote'));
+      expect(rank('contextual:table')).toBeGreaterThan(rank('strikethrough'));
+      expect(rank('contextual:table')).toBeLessThan(rank('documentActions'));
+    });
+  });
+
   it('collapses ids without a priority before every ranked one', () => {
     const lane = layout(0, { groups: [...LANE, { items: ['future-button'], separated: true }] });
     const budget = requiredRowWidth(lane, new Set(['future-button']));
