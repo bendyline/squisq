@@ -30,7 +30,16 @@ describe('validateAnnotations', () => {
       { type: 'badge', lead: '3D view', text: 'before the 2024 restoration' },
       { type: 'pin', at: { x: 0.5, y: 0.5 }, text: 'Here until 1999', from: 0.3, until: 3 },
       { type: 'arrow', tail: { x: 0.2, y: 0.6 }, head: { x: 0.7, y: 0.4 } },
-      { type: 'ring', at: { track: [{ t: 0, x: 0.4, y: 0.4 }, { t: 4, x: 0.6, y: 0.4 }] }, radius: 0.08 },
+      {
+        type: 'ring',
+        at: {
+          track: [
+            { t: 0, x: 0.4, y: 0.4 },
+            { t: 4, x: 0.6, y: 0.4 },
+          ],
+        },
+        radius: 0.08,
+      },
     ];
     expect(validateAnnotations(good)).toEqual([]);
     expect(validateAnnotations(undefined)).toEqual([]);
@@ -56,12 +65,24 @@ describe('validateAnnotations', () => {
 
 describe('annotationSpotOnSlide', () => {
   it('measures points on the slide, or on a picture that fills it', () => {
-    expect(annotationSpotOnSlide({ x: 0.25, y: 0.5 }, LANDSCAPE)).toEqual({ x: 480, y: 540, inside: true });
+    expect(annotationSpotOnSlide({ x: 0.25, y: 0.5 }, LANDSCAPE)).toEqual({
+      x: 480,
+      y: 540,
+      inside: true,
+    });
     // A 16:9 picture on a 16:9 slide: the same.
-    expect(annotationSpotOnSlide({ x: 0.25, y: 0.5 }, LANDSCAPE, 16 / 9)).toEqual({ x: 480, y: 540, inside: true });
+    expect(annotationSpotOnSlide({ x: 0.25, y: 0.5 }, LANDSCAPE, 16 / 9)).toEqual({
+      x: 480,
+      y: 540,
+      inside: true,
+    });
     // On a square slide the picture is 1920 wide, its sides cropped: its middle stays the middle,
     // and a point near its left edge is not on the slide.
-    expect(annotationSpotOnSlide({ x: 0.5, y: 0.5 }, SQUARE, 16 / 9)).toEqual({ x: 540, y: 540, inside: true });
+    expect(annotationSpotOnSlide({ x: 0.5, y: 0.5 }, SQUARE, 16 / 9)).toEqual({
+      x: 540,
+      y: 540,
+      inside: true,
+    });
     const cropped = annotationSpotOnSlide({ x: 0.1, y: 0.5 }, SQUARE, 16 / 9);
     expect(cropped.x).toBeCloseTo(-228);
     expect(cropped.inside).toBe(false);
@@ -70,11 +91,14 @@ describe('annotationSpotOnSlide', () => {
 
 describe('placeAnnotations', () => {
   it('fades a pin in at from and out by until, at the middle of a cover-cropped picture', () => {
-    const [pin] = placeAnnotations([{ type: 'pin', at: { x: 0.5, y: 0.5 }, text: 'Here until 1999', from: 0.3, until: 3 }], {
-      viewport: SQUARE,
-      aspect: 16 / 9,
-      theme: DEFAULT_THEME,
-    });
+    const [pin] = placeAnnotations(
+      [{ type: 'pin', at: { x: 0.5, y: 0.5 }, text: 'Here until 1999', from: 0.3, until: 3 }],
+      {
+        viewport: SQUARE,
+        aspect: 16 / 9,
+        theme: DEFAULT_THEME,
+      },
+    );
     expect(pin.type).toBe('pin');
     expect(pin.frames).toEqual([
       { t: 0.3, x: 540, y: 540, opacity: 0 },
@@ -116,15 +140,33 @@ describe('placeAnnotations', () => {
   });
 
   it('puts badges in their corner, clear of a Short’s top bar on a tall slide, in the theme’s accent unless given one', () => {
-    const [wide] = placeAnnotations([{ type: 'badge', lead: '3D view' }], { viewport: LANDSCAPE, theme: DEFAULT_THEME });
-    expect(wide).toMatchObject({ corner: 'top-left', inset: { x: 72, y: 54 }, accent: DEFAULT_THEME.colors.highlight, scale: 1 });
-    const [tall] = placeAnnotations([{ type: 'badge', lead: '3D view', corner: 'bottom-right', accent: '#e2b04a' }], { viewport: PORTRAIT });
-    expect(tall).toMatchObject({ corner: 'bottom-right', inset: { x: 64, y: 144 }, accent: '#e2b04a' });
+    const [wide] = placeAnnotations([{ type: 'badge', lead: '3D view' }], {
+      viewport: LANDSCAPE,
+      theme: DEFAULT_THEME,
+    });
+    expect(wide).toMatchObject({
+      corner: 'top-left',
+      inset: { x: 72, y: 54 },
+      accent: DEFAULT_THEME.colors.highlight,
+      scale: 1,
+    });
+    const [tall] = placeAnnotations(
+      [{ type: 'badge', lead: '3D view', corner: 'bottom-right', accent: '#e2b04a' }],
+      { viewport: PORTRAIT },
+    );
+    expect(tall).toMatchObject({
+      corner: 'bottom-right',
+      inset: { x: 64, y: 144 },
+      accent: '#e2b04a',
+    });
   });
 
   it('leaves out what it cannot draw and keeps the rest’s indices', () => {
     const placed = placeAnnotations(
-      [{ type: 'pin', at: { x: 'left' } } as unknown as Annotation, { type: 'ring', at: { x: 0.5, y: 0.5 }, radius: 0.1 }],
+      [
+        { type: 'pin', at: { x: 'left' } } as unknown as Annotation,
+        { type: 'ring', at: { x: 0.5, y: 0.5 }, radius: 0.1 },
+      ],
       { viewport: LANDSCAPE },
     );
     expect(placed.map((a) => [a.type, a.index])).toEqual([['ring', 1]]);
@@ -150,13 +192,28 @@ describe('annotationKeyframes', () => {
 
   it('is nothing for an annotation that never moves or fades', () => {
     expect(annotationKeyframes([{ t: 0, x: 0, y: 0, opacity: 1 }])).toBeNull();
-    expect(annotationKeyframes([{ t: 0, x: 5, y: 5, opacity: 1 }, { t: 3, x: 5, y: 5, opacity: 1 }])).toBeNull();
+    expect(
+      annotationKeyframes([
+        { t: 0, x: 5, y: 5, opacity: 1 },
+        { t: 3, x: 5, y: 5, opacity: 1 },
+      ]),
+    ).toBeNull();
   });
 });
 
 describe('annotations on blocks', () => {
-  const pin: Annotation = { type: 'pin', at: { x: 0.5, y: 0.5 }, text: 'Here until 1999', until: 3 };
-  const tallPin: Annotation = { type: 'pin', at: { x: 0.5, y: 0.6 }, text: 'Here until 1999', until: 3 };
+  const pin: Annotation = {
+    type: 'pin',
+    at: { x: 0.5, y: 0.5 },
+    text: 'Here until 1999',
+    until: 3,
+  };
+  const tallPin: Annotation = {
+    type: 'pin',
+    at: { x: 0.5, y: 0.6 },
+    text: 'Here until 1999',
+    until: 3,
+  };
   const video = {
     id: 'route',
     template: 'videoWithCaption',
@@ -167,12 +224,26 @@ describe('annotations on blocks', () => {
     videoDuration: 13,
     annotations: [pin],
     annotationAspect: 16 / 9,
-    sources: { portrait: { videoSrc: 'route-tall.mp4', posterSrc: 'route-tall.jpg', videoDuration: 13, aspect: 9 / 16, annotations: [tallPin] } },
+    sources: {
+      portrait: {
+        videoSrc: 'route-tall.mp4',
+        posterSrc: 'route-tall.jpg',
+        videoDuration: 13,
+        aspect: 9 / 16,
+        annotations: [tallPin],
+      },
+    },
   } as unknown as TemplateBlock;
 
   it('takes a source’s own annotations for its orientation, else the block’s', () => {
-    expect(annotationsForOrientation(video, 'portrait')).toEqual({ annotations: [tallPin], aspect: 9 / 16 });
-    expect(annotationsForOrientation(video, 'landscape')).toEqual({ annotations: [pin], aspect: 16 / 9 });
+    expect(annotationsForOrientation(video, 'portrait')).toEqual({
+      annotations: [tallPin],
+      aspect: 9 / 16,
+    });
+    expect(annotationsForOrientation(video, 'landscape')).toEqual({
+      annotations: [pin],
+      aspect: 16 / 9,
+    });
     expect(annotationsForOrientation({ id: 'x' }, 'landscape')).toBeUndefined();
   });
 
@@ -187,8 +258,17 @@ describe('annotations on blocks', () => {
 
   it('plays the clip made for the slide’s shape, knowing its length', () => {
     const clip = (viewport: (typeof VIEWPORT_PRESETS)[keyof typeof VIEWPORT_PRESETS]) =>
-      materializeBlockLayers(video, { viewport, persistentLayers: false }).layers.find((l): l is VideoLayer => l.type === 'video')!.content;
-    expect(clip(VIEWPORT_PRESETS.landscape)).toMatchObject({ src: 'route-wide.mp4', sourceDuration: 13 });
-    expect(clip(VIEWPORT_PRESETS.portrait)).toMatchObject({ src: 'route-tall.mp4', posterSrc: 'route-tall.jpg', sourceDuration: 13 });
+      materializeBlockLayers(video, { viewport, persistentLayers: false }).layers.find(
+        (l): l is VideoLayer => l.type === 'video',
+      )!.content;
+    expect(clip(VIEWPORT_PRESETS.landscape)).toMatchObject({
+      src: 'route-wide.mp4',
+      sourceDuration: 13,
+    });
+    expect(clip(VIEWPORT_PRESETS.portrait)).toMatchObject({
+      src: 'route-tall.mp4',
+      posterSrc: 'route-tall.jpg',
+      sourceDuration: 13,
+    });
   });
 });

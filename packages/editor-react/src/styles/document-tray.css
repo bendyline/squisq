@@ -30,6 +30,18 @@
   font: 13px/1.4 var(--squisq-ux-font, system-ui, sans-serif);
 }
 
+/* The tray sits directly above the WYSIWYG surface, so it follows that
+   surface's width and side padding: a full-width editor with a centered
+   800px tray reads as a stray box floating over the text. */
+.squisq-editor-shell[data-full-width='true'] .squisq-document-tray {
+  max-width: none;
+  margin: 0;
+}
+
+.squisq-editor-shell[data-thin-margins='true'] .squisq-document-tray {
+  padding-inline: 10px;
+}
+
 .squisq-document-tray-heading {
   display: flex;
   flex-wrap: wrap;

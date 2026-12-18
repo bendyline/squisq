@@ -38,12 +38,12 @@ const block = {
 
 ## Kinds
 
-| Kind | Fields | Draws |
-|------|--------|-------|
+| Kind    | Fields                                                                                    | Draws                                                                      |
+| ------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `badge` | `lead`, `text`, `corner` (`top-left` default, `top-right`, `bottom-left`, `bottom-right`) | A pill in the corner: `lead` in capitals in the accent colour, then `text` |
-| `pin` | `at`, `text` | A dot on the place, a stem, and the words on a plate above |
-| `arrow` | `tail`, `head`, `text` | An arrow that draws itself from its tail over 0.8 s, words at the tail |
-| `ring` | `at`, `radius` (a fraction of the slide's shorter side), `text` | A ring round the place, words above it |
+| `pin`   | `at`, `text`                                                                              | A dot on the place, a stem, and the words on a plate above                 |
+| `arrow` | `tail`, `head`, `text`                                                                    | An arrow that draws itself from its tail over 0.8 s, words at the tail     |
+| `ring`  | `at`, `radius` (a fraction of the slide's shorter side), `text`                           | A ring round the place, words above it                                     |
 
 Every kind also takes `from` and `until` (below) and `accent`, a CSS colour; the default accent is
 the theme's `highlight`. Text is set in the theme's body font, on dark glass plates.

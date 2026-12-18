@@ -25,7 +25,11 @@
  */
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ANNOTATION_ARROW_DRAW_SECONDS, type Annotation, type Theme } from '@bendyline/squisq/schemas';
+import {
+  ANNOTATION_ARROW_DRAW_SECONDS,
+  type Annotation,
+  type Theme,
+} from '@bendyline/squisq/schemas';
 import {
   annotationKeyframes,
   annotationStateAt,
@@ -86,12 +90,17 @@ function Motion({
   useLayoutEffect(() => {
     // Playing (again): start where the block's clock is, as the player's seek does.
     if (!run) return;
-    for (const animation of ref.current?.getAnimations?.() ?? []) animation.currentTime = startedAt.current * 1000;
+    for (const animation of ref.current?.getAnimations?.() ?? [])
+      animation.currentTime = startedAt.current * 1000;
   }, [run]);
   const first = frames[0] ?? { x: 0, y: 0, opacity: 1 };
   if (run && keyframes) {
     return (
-      <g ref={ref} key="running" style={{ animation: `${keyframes.name} ${keyframes.duration}s linear 0s both` }}>
+      <g
+        ref={ref}
+        key="running"
+        style={{ animation: `${keyframes.name} ${keyframes.duration}s linear 0s both` }}
+      >
         {children}
       </g>
     );
@@ -101,7 +110,11 @@ function Motion({
   const dx = state.x - first.x;
   const dy = state.y - first.y;
   return (
-    <g key="still" transform={dx || dy ? `translate(${dx} ${dy})` : undefined} opacity={state.opacity < 1 ? Math.max(0, state.opacity) : undefined}>
+    <g
+      key="still"
+      transform={dx || dy ? `translate(${dx} ${dy})` : undefined}
+      opacity={state.opacity < 1 ? Math.max(0, state.opacity) : undefined}
+    >
       {children}
     </g>
   );
@@ -173,7 +186,8 @@ function Badge({
   const height = fontSize * LINE + 20 * a.scale;
   const lead = a.lead?.toUpperCase();
   const rest = a.text ? `${lead ? ' · ' : ''}${a.text}` : '';
-  const textWidth = width ?? estimateWidth(lead ?? '', fontSize, 0.12) + estimateWidth(rest, fontSize, 0.04);
+  const textWidth =
+    width ?? estimateWidth(lead ?? '', fontSize, 0.12) + estimateWidth(rest, fontSize, 0.04);
   const plateWidth = textWidth + padX * 2;
   const left = a.corner.endsWith('left');
   const top = a.corner.startsWith('top');
@@ -192,7 +206,12 @@ function Badge({
         fill={INK}
       >
         {lead && (
-          <tspan dominantBaseline="central" fontWeight={800} fill={a.accent} style={{ letterSpacing: '0.12em' }}>
+          <tspan
+            dominantBaseline="central"
+            fontWeight={800}
+            fill={a.accent}
+            style={{ letterSpacing: '0.12em' }}
+          >
             {lead}
           </tspan>
         )}
@@ -213,10 +232,27 @@ function Pin({ a, width }: { a: Extract<PlacedAnnotation, { type: 'pin' }>; widt
   return (
     <g data-annotation-type="pin">
       {a.text && (
-        <Tag id={`${a.index}`} text={a.text} cx={x} bottom={y - stem} scale={s} accent={a.accent} fontFamily={a.fontFamily} width={width} />
+        <Tag
+          id={`${a.index}`}
+          text={a.text}
+          cx={x}
+          bottom={y - stem}
+          scale={s}
+          accent={a.accent}
+          fontFamily={a.fontFamily}
+          width={width}
+        />
       )}
       <rect x={x - 2 * s} y={y - stem} width={4 * s} height={stem} fill={a.accent} />
-      <circle cx={x} cy={y} r={13 * s} fill={a.accent} fillOpacity={0.35} stroke={a.accent} strokeWidth={5 * s} />
+      <circle
+        cx={x}
+        cy={y}
+        r={13 * s}
+        fill={a.accent}
+        fillOpacity={0.35}
+        stroke={a.accent}
+        strokeWidth={5 * s}
+      />
     </g>
   );
 }
@@ -226,10 +262,26 @@ function Ring({ a, width }: { a: Extract<PlacedAnnotation, { type: 'ring' }>; wi
   const s = a.scale;
   return (
     <g data-annotation-type="ring">
-      <circle cx={x} cy={y} r={a.radius} fill="none" stroke="rgba(0, 0, 0, 0.35)" strokeWidth={10 * s} />
+      <circle
+        cx={x}
+        cy={y}
+        r={a.radius}
+        fill="none"
+        stroke="rgba(0, 0, 0, 0.35)"
+        strokeWidth={10 * s}
+      />
       <circle cx={x} cy={y} r={a.radius} fill="none" stroke={a.accent} strokeWidth={6 * s} />
       {a.text && (
-        <Tag id={`${a.index}`} text={a.text} cx={x} bottom={y - a.radius - 16 * s} scale={s} accent={a.accent} fontFamily={a.fontFamily} width={width} />
+        <Tag
+          id={`${a.index}`}
+          text={a.text}
+          cx={x}
+          bottom={y - a.radius - 16 * s}
+          scale={s}
+          accent={a.accent}
+          fontFamily={a.fontFamily}
+          width={width}
+        />
       )}
     </g>
   );
@@ -259,19 +311,56 @@ function Arrow({
   const head = `${a.head.x},${a.head.y} ${base.x - uy * headHalf},${base.y + ux * headHalf} ${base.x + uy * headHalf},${base.y - ux * headHalf}`;
   const drawn = Math.max(0, Math.min(1, (blockTime - a.drawFrom) / ANNOTATION_ARROW_DRAW_SECONDS));
   const shaftStyle = animate
-    ? { animation: `squisq-annotation-draw ${ANNOTATION_ARROW_DRAW_SECONDS}s linear ${a.drawFrom}s both` }
+    ? {
+        animation: `squisq-annotation-draw ${ANNOTATION_ARROW_DRAW_SECONDS}s linear ${a.drawFrom}s both`,
+      }
     : { strokeDashoffset: 1 - drawn };
   const headStyle = animate
-    ? { animation: `squisq-annotation-head ${ANNOTATION_ARROW_DRAW_SECONDS}s linear ${a.drawFrom}s both` }
+    ? {
+        animation: `squisq-annotation-head ${ANNOTATION_ARROW_DRAW_SECONDS}s linear ${a.drawFrom}s both`,
+      }
     : { opacity: drawn >= 1 ? 1 : 0 };
   const d = `M ${a.tail.x} ${a.tail.y} L ${shaftEnd.x} ${shaftEnd.y}`;
   return (
     <g data-annotation-type="arrow">
-      <path d={d} pathLength={1} fill="none" stroke="rgba(0, 0, 0, 0.35)" strokeWidth={12 * s} strokeLinecap="round" strokeDasharray="1 1" style={shaftStyle} />
-      <path d={d} pathLength={1} fill="none" stroke={a.accent} strokeWidth={7 * s} strokeLinecap="round" strokeDasharray="1 1" style={shaftStyle} />
-      <polygon points={head} fill={a.accent} stroke="rgba(0, 0, 0, 0.35)" strokeWidth={2 * s} style={headStyle} />
+      <path
+        d={d}
+        pathLength={1}
+        fill="none"
+        stroke="rgba(0, 0, 0, 0.35)"
+        strokeWidth={12 * s}
+        strokeLinecap="round"
+        strokeDasharray="1 1"
+        style={shaftStyle}
+      />
+      <path
+        d={d}
+        pathLength={1}
+        fill="none"
+        stroke={a.accent}
+        strokeWidth={7 * s}
+        strokeLinecap="round"
+        strokeDasharray="1 1"
+        style={shaftStyle}
+      />
+      <polygon
+        points={head}
+        fill={a.accent}
+        stroke="rgba(0, 0, 0, 0.35)"
+        strokeWidth={2 * s}
+        style={headStyle}
+      />
       {a.text && (
-        <Tag id={`${a.index}`} text={a.text} cx={a.tail.x} bottom={a.tail.y - 24 * s} scale={s} accent={a.accent} fontFamily={a.fontFamily} width={width} />
+        <Tag
+          id={`${a.index}`}
+          text={a.text}
+          cx={a.tail.x}
+          bottom={a.tail.y - 24 * s}
+          scale={s}
+          accent={a.accent}
+          fontFamily={a.fontFamily}
+          width={width}
+        />
       )}
     </g>
   );
@@ -287,7 +376,12 @@ export function AnnotationOverlay({
   captionInsets,
 }: AnnotationOverlayProps) {
   const placed = useMemo(
-    () => placeAnnotations(annotations, { viewport, ...(aspect ? { aspect } : {}), ...(theme ? { theme } : {}) }),
+    () =>
+      placeAnnotations(annotations, {
+        viewport,
+        ...(aspect ? { aspect } : {}),
+        ...(theme ? { theme } : {}),
+      }),
     [annotations, aspect, viewport, theme],
   );
   const css = useMemo(
@@ -307,11 +401,14 @@ export function AnnotationOverlay({
       if (cancelled) return;
       const next: Record<string, number> = {};
       for (const node of group.querySelectorAll<SVGTextElement>('text[data-annotation-measure]')) {
-        const width = typeof node.getComputedTextLength === 'function' ? node.getComputedTextLength() : 0;
+        const width =
+          typeof node.getComputedTextLength === 'function' ? node.getComputedTextLength() : 0;
         if (width > 0) next[node.dataset.annotationMeasure ?? ''] = width;
       }
       setWidths((current) => {
-        const same = Object.keys(next).length === Object.keys(current).length && Object.entries(next).every(([k, v]) => Math.abs((current[k] ?? -1) - v) < 0.5);
+        const same =
+          Object.keys(next).length === Object.keys(current).length &&
+          Object.entries(next).every(([k, v]) => Math.abs((current[k] ?? -1) - v) < 0.5);
         return same ? current : next;
       });
     };
@@ -327,7 +424,12 @@ export function AnnotationOverlay({
 
   if (placed.length === 0) return null;
   return (
-    <g ref={ref} className="squisq-annotations" data-squisq-annotations="" style={{ pointerEvents: 'none' }}>
+    <g
+      ref={ref}
+      className="squisq-annotations"
+      data-squisq-annotations=""
+      style={{ pointerEvents: 'none' }}
+    >
       <style>{css}</style>
       {placed.map((a) => {
         const width = widths[`${a.index}`];

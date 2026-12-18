@@ -106,8 +106,10 @@ export const ANNOTATION_FADE_OUT_SECONDS = 0.5;
 /** Seconds an arrow takes to draw itself. */
 export const ANNOTATION_ARROW_DRAW_SECONDS = 0.8;
 
-const isNum = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+const isNum = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+const isText = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() !== '';
 
 /** Whether a value is a fixed spot. */
 export function isAnnotationSpot(value: unknown): value is AnnotationSpot {
@@ -118,7 +120,11 @@ export function isAnnotationSpot(value: unknown): value is AnnotationSpot {
 /** Whether a value is a track. */
 export function isAnnotationTrack(value: unknown): value is AnnotationTrack {
   const track = (value as Partial<AnnotationTrack> | null)?.track;
-  return Array.isArray(track) && track.length > 0 && track.every((key) => isAnnotationSpot(key) && isNum((key as AnnotationTrackKey).t));
+  return (
+    Array.isArray(track) &&
+    track.length > 0 &&
+    track.every((key) => isAnnotationSpot(key) && isNum((key as AnnotationTrackKey).t))
+  );
 }
 
 /**
@@ -136,19 +142,25 @@ export function validateAnnotations(value: unknown): string[] {
       errors.push(`${where} is not an object`);
       return;
     }
-    if (a.from !== undefined && (!isNum(a.from) || a.from < 0)) errors.push(`${where}.from must be seconds ≥ 0`);
+    if (a.from !== undefined && (!isNum(a.from) || a.from < 0))
+      errors.push(`${where}.from must be seconds ≥ 0`);
     if (a.until !== undefined && (!isNum(a.until) || a.until <= (isNum(a.from) ? a.from : 0))) {
       errors.push(`${where}.until must be seconds after from`);
     }
-    if (a.accent !== undefined && !isText(a.accent)) errors.push(`${where}.accent must be a CSS colour`);
+    if (a.accent !== undefined && !isText(a.accent))
+      errors.push(`${where}.accent must be a CSS colour`);
     const point = (key: string): void => {
       const p = a[key];
-      if (!isAnnotationSpot(p) && !isAnnotationTrack(p)) errors.push(`${where}.${key} must be { x, y } or { track: [{ t, x, y }] }`);
+      if (!isAnnotationSpot(p) && !isAnnotationTrack(p))
+        errors.push(`${where}.${key} must be { x, y } or { track: [{ t, x, y }] }`);
     };
     switch (a.type) {
       case 'badge':
         if (!isText(a.lead) && !isText(a.text)) errors.push(`${where}: a badge needs lead or text`);
-        if (a.corner !== undefined && !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(a.corner as string)) {
+        if (
+          a.corner !== undefined &&
+          !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(a.corner as string)
+        ) {
           errors.push(`${where}.corner must be top-left, top-right, bottom-left or bottom-right`);
         }
         break;
@@ -161,7 +173,8 @@ export function validateAnnotations(value: unknown): string[] {
         break;
       case 'ring':
         point('at');
-        if (!isNum(a.radius) || (a.radius as number) <= 0) errors.push(`${where}.radius must be a fraction > 0`);
+        if (!isNum(a.radius) || (a.radius as number) <= 0)
+          errors.push(`${where}.radius must be a fraction > 0`);
         break;
       default:
         errors.push(`${where}.type must be badge, pin, arrow or ring`);

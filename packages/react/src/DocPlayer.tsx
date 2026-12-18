@@ -78,6 +78,11 @@ import {
   slideshowCounter,
   useCoverPlaybackDoc,
 } from './docPlayer/coverPlayback';
+import {
+  standardCaptionFontSize,
+  useCaptionInsets,
+  useCaptionViewport,
+} from './docPlayer/captionFrame';
 import { useHeaderFooterBandVars } from './docPlayer/headerFooterBands';
 import { DocProgressBar } from './DocProgressBar';
 import { LinearDocView } from './LinearDocView';
@@ -1074,51 +1079,17 @@ function DocPlayerContent({
 
   const hasCaptions = doc.captions && doc.captions.phrases.length > 0;
 
-  // Captions are HTML laid over the frame, so they are sized from the frame's
-  // rendered size, not the design viewport: a 1080×1920 story in a 376px-tall
-  // phone player would otherwise get type sized for a 1920px frame. Layout
-  // size (offsetWidth/Height) ignores CSS transforms, which scale the captions
-  // along with the frame. Render mode keeps the design viewport so exported
-  // video is unchanged; until measured (and in jsdom, which has no layout)
-  // the design viewport stands in.
-  const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null);
-  useEffect(() => {
-    const frame = containerRef.current;
-    if (!frame || renderMode || !hasCaptions) return;
-    const measure = () => {
-      const width = frame.offsetWidth;
-      const height = frame.offsetHeight;
-      if (width <= 0 || height <= 0) return;
-      setFrameSize((prev) =>
-        prev && prev.width === width && prev.height === height ? prev : { width, height },
-      );
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(frame);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, [renderMode, hasCaptions, isLinearMode, isDashboardMode]);
-  const captionViewport =
-    !renderMode && frameSize ? { ...activeViewport, ...frameSize } : activeViewport;
-
-  // Room the standard caption band takes, in the slide's own units, so annotation badges in
-  // that edge's corners stand clear of it (AnnotationOverlay). Two lines of the band's type
-  // (its size below, line height 1.25), its 3px padding above and below, its 6px from the
-  // edge and a little air; reserved while captions are on, so a badge does not move with
-  // each phrase. Social captions sit mid-frame, clear of the corners.
-  const captionInsets = useMemo(() => {
-    if (!hasCaptions || !captionsEnabled || activeCaptionStyle !== 'standard') return undefined;
-    const edge = captionPosition ?? 'top';
-    if (edge === 'center') return undefined;
-    const fontSize = Math.min(34, Math.max(16, Math.round(captionViewport.height * 0.026)));
-    const bandPx = 6 + 2 * fontSize * 1.25 + 6 + 10;
-    const inset = (bandPx * activeViewport.height) / Math.max(1, captionViewport.height);
-    return edge === 'bottom' ? { top: 0, bottom: inset } : { top: inset, bottom: 0 };
-  }, [hasCaptions, captionsEnabled, activeCaptionStyle, captionPosition, captionViewport.height, activeViewport.height]);
+  const captionViewport = useCaptionViewport(containerRef, activeViewport, {
+    renderMode,
+    hasCaptions: !!hasCaptions,
+    rendition: isLinearMode ? 'linear' : isDashboardMode ? 'dashboard' : 'slides',
+  });
+  const captionInsets = useCaptionInsets(
+    !!hasCaptions && captionsEnabled && activeCaptionStyle === 'standard',
+    captionPosition,
+    captionViewport.height,
+    activeViewport.height,
+  );
 
   // Map segment indices to human-readable titles (from sectionHeader blocks)
   const segmentTitleMap = useMemo(() => buildSegmentTitleMap(doc), [doc]);
@@ -1794,10 +1765,7 @@ function DocPlayerContent({
               captions={doc.captions}
               currentTime={currentTime}
               enabled={captionsEnabled && captionClockRunning}
-              // Standard captions scale with the frame like the social style
-              // does — a fixed 16px is a whisker on a 1080 basis (broadcast
-              // lower-thirds sit around 2.6% of height).
-              fontSize={Math.min(34, Math.max(16, Math.round(captionViewport.height * 0.026)))}
+              fontSize={standardCaptionFontSize(captionViewport.height)}
               captionStyle={activeCaptionStyle}
               captionPosition={captionPosition}
               theme={effectiveTheme}

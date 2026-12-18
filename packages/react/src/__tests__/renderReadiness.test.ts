@@ -453,7 +453,9 @@ describe('seekVideoToFrame', () => {
 
   it('asks again for a frame whose element reloaded its source after the first seek', async () => {
     vi.useFakeTimers();
-    const { video, setSeeking, setReadyState, advanceTime, assignedTimes } = controllableVideo({ duration: 19 });
+    const { video, setSeeking, setReadyState, advanceTime, assignedTimes } = controllableVideo({
+      duration: 19,
+    });
     const pending = seekVideoToFrame(video, 0.032, 2_000);
     expect(assignedTimes).toEqual([0.032]);
 

@@ -228,10 +228,16 @@ export interface ExpandDocBlocksOptions {
  * timeline envelope and resolved transition.
  */
 /** A template block's annotations for a slide of `viewport`'s shape, as expanded-block fields. */
-function blockAnnotationFields(block: DocBlock, viewport: ViewportConfig): Pick<Block, 'annotations' | 'annotationAspect'> {
+function blockAnnotationFields(
+  block: DocBlock,
+  viewport: ViewportConfig,
+): Pick<Block, 'annotations' | 'annotationAspect'> {
   const chosen = annotationsForOrientation(block, getViewportOrientation(viewport));
   if (!chosen) return {};
-  return { annotations: cloneData(chosen.annotations), ...(chosen.aspect ? { annotationAspect: chosen.aspect } : {}) };
+  return {
+    annotations: cloneData(chosen.annotations),
+    ...(chosen.aspect ? { annotationAspect: chosen.aspect } : {}),
+  };
 }
 
 function materializeScheduledBlock(

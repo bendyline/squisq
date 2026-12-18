@@ -24,7 +24,12 @@ const block: Block = {
       text: 'Here until 1999',
       from: 1,
       until: 6,
-      at: { track: [{ t: 0, x: 0.25, y: 0.5 }, { t: 4, x: 0.75, y: 0.5 }] },
+      at: {
+        track: [
+          { t: 0, x: 0.25, y: 0.5 },
+          { t: 4, x: 0.75, y: 0.5 },
+        ],
+      },
     },
   ],
 };
@@ -33,7 +38,14 @@ const viewport = { width: 1920, height: 1080 };
 
 function drawn(blockTime: number, props: Partial<Parameters<typeof BlockRenderer>[0]> = {}) {
   const { container } = render(
-    <BlockRenderer block={block} blockTime={blockTime} basePath="" viewport={viewport} staticMedia {...props} />,
+    <BlockRenderer
+      block={block}
+      blockTime={blockTime}
+      basePath=""
+      viewport={viewport}
+      staticMedia
+      {...props}
+    />,
   );
   const overlay = container.querySelector('[data-squisq-annotations]')!;
   const groups = [...overlay.children].filter((child) => child.tagName.toLowerCase() === 'g');
@@ -70,12 +82,19 @@ describe('AnnotationOverlay', () => {
     const { overlay, pin } = drawn(2, { staticMedia: false, isPlaying: true });
     const style = (pin as SVGGElement).style.animation;
     expect(style).toMatch(/^squisq-annotation-\w+ 6s linear 0s both$/);
-    expect(overlay.querySelector('style')!.textContent).toContain(`@keyframes ${style.split(' ')[0]}{`);
+    expect(overlay.querySelector('style')!.textContent).toContain(
+      `@keyframes ${style.split(' ')[0]}{`,
+    );
   });
 
   it('draws nothing for a block without annotations', () => {
     const { container } = render(
-      <BlockRenderer block={{ ...block, annotations: undefined }} blockTime={0} basePath="" viewport={viewport} />,
+      <BlockRenderer
+        block={{ ...block, annotations: undefined }}
+        blockTime={0}
+        basePath=""
+        viewport={viewport}
+      />,
     );
     expect(container.querySelector('[data-squisq-annotations]')).toBeNull();
   });

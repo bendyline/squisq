@@ -178,7 +178,11 @@ function frameTimes(annotation: Annotation, point?: AnnotationPoint): number[] {
   return [...times].sort((a, b) => a - b);
 }
 
-function framesFor(annotation: Annotation, options: PlaceAnnotationsOptions, point?: AnnotationPoint): AnnotationFrame[] {
+function framesFor(
+  annotation: Annotation,
+  options: PlaceAnnotationsOptions,
+  point?: AnnotationPoint,
+): AnnotationFrame[] {
   return frameTimes(annotation, point).map((t) => {
     let x = 0;
     let y = 0;
@@ -198,7 +202,10 @@ function framesFor(annotation: Annotation, options: PlaceAnnotationsOptions, poi
  * Annotations placed on a slide, in their order. One that does not validate is left out (a
  * renderer draws what it can; `validateAnnotations` says what is wrong).
  */
-export function placeAnnotations(annotations: readonly Annotation[] | undefined, options: PlaceAnnotationsOptions): PlacedAnnotation[] {
+export function placeAnnotations(
+  annotations: readonly Annotation[] | undefined,
+  options: PlaceAnnotationsOptions,
+): PlacedAnnotation[] {
   if (!annotations || annotations.length === 0) return [];
   const { viewport, theme } = options;
   const scale = Math.min(viewport.width, viewport.height) / 1080;
@@ -219,12 +226,20 @@ export function placeAnnotations(annotations: readonly Annotation[] | undefined,
           ...(annotation.text ? { text: annotation.text } : {}),
           corner: annotation.corner ?? 'top-left',
           // A tall slide's badge stands clear of the Shorts and Reels apps' top bar.
-          inset: { x: round((portrait ? 64 : 72) * scale), y: round(portrait ? viewport.height * 0.075 : 54 * scale) },
+          inset: {
+            x: round((portrait ? 64 : 72) * scale),
+            y: round(portrait ? viewport.height * 0.075 : 54 * scale),
+          },
           frames: framesFor(annotation, options),
         });
         break;
       case 'pin':
-        placed.push({ ...base, type: 'pin', ...(annotation.text ? { text: annotation.text } : {}), frames: framesFor(annotation, options, annotation.at) });
+        placed.push({
+          ...base,
+          type: 'pin',
+          ...(annotation.text ? { text: annotation.text } : {}),
+          frames: framesFor(annotation, options, annotation.at),
+        });
         break;
       case 'ring':
         placed.push({
@@ -255,7 +270,10 @@ export function placeAnnotations(annotations: readonly Annotation[] | undefined,
 }
 
 /** An annotation's point and opacity at `t` seconds into the block (held before and after its frames). */
-export function annotationStateAt(frames: readonly AnnotationFrame[], t: number): { x: number; y: number; opacity: number } {
+export function annotationStateAt(
+  frames: readonly AnnotationFrame[],
+  t: number,
+): { x: number; y: number; opacity: number } {
   if (frames.length === 0) return { x: 0, y: 0, opacity: 0 };
   const first = frames[0];
   if (t <= first.t) return { x: first.x, y: first.y, opacity: first.opacity };
@@ -265,7 +283,11 @@ export function annotationStateAt(frames: readonly AnnotationFrame[], t: number)
   const a = frames[after - 1];
   const b = frames[after];
   const f = (t - a.t) / (b.t - a.t);
-  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, opacity: a.opacity + (b.opacity - a.opacity) * f };
+  return {
+    x: a.x + (b.x - a.x) * f,
+    y: a.y + (b.y - a.y) * f,
+    opacity: a.opacity + (b.opacity - a.opacity) * f,
+  };
 }
 
 /**
@@ -275,10 +297,14 @@ export function annotationStateAt(frames: readonly AnnotationFrame[], t: number)
  * or fades: the renderer then draws its one state. The name is a hash of the frames, so the same
  * frames share one rule.
  */
-export function annotationKeyframes(frames: readonly AnnotationFrame[]): { name: string; css: string; duration: number } | null {
+export function annotationKeyframes(
+  frames: readonly AnnotationFrame[],
+): { name: string; css: string; duration: number } | null {
   if (frames.length < 2) return null;
   const first = frames[0];
-  const changes = frames.some((frame) => frame.x !== first.x || frame.y !== first.y || frame.opacity !== first.opacity);
+  const changes = frames.some(
+    (frame) => frame.x !== first.x || frame.y !== first.y || frame.opacity !== first.opacity,
+  );
   if (!changes) return null;
   const duration = frames[frames.length - 1].t;
   if (!(duration > 0)) return null;
@@ -303,7 +329,10 @@ export interface BlockAnnotations {
  * The annotations a block shows on a slide of `orientation`: a `videoWithCaption` source chosen
  * for that orientation may bring its own (with its own aspect), else the block's own.
  */
-export function annotationsForOrientation(block: object, orientation: ViewportOrientation): BlockAnnotations | undefined {
+export function annotationsForOrientation(
+  block: object,
+  orientation: ViewportOrientation,
+): BlockAnnotations | undefined {
   const b = block as {
     annotations?: Annotation[];
     annotationAspect?: number;
