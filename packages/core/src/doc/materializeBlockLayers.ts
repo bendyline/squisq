@@ -42,7 +42,7 @@ import { applyRenderStyleToLayers } from './utils/applyRenderStyle.js';
 import { coerceTemplateParams } from './templates/inputDescriptors.js';
 import { fallbackBlockLayers } from './templates/fallbackBlock.js';
 import { expandPersistentLayers, wrapWithPersistentLayers } from './templates/persistentLayers.js';
-import { buildSlideChromeLayers, type SlideHeaderFooter } from './headerFooter/slideChrome.js';
+import { withSlideChrome, type SlideHeaderFooter } from './headerFooter/slideChrome.js';
 import { resolveTemplateName, TABLE_FED_TEMPLATES } from './templates/templateNames.js';
 import { extractTableData, type ExtractedTableData } from './structuredData.js';
 import { featureTableAspect, featureTableLayer } from './featureTable.js';
@@ -163,7 +163,8 @@ export interface MaterializeBlockLayersOptions {
   /**
    * The document's header and footer, drawn as a band at the slide's top and
    * bottom edge with `{[page]}` = `blockIndex + 1` and `{[pages]}` =
-   * `totalBlocks`. Off unless passed: only consumers that show a document's
+   * `totalBlocks`, less its `uncountedSlides` (which carry no band). Off
+   * unless passed: only consumers that show a document's
    * slides (player, video, PPTX) draw it, never dashboard cells or page embeds.
    * A block with `useHeaderFooter: false` opts out.
    */
@@ -1216,16 +1217,14 @@ function withHeaderFooter(
   totalBlocks: number,
 ): Layer[] {
   const headerFooter = options.headerFooter;
-  if (!headerFooter || (!headerFooter.header && !headerFooter.footer)) return layers;
+  if (!headerFooter) return layers;
   if ((block as { useHeaderFooter?: boolean }).useHeaderFooter === false) return layers;
-  const chrome = buildSlideChromeLayers(headerFooter, {
+  return withSlideChrome(layers, headerFooter, {
     theme,
     viewport,
-    page: blockIndex + 1,
-    pages: Math.max(totalBlocks, blockIndex + 1),
-    content: layers,
+    index: blockIndex,
+    total: totalBlocks,
   });
-  return chrome.length > 0 ? [...layers, ...chrome] : layers;
 }
 
 function injectPersistentLayers(

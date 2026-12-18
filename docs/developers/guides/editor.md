@@ -350,6 +350,7 @@ measures that (for example from `visualViewport`), publish it on the root as
 | `minHeight`, `maxHeight`                                               | Grow with the content between these heights instead of using `height`. A grid or diagram that ends the document keeps its natural height here instead of filling the page. |
 | `placeholder`, `thinMargins`, `fullWidth`                              | Empty-state text, tighter padding, and an edge-to-edge Write view instead of a centered page.                                                                              |
 | `showFormattingControls`, `showInsertControls`                         | Hide the formatting buttons or the Insert menu.                                                                                                                            |
+| `showFormattingControls="inline"`                                      | For one line of inline text (a header, a caption): only inline formatting and inline inserts — no headings, lists, quotes, or block inserts.                               |
 | `allowPresentationWindow`, `allowPresentationFullscreen`, `allowPrint` | Turn off the audience window, full screen, or printing where your host can't support them.                                                                                 |
 | `writeCanvasSettings`, `uxFont`                                        | Text size and line spacing for the Write view; the font for the editor's chrome.                                                                                           |
 

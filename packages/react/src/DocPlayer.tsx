@@ -73,7 +73,16 @@ import {
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { PlaybackControls } from './DocControlsOverlay';
 import { SlideshowControls } from './DocControlsSlideshow';
-import { useCoverPlaybackDoc } from './docPlayer/coverPlayback';
+import {
+  slideshowBlockLabel,
+  slideshowCounter,
+  useCoverPlaybackDoc,
+} from './docPlayer/coverPlayback';
+import {
+  standardCaptionFontSize,
+  useCaptionInsets,
+  useCaptionViewport,
+} from './docPlayer/captionFrame';
 import { useHeaderFooterBandVars } from './docPlayer/headerFooterBands';
 import { DocProgressBar } from './DocProgressBar';
 import { LinearDocView } from './LinearDocView';
@@ -585,6 +594,8 @@ function DocPlayerContent({
     // gap between anchored blocks would pull the rest earlier, so the render
     // would no longer match live playback.
     useAudioSegmentTiming: audioMode !== 'synthetic' || (renderMode && hasAnchoredBlocks),
+    // A cover drawn as the first slide is not numbered, as a separate one is not.
+    headerFooter: coverIsFirstSlide ? { uncountedSlides: 1 } : undefined,
   });
 
   // The managed cover (startBlock), shown before the first slide -- unless it
@@ -710,6 +721,8 @@ function DocPlayerContent({
       : !!coverBlock && coverVisible;
 
   const slideshowHasCover = !!(isSlideshowMode && !renderMode && coverBlock);
+  // Counted as a cover of its own is (see slideshowCounter).
+  const slideshowCoverIsFirstSlide = !!(isSlideshowMode && !renderMode && coverIsFirstSlide);
   const slideshowSlideIndex = slideshowHasCover
     ? effectiveSlideshowCoverVisible
       ? 0
@@ -1066,36 +1079,17 @@ function DocPlayerContent({
 
   const hasCaptions = doc.captions && doc.captions.phrases.length > 0;
 
-  // Captions are HTML laid over the frame, so they are sized from the frame's
-  // rendered size, not the design viewport: a 1080×1920 story in a 376px-tall
-  // phone player would otherwise get type sized for a 1920px frame. Layout
-  // size (offsetWidth/Height) ignores CSS transforms, which scale the captions
-  // along with the frame. Render mode keeps the design viewport so exported
-  // video is unchanged; until measured (and in jsdom, which has no layout)
-  // the design viewport stands in.
-  const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null);
-  useEffect(() => {
-    const frame = containerRef.current;
-    if (!frame || renderMode || !hasCaptions) return;
-    const measure = () => {
-      const width = frame.offsetWidth;
-      const height = frame.offsetHeight;
-      if (width <= 0 || height <= 0) return;
-      setFrameSize((prev) =>
-        prev && prev.width === width && prev.height === height ? prev : { width, height },
-      );
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(frame);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, [renderMode, hasCaptions, isLinearMode, isDashboardMode]);
-  const captionViewport =
-    !renderMode && frameSize ? { ...activeViewport, ...frameSize } : activeViewport;
+  const captionViewport = useCaptionViewport(containerRef, activeViewport, {
+    renderMode,
+    hasCaptions: !!hasCaptions,
+    rendition: isLinearMode ? 'linear' : isDashboardMode ? 'dashboard' : 'slides',
+  });
+  const captionInsets = useCaptionInsets(
+    !!hasCaptions && captionsEnabled && activeCaptionStyle === 'standard',
+    captionPosition,
+    captionViewport.height,
+    activeViewport.height,
+  );
 
   // Map segment indices to human-readable titles (from sectionHeader blocks)
   const segmentTitleMap = useMemo(() => buildSegmentTitleMap(doc), [doc]);
@@ -1136,10 +1130,13 @@ function DocPlayerContent({
       currentSegmentName:
         segmentTitleMap.get(currentSegment) ?? doc.audio.segments[currentSegment]?.name ?? null,
       currentBlock: showSlideshowCover ? coverBlock : (currentBlock ?? null),
-      currentSlideLabel: showSlideshowCover ? 'Cover' : undefined,
-      currentSlideNumber:
-        slideshowHasCover && !showSlideshowCover ? currentBlockIndex + 1 : undefined,
-      totalSlideNumber: slideshowHasCover ? expandedBlocks.length : undefined,
+      ...slideshowCounter({
+        separateCover: slideshowHasCover,
+        coverShown: showSlideshowCover,
+        coverIsFirstSlide: slideshowCoverIsFirstSlide,
+        index: currentBlockIndex,
+        blocks: expandedBlocks.length,
+      }),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- doc.audio.segments is stable within a given doc
     [
@@ -1165,6 +1162,7 @@ function DocPlayerContent({
       showSlideshowCover,
       coverBlock,
       slideshowHasCover,
+      slideshowCoverIsFirstSlide,
       expandedBlocks.length,
     ],
   );
@@ -1377,7 +1375,7 @@ function DocPlayerContent({
   const slideshowPickerItems = useMemo(() => {
     const blockItems = expandedBlocks.map((block, index) => ({
       id: block.id,
-      label: String(index + 1),
+      label: slideshowBlockLabel(index, slideshowCoverIsFirstSlide),
       summary: getBlockTitle(block),
     }));
 
@@ -1390,7 +1388,7 @@ function DocPlayerContent({
       },
       ...blockItems,
     ];
-  }, [coverBlock, expandedBlocks, getBlockTitle, slideshowHasCover]);
+  }, [coverBlock, expandedBlocks, getBlockTitle, slideshowHasCover, slideshowCoverIsFirstSlide]);
 
   // Compute block markers for progress bar (using expanded blocks)
   const blockMarkers = useMemo(() => {
@@ -1699,6 +1697,7 @@ function DocPlayerContent({
                 // (and stopped) with the slide.
                 videoEmbeds={renderMode ? 'placeholder' : 'poster'}
                 staticMedia={renderMode}
+                captionInsets={captionInsets}
               />
             </div>
           )}
@@ -1755,6 +1754,7 @@ function DocPlayerContent({
                 // clip on the current slide is the presenter's to play.
                 videoClips={isSlideshowMode && !renderMode ? 'player' : 'timed'}
                 staticMedia={renderMode}
+                captionInsets={captionInsets}
               />
             </div>
           )}
@@ -1765,10 +1765,7 @@ function DocPlayerContent({
               captions={doc.captions}
               currentTime={currentTime}
               enabled={captionsEnabled && captionClockRunning}
-              // Standard captions scale with the frame like the social style
-              // does — a fixed 16px is a whisker on a 1080 basis (broadcast
-              // lower-thirds sit around 2.6% of height).
-              fontSize={Math.min(34, Math.max(16, Math.round(captionViewport.height * 0.026)))}
+              fontSize={standardCaptionFontSize(captionViewport.height)}
               captionStyle={activeCaptionStyle}
               captionPosition={captionPosition}
               theme={effectiveTheme}

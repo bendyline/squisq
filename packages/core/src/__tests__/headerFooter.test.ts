@@ -11,8 +11,10 @@ import {
   readHeaderFooterSource,
   resolveDocHeaderFooter,
   slideChromeMetrics,
+  slideChromeNumbering,
   splitHeaderFooterPlaceholders,
   splitHeaderFooterZones,
+  withSlideChrome,
   withoutHeaderFooterDirectives,
   type HeaderFooterContent,
 } from '../doc/headerFooter/index';
@@ -391,5 +393,87 @@ describe('materializeBlockLayers with a header and footer', () => {
 
   it('reports content for an empty header', () => {
     expect(hasHeaderFooterContent(parseHeaderFooter('  \n '))).toBe(false);
+  });
+
+  // The cover drawn as the first block's slide is not counted, as a cover of
+  // its own is not: the slide after it is slide 1.
+  it('leaves uncounted leading slides unnumbered and without a band', () => {
+    const blocks = [0, 1, 2].map((i) => ({ ...block, id: `b${i}` }));
+    const expanded = expandDocBlocks(blocks, {
+      persistentLayers: false,
+      headerFooter: { ...headerFooter, uncountedSlides: 1 },
+    });
+    expect(expanded.map((b) => chromeText(b.layers ?? []))).toEqual([
+      [],
+      ['Page 1 of 2'],
+      ['Page 2 of 2'],
+    ]);
+  });
+});
+
+describe('slideChromeNumbering', () => {
+  it('numbers from the first counted slide', () => {
+    expect(slideChromeNumbering({}, 0, 3)).toEqual({ page: 1, pages: 3 });
+    expect(slideChromeNumbering({ uncountedSlides: 1 }, 0, 3)).toBeNull();
+    expect(slideChromeNumbering({ uncountedSlides: 1 }, 1, 3)).toEqual({ page: 1, pages: 2 });
+    // Never a total below the slide's own number.
+    expect(slideChromeNumbering({}, 4, 2)).toEqual({ page: 5, pages: 5 });
+  });
+});
+
+describe('withSlideChrome under a header', () => {
+  const viewport = VIEWPORT_PRESETS.landscape;
+  const placement = { theme: DEFAULT_THEME, viewport, index: 1, total: 3 };
+  const markdown = (source: string) =>
+    expandDocBlocks(
+      [
+        {
+          id: 's',
+          template: 'content',
+          title: 'Highlights',
+          startTime: 0,
+          duration: 5,
+          audioSegment: 0,
+          contents: parseMarkdown(source).children,
+        } as unknown as Block,
+      ],
+      { persistentLayers: false },
+    )[0]!.layers!;
+  const top = (layer: Layer | undefined) => {
+    const y = layer!.position.y;
+    return typeof y === 'number' ? y : (parseFloat(y) / 100) * viewport.height;
+  };
+
+  it('keeps the accent rule with its headline, away from the band', () => {
+    const slide = markdown('- One\n- Two\n');
+    const rule = slide.find((layer) => layer.id === 'accent-rule');
+    const title = slide.find((layer) => layer.id === 'title');
+    expect(rule && title).toBeTruthy();
+
+    const header = { header: parseHeaderFooter('**Acme** | Q3'), now: NOW };
+    const drawn = withSlideChrome(slide, header, placement);
+    const movedRule = drawn.find((layer) => layer.id === 'accent-rule')!;
+    const band = drawn.find((layer) => layer.id === 'header-footer-header-0-left')!;
+    const bandBottom = top(band) + Number(band.position.height);
+    const ruleTop = top(movedRule);
+    const ruleBottom =
+      ruleTop + (parseFloat(String(movedRule.position.height)) / 100) * viewport.height;
+
+    // Moved down, never up, and now nearer its headline than the band.
+    expect(ruleTop).toBeGreaterThan(top(rule));
+    expect(top(title) - ruleBottom).toBeLessThan(ruleTop - bandBottom);
+    expect(ruleBottom).toBeLessThanOrEqual(top(title));
+    // Nothing else moves.
+    expect(drawn.find((layer) => layer.id === 'title')).toEqual(title);
+  });
+
+  it('leaves the slide alone under a footer alone', () => {
+    const slide = markdown('Body.\n');
+    const footer = { footer: parseHeaderFooter('Page {[page]}'), now: NOW };
+    const drawn = withSlideChrome(slide, footer, placement);
+    expect(drawn.slice(0, slide.length)).toEqual(slide);
+    expect(drawn.slice(slide.length).map((layer) => layer.id)).toEqual([
+      'header-footer-footer-0-center',
+    ]);
   });
 });

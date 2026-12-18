@@ -6,9 +6,9 @@
  * when it sits in the top or bottom band of the page AND the same line (digits
  * aside) appears there on most pages of a document of three or more pages.
  * Such lines are taken out of the body and returned as `squisq-header` /
- * `squisq-footer` source: a number that follows the page number becomes
- * `{[page]}`, one that is always the page count `{[pages]}`, and the line's
- * horizontal clusters of text become its left / center / right zones.
+ * `squisq-footer` source: one-based folios become `{[page]}` and explicit
+ * totals in “Page X of Y” become `{[pages]}`. Numbering that cannot be
+ * represented stays in the body. Horizontal clusters become alignment zones.
  */
 
 import {
@@ -68,17 +68,17 @@ function signature(line: RunningLineCandidate): string {
 }
 
 /**
- * A number that changes from page to page must change with the page: a page
- * number does, a body line's own numbers ("Step 3", "Figure 7") do not.
+ * A varying number must match the one-based page index exactly. The page
+ * field cannot preserve an offset or leading zeros, so leave those lines in
+ * the body rather than replacing them with different numbers.
  */
 function numbersFollowPage(occurrences: RunningLineCandidate[]): boolean {
-  const runs = occurrences.map((line) => [...lineText(line).matchAll(DIGITS)].map(Number));
+  const runs = occurrences.map((line) => [...lineText(line).matchAll(DIGITS)].map((run) => run[0]));
   const count = runs[0]?.length ?? 0;
   for (let index = 0; index < count; index++) {
     const values = runs.map((values) => values[index]);
     if (new Set(values).size <= 1) continue;
-    const offsets = new Set(occurrences.map((line, i) => values[i] - (line.page + 1)));
-    if (offsets.size > 1) return false;
+    if (!occurrences.every((line, i) => values[i] === String(line.page + 1))) return false;
   }
   return true;
 }
@@ -168,8 +168,9 @@ function bandLines<T extends RunningLineCandidate>(
 }
 
 /**
- * One zone's text as header/footer source: numbers that follow the page
- * number become `{[page]}`, a constant equal to the page count `{[pages]}`.
+ * One zone's text as header/footer source. Recognize a total only after a
+ * verified page field in an explicit “Page X of Y”; a matching number alone
+ * might be an issue number, year, or other literal.
  */
 function zoneSource(
   zoneIndex: number,
@@ -181,26 +182,30 @@ function zoneSource(
   const runs = [...text.matchAll(DIGITS)];
   const peers = occurrences
     .map((line) => ({ line, zone: clusters(line)[zoneIndex] ?? '' }))
-    .map(({ line, zone }) => ({ page: line.page, values: [...zone.matchAll(DIGITS)].map(Number) }))
+    .map(({ line, zone }) => ({
+      page: line.page,
+      values: [...zone.matchAll(DIGITS)].map((run) => run[0]),
+    }))
     .filter((peer) => peer.values.length === runs.length);
 
+  const pageFields = runs.map(
+    (_run, index) =>
+      new Set(peers.map((peer) => peer.values[index])).size > 1 &&
+      peers.every((peer) => peer.values[index] === String(peer.page + 1)),
+  );
   let source = '';
   let last = 0;
   runs.forEach((run, runIndex) => {
     const index = run.index ?? 0;
     source += escapeHeaderFooterText(text.slice(last, index));
-    const values = peers.map((peer) => peer.values[runIndex]);
-    const varies = new Set(values).size > 1;
-    const offset = Number(run[0]) - (representative.page + 1);
-    const followsPage =
-      varies &&
-      peers.filter((peer) => peer.values[runIndex] - (peer.page + 1) === offset).length >=
-        peers.length * 0.8;
-    source += followsPage
-      ? '{[page]}'
-      : !varies && Number(run[0]) === pageCount
-        ? '{[pages]}'
-        : run[0];
+    const previous = runs[runIndex - 1];
+    const isPageTotal =
+      previous !== undefined &&
+      pageFields[runIndex - 1] &&
+      /\bpage\s+$/i.test(text.slice(0, previous.index)) &&
+      /^\s+of\s+$/i.test(text.slice((previous.index ?? 0) + previous[0].length, index)) &&
+      peers.every((peer) => peer.values[runIndex] === String(pageCount));
+    source += pageFields[runIndex] ? '{[page]}' : isPageTotal ? '{[pages]}' : run[0];
     last = index + run[0].length;
   });
   return source + escapeHeaderFooterText(text.slice(last));
@@ -252,16 +257,14 @@ export function detectRunningHeaderFooter<T extends RunningLineCandidate>(
       // Rows in reading order: as they stand on the page.
       .sort((a, b) => b[0].y - a[0].y);
     if (running.length === 0) continue;
-    for (const occurrences of running) {
-      const key = signature(occurrences[0]);
-      for (const line of candidates) {
-        if (signature(line) === key) removed.add(line);
-      }
-    }
     const source = formatHeaderFooterSource(
       running.map((occurrences) => rowSource(occurrences, pageCount, sizes)),
     );
-    if (source) result[edge === 'top' ? 'header' : 'footer'] = source;
+    if (!source) continue;
+    result[edge === 'top' ? 'header' : 'footer'] = source;
+    for (const occurrences of running) {
+      for (const line of occurrences) removed.add(line);
+    }
   }
 
   return removed.size > 0

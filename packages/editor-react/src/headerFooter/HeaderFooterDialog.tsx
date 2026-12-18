@@ -2,7 +2,8 @@
  * Header and footer — the dialog behind the toolbar's document action.
  *
  * Two small Squisq editors (the Write view in its compact `chat` host mode,
- * formatting and Insert on) edit the document's `squisq-header` and
+ * inline formatting and Insert only: a band is one line of inline Markdown,
+ * so no headings, lists or block inserts) edit the document's `squisq-header` and
  * `squisq-footer`. Each carries Page number / Page count / Date buttons and a
  * live preview of the band as it renders. Save writes both keys in one
  * frontmatter edit; Cancel and Escape discard.
@@ -134,7 +135,7 @@ function HeaderFooterField({
             initialMarkdown={initialValue}
             onChange={onChange}
             hostMode="chat"
-            showFormattingControls
+            showFormattingControls="inline"
             showStatusBar={false}
             showFilesToggle={false}
             allowRecording={false}
@@ -170,7 +171,7 @@ export function HeaderFooterDialog({
   const [now] = useState(() => new Date());
 
   const overlayRef = useRef<HTMLDivElement>(null);
-  const dialogRef = useRef<HTMLFormElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const hintId = useId();
   useModalDialog({ rootRef: overlayRef, dialogRef, onClose });
@@ -182,21 +183,17 @@ export function HeaderFooterDialog({
     [onClose],
   );
 
-  const handleSave = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      // Unchanged values leave the source alone, however they were written.
-      const changed =
-        normalizeHeaderFooterValue(header) !== normalizeHeaderFooterValue(initial.header) ||
-        normalizeHeaderFooterValue(footer) !== normalizeHeaderFooterValue(initial.footer);
-      if (changed) {
-        const next = applyHeaderFooterToSource(markdownSource, header, footer);
-        if (next !== markdownSource) onSave(next);
-      }
-      onClose();
-    },
-    [markdownSource, header, footer, initial, onSave, onClose],
-  );
+  const handleSave = useCallback(() => {
+    // Unchanged values leave the source alone, however they were written.
+    const changed =
+      normalizeHeaderFooterValue(header) !== normalizeHeaderFooterValue(initial.header) ||
+      normalizeHeaderFooterValue(footer) !== normalizeHeaderFooterValue(initial.footer);
+    if (changed) {
+      const next = applyHeaderFooterToSource(markdownSource, header, footer);
+      if (next !== markdownSource) onSave(next);
+    }
+    onClose();
+  }, [markdownSource, header, footer, initial, onSave, onClose]);
 
   const fieldProps = { now, colorScheme, mediaProvider, linkSchemes };
   return (
@@ -205,10 +202,12 @@ export function HeaderFooterDialog({
       className="squisq-doc-settings-overlay squisq-header-footer-overlay"
       onMouseDown={handleBackdrop}
     >
-      <form
+      {/* Not a <form>: the editors' toolbar buttons have no type, so inside a
+          form every one of them (Bold, Insert, Undo…) submitted it — saving
+          and closing the dialog mid-edit. Save is the only way to save. */}
+      <div
         ref={dialogRef}
         className="squisq-doc-settings-dialog squisq-header-footer-dialog"
-        onSubmit={handleSave}
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
@@ -259,13 +258,14 @@ export function HeaderFooterDialog({
             Cancel
           </button>
           <button
-            type="submit"
+            type="button"
             className="squisq-doc-settings-btn squisq-doc-settings-btn--primary"
+            onClick={handleSave}
           >
             Save
           </button>
         </div>
-      </form>
+      </div>
     </div>
   );
 }

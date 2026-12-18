@@ -24,7 +24,6 @@ import {
   resolveTransitionDuration,
 } from '@bendyline/squisq/schemas';
 import {
-  buildSlideChromeLayers,
   expandDocBlocks,
   flattenRenderableBlocks,
   readDocHeaderFooter,
@@ -32,6 +31,8 @@ import {
   isTemplateBlock,
   resolvePersistentLayers,
   VIEWPORT_PRESETS,
+  withSlideChrome,
+  type SlideHeaderFooter,
   type ViewportConfig,
 } from '@bendyline/squisq/doc';
 import { useFeatureMediaAspectRatios } from './useFeatureMediaAspectRatios.js';
@@ -104,8 +105,10 @@ export interface UseDocPlaybackOptions {
    * The document's header and footer (`squisq-header` / `squisq-footer`),
    * drawn on every slide. `false` leaves them off; `now` fixes the date
    * `{[date]}` shows (default: when the player mounted, so every slide agrees).
+   * `uncountedSlides` leaves leading slides unnumbered: 1 when the first
+   * block is drawn as the cover.
    */
-  headerFooter?: false | { now?: Date; locale?: string };
+  headerFooter?: false | { now?: Date; locale?: string; uncountedSlides?: number };
 }
 
 export function useDocPlayback(
@@ -128,12 +131,19 @@ export function useDocPlayback(
   const headerFooterNow =
     headerFooterOption === false ? undefined : (headerFooterOption?.now ?? mountedAt);
   const headerFooterLocale = headerFooterOption ? headerFooterOption.locale : undefined;
-  const slideHeaderFooter = useMemo(() => {
+  const uncountedSlides = headerFooterOption ? headerFooterOption.uncountedSlides : undefined;
+  const slideHeaderFooter = useMemo((): SlideHeaderFooter | null => {
     if (!headerFooterNow) return null;
     const { header, footer } = readDocHeaderFooter(frontmatter);
     if (!header && !footer) return null;
-    return { header, footer, now: headerFooterNow, locale: headerFooterLocale };
-  }, [frontmatter, headerFooterNow, headerFooterLocale]);
+    return {
+      header,
+      footer,
+      now: headerFooterNow,
+      locale: headerFooterLocale,
+      ...(uncountedSlides ? { uncountedSlides } : {}),
+    };
+  }, [frontmatter, headerFooterNow, headerFooterLocale, uncountedSlides]);
   const mediaAspectRatios = useFeatureMediaAspectRatios(
     script?.blocks,
     basePath,
@@ -204,21 +214,21 @@ export function useDocPlayback(
     // these blocks are caller-owned).
     return flatBlocks.map((block, index) => {
       const transition = resolveBlockTransition(block, resolvedTheme, index);
-      const chrome =
+      const ownLayers = block.layers ?? [];
+      const layers =
         slideHeaderFooter && (block as { useHeaderFooter?: boolean }).useHeaderFooter !== false
-          ? buildSlideChromeLayers(slideHeaderFooter, {
+          ? withSlideChrome(ownLayers, slideHeaderFooter, {
               theme: resolvedTheme,
               viewport,
-              page: index + 1,
-              pages: flatBlocks.length,
-              content: block.layers,
+              index,
+              total: flatBlocks.length,
             })
-          : [];
-      if (transition === block.transition && chrome.length === 0) return block;
+          : ownLayers;
+      if (transition === block.transition && layers === ownLayers) return block;
       return {
         ...block,
         transition,
-        ...(chrome.length > 0 ? { layers: [...(block.layers ?? []), ...chrome] } : {}),
+        ...(layers !== ownLayers ? { layers } : {}),
       };
     });
   }, [

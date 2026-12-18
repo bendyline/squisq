@@ -209,7 +209,8 @@ space on each side splits the line into places:
 | `Acme \| Q3 \| 4` | Left, center, and right               |
 | `Acme \|`         | Left only                             |
 | `\| Page 4`       | Right only                            |
-| `Q3 \\            | Q4`                                   | `Q3 \| Q4` centered: a backslash makes the pipe text |
+
+A backslash before the pipe makes it text: `Q3 \| Q4` shows `Q3 | Q4`, centered.
 
 Three placeholders are filled in where the line is shown:
 
@@ -235,12 +236,15 @@ squisq-footer: |-
 Where it shows:
 
 - **Slides and video**: a thin band at the top and bottom of every slide, but not the cover. The
-  first slide after the cover is slide 1. To leave it off one slide, tag the slide
+  cover is not counted: the first slide after it is slide 1, and `{[pages]}` counts the slides
+  after it, whether the cover is a slide of its own or is drawn from the document's first section
+  (a title and its opening sentence). To leave the band off one slide, tag the slide
   `{[content useHeaderFooter=false]}`.
 - **Page view and HTML**: once above the document and once below it, as page 1 of 1.
 - **Word and PDF**: the page header and footer. In Word the page number, page count, and date are
   live fields.
-- **PowerPoint**: the band on every slide, with a live slide number and date.
+- **PowerPoint**: the band on every slide but the cover, with a live slide number and date. The
+  deck numbers its slides from the cover as 0, so the slide number matches the slideshow's.
 
 Importing a Word document, a PDF with a running header or footer, or a PowerPoint deck that uses
 its footer, date, and slide-number boxes writes these keys for you. EPUB books and dashboards do

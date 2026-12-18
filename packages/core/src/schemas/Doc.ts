@@ -516,6 +516,20 @@ export interface Block {
    * the block's end. See `MediaClip` / `resolveMediaSchedule`.
    */
   media?: import('./Media.js').MediaClip[];
+
+  /**
+   * Words and marks drawn over the block's picture: a badge, pins, arrows, rings
+   * (schemas/Annotations.ts). The player draws them above the block's layers, on
+   * the block's clock, clear of its caption band; rendered video draws the same.
+   */
+  annotations?: import('./Annotations.js').Annotation[];
+
+  /**
+   * The picture the annotations' points are measured on, as width ÷ height: the
+   * picture fills the slide (cover), as media templates draw it, so a point stays
+   * on its spot whatever the slide's shape. Omit: points are fractions of the slide.
+   */
+  annotationAspect?: number;
 }
 
 // ============================================

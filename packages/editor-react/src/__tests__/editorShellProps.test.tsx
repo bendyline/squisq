@@ -12,7 +12,7 @@
  * without dragging in monaco-editor or Tiptap. The RawEditor stub records
  * the props it receives so we can assert `monacoTheme` reaches it.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { RawEditorProps } from '../RawEditor';
 import type { WysiwygEditorProps } from '../WysiwygEditor';
@@ -42,6 +42,15 @@ vi.mock('../PreviewPanel', () => ({
 import { EditorShell } from '../EditorShell';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { Toolbar } from '../Toolbar';
+
+// The Record media dialog is lazy (RecorderPanel imports it on first open),
+// and that first import compiles the whole recorder graph. On a loaded CI
+// runner that outlasted findByRole's 1s default, so the first test to open the
+// dialog timed out waiting for the compiler, not the shell. Load it once here:
+// the tests then time the dialog opening, which is what they are about.
+beforeAll(async () => {
+  await import('../recorder/RecorderModal');
+}, 30_000);
 
 function MarkdownSourceProbe() {
   const { markdownSource } = useEditorContext();
@@ -670,6 +679,31 @@ describe('<EditorShell> hostMode', () => {
     expect(within(shell).getByRole('button', { name: 'Insert' })).toBeTruthy();
     expect(within(shell).getByRole('toolbar', { name: 'Formatting toolbar' })).toBeTruthy();
     expect(within(shell).getByRole('button', { name: 'Send' })).toBeTruthy();
+  });
+
+  // The Header and footer dialog's fields: one line of inline Markdown each.
+  it('offers only inline formatting and inserts to a one-line field', async () => {
+    const { container } = render(
+      <EditorShell initialMarkdown="Acme | Q3" hostMode="chat" showFormattingControls="inline" />,
+    );
+
+    const shell = container.querySelector<HTMLElement>('.squisq-editor-shell')!;
+    expect(within(shell).getByRole('button', { name: /^Bold/ })).toBeTruthy();
+    expect(within(shell).getByRole('button', { name: /^Italic/ })).toBeTruthy();
+    for (const name of ['Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list']) {
+      expect(within(shell).queryAllByRole('button', { name })).toHaveLength(0);
+    }
+    expect(within(shell).queryAllByRole('button', { name: 'Blockquote' })).toHaveLength(0);
+
+    fireEvent.click(within(shell).getByRole('button', { name: 'Insert' }));
+    const menu = await screen.findByRole('menu');
+    const items = within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent?.trim());
+    expect(items).toEqual(expect.arrayContaining(['Link', 'Emoji']));
+    for (const block of ['Table', 'Image', 'Chart', 'Code Snippet']) {
+      expect(items).not.toContain(block);
+    }
   });
 });
 

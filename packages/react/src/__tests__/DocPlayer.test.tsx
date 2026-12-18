@@ -670,11 +670,31 @@ describe('DocPlayer smoke test', () => {
     );
     const { container } = render(<DocPlayer doc={doc} basePath="/test" displayMode="slideshow" />);
 
-    // No separate cover, and slide one carries the cover's words once.
-    await waitFor(() => expect(screen.getByTestId('slide-counter').textContent).toBe('1 / 2'));
+    // No separate cover, and slide one carries the cover's words once. It is
+    // drawn as the cover, so it is counted as one.
+    await waitFor(() => expect(screen.getByTestId('slide-counter').textContent).toBe('Cover'));
     expect(container.querySelector('.doc-player__block--cover')).toBeNull();
     expect(container.textContent?.match(/Video review/g)).toHaveLength(1);
     expect(container.textContent).toContain('A clear opening sentence.');
+  });
+
+  // The slide after the cover is slide 1 whether the cover is a slide of its
+  // own or the first section drawn as it: in the counter and in the footer.
+  it('numbers the slides after a cover drawn from the first section from 1', async () => {
+    const doc = markdownToDoc(
+      parseMarkdown(
+        '---\nsquisq-footer: "Page {[page]} of {[pages]}"\n---\n' +
+          '# Video review\n\nA clear opening sentence.\n\n' +
+          '## Second section\n\n- First item\n\n## Third section\n\nMore.\n',
+      ),
+    );
+    const { container } = render(<DocPlayer doc={doc} basePath="/test" displayMode="slideshow" />);
+
+    await waitFor(() => expect(screen.getByTestId('slide-counter').textContent).toBe('Cover'));
+    expect(container.textContent).not.toContain('Page ');
+    fireEvent.click(screen.getByTestId('slide-next'));
+    await waitFor(() => expect(screen.getByTestId('slide-counter').textContent).toBe('1 / 2'));
+    expect(container.textContent).toContain('Page 1 of 2');
   });
 
   it('keeps a separate cover when the first slide says more', async () => {

@@ -52,6 +52,26 @@ describe('docToPptx header and footer', () => {
     });
   });
 
+  // A plain document's first section is only its title and opening sentence,
+  // so the deck draws that slide as the cover. The slide after it is still
+  // slide 1, as it is after a cover of its own.
+  it('numbers from the slide after a cover drawn from the first section', async () => {
+    const markdown =
+      '---\nsquisq-footer: "Page {[page]} of {[pages]}"\n---\n\n' +
+      '# Quarterly review\n\nThe quarter closed ahead of\nplan.\n\n' +
+      SLIDES;
+    const { zip, xml } = await slides(
+      await docToPptx(markdownToDoc(parseMarkdown(markdown)), { now: NOW }),
+    );
+    expect(xml).toHaveLength(4);
+    expect(xml[0]).not.toContain('header-footer-');
+    expect(await zip.file('ppt/presentation.xml')!.async('text')).toContain('firstSlideNum="0"');
+    xml.slice(1).forEach((slide, index) => {
+      expect(slide).toContain(`<a:t>${index + 1}</a:t></a:fld>`);
+      expect(slide).toContain('<a:t> of 3</a:t>');
+    });
+  });
+
   it('numbers from 1 when there is no cover slide', async () => {
     const doc = markdownToDoc(parseMarkdown(FRONTMATTER + SLIDES));
     const { zip, xml } = await slides(await docToPptx(doc, { now: NOW, includeCoverSlide: false }));

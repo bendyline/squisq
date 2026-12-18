@@ -1033,7 +1033,8 @@
 .squisq-toolbar-overflow-menu {
   position: absolute;
   right: 0;
-  z-index: 100;
+  /* Above a dialog whose editor opened it (see --squisq-popover-z). */
+  z-index: var(--squisq-popover-z, 100);
   min-width: 220px;
   max-width: 280px;
   padding: 4px 0;
@@ -1223,7 +1224,7 @@
 /* ─── Insert Menu Dropdown ──────────────────────────── */
 
 .squisq-insert-menu {
-  z-index: 100;
+  z-index: var(--squisq-popover-z, 100);
   box-sizing: border-box;
   width: max-content;
   min-width: min(200px, calc(100vw - 16px));

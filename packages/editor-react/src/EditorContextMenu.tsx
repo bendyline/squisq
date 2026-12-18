@@ -288,6 +288,7 @@ function resolveDisabled(item: EditorContextMenuItem, context: EditorContextMenu
  * A whole-row selection gets row actions, a whole-column selection gets
  * column actions, and a cell/cell-range selection gets both. Selecting the
  * entire table is both a row and column selection, so both groups remain.
+ * Delete table is offered in every case.
  */
 function tableActionScope(
   editor: TiptapEditor | null,
@@ -379,6 +380,16 @@ function tableMenuItems(
       },
     );
   }
+  // The whole table goes whatever part of it is selected, so it always shows.
+  items.push({
+    id: 'squisq.table.delete-table',
+    label: 'Delete table',
+    group: 'table',
+    disabled,
+    onSelect: () => {
+      editor.chain().focus().deleteTable().run();
+    },
+  });
   return items;
 }
 

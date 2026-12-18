@@ -19,6 +19,7 @@ export * from './fontStacks.js';
 export * from './colorUtils.js';
 export * from './mermaidTheme.js';
 export * from './Viewport.js';
+export * from './Annotations.js';
 export {
   getLayoutHints,
   getTwoColumnPositions,

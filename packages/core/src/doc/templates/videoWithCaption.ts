@@ -13,6 +13,11 @@
  * than over it: a band across an interactive player would cover its picture
  * and swallow clicks.
  *
+ * A block may carry a clip per slide shape (`sources`: a tall film for a
+ * portrait slide), chosen by the context's orientation, and the clip's own
+ * length (`videoDuration`): a block longer than the clip holds its last frame
+ * (players stop on it; frame capture clamps its seek to the clip's end).
+ *
  * This is shared code used by both site and efb-app doc renderers.
  *
  * Related Files:
@@ -30,13 +35,15 @@ import { CAPTION_CENTER_Y_PCT, captionLayers } from './captionBackdrop.js';
 import { isVideoEmbedUrl } from '../../markdown/videoEmbed.js';
 
 export function videoWithCaption(input: VideoWithCaptionInput, context: TemplateContext): Layer[] {
+  // A clip made for this slide's shape (`sources`) plays in place of `videoSrc`.
+  const variant = input.sources?.[context.orientation];
+  const videoSrc = variant?.videoSrc ?? input.videoSrc;
+  const posterSrc = variant ? variant.posterSrc : input.posterSrc;
+  const sourceDuration = variant?.videoDuration ?? input.videoDuration ?? input.sourceDuration;
   const {
-    videoSrc,
-    posterSrc,
     videoAlt,
     clipStart = 0,
     clipEnd,
-    sourceDuration,
     caption: rawCaption,
     captionPosition = 'bottom',
     videoCredit,

@@ -148,9 +148,10 @@ export interface ToolbarProps {
   /**
    * Whether to render Squisq's built-in text, block, and contextual
    * formatting controls. The toolbar, Insert menu, view tabs, and host slots
-   * remain mounted when false. Defaults to true.
+   * remain mounted when false; `'inline'` offers inline formatting and inline
+   * inserts only (see `EditorShellProps.showFormattingControls`). Defaults to true.
    */
-  showFormattingControls?: boolean;
+  showFormattingControls?: boolean | 'inline';
   /**
    * Whether to render Squisq's built-in Insert button and menu independently
    * of the formatting controls. Defaults to true.
@@ -229,6 +230,22 @@ function isApplePlatform(): boolean {
 }
 
 /**
+ * The buttons text that is one line of inline Markdown can use: marks, links
+ * and emoji. Inline-level canvas textboxes (diagram and drawing labels) grey
+ * out the rest; a `showFormattingControls="inline"` toolbar shows nothing else.
+ */
+const INLINE_BUTTONS: ReadonlySet<string> = new Set([
+  'bold',
+  'italic',
+  'strikethrough',
+  'superscript',
+  'subscript',
+  'code',
+  'link',
+  'emoji',
+]);
+
+/**
  * Formatting toolbar.
  * - WYSIWYG: calls Tiptap chain commands (toggleBold, etc.)
  * - Raw: appends markdown syntax to the source
@@ -253,6 +270,8 @@ export function Toolbar({
   readOnly = false,
   findShortcut = false,
 }: ToolbarProps) {
+  // A one-line field (a header, a footer) shows only what it can hold.
+  const inlineFormattingOnly = showFormattingControls === 'inline';
   const {
     activeView,
     markdownSource,
@@ -552,7 +571,7 @@ export function Toolbar({
     activeView !== 'preview' &&
     !summarizing &&
     !isCodeMode &&
-    (showFormattingControls || showInsertControls);
+    (!!showFormattingControls || showInsertControls);
   const { actionsRef, collapsed, clippedContextual, documentActionsFolded } = useToolbarCollapse(
     activeView,
     actionsLaneShown,
@@ -1274,20 +1293,10 @@ export function Toolbar({
   const formatActive = !!activeSceneText || isWysiwyg;
   // Inline-level textboxes (diagram/drawing labels) only support inline
   // marks — grey out block formatters so the toolbar reflects what applies.
-  const INLINE_SCENE_BUTTONS = new Set([
-    'bold',
-    'italic',
-    'strikethrough',
-    'superscript',
-    'subscript',
-    'code',
-    'link',
-    'emoji',
-  ]);
   // `block`-level textboxes (layout) add lists/blockquote/code block on top of
   // the inline marks — but NOT headings (their content is a sub-block body, so
   // a heading there would re-parse as a sibling sub-block).
-  const BLOCK_SCENE_BUTTONS = new Set([...INLINE_SCENE_BUTTONS, 'ul', 'ol', 'quote', 'codeblock']);
+  const BLOCK_SCENE_BUTTONS = new Set([...INLINE_BUTTONS, 'ul', 'ol', 'quote', 'codeblock']);
   // Focus inside a data-card grid: the grid owns the user's selection there,
   // while every toolbar command would still apply to the EDITOR's remembered
   // caret (clicking H1 retargets the sheet's owning heading). Per-cell/
@@ -1326,10 +1335,11 @@ export function Toolbar({
 
   const buttonAllowed = (id: string): boolean => {
     if (dataCardFocused) return false;
+    if (inlineFormattingOnly && !INLINE_BUTTONS.has(id)) return false;
     if (!sceneTextLevel) return true;
     if (sceneTextLevel === 'rich') return true;
     if (sceneTextLevel === 'block') return BLOCK_SCENE_BUTTONS.has(id);
-    return INLINE_SCENE_BUTTONS.has(id);
+    return INLINE_BUTTONS.has(id);
   };
   const showConvertActions =
     insertMenuAnchor !== null &&
@@ -1358,6 +1368,7 @@ export function Toolbar({
   // Show H(n+1) when the document already contains H(n), starting from H3.
   const visibleHeadingMax = Math.min(6, Math.max(3, maxHeadingLevelInDoc + 1));
   const isButtonVisible = (id: string): boolean => {
+    if (inlineFormattingOnly && !INLINE_BUTTONS.has(id)) return false;
     const m = /^h([1-6])$/.exec(id);
     if (!m) return true;
     return Number(m[1]) <= visibleHeadingMax;
@@ -2521,23 +2532,26 @@ export function Toolbar({
                 <span>Document narration</span>
               </button>
             )}
-            <button
-              className="squisq-toolbar-overflow-item"
-              onClick={(event) => {
-                if (codeSnippetMenuAnchor) setCodeSnippetMenuAnchor(null);
-                else openCodeSnippetMenu(event.currentTarget);
-              }}
-              role="menuitem"
-              aria-label="Insert Code Snippet"
-              aria-haspopup="menu"
-              aria-expanded={codeSnippetMenuAnchor !== null}
-            >
-              <span className="squisq-toolbar-overflow-icon">
-                <Icon icon="fa-solid fa-file-code" />
-              </span>
-              <span>Code Snippet</span>
-              <Icon icon="fa-solid fa-chevron-right" />
-            </button>
+            {/* A code snippet is a fenced block: not in a one-line field. */}
+            {!inlineFormattingOnly && (
+              <button
+                className="squisq-toolbar-overflow-item"
+                onClick={(event) => {
+                  if (codeSnippetMenuAnchor) setCodeSnippetMenuAnchor(null);
+                  else openCodeSnippetMenu(event.currentTarget);
+                }}
+                role="menuitem"
+                aria-label="Insert Code Snippet"
+                aria-haspopup="menu"
+                aria-expanded={codeSnippetMenuAnchor !== null}
+              >
+                <span className="squisq-toolbar-overflow-icon">
+                  <Icon icon="fa-solid fa-file-code" />
+                </span>
+                <span>Code Snippet</span>
+                <Icon icon="fa-solid fa-chevron-right" />
+              </button>
+            )}
           </div>,
           document.body,
         )}

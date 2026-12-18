@@ -288,8 +288,11 @@ test.describe('Cover that repeats the first section', () => {
 
     await expect(activeBlock(page)).toContainText('Hello World', { timeout: 5_000 });
     await expect(page.locator('.doc-player__block--cover')).toHaveCount(0);
+    // The first slide stands in for the cover, so the counter names it as a
+    // separate cover is named ("Cover") and numbers the slides after it from 1,
+    // as the document's header/footer does (see slideshowCounter).
     const counter = page.getByTestId('slide-counter');
-    if (await counter.isVisible()) await expect(counter).not.toHaveText('Cover');
+    if (await counter.isVisible()) await expect(counter).toHaveText('Cover');
   });
 });
 

@@ -134,7 +134,11 @@ export interface PlaybackState {
   currentSegmentName: string | null;
   /** Current block data (for extracting image info, etc.) */
   currentBlock: Block | null;
-  /** Optional display label for non-block slides, e.g. the managed cover. */
+  /**
+   * Optional display label for a slide shown by name rather than number: the
+   * cover, whether it is a slide of its own or drawn as the first block's
+   * (`isCoverVisible` tells the two apart).
+   */
   currentSlideLabel?: string;
   /** Optional human-facing slide number, separate from internal nav index. */
   currentSlideNumber?: number;

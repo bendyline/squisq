@@ -33,3 +33,52 @@ export function useCoverPlaybackDoc(
   }, [doc, coverIsFirstSlide, coverLayers]);
   return { coverIsFirstSlide, playbackDoc };
 }
+
+/** Where the slideshow stands, for {@link slideshowCounter}. */
+export interface SlideshowCounterInput {
+  /** The managed cover is a slide of its own in this slideshow. */
+  separateCover: boolean;
+  /** That cover is the slide on screen. */
+  coverShown: boolean;
+  /** The first block is drawn as the cover (`useCoverPlaybackDoc`). */
+  coverIsFirstSlide: boolean;
+  /** The block on screen. */
+  index: number;
+  /** How many blocks the slideshow has. */
+  blocks: number;
+}
+
+/**
+ * The slideshow counter's name or number for the slide on screen. The cover
+ * is named "Cover" and the slides after it are numbered from 1, whether it is
+ * a slide of its own or the first block drawn as it — as the document's
+ * header/footer numbers them. Without a cover, the counter's own index serves.
+ */
+export function slideshowCounter({
+  separateCover,
+  coverShown,
+  coverIsFirstSlide,
+  index,
+  blocks,
+}: SlideshowCounterInput): {
+  currentSlideLabel?: string;
+  currentSlideNumber?: number;
+  totalSlideNumber?: number;
+} {
+  if (separateCover) {
+    return coverShown
+      ? { currentSlideLabel: 'Cover', totalSlideNumber: blocks }
+      : { currentSlideNumber: index + 1, totalSlideNumber: blocks };
+  }
+  if (!coverIsFirstSlide) return {};
+  const totalSlideNumber = Math.max(0, blocks - 1);
+  return index === 0
+    ? { currentSlideLabel: 'Cover', totalSlideNumber }
+    : { currentSlideNumber: index, totalSlideNumber };
+}
+
+/** The slide picker's label for block `index` (see {@link slideshowCounter}). */
+export function slideshowBlockLabel(index: number, coverIsFirstSlide: boolean): string {
+  if (!coverIsFirstSlide) return String(index + 1);
+  return index === 0 ? 'Cover' : String(index);
+}

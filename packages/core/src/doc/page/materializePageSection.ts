@@ -36,6 +36,7 @@ import { extractBodyPlainText, isPictureFence } from '../templateInputs.js';
 import { isContainerTemplate } from '../templates/templateNames.js';
 import { isTemplatedPageBlock, resolvePageBlock } from './resolvePageBlock.js';
 import { withoutAccessoryBlocks } from '../accessoryBlocks.js';
+import { repeatsCoverSubtitle } from '../coverLeadingBlock.js';
 import { sectionExtractors, type PageSectionDraft } from './sectionExtractors.js';
 import type {
   PageSection,
@@ -686,7 +687,7 @@ export function materializePageSections(
         markdown &&
         markdown.length > 0 &&
         markdown[0].type === 'paragraph' &&
-        extractPlainText(markdown[0]) === cover.subtitle
+        repeatsCoverSubtitle(markdown[0], cover.subtitle)
       ) {
         markdown = markdown.slice(1);
       }
