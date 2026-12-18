@@ -24,6 +24,7 @@ import type { BuildSpec, BuildTiming } from './Build.js';
 
 import type { Layer, Block, Transition, MapTileStyle, MapMarker, MarkerStyle } from './Doc.js';
 import type { ViewportConfig, ViewportOrientation } from './Viewport.js';
+import type { Annotation } from './Annotations.js';
 import type { LayoutHints } from './LayoutStrategy.js';
 import type { Theme } from './Theme.js';
 import { resolveMotionForDoc, type MotionProfile, type MotionSpec } from './Motion.js';
@@ -90,6 +91,14 @@ export interface AccentImage {
  * Base properties shared by all template blocks.
  */
 interface BaseTemplateBlock {
+  /**
+   * Words and marks drawn over the slide's picture (a badge, pins, arrows, rings;
+   * schemas/Annotations.ts), by the player and in rendered video alike. Carried onto
+   * the expanded block by `expandDocBlocks`.
+   */
+  annotations?: Annotation[];
+  /** The picture's width ÷ height when annotation points are on it (it fills the slide). */
+  annotationAspect?: number;
   build?: BuildSpec;
   buildTiming?: BuildTiming;
   /** Projection-only source range for exact narration alignment. */
@@ -791,8 +800,21 @@ export interface VideoWithCaptionInput extends BaseTemplateBlock {
   clipStart?: number;
   /** End time within source video (seconds). Defaults to the block duration. */
   clipEnd?: number;
-  /** Source video total duration (for validation) */
+  /**
+   * Source video total duration (for validation). Prefer `videoDuration`: on any other block
+   * `sourceDuration` is the length of the narration the block shows (BaseTemplateBlock), and a
+   * clip's length there has stretched slides in callers that time blocks by it.
+   */
   sourceDuration?: number;
+  /** The clip's own length in seconds. A block longer than the clip holds its last frame. */
+  videoDuration?: number;
+  /**
+   * Another clip for a slide of a given shape: a tall film of the same shot for a portrait
+   * slide, a square crop for a square one. Chosen by the slide's orientation; `videoSrc` plays
+   * where none is given. A source may carry its own annotations (a tall film shows a place
+   * elsewhere in its frame than the wide one) and its picture's aspect.
+   */
+  sources?: Partial<Record<ViewportOrientation, VideoSourceVariant>>;
   /** Caption text overlay */
   caption?: string;
   /** Caption position */
@@ -801,6 +823,18 @@ export interface VideoWithCaptionInput extends BaseTemplateBlock {
   videoCredit?: string;
   /** License identifier */
   videoLicense?: string;
+}
+
+/** A `videoWithCaption` clip for slides of one orientation (`sources`). */
+export interface VideoSourceVariant {
+  videoSrc: string;
+  posterSrc?: string;
+  /** The clip's own length in seconds. */
+  videoDuration?: number;
+  /** Its picture's width ÷ height, for annotation points on it. */
+  aspect?: number;
+  /** Annotations for this clip, in place of the block's. */
+  annotations?: Annotation[];
 }
 
 /**

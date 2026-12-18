@@ -72,6 +72,18 @@ still shown before it plays.
 <video src="media/launch.mp4" poster="media/launch-still.jpg" controls></video>
 ```
 
+## In code
+
+A block built in code can also carry:
+
+- **`sources`** — a clip per slide orientation (`landscape`, `portrait`, `square`), each
+  `{ videoSrc, posterSrc, videoDuration, aspect, annotations }`, played in place of `videoSrc` on a
+  slide of that shape: a tall film of the same shot for a portrait video.
+- **`videoDuration`** — the clip's own length in seconds. A slide longer than its clip holds the
+  last frame. (Not `sourceDuration`, which on any slide is the length of its narration.)
+- **`annotations`** and **`annotationAspect`** — badges, pins, arrows and rings drawn over the
+  video; see [Annotations](../developers/guides/annotations.md).
+
 ## Parameters
 
 ```squisq-docs

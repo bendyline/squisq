@@ -1105,6 +1105,21 @@ function DocPlayerContent({
   const captionViewport =
     !renderMode && frameSize ? { ...activeViewport, ...frameSize } : activeViewport;
 
+  // Room the standard caption band takes, in the slide's own units, so annotation badges in
+  // that edge's corners stand clear of it (AnnotationOverlay). Two lines of the band's type
+  // (its size below, line height 1.25), its 3px padding above and below, its 6px from the
+  // edge and a little air; reserved while captions are on, so a badge does not move with
+  // each phrase. Social captions sit mid-frame, clear of the corners.
+  const captionInsets = useMemo(() => {
+    if (!hasCaptions || !captionsEnabled || activeCaptionStyle !== 'standard') return undefined;
+    const edge = captionPosition ?? 'top';
+    if (edge === 'center') return undefined;
+    const fontSize = Math.min(34, Math.max(16, Math.round(captionViewport.height * 0.026)));
+    const bandPx = 6 + 2 * fontSize * 1.25 + 6 + 10;
+    const inset = (bandPx * activeViewport.height) / Math.max(1, captionViewport.height);
+    return edge === 'bottom' ? { top: 0, bottom: inset } : { top: inset, bottom: 0 };
+  }, [hasCaptions, captionsEnabled, activeCaptionStyle, captionPosition, captionViewport.height, activeViewport.height]);
+
   // Map segment indices to human-readable titles (from sectionHeader blocks)
   const segmentTitleMap = useMemo(() => buildSegmentTitleMap(doc), [doc]);
 
@@ -1711,6 +1726,7 @@ function DocPlayerContent({
                 // (and stopped) with the slide.
                 videoEmbeds={renderMode ? 'placeholder' : 'poster'}
                 staticMedia={renderMode}
+                captionInsets={captionInsets}
               />
             </div>
           )}
@@ -1767,6 +1783,7 @@ function DocPlayerContent({
                 // clip on the current slide is the presenter's to play.
                 videoClips={isSlideshowMode && !renderMode ? 'player' : 'timed'}
                 staticMedia={renderMode}
+                captionInsets={captionInsets}
               />
             </div>
           )}

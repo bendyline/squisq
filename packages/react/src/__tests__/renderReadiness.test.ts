@@ -451,6 +451,25 @@ describe('seekVideoToFrame', () => {
     captureSurface.remove();
   });
 
+  it('asks again for a frame whose element reloaded its source after the first seek', async () => {
+    vi.useFakeTimers();
+    const { video, setSeeking, setReadyState, advanceTime, assignedTimes } = controllableVideo({ duration: 19 });
+    const pending = seekVideoToFrame(video, 0.032, 2_000);
+    expect(assignedTimes).toEqual([0.032]);
+
+    // The block's resolved URL loads: the element starts again at 0, idle, with data.
+    advanceTime(0);
+    setSeeking(false);
+    setReadyState(HTMLMediaElement.HAVE_ENOUGH_DATA);
+    await vi.advanceTimersByTimeAsync(16);
+    expect(assignedTimes).toEqual([0.032, 0.032]);
+
+    setSeeking(false);
+    video.dispatchEvent(new Event('seeked'));
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(pending).resolves.toBeUndefined();
+  });
+
   it('reports a video that never produces the requested frame', async () => {
     vi.useFakeTimers();
     const { video } = controllableVideo();

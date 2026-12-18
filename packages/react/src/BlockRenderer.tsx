@@ -29,6 +29,7 @@ import type { TableLayerContentRenderer } from './layers/TableLayer';
 import { TreeLayer } from './layers/TreeLayer';
 import { MermaidLayer } from './layers/MermaidLayer';
 import { SvgLayer } from './layers/SvgLayer';
+import { AnnotationOverlay, type CaptionInsets } from './layers/AnnotationOverlay';
 import { getTransitionClass } from './utils/animationUtils';
 import { largestFittingTextScale, largestShrunkTextScale } from './utils/textFit';
 
@@ -278,6 +279,11 @@ interface BlockRendererProps {
    * `animationsEnabled={false}` imply it.
    */
   staticMedia?: boolean;
+  /**
+   * Room the player's caption band takes at the slide's top and bottom edges, in viewport
+   * units: annotation badges in those corners stand clear of it (`AnnotationOverlay`).
+   */
+  captionInsets?: CaptionInsets;
 }
 
 export function BlockRenderer({
@@ -300,6 +306,7 @@ export function BlockRenderer({
   videoEmbeds = 'poster',
   videoClips = 'timed',
   staticMedia = false,
+  captionInsets,
 }: BlockRendererProps) {
   // Build transition class and inline style for dynamic duration
   let transitionClass = '';
@@ -568,6 +575,18 @@ export function BlockRenderer({
             </g>
           );
         })}
+        {/* Words and marks over the picture, above every layer, on the block's clock. */}
+        {block.annotations && block.annotations.length > 0 && (
+          <AnnotationOverlay
+            annotations={block.annotations}
+            {...(block.annotationAspect ? { aspect: block.annotationAspect } : {})}
+            viewport={viewport}
+            blockTime={blockTime}
+            animate={!!isPlaying && animationsEnabled && !staticMedia && !reducedMotion}
+            {...(theme ? { theme } : {})}
+            {...(captionInsets ? { captionInsets } : {})}
+          />
+        )}
       </g>
     </svg>
   );

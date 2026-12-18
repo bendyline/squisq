@@ -10,6 +10,11 @@ const VIDEO_FRAME_READINESS_POLL_MS = 16;
  * reports it presented, so waiting for the report alone failed every clip.
  */
 const VIDEO_FRAME_PRESENT_GRACE_MS = 150;
+/**
+ * How many times a frame seek is issued again when its element turns up idle away from the target
+ * without a seek of ours in flight (see `seekVideoByAssignment`).
+ */
+const MAX_VIDEO_FRAME_RESEEKS = 4;
 const VIDEO_TIME_TOLERANCE_SECONDS = 0.01;
 const MAX_SEQUENTIAL_CAPTURE_STEP_SECONDS = 0.5;
 const SEQUENTIAL_CAPTURE_PLAYBACK_RATE = 1;
@@ -125,6 +130,7 @@ function seekVideoByAssignment(
     let settled = false;
     let videoFrameRequest: number | null = null;
     let presentGrace: ReturnType<typeof setTimeout> | null = null;
+    let reseeks = 0;
     const ownerDocument = video.ownerDocument;
     const isInactive = (): boolean => ownerDocument.visibilityState !== 'visible';
 
@@ -246,7 +252,29 @@ function seekVideoByAssignment(
     // an opacity-zero capture root. Polling is only a missed-event fallback:
     // ordinary seeks still settle immediately from `seeked`, while a decoded
     // hidden frame no longer waits until the hard timeout.
-    const readinessPoll = setInterval(requestPresentedFrame, VIDEO_FRAME_READINESS_POLL_MS);
+    //
+    // The poll also notices a seek that was lost: the element idle (not seeking,
+    // metadata loaded) away from the target. A block's clip mounts before its
+    // MediaProvider URL resolves, and loading the resolved source resets the
+    // element to 0 after the first assignment; nothing else asked again, so the
+    // first frame of a clip whose block had just mounted timed out at
+    // currentTime 0 with readyState 4. The seek is issued again a few times.
+    const pollReadiness = (): void => {
+      requestPresentedFrame();
+      if (
+        settled ||
+        isInactive() ||
+        video.seeking ||
+        video.readyState < HTMLMediaElement.HAVE_METADATA ||
+        isAtReachableMediaTime(video, targetTime) ||
+        reseeks >= MAX_VIDEO_FRAME_RESEEKS
+      ) {
+        return;
+      }
+      reseeks += 1;
+      assignTargetTime();
+    };
+    const readinessPoll = setInterval(pollReadiness, VIDEO_FRAME_READINESS_POLL_MS);
     video.addEventListener('seeked', handleMediaReady);
     video.addEventListener('loadeddata', handleMediaReady);
     video.addEventListener('canplay', handleMediaReady);
