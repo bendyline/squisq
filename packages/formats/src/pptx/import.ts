@@ -24,6 +24,7 @@
 
 import type {
   HeadingTemplateAnnotation,
+  MarkdownAlertKind,
   MarkdownBlockNode,
   MarkdownDocument,
   MarkdownImage,
@@ -32,7 +33,7 @@ import type {
   MarkdownTableCell,
   MarkdownTableRow,
 } from '@bendyline/squisq/markdown';
-import { stringifyMarkdown } from '@bendyline/squisq/markdown';
+import { MARKDOWN_ALERT_KINDS, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import type { CustomTemplateDefinition, Theme } from '@bendyline/squisq/schemas';
 import {
   getPartBinary,
@@ -46,11 +47,13 @@ import type { OoxmlPackage } from '../ooxml/types.js';
 import { NS_DRAWINGML, NS_PML, NS_R } from '../ooxml/namespaces.js';
 import { attrNS, baseDirOf, resolveTarget } from '../ooxml/readUtils.js';
 import type { ContentContainer } from '@bendyline/squisq/storage';
+import { alertBlockquote } from '../shared/alerts.js';
 import { buildContainer } from '../shared/container.js';
 import { extToMime } from '../shared/images.js';
 import type { ExtractedFileTheme } from '../infer/types.js';
 import type { AnalyzedLayout, PptxLayoutInference } from './layouts.js';
 import { SlideChromeCollector } from './headerFooterImport.js';
+import { alertGroupName } from './styles.js';
 import { HEADER_FOOTER_FRONTMATTER_KEYS } from '@bendyline/squisq/doc';
 
 /** Conventional main part path; the root `officeDocument` rel wins when present. */
@@ -281,6 +284,23 @@ interface SlideTextEntry {
   paragraphs: SlideParagraph[];
   /** Largest run size, hundredths of a point (0 when inherited). */
   size: number;
+  /** The alert whose group holds this shape; its shapes share one object. */
+  alert?: SlideAlert;
+}
+
+interface SlideAlert {
+  group: Element;
+  kind: MarkdownAlertKind;
+}
+
+/** The alert `sp` is part of, when it stands in a group export named for one. */
+function alertHolding(sp: Element, previous: SlideAlert | undefined): SlideAlert | undefined {
+  const group = sp.parentElement;
+  if (group?.localName !== 'grpSp') return undefined;
+  if (previous?.group === group) return previous;
+  const name = group.getElementsByTagNameNS(NS_PML, 'cNvPr')[0]?.getAttribute('name');
+  const kind = MARKDOWN_ALERT_KINDS.find((candidate) => alertGroupName(candidate) === name);
+  return kind ? { group, kind } : undefined;
 }
 
 /** Annotation params live on a single heading line — flatten whitespace. */
@@ -361,6 +381,35 @@ function buildSlideAnnotation(
   }
 }
 
+/** Plain paragraphs stay paragraphs; each run of list items is one list (numbered when its first item is). */
+function paragraphBlocks(paragraphs: readonly SlideParagraph[]): MarkdownBlockNode[] {
+  const out: MarkdownBlockNode[] = [];
+  let list: { ordered: boolean; items: MarkdownListItem[] } | null = null;
+  const flush = () => {
+    if (list) out.push({ type: 'list', ordered: list.ordered, children: list.items });
+    list = null;
+  };
+  for (const paragraph of paragraphs) {
+    const content: MarkdownBlockNode = {
+      type: 'paragraph',
+      children: [{ type: 'text', value: paragraph.text }],
+    };
+    if (!paragraph.list) {
+      flush();
+      out.push(content);
+      continue;
+    }
+    list ??= { ordered: paragraph.list === 'number', items: [] };
+    list.items.push({
+      type: 'listItem',
+      ...(paragraph.checked !== undefined ? { checked: paragraph.checked } : {}),
+      children: [content],
+    });
+  }
+  flush();
+  return out;
+}
+
 async function convertSlide(
   path: string,
   index: number,
@@ -396,7 +445,15 @@ async function convertSlide(
     const rawType = phs.length ? (phs[0]!.getAttribute('type') ?? '') : '';
     const idxRaw = phs.length ? phs[0]!.getAttribute('idx') : null;
     const idx = idxRaw ? parseInt(idxRaw, 10) || 0 : 0;
-    entries.push({ rawType, idx, texts, paragraphs, size: shapeTextSize(sp) });
+    const alert = alertHolding(sp, entries[entries.length - 1]?.alert);
+    entries.push({
+      rawType,
+      idx,
+      texts,
+      paragraphs,
+      size: shapeTextSize(sp),
+      ...(alert ? { alert } : {}),
+    });
   }
 
   // No title placeholder (a deck built from text boxes, as Squisq's own
@@ -433,35 +490,22 @@ async function convertSlide(
     ...(annotation ? { templateAnnotation: annotation } : {}),
   });
 
-  // The body as written: plain paragraphs stay paragraphs, and each run of
-  // list items becomes one list (numbered when its first item is).
-  let list: { ordered: boolean; items: MarkdownListItem[] } | null = null;
-  const flush = () => {
-    if (list) out.push({ type: 'list', ordered: list.ordered, children: list.items });
-    list = null;
-  };
-  for (const entry of entries.filter((e) => !omitted.has(e))) {
-    for (const paragraph of entry.paragraphs) {
-      const content: MarkdownBlockNode = {
-        type: 'paragraph',
-        children: [{ type: 'text', value: paragraph.text }],
-      };
-      if (!paragraph.list) {
-        flush();
-        out.push(content);
-        continue;
-      }
-      list ??= { ordered: paragraph.list === 'number', items: [] };
-      list.items.push({
-        type: 'listItem',
-        ...(paragraph.checked !== undefined ? { checked: paragraph.checked } : {}),
-        children: [content],
-      });
-    }
+  // The body as written, an alert's shapes apart. A list runs on across
+  // shapes: a two-column layout's columns are one list whose items its
+  // template deals into the columns.
+  const body = entries.filter((entry) => !omitted.has(entry));
+  for (let start = 0; start < body.length;) {
+    const { alert } = body[start]!;
+    let end = start + 1;
+    while (end < body.length && body[end]!.alert === alert) end++;
+    const paragraphs = body.slice(start, end).flatMap((entry) => entry.paragraphs);
+    out.push(
+      ...(alert
+        ? [alertBlockquote(alert.kind, paragraphs[0]!.text, paragraphBlocks(paragraphs.slice(1)))]
+        : paragraphBlocks(paragraphs)),
+    );
+    start = end;
   }
-  // A list runs on across shapes: a two-column layout's columns are one
-  // list whose items its template deals into the columns.
-  flush();
 
   // Embedded pictures land after the bullet list and before any tables.
   for (const image of images) {

@@ -84,6 +84,7 @@ the Markdown's links resolve.
 **Export** writes a Word document styled with your theme's colors and fonts.
 
 - Footnotes become real Word footnotes.
+- [Alerts](markup.md#alerts) become tinted boxes with a colored edge and title.
 - A [hosted video](media.md#hosted-videos) becomes a Word online video — a poster picture that
   Word can play, linked to the video page, with a caption that names it. Readers that can't play
   it show the linked poster.
@@ -97,8 +98,8 @@ the Markdown's links resolve.
 
 **Import** reads headings, paragraph text with bold, italic, strikethrough and inline code, links,
 lists, tables, block quotes, code blocks, footnotes and endnotes (both as Markdown footnotes), and
-embedded images. A Word online video comes back as a link to the video page. A picture that was an
-SVG comes back as its PNG fallback.
+embedded images. An alert that Squisq exported comes back as an alert, and a Word online video as a
+link to the video page. A picture that was an SVG comes back as its PNG fallback.
 
 ### PowerPoint (PPTX)
 
@@ -112,6 +113,7 @@ slideshow sizes it.
 - SVG pictures are embedded as vector art with a PNG fallback.
 - Drawings, timelines and box diagrams become native shapes. Mermaid needs a picture; the editor's
   **Export…** dialog draws one.
+- [Alerts](markup.md#alerts) become grouped native shapes: panel, icon, title and text.
 - Footnotes become speaker notes. The marker leaves the slide, and each slide's notes list the
   footnotes it cites, numbered from 1. The Slideshow view leaves them off its slides the same way.
 
@@ -142,6 +144,7 @@ Japanese and Korean. A few scripts, such as Thai, are replaced, with a warning.
 
 - Footnote markers print as raised numbers, and each note prints with its number where you wrote
   it — usually the end of the document.
+- [Alerts](markup.md#alerts) print as tinted panels with a colored edge and title.
 - PNG and JPEG images that stand alone in a paragraph are drawn; other images print as an
   `[Image: …]` note with their alt text.
 - Diagrams and SVG pictures print as their source text unless pictures are drawn for them — the
@@ -171,8 +174,9 @@ The player-based exports open in the [Page](display-modes.md#page) view by defau
 > as [box diagrams](diagrams.md#box-diagrams) if the document is headed for HTML.
 
 **Import** cleans the HTML of scripts and anything unsafe, then converts it. A page's footnotes
-section — the kind GitHub, Pandoc and EPUB files mark up — comes back as Markdown footnotes, and a
-YouTube, Vimeo, Loom or Wistia `<iframe>` comes back as a link to the video.
+section — the kind GitHub, Pandoc and EPUB files mark up — comes back as Markdown footnotes, GitHub's
+alerts and Squisq's own come back as [alerts](markup.md#alerts), and a YouTube, Vimeo, Loom or
+Wistia `<iframe>` comes back as a link to the video.
 
 ### EPUB
 
@@ -272,6 +276,7 @@ editor saves PNG, JPEG or WebP; the CLI saves PNG with [`squisq image`](cli.md#s
 | Feature                                     | Word                 | PowerPoint            | PDF                       | HTML                                   | EPUB             | XLSX, CSV        |
 | ------------------------------------------- | -------------------- | --------------------- | ------------------------- | -------------------------------------- | ---------------- | ---------------- |
 | [Theme](themes.md)                          | Colors and fonts     | Colors, fonts, slides | Colors (when readable)    | Full theme                             | Styles           | —                |
+| [Alerts](markup.md#alerts)                  | Tinted boxes         | Native shapes         | Tinted panels             | Alerts                                 | Alerts           | —                |
 | Footnotes                                   | Word footnotes       | Dropped               | Raised numbers and notes  | Footnotes                              | E-book footnotes | — (superscripts) |
 | [Hosted videos](media.md#hosted-videos)     | Online video         | Linked poster         | Link                      | Player                                 | Link             | —                |
 | [SVG pictures](diagrams.md#svg-pictures)    | Vector, PNG fallback | Vector, PNG fallback  | Source text, or a picture | Picture                                | SVG image        | —                |

@@ -761,6 +761,112 @@
   margin: 0;
 }
 
+/* ── Alerts ──────────────────────────────────────────
+   `> [!NOTE]` in the Write view: the panel core's ALERT_CSS draws everywhere
+   else, in the document theme's colors when Write follows the theme. The
+   whole look is here because a host need not load the React package's
+   stylesheet to edit. */
+.squisq-write-alert,
+.squisq-alert-menu-icon {
+  --squisq-alert-color: var(--squisq-theme-alert-note, var(--squisq-alert-note));
+}
+.squisq-write-alert[data-alert='tip'],
+.squisq-alert-menu-icon[data-alert='tip'] {
+  --squisq-alert-color: var(--squisq-theme-alert-tip, var(--squisq-alert-tip));
+}
+.squisq-write-alert[data-alert='important'],
+.squisq-alert-menu-icon[data-alert='important'] {
+  --squisq-alert-color: var(--squisq-theme-alert-important, var(--squisq-alert-important));
+}
+.squisq-write-alert[data-alert='warning'],
+.squisq-alert-menu-icon[data-alert='warning'] {
+  --squisq-alert-color: var(--squisq-theme-alert-warning, var(--squisq-alert-warning));
+}
+.squisq-write-alert[data-alert='caution'],
+.squisq-alert-menu-icon[data-alert='caution'] {
+  --squisq-alert-color: var(--squisq-theme-alert-caution, var(--squisq-alert-caution));
+}
+.squisq-wysiwyg-editor .squisq-write-alert {
+  margin: 1em 0;
+  padding: 0.7em 1.1em 0.8em;
+  border-left: 4px solid var(--squisq-alert-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--squisq-alert-color) 9%, transparent);
+}
+
+.squisq-wysiwyg-editor .squisq-write-alert > .squisq-md-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  margin: 0;
+  color: var(--squisq-alert-color);
+  font-weight: 700;
+  line-height: 1.3;
+  user-select: none;
+}
+
+.squisq-write-alert-icon {
+  display: inline-flex;
+}
+
+/* The kind reads as the panel's title until it is pointed at or focused.
+   Beside a title of the author's own it steps back. */
+.squisq-write-alert-kind {
+  appearance: none;
+  /* As wide as the kind it shows, not as its longest choice. */
+  field-sizing: content;
+  margin: 0 0 0 -4px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.squisq-write-alert-title:not([hidden]) + .squisq-write-alert-kind {
+  margin-left: auto;
+  font-size: 0.85em;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.squisq-write-alert-kind:hover:not(:disabled),
+.squisq-write-alert-kind:focus-visible {
+  border-color: currentColor;
+  opacity: 1;
+}
+
+.squisq-write-alert-kind:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+/* The open list belongs to the chrome, not to the panel's tint. */
+.squisq-write-alert-kind option {
+  background: var(--squisq-surface-overlay);
+  color: var(--squisq-text);
+  font-weight: 400;
+}
+
+.squisq-wysiwyg-editor .squisq-write-alert-body > :first-child {
+  margin-top: 0.4em;
+}
+
+.squisq-wysiwyg-editor .squisq-write-alert-body > p + p {
+  margin-top: 0;
+}
+
+.squisq-wysiwyg-editor .squisq-write-alert-body > p,
+.squisq-wysiwyg-editor .squisq-write-alert-body > :last-child {
+  margin-bottom: 0;
+}
+
+.squisq-alert-menu-icon {
+  color: var(--squisq-alert-color);
+}
+
 /* Inline `code` and `<pre>` blocks: the foreground / background draw from
    the active theme when the WYSIWYG container inherits theme colors
    (View menu → "Editor styling from theme: Fonts & colors"). The

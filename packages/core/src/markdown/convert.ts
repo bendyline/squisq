@@ -25,6 +25,7 @@ import type {
   MarkdownInlineIcon,
   HtmlNode,
 } from './types.js';
+import { alertMarkerLine, foldAlertMarker, type MarkdownAlertKind } from './alerts.js';
 import { parseWikiLink } from './wikiLinks.js';
 import { parseHtmlToNodes } from './htmlParse.js';
 import { readRichTableCell } from './richTableCell.js';
@@ -1046,12 +1047,14 @@ function convertBlockNode(node: MdastNode, parseHtml: boolean): MarkdownBlockNod
         ...posField(pos),
       };
 
-    case 'blockquote':
+    case 'blockquote': {
+      const children = convertBlockChildren(node.children ?? [], parseHtml);
       return {
         type: 'blockquote',
-        children: convertBlockChildren(node.children ?? [], parseHtml),
+        ...(foldAlertMarker(children) ?? { children }),
         ...posField(pos),
       };
+    }
 
     case 'list':
       return {
@@ -1390,6 +1393,27 @@ export function toMdast(doc: MarkdownDocument): MdastNode {
   };
 }
 
+/**
+ * An alert's children with its marker line back at the head. The marker goes
+ * out as raw inline HTML: as text, remark escapes its bracket (`\\[!NOTE]`)
+ * and the quote stops being an alert. Text joins the marker's paragraph on
+ * the next line, GitHub's form; anything else follows as its own block.
+ */
+function alertChildrenToMdast(
+  kind: MarkdownAlertKind,
+  title: string | undefined,
+  children: MarkdownBlockNode[],
+): MdastNode[] {
+  const marker: MdastNode = { type: 'html', value: alertMarkerLine(kind, title) };
+  const [first, ...rest] = children.map(blockToMdast);
+  if (first?.type !== 'paragraph')
+    return [{ type: 'paragraph', children: [marker] }, ...(first ? [first, ...rest] : [])];
+  return [
+    { ...first, children: [marker, { type: 'text', value: '\n' }, ...(first.children ?? [])] },
+    ...rest,
+  ];
+}
+
 function blockToMdast(node: MarkdownBlockNode): MdastNode {
   switch (node.type) {
     case 'heading': {
@@ -1434,7 +1458,9 @@ function blockToMdast(node: MarkdownBlockNode): MdastNode {
     case 'blockquote':
       return {
         type: 'blockquote',
-        children: node.children.map(blockToMdast),
+        children: node.alert
+          ? alertChildrenToMdast(node.alert, node.alertTitle, node.children)
+          : node.children.map(blockToMdast),
         ...mdastPosField(node.position),
       };
 

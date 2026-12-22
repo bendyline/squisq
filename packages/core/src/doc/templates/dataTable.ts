@@ -9,24 +9,24 @@
  * for header background, text, borders, and body cells.
  */
 
-import type { Layer } from '../../schemas/Doc.js';
+import type { Layer, TextLayer } from '../../schemas/Doc.js';
 import type { DataTableInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import {
   getThemeFont,
   resolveColorScheme,
-  shouldUseShadow,
   themedFontSize,
   themedSurfaceGradient,
 } from '../utils/themeUtils.js';
 import { pickContrastingText, withAlpha } from '../../schemas/colorUtils.js';
 import { createBackgroundLayer } from './captionUtils.js';
+import { frame } from './conceptBlocks.js';
 import { featureTableWidthEm, fitFeatureTable } from '../featureTable.js';
 
 /** Body rows the slide viewport is designed to show before scrolling. */
 const MAX_VISIBLE_ROWS = 10;
-/** Share of the frame the table band may take. */
+/** Share of the frame's height the table may take. */
 const MAX_TABLE_HEIGHT_PCT = 74;
-/** Table width, as a share of the frame. */
+/** An untitled table's width, as a share of the frame. */
 const TABLE_WIDTH_PCT = 80;
 /**
  * Smallest share of its themed size a too-wide table's type may shrink to
@@ -55,15 +55,25 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
   const resolvedRows = Array.isArray(rows) ? rows : [];
 
   const colors = resolveColorScheme(context, colorScheme);
-  const titleFontSize = themedFontSize(48, context, true);
   const baseTableFontSize = themedFontSize(28, context, false);
   let tableFontSize = baseTableFontSize;
 
-  const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
+  // The headline every other slide has; the table takes the room beneath it,
+  // on the headline's own left edge. Without one it is centred in the frame.
+  const lockup = title ? frame({ title, colorScheme }, context) : undefined;
+  const layers: Layer[] = lockup
+    ? [...lockup.layers]
+    : [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
+  const headline = lockup?.layers.find(
+    (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'title',
+  )?.content.style.fontSize;
+  const maxHeightPx = Math.min(
+    (MAX_TABLE_HEIGHT_PCT / 100) * viewport.height,
+    lockup ? viewport.height * 0.94 - lockup.top : Infinity,
+  );
 
   // Size the table band from its natural content height (header + rows at
-  // ~2.4× line height for cell padding) and center the title+table as one
-  // group — a full-height band left a ~200px orphan gap under the title.
+  // ~2.4× line height for cell padding).
   // `rows` is required by the schema but may be missing on partially-
   // authored blocks in live preview; treat it as empty rather than throwing.
   const visibleRows = Math.min(resolvedRows.length, MAX_VISIBLE_ROWS);
@@ -74,7 +84,6 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
   // by a few pixels, which scrolled the table and clipped its last row. The
   // extra pixel absorbs sub-pixel row rounding.
   const ruleHeight = (hasHeader ? 2 : 0) + Math.max(0, visibleRows - 1) + 2 + 1;
-  const titleBandPct = title ? (titleFontSize * 2.2 * 100) / viewport.height : 0;
   const tableHeightPx = (fontSize: number) => rowCount * fontSize * 2.4 + ruleHeight;
 
   // A table wider than its box ran off the slide's right edge: one-line cells
@@ -82,7 +91,9 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
   // portrait never shows. Such a table wraps its cells to the box instead, at
   // the largest type size (down to a readable floor) at which the visible
   // rows still fit the band.
-  const tableWidthPx = (TABLE_WIDTH_PCT / 100) * viewport.width;
+  const tableWidthPx = lockup
+    ? lockup.right - lockup.left
+    : (TABLE_WIDTH_PCT / 100) * viewport.width;
   const visibleTable = {
     headers: resolvedHeaders.map(String),
     rows: resolvedRows
@@ -94,7 +105,7 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
   // Grow a short, narrow table (see TABLE_GROWN_FONT_PX).
   const grownFontSize = Math.min(
     themedFontSize(TABLE_GROWN_FONT_PX, context, false),
-    title ? Math.floor(titleFontSize * TABLE_TITLE_SHARE) : Infinity,
+    headline ? Math.floor(headline * TABLE_TITLE_SHARE) : Infinity,
   );
   for (let size = Math.floor(grownFontSize); hasCells && size > baseTableFontSize; size--) {
     if (
@@ -105,49 +116,23 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
       break;
     }
   }
-  let naturalTableHPct = Math.min(
-    MAX_TABLE_HEIGHT_PCT,
-    (tableHeightPx(tableFontSize) / viewport.height) * 100,
-  );
+  let heightPx = Math.min(maxHeightPx, tableHeightPx(tableFontSize));
   let wrap = false;
   if (hasCells && widthEm * tableFontSize > tableWidthPx) {
     const fit = fitFeatureTable(
       visibleTable,
-      { width: tableWidthPx, height: (MAX_TABLE_HEIGHT_PCT / 100) * viewport.height },
+      { width: tableWidthPx, height: maxHeightPx },
       tableFontSize,
       Math.max(1, Math.round(tableFontSize * MIN_WRAPPED_TYPE_SHARE)),
     );
     wrap = true;
     tableFontSize = fit.fontSize;
-    naturalTableHPct = Math.min(MAX_TABLE_HEIGHT_PCT, (fit.height / viewport.height) * 100);
+    heightPx = Math.min(maxHeightPx, fit.height);
   }
-  const groupTopPct = Math.max(8, (100 - titleBandPct - naturalTableHPct) / 2);
-
-  // Optional title above the table
-  if (title) {
-    layers.push({
-      type: 'text',
-      id: 'title',
-      content: {
-        text: title,
-        style: {
-          fontSize: titleFontSize,
-          fontFamily: getThemeFont(context, 'title'),
-          fontWeight: 'bold',
-          color: theme.colors.text,
-          textAlign: 'center',
-          shadow: shouldUseShadow(context),
-        },
-      },
-      position: {
-        x: '50%',
-        y: `${groupTopPct + titleBandPct / 2}%`,
-        width: '80%',
-        anchor: 'center',
-      },
-      animation: { type: 'fadeIn', duration: 0.8 },
-    });
-  }
+  // A short table sits a little below the headline rather than hard under it.
+  const top = lockup
+    ? lockup.top + Math.max(0, (lockup.bottom - lockup.top - heightPx) * 0.2)
+    : Math.max(viewport.height * 0.08, (viewport.height - heightPx) / 2);
 
   // Table layer. Header text color is picked for contrast against the
   // header fill — pairing two mid-tones from the same scheme made the
@@ -174,10 +159,10 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
       },
     },
     position: {
-      x: `${(100 - TABLE_WIDTH_PCT) / 2}%`,
-      y: `${groupTopPct + titleBandPct}%`,
-      width: `${TABLE_WIDTH_PCT}%`,
-      height: `${naturalTableHPct}%`,
+      x: lockup?.left ?? (viewport.width - tableWidthPx) / 2,
+      y: top,
+      width: tableWidthPx,
+      height: heightPx,
     },
     animation: { type: 'fadeIn', duration: 1, delay: title ? 0.4 : 0 },
   });

@@ -1207,10 +1207,13 @@ function applyAutoTemplates(
           preserveSourceHeading: true,
         });
         // What the shape adds to the items: an order to draw them in, `versus`.
-        const inputs =
-          derived && drawn && picked !== 'list'
-            ? { ...derived, ...profile.listShape?.inputs }
-            : derived;
+        const shaped =
+          profile.bodyTemplate?.template === picked
+            ? profile.bodyTemplate?.inputs
+            : drawn && picked !== 'list'
+              ? profile.listShape?.inputs
+              : undefined;
+        const inputs = derived && { ...derived, ...shaped };
         if (inputs) {
           if (picked === 'leftFeature' || picked === 'rightFeature') state.featureIndex += 1;
           block.template = picked;

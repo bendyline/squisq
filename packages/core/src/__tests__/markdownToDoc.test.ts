@@ -976,7 +976,7 @@ describe('auto template picking (autoTemplates, default on)', () => {
     expect(picked('# Plan\n\n1. Survey\n   - Count trips\n2. Build\n')).toEqual([
       'process',
       true,
-      ['Survey: Count trips', 'Build'],
+      ['Survey:\n• Count trips', 'Build'],
     ]);
     // Dated bullets are a timeline (a process of dated stages), not a key number.
     expect(picked('# Milestones\n\n- 1796: first vaccine\n- 1955: polio vaccine\n')[0]).toBe(
@@ -1033,7 +1033,7 @@ describe('auto template picking (autoTemplates, default on)', () => {
     expect(block.contents?.map((node) => node.type)).toEqual(['table', 'code']);
   });
 
-  it('keeps compound prose and lists on the content-preserving default', () => {
+  it('sets two introduced lists side by side with every line kept', () => {
     const doc = toDocFromMd(`### What's in a model name
 
 Take: Qwen 3.6 35B-A3B-Q4
@@ -1049,8 +1049,16 @@ Dense vs Mixture of Experts (MoE)
 - Mixture of Experts choose a subset - here, A3B implies 3 billion are active`);
     const block = doc.blocks[0];
 
-    expect(block.template).toBe('sectionHeader');
-    expect(block.autoTemplate).toBeUndefined();
+    expect(block.template).toBe('compare');
+    expect(block.autoTemplate).toBe(true);
+    // Nothing says the two lists are opposed, so no "vs" stands between them.
+    expect(block.templateData).toMatchObject({
+      mark: 'none',
+      groups: [
+        { title: 'Take: Qwen 3.6 35B-A3B-Q4', items: { length: 4 } },
+        { title: 'Dense vs Mixture of Experts (MoE)', items: { length: 2 } },
+      ],
+    });
     expect(block.contents?.map((node) => node.type)).toEqual([
       'paragraph',
       'list',

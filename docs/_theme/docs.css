@@ -669,58 +669,46 @@ a:hover {
   white-space: nowrap;
 }
 
-/* Callouts: GitHub's `> [!NOTE]` quotes. */
+/* Alerts: `> [!NOTE]` quotes, as the exporter writes them. */
 
-.sq-article .sq-callout {
+.sq-article .squisq-md-alert:not(.sq-preview-stage *) {
+  --squisq-alert-color: var(--sq-note);
+  --sq-alert-bg: var(--sq-note-bg);
   margin: 0 0 1.3em;
   padding: 12px 16px;
-  border: 0;
-  border-left: 4px solid var(--sq-note);
+  border-left: 4px solid var(--squisq-alert-color);
   border-radius: 0 10px 10px 0;
-  background: var(--sq-note-bg);
+  background: var(--sq-alert-bg);
   color: var(--sq-text);
 }
 
-.sq-callout p:last-child {
+.sq-article .squisq-md-alert-tip:not(.sq-preview-stage *) {
+  --squisq-alert-color: var(--sq-tip);
+  --sq-alert-bg: var(--sq-tip-bg);
+}
+
+.sq-article .squisq-md-alert-important:not(.sq-preview-stage *),
+.sq-article .squisq-md-alert-warning:not(.sq-preview-stage *) {
+  --squisq-alert-color: var(--sq-warn);
+  --sq-alert-bg: var(--sq-warn-bg);
+}
+
+.sq-article .squisq-md-alert-caution:not(.sq-preview-stage *) {
+  --squisq-alert-color: var(--sq-danger);
+  --sq-alert-bg: var(--sq-danger-bg);
+}
+
+.squisq-md-alert > p:last-child:not(.sq-preview-stage *) {
   margin-bottom: 0;
 }
 
-.sq-callout-title {
+.squisq-md-alert-title:not(.sq-preview-stage *) {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
   margin: 0 0 4px !important;
-  color: var(--sq-note);
-  font-size: 13px;
+  color: var(--squisq-alert-color);
   font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.sq-article .sq-callout--tip {
-  border-left-color: var(--sq-tip);
-  background: var(--sq-tip-bg);
-}
-
-.sq-callout--tip .sq-callout-title {
-  color: var(--sq-tip);
-}
-
-.sq-article .sq-callout--warning,
-.sq-article .sq-callout--important {
-  border-left-color: var(--sq-warn);
-  background: var(--sq-warn-bg);
-}
-
-.sq-callout--warning .sq-callout-title,
-.sq-callout--important .sq-callout-title {
-  color: var(--sq-warn);
-}
-
-.sq-article .sq-callout--caution {
-  border-left-color: var(--sq-danger);
-  background: var(--sq-danger-bg);
-}
-
-.sq-callout--caution .sq-callout-title {
-  color: var(--sq-danger);
 }
 
 /* ── Code ─────────────────────────────────────────────────────────── */

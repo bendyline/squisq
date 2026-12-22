@@ -50,8 +50,11 @@ import {
   readHeadingLineTemplate,
   setHeadingLineTemplate,
 } from './headingTemplateLine';
-import { profileBlockContents, recommendTemplatesForBlock } from '@bendyline/squisq/recommend';
-import { findBlockSliceAtLineInDoc, findBlockSliceByHeadingIndexInDoc } from './blockSlice';
+import {
+  findBlockSliceAtLineInDoc,
+  findBlockSliceByHeadingIndexInDoc,
+  recommendTemplatesForSlice,
+} from './blockSlice';
 import { LinkDialog } from './LinkDialog';
 import {
   selectedWikiLink,
@@ -184,7 +187,15 @@ import {
 import { useToolbarCollapse } from './toolbar/useToolbarCollapse';
 import { DocumentActionButton, DocumentActionsGroup } from './toolbar/DocumentActions';
 import { UndoRedoButtons } from './toolbar/UndoRedoButtons';
-import { appendedSourceMarkdown, applySourceAction } from './toolbar/sourceActions';
+import {
+  alertMarkdown,
+  appendedSourceMarkdown,
+  applySourceAction,
+  insertSourceAlert,
+} from './toolbar/sourceActions';
+import { AlertMenu } from './toolbar/AlertMenu';
+import { activeAlertKind, applyAlert } from './alerts/alertCommands';
+import type { MarkdownAlertKind } from '@bendyline/squisq/markdown';
 
 import {
   blockConversionRange,
@@ -406,6 +417,9 @@ export function Toolbar({
   const codeSnippetMenuRef = useRef<HTMLDivElement | null>(null);
   const mermaidTypeMenuRef = useRef<HTMLDivElement | null>(null);
   const chartTypeMenuRef = useRef<HTMLDivElement | null>(null);
+  const alertMenuRef = useRef<HTMLDivElement | null>(null);
+  /** The Insert menu's Alert entry while its list of kinds is open. */
+  const [alertMenuTrigger, setAlertMenuTrigger] = useState<HTMLElement | null>(null);
   const insertMenuTriggerRef = useRef<{ element: HTMLElement; rect: DOMRect } | null>(null);
   const [insertMenuAnchor, setInsertMenuAnchor] = useState<{
     top: number;
@@ -440,6 +454,7 @@ export function Toolbar({
     setCodeSnippetMenuAnchor(null);
     setMermaidTypeMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   const openCodeSnippetMenu = useCallback((trigger: HTMLElement) => {
@@ -457,6 +472,7 @@ export function Toolbar({
     setCodeSnippetMenuAnchor({ top, left });
     setMermaidTypeMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   const openMermaidTypeMenu = useCallback((trigger: HTMLElement) => {
@@ -474,6 +490,7 @@ export function Toolbar({
     setMermaidTypeMenuAnchor({ top, left });
     setCodeSnippetMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   const openChartTypeMenu = useCallback((trigger: HTMLElement) => {
@@ -491,6 +508,14 @@ export function Toolbar({
     setChartTypeMenuAnchor({ top, left });
     setCodeSnippetMenuAnchor(null);
     setMermaidTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
+  }, []);
+
+  const openAlertMenu = useCallback((trigger: HTMLElement) => {
+    setAlertMenuTrigger(trigger);
+    setCodeSnippetMenuAnchor(null);
+    setMermaidTypeMenuAnchor(null);
+    setChartTypeMenuAnchor(null);
   }, []);
 
   const closeInsertMenu = useCallback(() => {
@@ -499,6 +524,7 @@ export function Toolbar({
     setCodeSnippetMenuAnchor(null);
     setMermaidTypeMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   // ── Overflow menu ─────────────────────────────────────
@@ -614,6 +640,7 @@ export function Toolbar({
       if (codeSnippetMenuRef.current?.contains(e.target as Node)) return;
       if (mermaidTypeMenuRef.current?.contains(e.target as Node)) return;
       if (chartTypeMenuRef.current?.contains(e.target as Node)) return;
+      if (alertMenuRef.current?.contains(e.target as Node)) return;
       closeInsertMenu();
     };
     document.addEventListener('pointerdown', handlePress, true);
@@ -919,6 +946,17 @@ export function Toolbar({
       }
 
       setMarkdownSource(markdownSource + markdown);
+      closeInsertMenu();
+    },
+    [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
+  );
+
+  const handleAlertInsert = useCallback(
+    (kind: MarkdownAlertKind | null) => {
+      if (activeView === 'wysiwyg' && tiptapEditor) applyAlert(tiptapEditor, kind);
+      else if (!kind) return;
+      else if (monacoEditor) insertSourceAlert(monacoEditor, kind);
+      else setMarkdownSource(markdownSource + alertMarkdown(kind));
       closeInsertMenu();
     },
     [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
@@ -1516,9 +1554,7 @@ export function Toolbar({
     } else if (isWysiwyg && wysiwygHeadingIndex !== null) {
       slice = findBlockSliceByHeadingIndexInDoc(markdownDoc, wysiwygHeadingIndex);
     }
-    if (slice === null) return undefined;
-    const profile = profileBlockContents(slice);
-    return recommendTemplatesForBlock(profile, TEMPLATE_NAMES).recommended;
+    return slice === null ? undefined : recommendTemplatesForSlice(slice, TEMPLATE_NAMES);
   }, [currentTemplate, isRawView, isWysiwyg, rawHeadingLine, wysiwygHeadingIndex, markdownDoc]);
 
   const templatePreviewBlock = useMemo(() => {
@@ -2463,10 +2499,13 @@ export function Toolbar({
               const label = stripped.charAt(0).toUpperCase() + stripped.slice(1);
               const hasMermaidTypeMenu = btn.id === 'complexdiagram';
               const hasChartTypeMenu = btn.id === 'chart';
-              const hasSubmenu = hasMermaidTypeMenu || hasChartTypeMenu;
+              const hasAlertMenu = btn.id === 'alert';
+              const hasSubmenu = hasMermaidTypeMenu || hasChartTypeMenu || hasAlertMenu;
               const submenuOpen = hasMermaidTypeMenu
                 ? mermaidTypeMenuAnchor !== null
-                : chartTypeMenuAnchor !== null;
+                : hasChartTypeMenu
+                  ? chartTypeMenuAnchor !== null
+                  : alertMenuTrigger !== null;
               return (
                 <button
                   key={btn.id}
@@ -2482,6 +2521,11 @@ export function Toolbar({
                     if (hasChartTypeMenu) {
                       if (chartTypeMenuAnchor) setChartTypeMenuAnchor(null);
                       else openChartTypeMenu(event.currentTarget);
+                      return;
+                    }
+                    if (hasAlertMenu) {
+                      if (alertMenuTrigger) setAlertMenuTrigger(null);
+                      else openAlertMenu(event.currentTarget);
                       return;
                     }
                     handleAction(btn.id);
@@ -2659,6 +2703,17 @@ export function Toolbar({
           </div>,
           document.body,
         )}
+
+      {alertMenuTrigger && (
+        <AlertMenu
+          trigger={alertMenuTrigger}
+          menuRef={alertMenuRef}
+          colorScheme={colorScheme}
+          current={isWysiwyg && tiptapEditor ? activeAlertKind(tiptapEditor) : undefined}
+          onSelect={handleAlertInsert}
+          onClose={() => setAlertMenuTrigger(null)}
+        />
+      )}
 
       {codeSnippetMenuAnchor &&
         createPortal(

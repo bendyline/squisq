@@ -20,12 +20,10 @@ import {
   getTemplateHint,
   getThemeFont,
   resolveColorScheme,
-  shouldUseShadow,
   themedFontSize,
   themedSurfaceGradient,
   getMotionProfile,
   motionDelay,
-  motionEntrance,
 } from '../../utils/themeUtils.js';
 import {
   contrastRatio,
@@ -36,6 +34,7 @@ import {
   withAlpha,
 } from '../../../schemas/colorUtils.js';
 import { createBackgroundLayer } from '../captionUtils.js';
+import { frame as lockupFrame } from '../conceptBlocks.js';
 import { contentBlock } from '../contentBlock.js';
 import { extractTableFromContents } from '../../templateInputs.js';
 import type { ChartData, ChartKind, ChartRenderInput } from './types.js';
@@ -118,7 +117,6 @@ export function renderChart(
 
   // Sized for a 1080p frame viewed at a distance; these labels never grow
   // to fit (see GEOMETRY_BOUND_TEMPLATES), so they must read at rest.
-  const titleFontSize = themedFontSize(52, context, true);
   const axisFontSize = themedFontSize(24, context, false);
   const labelFontSize = themedFontSize(26, context, false);
   const legendFontSize = themedFontSize(26, context, false);
@@ -138,7 +136,11 @@ export function renderChart(
     return contentFallback(input, context);
   }
 
-  const innerWidth = viewport.width * 0.88;
+  // The headline every other slide has; a chart without one takes the frame.
+  const lockup = title
+    ? lockupFrame({ title, colorScheme: input.colorScheme }, context)
+    : undefined;
+  const innerWidth = lockup ? lockup.right - lockup.left : viewport.width * 0.88;
   const legend =
     legendLabels.length > 0 ? layoutLegend(legendLabels, legendFontSize, innerWidth) : null;
 
@@ -146,8 +148,7 @@ export function renderChart(
   const frame = computeChartFrame({
     viewportWidth: viewport.width,
     viewportHeight: viewport.height,
-    hasTitle: title.length > 0,
-    titleFontSize,
+    ...(lockup ? { room: lockup } : {}),
     leftGutter: gutters.left,
     bottomGutter: gutters.bottom,
     legendRows: legend?.rows ?? 0,
@@ -236,32 +237,9 @@ export function renderChart(
     labelAnimation,
   };
 
-  const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
-
-  if (title && frame.titleBand) {
-    layers.push({
-      type: 'text',
-      id: 'title',
-      content: {
-        text: title,
-        style: {
-          fontSize: titleFontSize,
-          fontFamily: getThemeFont(context, 'title'),
-          fontWeight: 'bold',
-          color: theme.colors.text,
-          textAlign: 'center',
-          shadow: shouldUseShadow(context),
-        },
-      },
-      position: {
-        x: frame.titleBand.x + frame.titleBand.width / 2,
-        y: frame.titleBand.y + frame.titleBand.height / 2,
-        width: frame.titleBand.width,
-        anchor: 'center',
-      },
-      animation: motionEntrance(context, { type: 'fadeIn', duration: 0.8 }),
-    });
-  }
+  const layers: Layer[] = lockup
+    ? [...lockup.layers]
+    : [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
 
   switch (kind) {
     case 'bar':
@@ -517,7 +495,12 @@ function paintValueAxisY(paint: Paint, scale: NiceTicks, yFor: (v: number) => nu
 /** Category labels along the bottom of the plot (density-limited). */
 function paintCategoryAxisX(paint: Paint, xForCenter: (index: number) => number): Layer[] {
   const { frame, data, labelFontSize, axisTextColor, bodyFont } = paint;
-  const step = categoryLabelStep(data.labels.length, frame.plot.width, labelFontSize);
+  const step = categoryLabelStep(
+    data.labels.length,
+    frame.plot.width,
+    labelFontSize,
+    Math.max(0, ...data.labels.map((label) => label.length)),
+  );
   const layers: Layer[] = [];
   data.labels.forEach((label, index) => {
     if (index % step !== 0 || !label) return;
@@ -565,6 +548,21 @@ function paintColumns(paint: Paint): Layer[] {
   const barWidth = stacked
     ? groupWidth
     : Math.max(2, (groupWidth - 4 * (data.series.length - 1)) / data.series.length);
+  // Neighbouring columns print their values side by side, so the widest value
+  // may take no more than its own column, down to a size that still reads.
+  const longestValue = Math.max(
+    1,
+    ...data.series.flatMap((series) =>
+      series.values.map((value) =>
+        value === null ? 0 : formatChartDataValue(value, input.unit).length,
+      ),
+    ),
+  );
+  const columnPitch = data.series.length > 1 ? barWidth + 4 : band;
+  const valueSize = Math.min(
+    paint.axisFontSize,
+    Math.max(paint.axisFontSize * 0.7, columnPitch / (longestValue * CHART_CHAR_WIDTH_EM)),
+  );
 
   data.series.forEach((series, s) => {
     series.values.forEach((value, i) => {
@@ -594,8 +592,9 @@ function paintColumns(paint: Paint): Layer[] {
             `val-${s}-${i}`,
             value,
             x + barWidth / 2,
-            value >= 0 ? top - paint.axisFontSize * 0.9 : top + height + paint.axisFontSize * 0.9,
+            value >= 0 ? top - valueSize * 0.9 : top + height + valueSize * 0.9,
             labelAnimation(i + s),
+            valueSize,
           ),
         );
       }
@@ -961,7 +960,14 @@ function paintScatter(paint: Paint): Layer[] {
     layers.push(...paintCategoryAxisX(paint, (i) => frame.plot.x + (i + 0.5) * band));
   }
 
-  const r = 7;
+  // Dots are the whole chart, so they carry across a room; a crowded plot
+  // gets smaller ones so that neighbours stay apart.
+  const points = data.series.reduce(
+    (sum, series) => sum + series.values.filter((value) => value !== null).length,
+    0,
+  );
+  const share = points <= 16 ? 0.02 : points <= 40 ? 0.015 : 0.011;
+  const r = Math.max(5, Math.round(Math.min(frame.plot.width, frame.plot.height * 1.4) * share));
   data.series.forEach((series, s) => {
     series.values.forEach((value, i) => {
       if (value === null) return;
@@ -1020,6 +1026,31 @@ function paintLegend(
   return layers;
 }
 
+/** Whether a chart prints any value over another value, or over another bar. */
+export function valueLabelsCollide(layers: readonly Layer[]): boolean {
+  const values: { key: string; x: number; y: number; w: number; h: number }[] = [];
+  const bars: typeof values = [];
+  for (const layer of layers) {
+    const { x, y, width, height } = layer.position;
+    if (typeof x !== 'number' || typeof y !== 'number') continue;
+    if (layer.type === 'text' && layer.id.startsWith('val-')) {
+      const { fontSize } = layer.content.style;
+      const w = layer.content.text.length * fontSize * CHART_CHAR_WIDTH_EM;
+      values.push({ key: layer.id.slice(4), x, y, w, h: fontSize * 0.8 });
+    } else if (layer.type === 'shape' && layer.id.startsWith('mark-')) {
+      if (typeof width !== 'number' || typeof height !== 'number') continue;
+      // Bars are placed by their corner, values by their middle.
+      const middle = { x: x + width / 2, y: y + height / 2 };
+      bars.push({ key: layer.id.slice(5), ...middle, w: width, h: height });
+    }
+  }
+  return values.some((a, i) =>
+    [...values.slice(i + 1), ...bars.filter((bar) => bar.key !== a.key)].some(
+      (b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2,
+    ),
+  );
+}
+
 function valueLabel(
   paint: Paint,
   id: string,
@@ -1027,6 +1058,7 @@ function valueLabel(
   x: number,
   y: number,
   animation?: Animation,
+  fontSize: number = paint.axisFontSize,
 ): Layer {
   return {
     type: 'text',
@@ -1034,7 +1066,7 @@ function valueLabel(
     content: {
       text: formatChartDataValue(value, paint.input.unit),
       style: {
-        fontSize: paint.axisFontSize,
+        fontSize,
         fontFamily: paint.bodyFont,
         fontWeight: 'bold',
         color: paint.context.theme.colors.text,

@@ -130,6 +130,9 @@ export function parseAsciiTimelineWithStats(text: string): {
     }),
   }));
 
+  /** Rows whose words have named an event, so no second track reads them. */
+  const claimedRows = new Set<number>();
+
   // Labels immediately above an axis are the common authored form. Match by
   // source column, conservatively: a prose prefix ("kernel ticks:") must not
   // steal the first event just because it shares the same line.
@@ -164,6 +167,8 @@ export function parseAsciiTimelineWithStats(text: string): {
         event.label = cleanProseText(nearest.text);
         event.side = 'above';
       }
+      if (track.events.some((event) => event.label && event.side === 'above'))
+        claimedRows.add(aboveRow);
     }
   }
 
@@ -269,6 +274,8 @@ export function parseAsciiTimelineWithStats(text: string): {
     }
   }
 
+  labelFromNearbyRows(lines, tracks, claimedRows);
+
   const warnings: string[] = [];
   const usedTrackIds = new Map<string, number>();
   for (const track of tracks) track.id = dedupe(track.id, usedTrackIds);
@@ -340,6 +347,73 @@ function alignedEventSegments(
   );
   const spread = Math.max(...offsets) - Math.min(...offsets);
   return spread <= 3 ? [...candidates] : undefined;
+}
+
+/** A row that only joins a label to its marker (`│`), or is blank. */
+const CONNECTOR_ROW_RE = /^[\s│┃╎┆┊|]*$/u;
+
+/** The nearest row of plain words from `from`, past connector rows, before any other track. */
+function wordRow(
+  lines: readonly string[],
+  axisRows: ReadonlySet<number>,
+  from: number,
+  step: -1 | 1,
+): number | undefined {
+  for (let row = from + step; row >= 0 && row < lines.length && !axisRows.has(row); row += step) {
+    if (CONNECTOR_ROW_RE.test(lines[row])) continue;
+    const chars = Array.from(lines[row]);
+    // Elbows, pointers and branches say for themselves what they belong to.
+    const structural =
+      chars.some((char, column) => CONNECTOR_ANCHORS.has(char) || isPointerAt(chars, column)) ||
+      parseBranchDeclaration(lines[row]) !== null;
+    return structural ? undefined : row;
+  }
+  return undefined;
+}
+
+/**
+ * Name the markers nothing has named yet from the words over or under them:
+ * a label above its own `│`, and labels below the rail. Without this the
+ * author's words vanish and the event is drawn as "Event 1". A second row of
+ * words that lines up with the labels is their description.
+ */
+function labelFromNearbyRows(
+  lines: readonly string[],
+  tracks: readonly AsciiTimelineTrack[],
+  claimedRows: Set<number>,
+): void {
+  const axisRows = new Set(tracks.map((track) => track.row));
+  for (const track of tracks) {
+    for (const step of [-1, 1] as const) {
+      const unnamed = track.events.filter((event) => !event.label && event.callout !== false);
+      if (!unnamed.length) break;
+      const row = wordRow(lines, axisRows, track.row, step);
+      if (row === undefined || claimedRows.has(row)) continue;
+      const side: AsciiTimelineSide = step < 0 ? 'above' : 'below';
+      const free = splitPlainSegments(lines[row]);
+      const aligned = alignedEventSegments(free, unnamed);
+      const named = unnamed.filter((event, index) => {
+        const reach = Math.max(3, Math.min(8, nearestEventGap(track.events, event.column) * 0.38));
+        const segment = aligned ? aligned[index] : nearestSegment(free, event.column, reach);
+        if (!segment) return false;
+        if (!aligned) free.splice(free.indexOf(segment), 1);
+        event.label = cleanProseText(segment.text);
+        event.side = side;
+        return true;
+      });
+      if (!named.length) continue;
+      claimedRows.add(row);
+      const beyond = wordRow(lines, axisRows, row, step);
+      if (beyond === undefined || claimedRows.has(beyond)) continue;
+      const details = alignedEventSegments(splitPlainSegments(lines[beyond]), named);
+      if (!details) continue;
+      claimedRows.add(beyond);
+      named.forEach((event, index) => {
+        event.description ??= cleanProseText(details[index].text);
+        event.descriptionSide ??= side;
+      });
+    }
+  }
 }
 
 function analyzeAxisLine(

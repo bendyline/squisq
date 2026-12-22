@@ -26,6 +26,54 @@
   white-space: nowrap;
 }
 
+/* Alerts (`> [!NOTE]`): the same rules as core's ALERT_CSS, which pages carry
+   inline (`alertStyles.test.ts` compares the two). */
+.squisq-md-alert {
+  --squisq-alert-color: #0969da;
+  margin: 1em 0;
+  padding: 0.8em 1.1em 0.9em;
+  border-left: 4px solid var(--squisq-alert-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--squisq-alert-color) 9%, transparent);
+}
+
+.squisq-md-alert-tip {
+  --squisq-alert-color: #1a7f37;
+}
+
+.squisq-md-alert-important {
+  --squisq-alert-color: #8250df;
+}
+
+.squisq-md-alert-warning {
+  --squisq-alert-color: #9a6700;
+}
+
+.squisq-md-alert-caution {
+  --squisq-alert-color: #cf222e;
+}
+
+.squisq-md-alert > * {
+  margin: 0;
+}
+
+.squisq-md-alert > * + * {
+  margin-top: 0.5em;
+}
+
+.squisq-md-alert > .squisq-md-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  color: var(--squisq-alert-color);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.squisq-md-alert-icon {
+  flex: none;
+}
+
 /**
  * Doc Animations
  *

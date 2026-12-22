@@ -23,7 +23,7 @@ import { createBackgroundLayer } from './captionUtils.js';
 import {
   CANVAS_PADDING,
   canvasDescriptionLayer,
-  canvasTitleLayer,
+  canvasTitleLayers,
   placeCanvasGroup,
   planCanvasFrame,
 } from './diagramBlock.js';
@@ -61,8 +61,8 @@ export function drawingBlock(input: DrawingBlockInput, context: TemplateContext)
 
   // Uniform scale that fits both dimensions. Small drawings may grow
   // (shapes are vector) up to 1.8× so a three-shape sketch doesn't render
-  // as a tiny off-center cluster; the title, the scaled drawing and the
-  // description are centered together as one group.
+  // as a tiny off-center cluster; the scaled drawing and its description are
+  // centered together beneath the headline.
   const placement = placeCanvasGroup(frame, contentW, contentH);
   const { scale, offsetX, offsetY } = placement;
 
@@ -72,10 +72,7 @@ export function drawingBlock(input: DrawingBlockInput, context: TemplateContext)
 
   const layers: Layer[] = [background];
 
-  if (input.title) {
-    const titleLayer = canvasTitleLayer('drawing-title', input.title, frame, placement, context);
-    if (titleLayer) layers.push(titleLayer);
-  }
+  layers.push(...canvasTitleLayers('drawing-title', frame));
 
   // Center lookup so connectors can clip to the shapes they join.
   const boxes = new Map<string, { cx: number; cy: number; rx: number; ry: number }>();

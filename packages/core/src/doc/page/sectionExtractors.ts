@@ -24,6 +24,10 @@ import type {
   FactCardInput,
   FullBleedQuoteInput,
   BigTextInput,
+  CalloutBlockInput,
+  CompareBlockInput,
+  GroupsBlockInput,
+  PairsBlockInput,
   ImageWithCaptionInput,
   LeftFeatureInput,
   ListBlockInput,
@@ -44,9 +48,20 @@ import type {
   VideoPullQuoteInput,
   VideoWithCaptionInput,
 } from '../../schemas/BlockTemplates.js';
-import type { MarkdownBlockNode } from '../../markdown/types.js';
+import {
+  MARKDOWN_ALERT_LABELS,
+  markdownAlertKind,
+  type MarkdownAlertKind,
+} from '../../markdown/alerts.js';
+import type {
+  MarkdownBlockNode,
+  MarkdownInlineNode,
+  MarkdownList,
+  MarkdownParagraph,
+} from '../../markdown/types.js';
 import { extractPlainText } from '../../markdown/utils.js';
 import { isVideoEmbedUrl } from '../../markdown/videoEmbed.js';
+import { alertText, readAlertBody, readBodyGroups } from '../bodyShape.js';
 import { extractRichListItems } from '../templateInputs.js';
 import { buildChartData } from '../templates/chart/parse.js';
 import { splitConceptItem, splitStatItem } from '../templates/conceptItems.js';
@@ -96,6 +111,29 @@ function asProse(input: TemplateBlock, heading?: string): PageSectionDraft {
   const title = (input as unknown as { title?: string }).title ?? heading;
   return { kind: 'prose', slots: { title, body: bodyRichText(input) } };
 }
+
+/** `text` as a paragraph node, for slots that render Markdown. */
+const paragraph = (...children: MarkdownInlineNode[]): MarkdownParagraph => ({
+  type: 'paragraph',
+  children,
+});
+const textNode = (value: string): MarkdownInlineNode => ({ type: 'text', value });
+
+const bulletList = (
+  points: readonly (string | readonly MarkdownBlockNode[])[],
+  ordered = false,
+): MarkdownList => ({
+  type: 'list',
+  ordered,
+  children: points.map((point) => ({
+    type: 'listItem',
+    children: typeof point === 'string' ? [paragraph(textNode(point))] : [...point],
+  })),
+});
+
+/** A line under the heading, as the slide draws it under the headline. */
+const leadSlot = (lead: string | undefined): { subtitle?: string } =>
+  lead?.trim() ? { subtitle: lead.trim() } : {};
 
 function accentImageMedia(accent?: AccentImage): PageMedia | undefined {
   if (!accent?.src) return undefined;
@@ -348,6 +386,7 @@ const list: SectionExtractor = (input) => {
     kind: 'item-list',
     slots: {
       title: l.title,
+      ...leadSlot(l.lead),
       items: (l.items ?? []).map((item, index) => ({
         body: item,
         ...(richItems[index]?.text === item ? { markdown: richItems[index].markdown } : {}),
@@ -370,8 +409,16 @@ const concept: SectionExtractor = (input) => {
     kind: 'item-list',
     slots: {
       title: c.title,
+      ...leadSlot(c.lead),
       items: (c.items ?? []).map((item) => {
-        const { label, detail } = splitConceptItem(item);
+        const { label, detail, points } = splitConceptItem(item);
+        // An item's own bullets stay bullets beneath it.
+        if (points?.length)
+          return {
+            title: label,
+            body: detail,
+            markdown: [bulletList(points)],
+          };
         return label ? { title: label, body: detail } : { body: detail };
       }),
     },
@@ -390,12 +437,96 @@ const stats: SectionExtractor = (input, ctx) => {
     variant: 'row',
     slots: {
       title: s.title,
+      ...leadSlot(s.lead),
       items: items.map((item) =>
         item.figure ? { value: item.figure, title: item.caption } : { title: item.caption },
       ),
     },
     colorScheme: s.colorScheme,
   };
+};
+
+/** Titled lists read on a page as cards, each with its own bullets. */
+const groups: SectionExtractor = (input, ctx) => {
+  const g = input as CompareBlockInput | GroupsBlockInput;
+  const given = Array.isArray(g.groups) ? g.groups : [];
+  if (!given.length) return asProse(input, g.title);
+  const body = readBodyGroups(ctx.block.contents)?.groups;
+  return {
+    kind: 'card-grid',
+    variant: given.length === 2 ? 'two-column' : undefined,
+    slots: {
+      title: g.title,
+      ...leadSlot(g.lead),
+      items: given.map((group, at) => {
+        const points = (group.items ?? []).map((item, index) => {
+          // The body's own markup where the input still says the same.
+          const source = body?.[at]?.points[index];
+          return source?.text === item ? source.markdown : item;
+        });
+        return {
+          ...(group.title ? { title: group.title } : {}),
+          markdown: [bulletList(points, group.ordered)],
+        };
+      }),
+      ...(g.note ? { caption: g.note } : {}),
+    },
+    colorScheme: g.colorScheme,
+  };
+};
+
+/** Labelled pairs read as a two-column table; questions as a list with their answers. */
+const pairs: SectionExtractor = (input) => {
+  const p = input as PairsBlockInput;
+  const rows = Array.isArray(p.pairs) ? p.pairs : [];
+  if (!rows.length) return asProse(input, p.title);
+  const shared = { title: p.title, ...leadSlot(p.lead) };
+  if (p.leftLabel || p.rightLabel)
+    return {
+      kind: 'table-section',
+      slots: {
+        ...shared,
+        table: {
+          headers: [p.leftLabel ?? '', p.rightLabel ?? ''],
+          rows: rows.map(({ left, right }) => [left, right]),
+        },
+      },
+      colorScheme: p.colorScheme,
+    };
+  return {
+    kind: 'item-list',
+    slots: { ...shared, items: rows.map(({ left, right }) => ({ title: left, body: right })) },
+    colorScheme: p.colorScheme,
+  };
+};
+
+/** A page shows a takeaway and its evidence, or a point and its support, as written. */
+const wholeBody: SectionExtractor = (input, ctx) => {
+  const draft = asProse(input);
+  const headingLevel = ctx.block.sourceHeading?.depth;
+  return headingLevel ? { ...draft, slots: { ...draft.slots, headingLevel } } : draft;
+};
+
+/** An alert keeps its own look on a page, under the section's heading. */
+const callout: SectionExtractor = (input, ctx) => {
+  const c = input as CalloutBlockInput;
+  const alert = readAlertBody(ctx.block.contents);
+  if (alert && alertText(alert) === c.text && alert.kind === (c.kind ?? 'note'))
+    return wholeBody(input, ctx);
+  const kind: MarkdownAlertKind = markdownAlertKind(c.kind) ?? 'note';
+  const label = c.label?.trim();
+  const markdown: MarkdownBlockNode[] = [
+    {
+      type: 'blockquote',
+      alert: kind,
+      ...(label && label !== MARKDOWN_ALERT_LABELS[kind] ? { alertTitle: label } : {}),
+      children: String(c.text ?? '')
+        .split('\n')
+        .filter((line) => line.trim())
+        .map((line) => paragraph(textNode(line))),
+    },
+  ];
+  return { kind: 'prose', slots: { title: c.title, body: { text: c.text ?? '', markdown } } };
 };
 
 const photoGrid: SectionExtractor = (input) => {
@@ -628,6 +759,12 @@ export const sectionExtractors: Record<string, SectionExtractor> = {
   hub: concept,
   venn: concept,
   matrix: concept,
+  insight: wholeBody,
+  keyPoint: wholeBody,
+  callout,
+  compare: groups,
+  groups,
+  pairs,
   photoGrid,
   definitionCard,
   comparisonBar,

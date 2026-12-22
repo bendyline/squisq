@@ -16,6 +16,7 @@ import type { BuildSpec, BuildStep, BuildTiming, BuildAdvance } from './Build.js
  */
 
 import type { Transition } from './Transitions.js';
+import type { MarkdownAlertKind } from '../markdown/alerts.js';
 import type { MediaCut, MediaEdits } from '../mediaEdit/recipe.js';
 export type { Transition, TransitionType, TransitionDirection } from './Transitions.js';
 
@@ -650,6 +651,12 @@ export interface TextLayer extends BaseLayer {
      * `@bendyline/squisq-react`.
      */
     html?: string;
+    /**
+     * The theme's colour for each kind of alert in `html` (elements marked
+     * `data-squisq-alert="note"`). A renderer uses the standard colours for
+     * a kind that is missing.
+     */
+    alertColors?: Partial<Record<MarkdownAlertKind, string>>;
     /** Semantic steps targeted by generated data-squisq-build-step fragments. */
     buildSteps?: BuildStep[];
     /**

@@ -178,6 +178,93 @@ const TEMPLATE_SCREENSHOT_FIXTURES_INTERNAL = {
       rightColor: 'green',
     },
   },
+  compare: {
+    block: {
+      id: 'sample-compare',
+      template: 'compare',
+      duration: 6,
+      audioSegment: 0,
+      title: 'Should the Arterial Close?',
+      groups: [
+        {
+          title: 'Pros',
+          items: ['Foot traffic doubles', 'Quieter by 13 decibels', 'Room for a tidal garden'],
+        },
+        { title: 'Cons', items: ['Two seasons of roadworks', 'A busier bypass at the peak'] },
+      ],
+    },
+  },
+  groups: {
+    block: {
+      id: 'sample-groups',
+      template: 'groups',
+      duration: 6,
+      audioSegment: 0,
+      title: 'Who Does What',
+      groups: [
+        { title: 'City', items: ['Closes the lanes', 'Moves the drains'] },
+        { title: 'Harbor', items: ['Plants the garden', 'Extends the ferry'] },
+        { title: 'Merchants', items: ['Open until nine', 'Run the market'] },
+      ],
+    },
+  },
+  pairs: {
+    block: {
+      id: 'sample-pairs',
+      template: 'pairs',
+      duration: 6,
+      audioSegment: 0,
+      title: 'What People Feared, What Happened',
+      leftLabel: 'Myth',
+      rightLabel: 'Fact',
+      pairs: [
+        { left: 'The bypass will jam', right: 'Speeds there did not change' },
+        { left: 'Shops will lose trade', right: 'Visits last twice as long' },
+        { left: 'The garden will not survive', right: 'It came through its first storms' },
+      ],
+    },
+  },
+  insight: {
+    block: {
+      id: 'sample-insight',
+      template: 'insight',
+      duration: 6,
+      audioSegment: 0,
+      title: 'Visits Doubled in a Year',
+      takeaway: 'The evening ferry did it: once it ran past nine, people stayed for dinner.',
+      evidence: 'table',
+      headers: ['Quarter', 'Visitors (k)'],
+      rows: [
+        ['Q1', '124'],
+        ['Q2', '189'],
+        ['Q3', '263'],
+        ['Q4', '217'],
+      ],
+    },
+  },
+  keyPoint: {
+    block: {
+      id: 'sample-key-point',
+      template: 'keyPoint',
+      duration: 6,
+      audioSegment: 0,
+      title: 'What the Counts Say',
+      point: 'A third of the traffic simply disappeared.',
+      support:
+        'People took the ferry, rode the new track, or walked the last stretch. The bypass gained two hundred cars an hour and never slowed.',
+    },
+  },
+  callout: {
+    block: {
+      id: 'sample-callout',
+      template: 'callout',
+      duration: 6,
+      audioSegment: 0,
+      title: 'Before You Visit',
+      kind: 'warning',
+      text: 'The lower path floods twice a day. Check the tide board at the east gate.',
+    },
+  },
   dateEvent: {
     block: {
       id: 'sample-date-event',

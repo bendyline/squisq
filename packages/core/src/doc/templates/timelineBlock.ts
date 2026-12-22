@@ -26,6 +26,7 @@ import {
   motionEntrance,
 } from '../utils/themeUtils.js';
 import { createBackgroundLayer, estimateTextHeight } from './captionUtils.js';
+import { frame } from './conceptBlocks.js';
 import { BOLD_CHAR_WIDTH_EM, estimateTextWidth } from '../utils/textMetrics.js';
 
 type EventPoint = {
@@ -169,7 +170,15 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
   const { theme, viewport } = context;
   const colors = resolveColorScheme(context, input.colorScheme);
   const tracks = coerceTracks(input.tracks);
-  const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 165))];
+  // The headline every other slide has, under the id it has always had here.
+  const lockup = input.title
+    ? frame({ title: input.title, colorScheme: input.colorScheme }, context)
+    : undefined;
+  const layers: Layer[] = lockup
+    ? lockup.layers.map((layer) =>
+        layer.id === 'title' ? { ...layer, id: 'timeline-title' } : layer,
+      )
+    : [createBackgroundLayer('bg', themedSurfaceGradient(context, 165))];
 
   // Motion profile: with `diagramBuild` the axis and stems draw on and the
   // markers pop; `calm` keeps the staggered fades.
@@ -179,14 +188,13 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
       ? { type: 'drawOn', duration, delay }
       : { type: 'fadeIn', duration: fallbackDuration, delay };
 
-  const titleFontSize = themedFontSize(52, context, true);
   const trackFontSize = themedFontSize(26, context, false);
   const baseEventFontSize = themedFontSize(28, context, false);
   const baseDescriptionFontSize = themedFontSize(20, context, false);
 
-  // Vertical rhythm: centre the title + tracks lockup as one group. Pinning
-  // the title to the top and spreading the tracks over everything below it
-  // left a single track floating in the lower half of the frame.
+  // Vertical rhythm: the tracks stand together, a little above the middle of
+  // the room beneath the headline. Spread over all of it, a single track
+  // floated in the lower half of the frame.
   const trackCount = Math.max(1, tracks.length);
   // Callout type is capped so it stays in proportion to a small box. The cap
   // follows the short side of a full frame, but a box that is short only
@@ -209,33 +217,13 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
     Math.min(baseDescriptionFontSize, capDescriptionFontSize) * 1.4 * 2 +
     28;
   const naturalBand = calloutExtent * 2 + 24;
-  const titleBlock = input.title ? titleFontSize * 1.3 + 40 : 0;
-  const maxTracksHeight = viewport.height * 0.82 - titleBlock;
+  const roomTop = lockup ? lockup.top - viewport.height * 0.03 : viewport.height * 0.06;
+  const roomHeight = viewport.height * 0.94 - roomTop;
+  const maxTracksHeight = Math.min(viewport.height * 0.82, roomHeight);
   const trackBand = Math.max(120, Math.min(naturalBand, maxTracksHeight / trackCount));
   const stemLength = Math.min(78, Math.max(34, trackBand * 0.2));
-  const groupHeight = titleBlock + trackBand * trackCount;
-  const groupTop = Math.max(viewport.height * 0.06, (viewport.height - groupHeight) / 2);
-  const contentTop = groupTop + titleBlock;
-
-  if (input.title) {
-    layers.push({
-      type: 'text',
-      id: 'timeline-title',
-      content: {
-        text: input.title,
-        style: {
-          fontSize: titleFontSize,
-          fontFamily: getThemeFont(context, 'title'),
-          fontWeight: 'bold',
-          color: theme.colors.text,
-          textAlign: 'center',
-          shadow: shouldUseShadow(context),
-        },
-      },
-      position: { x: '50%', y: groupTop + titleFontSize * 0.65, width: '82%', anchor: 'center' },
-      animation: motionEntrance(context, { type: 'fadeIn', duration: 0.7 }),
-    });
-  }
+  const contentTop =
+    roomTop + Math.max(0, (roomHeight - trackBand * trackCount) * (lockup ? 0.42 : 0.5));
 
   if (tracks.length === 0) {
     layers.push({

@@ -202,6 +202,27 @@ export const BLOCK_MEDIA_LAYOUT_POLICIES = {
     unconsumedMedia: 'reserved-slot',
     variants: TEXT_VARIANTS,
   },
+  insight: {
+    summary: 'The takeaway and its evidence fill the slide; supplemental media stacks below.',
+    noMedia: 'template-default',
+    ownership: 'supplemental',
+    unconsumedMedia: 'reserved-slot',
+    variants: DENSE_VARIANTS,
+  },
+  keyPoint: {
+    summary: 'Text-only by default; supplemental media receives a companion field.',
+    noMedia: 'template-default',
+    ownership: 'supplemental',
+    unconsumedMedia: 'reserved-slot',
+    variants: TEXT_VARIANTS,
+  },
+  callout: {
+    summary: 'Text-only by default; supplemental media receives a companion field.',
+    noMedia: 'template-default',
+    ownership: 'supplemental',
+    unconsumedMedia: 'reserved-slot',
+    variants: TEXT_VARIANTS,
+  },
   statHighlight: {
     summary:
       'Uses its optional accent image natively; otherwise supplemental media occupies a companion field.',
@@ -394,6 +415,27 @@ export const BLOCK_MEDIA_LAYOUT_POLICIES = {
   },
   matrix: {
     summary: 'A two-by-two grid by default; supplemental media is paired with the grid.',
+    noMedia: 'template-default',
+    ownership: 'supplemental',
+    unconsumedMedia: 'reserved-slot',
+    variants: DENSE_VARIANTS,
+  },
+  compare: {
+    summary: 'Two facing lists; supplemental media stacks below them.',
+    noMedia: 'template-default',
+    ownership: 'supplemental',
+    unconsumedMedia: 'reserved-slot',
+    variants: DENSE_VARIANTS,
+  },
+  groups: {
+    summary: 'Lists in columns; supplemental media stacks below them.',
+    noMedia: 'template-default',
+    ownership: 'supplemental',
+    unconsumedMedia: 'reserved-slot',
+    variants: DENSE_VARIANTS,
+  },
+  pairs: {
+    summary: 'Rows of pairs; supplemental media stacks below them.',
     noMedia: 'template-default',
     ownership: 'supplemental',
     unconsumedMedia: 'reserved-slot',

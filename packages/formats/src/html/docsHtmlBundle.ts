@@ -318,6 +318,7 @@ function isBlockNodeType(t: string): boolean {
     t === 'list' ||
     t === 'listItem' ||
     t === 'blockquote' ||
+    t === 'containerDirective' ||
     t === 'code' ||
     t === 'thematicBreak' ||
     t === 'table' ||

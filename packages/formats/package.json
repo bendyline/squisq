@@ -113,6 +113,11 @@
       "import": "./dist/infer/index.js",
       "default": "./dist/infer/index.js"
     },
+    "./text": {
+      "types": "./dist/text/index.d.ts",
+      "import": "./dist/text/index.js",
+      "default": "./dist/text/index.js"
+    },
     "./outside-in": {
       "types": "./dist/outside-in/index.d.ts",
       "import": "./dist/outside-in/index.js",

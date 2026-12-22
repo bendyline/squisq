@@ -40,7 +40,7 @@ import type {
   TransitionDirection,
   TreeLayerItem,
 } from '@bendyline/squisq/schemas';
-import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
+import { ALERT_COLORS_LIGHT, alertAccents, VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import {
   buildPreviewDoc,
@@ -76,10 +76,13 @@ import type {
   MarkdownLink,
   MarkdownImage,
   MarkdownInlineIcon,
+  MarkdownAlert,
+  MarkdownAlertKind,
 } from '@bendyline/squisq/markdown';
 import {
   isSvgImageSource,
   parseVideoEmbedUrl,
+  readAlert,
   readFrontmatterThemeId,
   withoutAccessorySections,
 } from '@bendyline/squisq/markdown';
@@ -121,7 +124,8 @@ import {
   type PathSegment,
 } from './pathGeometry.js';
 import { buildLayerTextShape } from './layerText.js';
-import { hasTableParagraphs, tableLayerXml, textLayerWithTablesXml } from './tables.js';
+import { bodyBlocksXml, hasBodyBlocks } from './bodyBlocks.js';
+import { tableLayerXml } from './tables.js';
 import {
   buildDeckLayoutXml,
   buildDeckMasterXml,
@@ -559,6 +563,8 @@ interface SlideStyle {
   bodyFont: string;
   codeFont: string;
   codeColor: string;
+  /** Each kind of alert's colour on this background, as CSS. */
+  alertColors: Readonly<Record<MarkdownAlertKind, string>>;
   hasTheme: boolean;
 }
 
@@ -577,6 +583,7 @@ function resolveSlideStyle(
       bodyFont: options.defaultFont ?? DEFAULT_FONT,
       codeFont: DEFAULT_CODE_FONT,
       codeColor: '333333',
+      alertColors: ALERT_COLORS_LIGHT,
       hasTheme: false,
     };
   }
@@ -602,6 +609,7 @@ function slideStyleFromTheme(theme: Theme, options: PptxExportOptions): SlideSty
     bodyFont: officeTypeface(theme.typography?.bodyFont, options.defaultFont || DEFAULT_FONT),
     codeFont: officeTypeface(theme.typography?.monoFont, DEFAULT_CODE_FONT),
     codeColor: toOoxmlHex(c.textMuted || c.text, '333333'),
+    alertColors: alertAccents(theme),
     hasTheme: true,
   };
 }
@@ -977,12 +985,13 @@ function buildLayerSlideXml(block: Block, ctx: SlideContext, plan: SlidePlan): s
           : textScale;
     shapes.push(
       ...(layer.type === 'text'
-        ? hasTableParagraphs(layer)
-          ? textLayerWithTablesXml(layer, {
+        ? hasBodyBlocks(layer)
+          ? bodyBlocksXml(layer, {
               textBottom,
               listIndentPx,
               textScale: layerScale,
               allocShapeId: () => ctx.allocShapeId(),
+              pathShapes: (path) => buildPathLayerShapes(path, ctx),
             })
           : [buildLayerTextShape(layer, ctx.allocShapeId(), textBottom, listIndentPx, layerScale)]
         : convertLayerToShapes(layer, ctx, textBottom)),
@@ -1006,11 +1015,12 @@ function buildLayerSlideXml(block: Block, ctx: SlideContext, plan: SlidePlan): s
 function convertLayerToShapes(layer: Layer, ctx: SlideContext, textBottom?: number): string[] {
   switch (layer.type) {
     case 'text':
-      return hasTableParagraphs(layer)
-        ? textLayerWithTablesXml(layer, {
+      return hasBodyBlocks(layer)
+        ? bodyBlocksXml(layer, {
             textBottom,
             textScale: 1,
             allocShapeId: () => ctx.allocShapeId(),
+            pathShapes: (path) => buildPathLayerShapes(path, ctx),
           })
         : [buildLayerTextShape(layer, ctx.allocShapeId(), textBottom)];
     case 'shape':
@@ -1664,6 +1674,8 @@ function convertBodyBlocks(nodes: MarkdownBlockNode[], ctx: SlideContext): strin
 }
 
 function convertBlock(node: MarkdownBlockNode, ctx: SlideContext, listDepth: number): string {
+  const alert = readAlert(node);
+  if (alert) return convertAlert(alert, ctx);
   switch (node.type) {
     case 'heading':
       return convertHeading(node, ctx);
@@ -1737,11 +1749,27 @@ function convertParagraph(node: MarkdownParagraph, ctx: SlideContext): string {
   return `<a:p>${runs}</a:p>`;
 }
 
+/** An alert in the body placeholder: its title bold in its colour, its text set in. */
+function convertAlert(alert: MarkdownAlert, ctx: SlideContext): string {
+  const color = toOoxmlHex(ctx.style.alertColors[alert.kind], ctx.style.titleColor);
+  return (
+    `<a:p><a:pPr marL="457200"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buNone/></a:pPr>` +
+    `<a:r><a:rPr lang="en-US" b="1" dirty="0"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:rPr>` +
+    `<a:t>${escapeXml(alert.title)}</a:t></a:r></a:p>` +
+    convertInset(alert.children, ctx, false)
+  );
+}
+
 function convertBlockquote(node: MarkdownBlockquote, ctx: SlideContext): string {
+  return convertInset(node.children, ctx, true);
+}
+
+/** Blocks with their paragraphs set in from the margin, as a quote or an alert holds them. */
+function convertInset(nodes: MarkdownBlockNode[], ctx: SlideContext, italic: boolean): string {
   const parts: string[] = [];
-  for (const child of node.children) {
+  for (const child of nodes) {
     if (child.type === 'paragraph') {
-      const runs = convertInlines(child.children, ctx, { italic: true });
+      const runs = convertInlines(child.children, ctx, italic ? { italic: true } : {});
       parts.push(
         `<a:p>` +
           `<a:pPr marL="457200">` +

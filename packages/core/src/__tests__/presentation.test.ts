@@ -713,7 +713,7 @@ describe('dynamic slides that feature a section’s tables and pictures', () => 
     }
   });
 
-  it('leaves an authored section’s table in its own body', () => {
+  it('leaves an authored section’s table with its own words', () => {
     const doc = parse(speeds);
     const plan = createPresentationPlan(doc, prefer('authored'));
     const beat = plan.beats.find((item) => sectionAt(doc, item.sourceStart) === 'speed')!;
@@ -721,10 +721,21 @@ describe('dynamic slides that feature a section’s tables and pictures', () => 
     expect(beat.media).toBeUndefined();
     const deck = buildPreviewDoc(compilePresentationPlan(doc, plan));
     const slide = deck.blocks.find((block) => block.id === beat.id)!;
-    expect(slide.template).toBe('content');
-    const [block] = expandDocBlocks([slide]);
-    expect(block!.layers!.some((layer) => layer.type === 'table')).toBe(false);
-    expect(JSON.stringify(block!.layers)).toContain('<table');
+    // One slide holds the words and the table's numbers, drawn as a chart.
+    expect(slide.template).toBe('insight');
+    const blocks = expandDocBlocks([slide]);
+    expect(blocks).toHaveLength(1);
+    const shown = blocks[0]!
+      .layers!.flatMap((layer) => (layer.type === 'text' ? [layer.content.text] : []))
+      .join('\n');
+    for (const words of [
+      'The desktop led every model',
+      'Prefill told',
+      'Laptop B',
+      '129.4',
+      '28.5',
+    ])
+      expect(shown).toContain(words);
   });
 
   it('carries a picture beside the words when no slide shows it full-bleed', () => {

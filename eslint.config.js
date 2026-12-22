@@ -100,7 +100,7 @@ export default tseslint.config(
   },
 
   // ── Accepted exceptions ────────────────────────────────────────
-  // unified/remark processor typing requires `any` (documented in CLAUDE.md)
+  // unified/remark processor typing requires `any` (documented in AGENTS.md)
   {
     files: ['packages/core/src/markdown/parse.ts', 'packages/core/src/markdown/stringify.ts'],
     rules: {

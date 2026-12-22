@@ -27,6 +27,7 @@
  */
 
 import type { Theme } from '../schemas/Theme.js';
+import { ALERT_CSS } from '../schemas/alertStyle.js';
 import type { ThemePageStyle } from '../schemas/PageStyle.js';
 import { resolveFontFamily } from '../schemas/fontStacks.js';
 import { DEFAULT_THEME } from '../schemas/themeLibrary.js';
@@ -235,6 +236,9 @@ export const PAGE_BASE_CSS = `
   border-bottom: 1px solid var(--squisq-page-divider-color);
   padding-bottom: 0.35em;
 }
+
+.squisq-page-section-lead { margin: 0 0 1.25em; font-size: 1.15rem; color: var(--squisq-page-text-muted); max-width: 42em; }
+.squisq-page-section-title:has(+ .squisq-page-section-lead) { margin-bottom: 0.35em; }
 
 .squisq-page-eyebrow {
   display: block;
@@ -463,11 +467,16 @@ export const PAGE_BASE_CSS = `
 }
 .squisq-page-card-title { font-family: var(--squisq-page-title-font); font-size: 1.3rem; margin: 0 0 0.4em; }
 .squisq-page-card-body { margin: 0; color: var(--squisq-page-text-muted); white-space: pre-line; }
+.squisq-page-card-body ul, .squisq-page-card-body ol { margin: 0; padding-left: 1.2em; }
+.squisq-page-card-body li + li { margin-top: 0.45em; }
+.squisq-page-card-body li > p { margin: 0; }
 .squisq-page-cards-title { text-align: center; font-size: 1.9rem; margin-bottom: 1.75rem; }
+.squisq-page-cards-title + .squisq-page-section-lead { text-align: center; margin-inline: auto; margin-bottom: 1.75rem; }
+.squisq-page-cards-note { margin: 1.5rem 0 0; color: var(--squisq-page-text-muted); }
 
 /* ── Item list ────────────────────────────────────────────────────── */
 .squisq-page-items { list-style: none; margin: 0; padding: 0; counter-reset: squisq-item; max-width: 40em; }
-.squisq-page-items li {
+.squisq-page-items > li {
   counter-increment: squisq-item;
   /* Grid + baseline alignment keeps the marker locked to the first text line
      regardless of marker size, body font, or line-height — an absolutely
@@ -479,8 +488,8 @@ export const PAGE_BASE_CSS = `
   padding: 0.9em 0;
   font-size: 1.1rem;
 }
-.squisq-page-items li + li { border-top: 1px solid var(--squisq-page-divider-color); }
-.squisq-page-items li::before {
+.squisq-page-items > li + li { border-top: 1px solid var(--squisq-page-divider-color); }
+.squisq-page-items > li::before {
   content: counter(squisq-item, decimal-leading-zero);
   font-family: var(--squisq-page-title-font);
   font-weight: 700;
@@ -496,7 +505,12 @@ export const PAGE_BASE_CSS = `
 .squisq-page-item-body > .squisq-md > * { margin: 0; }
 .squisq-page-item-body > * + *,
 .squisq-page-item-body > .squisq-md > * + * { margin-top: 0.6em; }
-.squisq-page[data-numerals='mono'] .squisq-page-items li::before { font-family: var(--squisq-page-mono-font); }
+.squisq-page-item-title { font-family: var(--squisq-page-title-font); font-weight: 700; }
+.squisq-page-item-body > .squisq-page-item-title + * { margin-top: 0.25em; }
+.squisq-page-item-body :is(ul, ol) { margin: 0; padding-left: 1.3em; }
+.squisq-page-item-body li + li { margin-top: 0.3em; }
+.squisq-page-item-body li > p { margin: 0; }
+.squisq-page[data-numerals='mono'] .squisq-page-items > li::before { font-family: var(--squisq-page-mono-font); }
 .squisq-page-items-title { font-size: 1.9rem; }
 
 /* ── Timeline rail (dateEvent) ────────────────────────────────────── */
@@ -604,6 +618,8 @@ export const PAGE_BASE_CSS = `
 .squisq-page .squisq-md-code-copy:hover { background: var(--squisq-page-bg); }
 .squisq-page .squisq-md-code-copy:disabled { cursor: wait; }
 .squisq-page-prose blockquote { margin: 0; border-left: 4px solid var(--squisq-page-accent); padding-left: 1.25em; color: var(--squisq-page-text-muted); }
+${ALERT_CSS}.squisq-page .squisq-md-alert { margin-block: 0; border-radius: min(var(--squisq-page-radius), 10px); }
+.squisq-page .squisq-md-alert-title { font-family: var(--squisq-page-title-font); }
 .squisq-page-prose ul, .squisq-page-prose ol { padding-left: 1.5em; margin: 0; }
 .squisq-page-prose li + li { margin-top: 0.4em; }
 .squisq-page-prose hr { border: none; border-top: 1px solid var(--squisq-page-divider-color); }
@@ -781,8 +797,8 @@ export const PAGE_BASE_CSS = `
 .squisq-page--document .squisq-page-card-title { font-size: 1.05em; }
 .squisq-page--document .squisq-page-cards-title { margin-bottom: 0.6em; }
 .squisq-page--document .squisq-page-items { max-width: none; }
-.squisq-page--document .squisq-page-items li { grid-template-columns: 2.2em 1fr; padding: 0.45em 0; font-size: 1em; }
-.squisq-page--document .squisq-page-items li::before { font-size: 1em; }
+.squisq-page--document .squisq-page-items > li { grid-template-columns: 2.2em 1fr; padding: 0.45em 0; font-size: 1em; }
+.squisq-page--document .squisq-page-items > li::before { font-size: 1em; }
 .squisq-page--document .squisq-page-section--timeline-rail { padding-block: 0.5em; }
 .squisq-page--document .squisq-page-milestone { grid-template-columns: 7em 1fr; gap: 1.25em; }
 .squisq-page--document .squisq-page-milestone-date { font-size: 1em; }

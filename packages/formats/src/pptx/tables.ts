@@ -7,34 +7,21 @@
  * and flattened the second into lines of spaced words ("Item Cost Notes"),
  * so neither could be edited, resized or restyled as a table in PowerPoint.
  * Both now become one `a:tbl` graphic frame, styled the way the player draws
- * them, and a body that holds a table is split around it: the words above,
- * the table, the words below, stacked down the body's box.
+ * them; bodyBlocks.ts sets a body's table between the words around it.
  */
 
-import type {
-  TableLayer,
-  TextLayer,
-  TextParagraph,
-  TextParagraphTable,
-} from '@bendyline/squisq/schemas';
+import type { TableLayer, TextParagraphTable } from '@bendyline/squisq/schemas';
 import { escapeXml } from '../ooxml/xmlUtils.js';
 import { officeTypeface, parseCssColor, solidColorXml } from './drawingXml.js';
 import type { ParsedColor } from './cssPaint.js';
-import { resolveLayerRect, resolvePositionValue, toEmuRect, type LayerRect } from './geometry.js';
-import { buildLayerTextShape } from './layerText.js';
+import { resolveLayerRect, toEmuRect, type LayerRect } from './geometry.js';
 import { DEFAULT_FONT } from './styles.js';
-import { averageCharEm, estimateTextHeight, wrapByChars } from './textFit.js';
+import { averageCharEm, wrapByChars } from './textFit.js';
 
 /** One canvas px is half a point: font sizes in hundredths of a point. */
 const PX_TO_CENTIPOINTS = 50;
 /** One canvas px in EMU, for borders and cell margins. */
 const EMU_PER_PX = 12192000 / 1920;
-/** The player draws a body's table at this fraction of the body's type size. */
-const BODY_TABLE_EM = 0.76;
-/** …with this space above and below it, in body ems (`margin: .35em 0`). */
-const BODY_TABLE_GAP_EM = 0.35;
-/** Smallest uniform shrink applied when a body with a table overflows its box. */
-const MIN_FIT = 0.55;
 
 export interface NativeTableStyle {
   /** Cell type size, canvas px. */
@@ -214,159 +201,4 @@ export function tableLayerXml(
   const needed = tableRowHeights(table, tableStyle, rect.width);
   const heights = needed.map((height) => Math.max(height, rect.height / rowCount));
   return nativeTableFrameXml(table, tableStyle, rect, heights, shapeId, layer.id);
-}
-
-/** Whether a text layer's body holds a table to write natively. */
-export function hasTableParagraphs(layer: TextLayer): boolean {
-  return layer.content.paragraphs?.some((paragraph) => paragraph.table) ?? false;
-}
-
-type Piece =
-  { kind: 'text'; paragraphs: TextParagraph[] } | { kind: 'table'; table: TextParagraphTable };
-
-/** The body cut at its tables, blank separator paragraphs trimmed from each run. */
-function splitAtTables(paragraphs: readonly TextParagraph[]): Piece[] {
-  const pieces: Piece[] = [];
-  let run: TextParagraph[] = [];
-  const flush = () => {
-    while (run.length && !run[0]!.text.trim() && !run[0]!.list) run.shift();
-    while (run.length && !run[run.length - 1]!.text.trim() && !run[run.length - 1]!.list) {
-      run.pop();
-    }
-    if (run.length) pieces.push({ kind: 'text', paragraphs: run });
-    run = [];
-  };
-  for (const paragraph of paragraphs) {
-    if (paragraph.table) {
-      flush();
-      pieces.push({ kind: 'table', table: paragraph.table });
-    } else {
-      run.push(paragraph);
-    }
-  }
-  flush();
-  return pieces;
-}
-
-/** A paragraph's plain line, list marker and indent included (core's projection). */
-function plainLine({ text, list }: TextParagraph): string {
-  if (!list) return text;
-  const marker =
-    list.checked !== undefined
-      ? list.checked
-        ? '☑'
-        : '☐'
-      : list.ordered
-        ? `${list.number ?? 1}.`
-        : '•';
-  return `${'  '.repeat(list.level)}${marker} ${text}`;
-}
-
-export interface TableBodyOptions {
-  /** Canvas y the body must stop above (the next text below it), if any. */
-  textBottom?: number;
-  listIndentPx?: number;
-  /** The slide's grow scale (see textFit.ts). */
-  textScale: number;
-  allocShapeId: () => number;
-}
-
-/**
- * A text layer whose body holds tables, as shapes: a text box for each run
- * of words and a native table for each table, stacked down the layer's box
- * in reading order. When the stack would overflow the box, everything
- * shrinks by one factor, as the player's fit would shrink the whole body.
- */
-export function textLayerWithTablesXml(layer: TextLayer, options: TableBodyOptions): string[] {
-  const pieces = splitAtTables(layer.content.paragraphs ?? []);
-  const rect = resolveLayerRect(layer.position, 1920, 1);
-  const boxHeight =
-    layer.position.height != null
-      ? resolvePositionValue(layer.position.height, 1080)
-      : 1080 - rect.y;
-  const bottom = Math.min(1060, options.textBottom ?? 1060, rect.y + boxHeight);
-  const available = Math.max(1, bottom - rect.y);
-  const base = layer.content.style;
-  const color = parseCssColor(base.color, '000000');
-  const tint = (alpha: number): ParsedColor => ({ hex: color.hex, alpha });
-
-  const layout = (fit: number) => {
-    const scale = options.textScale * fit;
-    const bodySize = base.fontSize * scale;
-    const tableSize = bodySize * BODY_TABLE_EM;
-    const tableStyle: NativeTableStyle = {
-      fontSize: tableSize,
-      fontFamily: base.fontFamily,
-      color: base.color,
-      // The player: borders at 32% of the text colour, the header at 12%,
-      // every second body row at 5%.
-      headerFill: tint(12000),
-      cellFill: null,
-      evenRowFill: tint(5000),
-      border: tint(32000),
-      borderWidth: 1,
-      padX: tableSize * 0.45,
-      padY: tableSize * 0.28,
-      lineHeight: 1.2,
-      verticalAnchor: 't',
-    };
-    let y = rect.y;
-    const placed: Array<
-      | { kind: 'text'; layer: TextLayer; scale: number }
-      | { kind: 'table'; table: TextParagraphTable; y: number; heights: number[] }
-    > = [];
-    pieces.forEach((piece, index) => {
-      if (piece.kind === 'text') {
-        const sub: TextLayer = {
-          ...layer,
-          id: `${layer.id}-text-${index}`,
-          content: {
-            text: piece.paragraphs.map(plainLine).join('\n'),
-            ...(layer.content.html ? { html: layer.content.html } : {}),
-            paragraphs: piece.paragraphs,
-            style: base,
-          },
-          position: { x: rect.x, y, width: rect.width, height: 1, anchor: 'top-left' },
-        };
-        const height =
-          estimateTextHeight(sub, scale, options.listIndentPx) +
-          bodySize * 0.3; /* Office reserve */
-        placed.push({
-          kind: 'text',
-          layer: { ...sub, position: { ...sub.position, height } },
-          scale,
-        });
-        y += height;
-      } else {
-        y += bodySize * BODY_TABLE_GAP_EM;
-        const heights = tableRowHeights(piece.table, tableStyle, rect.width);
-        placed.push({ kind: 'table', table: piece.table, y, heights });
-        y += heights.reduce((sum, height) => sum + height, 0) + bodySize * BODY_TABLE_GAP_EM;
-      }
-    });
-    return { placed, used: y - rect.y, tableStyle };
-  };
-
-  let result = layout(1);
-  if (result.used > available) {
-    result = layout(Math.max(MIN_FIT, available / result.used));
-  }
-  return result.placed.map((item, index) =>
-    item.kind === 'text'
-      ? buildLayerTextShape(
-          item.layer,
-          options.allocShapeId(),
-          bottom,
-          options.listIndentPx,
-          item.scale,
-        )
-      : nativeTableFrameXml(
-          item.table,
-          result.tableStyle,
-          { x: rect.x, y: item.y, width: rect.width, height: 1 },
-          item.heights,
-          options.allocShapeId(),
-          `${layer.id}-table-${index}`,
-        ),
-  );
 }

@@ -10,17 +10,17 @@
  * `templateData.items` which the pipeline derives from the tree fence.
  */
 
-import type { Layer, TreeLayerItem } from '../../schemas/Doc.js';
+import type { Layer, TextLayer, TreeLayerItem } from '../../schemas/Doc.js';
 import type { TreeBlockInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import {
   getThemeFont,
   resolveColorScheme,
-  shouldUseShadow,
   themedFontSize,
   themedSurfaceGradient,
 } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { createBackgroundLayer } from './captionUtils.js';
+import { frame } from './conceptBlocks.js';
 import { wideGlyphCount } from './featureBlock.js';
 
 /** Defensive coercion of untyped `templateData.items` into valid tree items. */
@@ -131,24 +131,36 @@ export function treeBlock(input: TreeBlockInput, context: TemplateContext): Laye
   const colors = resolveColorScheme(context, input.colorScheme);
   const items = coerceItems(input.items);
 
-  const titleFontSize = themedFontSize(48, context, true);
-  const titleBand = input.title ? (titleFontSize * 2.2 * 100) / viewport.height : 0;
-  const boxWidthPx = viewport.width * 0.8;
+  // The headline every other slide has, with the rows on its left edge. An
+  // untitled tree is centred in the frame.
+  const lockup =
+    input.title && items.length
+      ? frame({ title: input.title, colorScheme: input.colorScheme }, context)
+      : undefined;
+  const headline = lockup?.layers.find(
+    (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'title',
+  )?.content.style.fontSize;
+  const boxWidthPx = lockup ? lockup.right - lockup.left : viewport.width * 0.8;
+  // TreeLayer pads its rows inside the box; the box starts that much higher.
+  const boxTop = lockup ? lockup.top - TREE_PAD_Y : viewport.height * 0.08;
+  const boxHeightPx = lockup ? viewport.height * 0.94 - boxTop : viewport.height * 0.9;
   const { fontSize: rowFontSize, widthEm } = fitTreeRows(
     items,
     themedFontSize(28, context, false),
     Math.min(
       themedFontSize(TREE_GROWN_FONT_PX, context, false),
-      input.title ? Math.floor(titleFontSize * TREE_TITLE_SHARE) : Infinity,
+      headline ? Math.floor(headline * TREE_TITLE_SHARE) : Infinity,
     ),
-    { width: boxWidthPx, height: (viewport.height * Math.max(60, 90 - titleBand)) / 100 },
+    { width: boxWidthPx, height: boxHeightPx },
   );
   // The rows sit at their box's left edge, so a box as wide as the tree (plus
-  // two ems of slack for the width estimate — the box clips) centres it under
-  // the title.
+  // two ems of slack for the width estimate — the box clips) centres an
+  // untitled one.
   const treeWidthPx = Math.min(boxWidthPx, (widthEm + 2) * rowFontSize + TREE_PAD_X * 2);
 
-  const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
+  const layers: Layer[] = lockup
+    ? [...lockup.layers]
+    : [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
 
   if (items.length === 0) {
     layers.push({
@@ -157,7 +169,7 @@ export function treeBlock(input: TreeBlockInput, context: TemplateContext): Laye
       content: {
         text: input.title ?? 'Empty tree',
         style: {
-          fontSize: titleFontSize,
+          fontSize: themedFontSize(48, context, true),
           fontFamily: getThemeFont(context, 'title'),
           color: theme.colors.textMuted,
           textAlign: 'center',
@@ -166,28 +178,6 @@ export function treeBlock(input: TreeBlockInput, context: TemplateContext): Laye
       position: { x: '50%', y: '50%', anchor: 'center' },
     });
     return layers;
-  }
-
-  const titleBandPct = input.title ? (titleFontSize * 2.2 * 100) / viewport.height : 0;
-
-  if (input.title) {
-    layers.push({
-      type: 'text',
-      id: 'title',
-      content: {
-        text: input.title,
-        style: {
-          fontSize: titleFontSize,
-          fontFamily: getThemeFont(context, 'title'),
-          fontWeight: 'bold',
-          color: theme.colors.text,
-          textAlign: 'center',
-          shadow: shouldUseShadow(context),
-        },
-      },
-      position: { x: '50%', y: `${8 + titleBandPct / 2}%`, width: '80%', anchor: 'center' },
-      animation: { type: 'fadeIn', duration: 0.8 },
-    });
   }
 
   layers.push({
@@ -208,10 +198,10 @@ export function treeBlock(input: TreeBlockInput, context: TemplateContext): Laye
       },
     },
     position: {
-      x: `${Number((50 - (treeWidthPx / viewport.width) * 50).toFixed(2))}%`,
-      y: `${8 + titleBandPct}%`,
-      width: `${Number(((treeWidthPx / viewport.width) * 100).toFixed(2))}%`,
-      height: `${Math.max(60, 90 - titleBandPct)}%`,
+      x: lockup ? lockup.left - TREE_PAD_X : (viewport.width - treeWidthPx) / 2,
+      y: boxTop,
+      width: treeWidthPx,
+      height: boxHeightPx,
     },
     animation: { type: 'fadeIn', duration: 1, delay: input.title ? 0.4 : 0 },
   });

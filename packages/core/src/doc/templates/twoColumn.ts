@@ -1,15 +1,15 @@
 /**
  * Two Column Template
  *
- * Side-by-side comparison of two items.
- * Each column has a label and optional sublabel.
- * Adapts font sizes and positioning for different viewports.
+ * Two things side by side, each a label over a sentence or two, in facing
+ * panels under the slide's headline. Portrait stacks the panels.
  *
- * The header (spanning both panels) stays centred; inside each panel the
- * label and sublabel are left-aligned and share a left edge — a sublabel
- * is usually a sentence or two, and centred prose reads as a ragged blob.
+ * Nothing stands between the panels unless something should: an arrow says
+ * the left one leads to the right one, so it is drawn only when the labels
+ * say so (Before and After, Problem and Solution) or the author asks for it
+ * with `mark`. Two equal options have no direction.
  *
- * Portrait mode: Stacks columns vertically (top/bottom) instead of side-by-side.
+ * For two titled LISTS, `compare` (`groupBlocks.ts`) is the template.
  *
  * This is shared code used by both site and efb-app doc renderers.
  */
@@ -21,316 +21,225 @@ import {
   getThemeFont,
   motionEntrance,
   themedFontSize,
-  themedSurfaceGradient,
 } from '../utils/themeUtils.js';
+import { alertAccent } from '../../schemas/alertStyle.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
-import { getTwoColumnPositions } from '../../schemas/LayoutStrategy.js';
-import { estimateProseLineCount } from './captionUtils.js';
-import { fitWrapWidth } from './featureBlock.js';
+import { fitProse } from './captionUtils.js';
+import { box, frame, textLayer } from './conceptBlocks.js';
+import { labelPair } from './conceptItems.js';
+
+const LABEL_BASE = 50;
+const LABEL_MIN = 30;
+const LABEL_LINE_HEIGHT = 1.2;
+const SUBLABEL_BASE = 40;
+const SUBLABEL_MIN = 20;
+const SUBLABEL_LINE_HEIGHT = 1.4;
+
+/** What stands between the columns, read from their labels unless the author said. */
+function markBetween(input: TwoColumnInput): 'arrow' | 'vs' | 'none' {
+  if (input.mark === 'arrow' || input.mark === 'vs' || input.mark === 'none') return input.mark;
+  const pair = labelPair(input.left.label, input.right.label);
+  return pair?.relation === 'change' && !pair.reversed ? 'arrow' : 'none';
+}
+
+/**
+ * A column's rule and label colours: the author's scheme, or what the pair of
+ * labels says. For and against take the theme's green and red, as `compare`
+ * gives them; the state something changes from steps back; otherwise both
+ * columns are the slide's accent, since neither is the better one.
+ */
+function columnColors(
+  input: TwoColumnInput,
+  side: 0 | 1,
+  accent: string,
+  context: TemplateContext,
+): { accent: string; text: string } {
+  const scheme = side ? input.rightColor : input.leftColor;
+  if (scheme) return resolveColorScheme(context, scheme);
+  const { theme } = context;
+  const pair = labelPair(input.left.label, input.right.label);
+  const second = pair?.reversed ? 0 : 1;
+  if (pair?.relation === 'polarity') {
+    const tone = alertAccent(theme, side === second ? 'caution' : 'tip');
+    return { accent: tone, text: tone };
+  }
+  const before = pair?.relation === 'change' && side !== second;
+  return { accent: before ? withAlpha(theme.colors.text, 0.4) : accent, text: theme.colors.text };
+}
 
 export function twoColumn(input: TwoColumnInput, context: TemplateContext): Layer[] {
-  const { left, right, header, leftColor = 'green', rightColor = 'blue' } = input;
+  const { left, right, header } = input;
 
   // Guard: required fields may be absent when generated from sparse markdown
   if (!left?.label || !right?.label) return [];
 
-  const { theme, layout, orientation } = context;
-  const leftColors = resolveColorScheme(context, leftColor);
-  const rightColors = resolveColorScheme(context, rightColor);
+  const { theme, viewport } = context;
+  const area = frame({ title: header }, context);
+  // The headline keeps the layer id it has always had here.
+  const layers: Layer[] = area.layers.map((layer) =>
+    layer.id === 'title' ? { ...layer, id: 'header' } : layer,
+  );
+  const W = area.right - area.left;
+  const H = area.bottom - area.top;
+  const mark = markBetween(input);
+  const stacked = area.portrait;
+  const markSize = themedFontSize(56, context, true);
+  const gap =
+    mark === 'none'
+      ? Math.round(viewport.width * 0.025)
+      : Math.round(markSize * (stacked ? 1.3 : 1.7));
+  const panelW = stacked ? W : (W - gap) / 2;
+  const roomH = stacked ? (H - gap) / 2 : H;
+  const pad = Math.round(Math.min(64, Math.max(26, panelW * 0.08)));
+  const inner = panelW - pad * 2;
+  const ruleH = Math.max(4, Math.round(viewport.height * 0.007));
 
-  // Get column positions based on orientation
-  const positions = getTwoColumnPositions(orientation);
-  const isStacked = layout.stackColumns;
-
-  // Column width ~42% for side-by-side, ~85% for stacked
-  const columnWidth = isStacked ? '85%' : '42%';
-
-  // Calculate font sizes based on viewport. The header is the block's
-  // title, so it sits a step ABOVE the column labels in the hierarchy —
-  // it used to render smaller and dimmer than the labels, which read as
-  // an inverted hierarchy.
-  const headerFontSize = themedFontSize(36, context, true);
-  const labelFontSize = themedFontSize(44, context, true);
-  const sublabelFontSize = themedFontSize(22, context, false);
-
-  // Panels drop below the header band so the title never overlaps them.
-  const panelTop = header && !isStacked ? 22 : 15;
-  const panelHeight = header && !isStacked ? 64 : 70;
-
-  const layers: Layer[] = [
-    // Background — subtle gradient to add depth
-    {
-      type: 'shape',
-      id: 'bg',
-      content: {
-        shape: 'rect',
-        fill: themedSurfaceGradient(context, 135),
-      },
-      position: { x: 0, y: 0, width: '100%', height: '100%' },
-    },
+  // Both columns set at one size: the smaller of what each needs.
+  const sides = [
+    { id: 'left', ...left, colors: columnColors(input, 0, area.accent, context) },
+    { id: 'right', ...right, colors: columnColors(input, 1, area.accent, context) },
   ];
+  const fitAll = (
+    texts: (string | undefined)[],
+    [base, min]: [number, number],
+    lineHeight: number,
+    maxHeightPx: number,
+    title: boolean,
+  ) => {
+    const baseFontSize = themedFontSize(base, context, title);
+    const at = (fontSize: number) =>
+      texts.map((text) =>
+        text
+          ? fitProse({
+              text,
+              baseFontSize: fontSize,
+              minFontSize: Math.min(fontSize, themedFontSize(min, context, title)),
+              maxWidthPx: inner,
+              maxHeightPx,
+              lineHeight,
+            })
+          : undefined,
+      );
+    const smallest = Math.min(...at(baseFontSize).map((fit) => fit?.fontSize ?? baseFontSize));
+    return at(smallest);
+  };
+  const chromeH = pad * 2 + ruleH * 4;
+  const labels = fitAll(
+    [left.label, right.label],
+    [LABEL_BASE, LABEL_MIN],
+    LABEL_LINE_HEIGHT,
+    (roomH - chromeH) * 0.45,
+    true,
+  );
+  const labelH = Math.max(...labels.map((fit) => fit?.heightPx ?? 0));
+  const labelGap = (labels[0]?.fontSize ?? 0) * 0.45;
+  const sublabels = fitAll(
+    [left.sublabel, right.sublabel],
+    [SUBLABEL_BASE, SUBLABEL_MIN],
+    SUBLABEL_LINE_HEIGHT,
+    roomH - chromeH - labelH - labelGap,
+    false,
+  );
+  const subH = Math.max(...sublabels.map((fit) => fit?.heightPx ?? 0));
+  const contentH = chromeH + labelH + (subH ? labelGap + subH : 0);
+  const panelH = Math.min(roomH, Math.max(contentH, roomH * (stacked ? 0.72 : 0.6)));
+  const blockH = stacked ? panelH * 2 + gap : panelH;
+  const top = area.top + Math.max(0, (H - blockH) * 0.3);
 
-  if (!isStacked) {
-    // Column background panels — tinted from the theme text color so
-    // they stay visible on light and dark surfaces alike.
-    const panelFill = withAlpha(theme.colors.text, 0.05);
-    layers.push({
-      type: 'shape',
-      id: 'left-panel',
-      content: {
-        shape: 'rect',
-        fill: panelFill,
-        borderRadius: 12,
+  sides.forEach((side, index) => {
+    const x = stacked ? area.left : area.left + index * (panelW + gap);
+    const y = stacked ? top + index * (panelH + gap) : top;
+    const delay = index * 0.4;
+    // The words sit a little above the panel's middle, both sides on one line.
+    const textTop = y + pad + ruleH * 4 + Math.max(0, (panelH - contentH) * 0.35);
+    const label = labels[index]!;
+    const sublabel = sublabels[index];
+    layers.push(
+      {
+        type: 'shape',
+        id: `${side.id}-panel`,
+        // Tinted from the text colour, so it shows on light and dark alike.
+        content: {
+          shape: 'rect',
+          fill: withAlpha(theme.colors.text, 0.06),
+          borderRadius: Math.round(Math.min(panelW, panelH) * 0.04),
+        },
+        position: { x, y, width: panelW, height: panelH },
+        animation: motionEntrance(context, { type: 'fadeIn', duration: 0.7, delay }),
       },
-      position: { x: '3%', y: `${panelTop}%`, width: '44%', height: `${panelHeight}%` },
-    });
-
-    layers.push({
-      type: 'shape',
-      id: 'right-panel',
-      content: {
-        shape: 'rect',
-        fill: panelFill,
-        borderRadius: 12,
+      {
+        type: 'shape',
+        id: `${side.id}-rule`,
+        content: { shape: 'rect', fill: side.colors.accent, borderRadius: ruleH / 2 },
+        position: {
+          x: x + pad,
+          y: textTop - ruleH * 4,
+          width: Math.min(panelW * 0.22, 84),
+          height: ruleH,
+        },
+        animation: motionEntrance(context, { type: 'fadeIn', duration: 0.7, delay: delay + 0.1 }),
       },
-      position: { x: '53%', y: `${panelTop}%`, width: '44%', height: `${panelHeight}%` },
-    });
-  }
+      {
+        ...textLayer(
+          `${side.id}-label`,
+          side.label,
+          box(x + pad, textTop, inner, labelH + label.fontSize * 0.3),
+          {
+            fontSize: label.fontSize,
+            fontFamily: getThemeFont(context, 'title'),
+            fontWeight: 'bold',
+            color: side.colors.text,
+            lineHeight: LABEL_LINE_HEIGHT,
+            ...(label.maxLines ? { maxLines: label.maxLines } : {}),
+          },
+        ),
+        animation: motionEntrance(context, { type: 'fadeIn', duration: 1, delay: delay + 0.1 }),
+      },
+    );
+    if (side.sublabel && sublabel)
+      layers.push({
+        ...textLayer(
+          `${side.id}-sublabel`,
+          side.sublabel,
+          box(
+            x + pad,
+            textTop + labelH + labelGap,
+            inner,
+            sublabel.heightPx + sublabel.fontSize * 0.4,
+          ),
+          {
+            fontSize: sublabel.fontSize,
+            fontFamily: getThemeFont(context, 'body'),
+            color: withAlpha(theme.colors.text, 0.82),
+            lineHeight: SUBLABEL_LINE_HEIGHT,
+            ...(sublabel.maxLines ? { maxLines: sublabel.maxLines } : {}),
+          },
+        ),
+        animation: { type: 'fadeIn', duration: 0.8, delay: delay + 0.3 },
+      });
+  });
 
-  // Add header if provided. It wraps inside the band above the panels and
-  // steps its type down for a long heading, so it never runs off the frame
-  // (an unbounded centre-anchored line did). The measured block is centred
-  // in the band so a short header keeps its familiar position.
-  if (header) {
-    const { viewport } = context;
-    const bandTopPct = isStacked ? 3 : 4;
-    const bandBottomPct = isStacked ? 13 : panelTop - 2;
-    const bandWidthPct = 90;
-    const headerLineHeight = 1.2;
-    const headerFont = getThemeFont(context, 'title');
-    const headerFit = fitHeader(header, {
-      baseFontSize: headerFontSize,
-      minFontSize: themedFontSize(22, context, true),
-      bandWidthPx: (bandWidthPct / 100) * viewport.width,
-      bandHeightPx: ((bandBottomPct - bandTopPct) / 100) * viewport.height,
-      lineHeight: headerLineHeight,
-      fontFamily: headerFont,
-    });
-    // Centred in a wrap box no wider than its painted lines can run, so a
-    // monospace or CJK header stays inside the band (it ran off the frame).
-    const wrapWidthPct = (headerFit.wrapWidthPx / viewport.width) * 100;
-    const headerHeightPct = (headerFit.heightPx / viewport.height) * 100;
-    const headerTopPct =
-      bandTopPct + Math.max(0, (bandBottomPct - bandTopPct - headerHeightPct) / 2);
+  if (mark !== 'none')
     layers.push({
       type: 'text',
-      id: 'header',
+      id: 'connector',
       content: {
-        text: header,
+        text: mark === 'vs' ? 'vs' : stacked ? '\u2193' : '\u2192',
         style: {
-          fontSize: headerFit.fontSize,
-          fontFamily: headerFont,
+          fontSize: mark === 'vs' ? Math.round(markSize * 0.6) : markSize,
+          fontFamily: getThemeFont(context, 'title'),
           fontWeight: 'bold',
-          color: theme.colors.text,
+          color: withAlpha(theme.colors.text, 0.55),
           textAlign: 'center',
-          lineHeight: headerLineHeight,
-          ...(headerFit.maxLines ? { maxLines: headerFit.maxLines } : {}),
         },
       },
       position: {
-        x: `${Number((50 - wrapWidthPct / 2).toFixed(3))}%`,
-        y: `${headerTopPct}%`,
-        width: `${Number(wrapWidthPct.toFixed(3))}%`,
-        anchor: 'top-left',
-      },
-      animation: motionEntrance(context, { type: 'fadeIn', duration: 0.8 }),
-    });
-  }
-
-  // Calculate Y positions based on layout mode and header presence
-  let leftY: string;
-  let leftSublabelY: string;
-  let rightY: string;
-  let rightSublabelY: string;
-
-  if (isStacked) {
-    // Portrait: stacked vertically
-    leftY = header ? '30%' : '25%';
-    leftSublabelY = header ? '40%' : '35%';
-    rightY = header ? '60%' : '55%';
-    rightSublabelY = header ? '70%' : '65%';
-  } else {
-    // Landscape/square: side by side — vertically centered in the panels.
-    const panelCenter = panelTop + panelHeight / 2;
-    leftY = `${panelCenter - 4}%`;
-    leftSublabelY = `${panelCenter + 7}%`;
-    rightY = `${panelCenter - 4}%`;
-    rightSublabelY = `${panelCenter + 7}%`;
-  }
-
-  // Left column (or top in portrait)
-  layers.push({
-    type: 'text',
-    id: 'left-label',
-    content: {
-      text: left.label,
-      style: {
-        fontSize: labelFontSize,
-        fontFamily: getThemeFont(context, 'body'),
-        fontWeight: 'bold',
-        color: leftColors.text,
-        textAlign: 'left',
-        lineHeight: 1.3,
-      },
-    },
-    position: {
-      x: positions.left.x,
-      y: leftY,
-      anchor: 'center',
-      width: columnWidth,
-    },
-    animation: motionEntrance(context, { type: 'fadeIn', duration: 1 }),
-  });
-
-  if (left.sublabel) {
-    layers.push({
-      type: 'text',
-      id: 'left-sublabel',
-      content: {
-        text: left.sublabel,
-        style: {
-          fontSize: sublabelFontSize,
-          fontFamily: getThemeFont(context, 'body'),
-          color: theme.colors.textMuted,
-          textAlign: 'left',
-          lineHeight: 1.4,
-        },
-      },
-      position: {
-        x: positions.left.x,
-        y: leftSublabelY,
+        x: stacked ? area.left + W / 2 : area.left + panelW + gap / 2,
+        y: stacked ? top + panelH + gap / 2 : top + panelH / 2,
         anchor: 'center',
-        width: columnWidth,
       },
-      animation: { type: 'fadeIn', duration: 0.8, delay: 0.3 },
+      animation: { type: 'fadeIn', duration: 0.6, delay: 0.4 },
     });
-  }
-
-  // Visual connector between columns — sized to fit inside the gutter
-  // between the panels (a 120px glyph used to cross both panel edges),
-  // tinted from the theme text color so it shows on any surface.
-  const connectorFontSize = themedFontSize(64, context, true);
-  const connectorY = isStacked ? '48%' : `${panelTop + panelHeight / 2}%`;
-  const connectorSymbol = isStacked ? '\u2193' : '\u2192'; // ↓ for stacked, → for side-by-side
-
-  layers.push({
-    type: 'text',
-    id: 'connector',
-    content: {
-      text: connectorSymbol,
-      style: {
-        fontSize: connectorFontSize,
-        fontFamily: getThemeFont(context, 'title'),
-        fontWeight: 'bold',
-        color: withAlpha(theme.colors.text, 0.45),
-        textAlign: 'center',
-      },
-    },
-    position: {
-      x: '50%',
-      y: connectorY,
-      anchor: 'center',
-    },
-    animation: { type: 'fadeIn', duration: 0.6, delay: 0.4 },
-  });
-
-  // Right column (or bottom in portrait)
-  layers.push({
-    type: 'text',
-    id: 'right-label',
-    content: {
-      text: right.label,
-      style: {
-        fontSize: labelFontSize,
-        fontFamily: getThemeFont(context, 'body'),
-        fontWeight: 'bold',
-        color: rightColors.text,
-        textAlign: 'left',
-        lineHeight: 1.3,
-      },
-    },
-    position: {
-      x: positions.right.x,
-      y: rightY,
-      anchor: 'center',
-      width: columnWidth,
-    },
-    animation: motionEntrance(context, { type: 'fadeIn', duration: 1, delay: 0.5 }),
-  });
-
-  if (right.sublabel) {
-    layers.push({
-      type: 'text',
-      id: 'right-sublabel',
-      content: {
-        text: right.sublabel,
-        style: {
-          fontSize: sublabelFontSize,
-          fontFamily: getThemeFont(context, 'body'),
-          color: theme.colors.textMuted,
-          textAlign: 'left',
-          lineHeight: 1.4,
-        },
-      },
-      position: {
-        x: positions.right.x,
-        y: rightSublabelY,
-        anchor: 'center',
-        width: columnWidth,
-      },
-      animation: { type: 'fadeIn', duration: 0.8, delay: 0.8 },
-    });
-  }
 
   return layers;
-}
-
-interface HeaderFitOptions {
-  baseFontSize: number;
-  minFontSize: number;
-  bandWidthPx: number;
-  bandHeightPx: number;
-  lineHeight: number;
-  fontFamily: string;
-}
-
-/**
- * The header's size and wrap box: `fitProse`'s step-down, but each size
- * wraps in the box `fitWrapWidth` gives its face and script, so the lines
- * the renderer paints (wider than its half-em estimate for monospace and
- * CJK) stay inside the band. At the floor it reports how many lines fit.
- */
-function fitHeader(
-  header: string,
-  {
-    baseFontSize,
-    minFontSize,
-    bandWidthPx,
-    bandHeightPx,
-    lineHeight,
-    fontFamily,
-  }: HeaderFitOptions,
-): { fontSize: number; wrapWidthPx: number; heightPx: number; maxLines?: number } {
-  const floor = Math.min(baseFontSize, minFontSize);
-  for (let fontSize = baseFontSize; ; fontSize = Math.max(floor, fontSize - 2)) {
-    const wrapWidthPx = fitWrapWidth(header, fontSize, bandWidthPx, fontFamily);
-    const lines = estimateProseLineCount(header, fontSize, wrapWidthPx);
-    if (lines * fontSize * lineHeight <= bandHeightPx) {
-      return { fontSize, wrapWidthPx, heightPx: lines * fontSize * lineHeight };
-    }
-    if (fontSize <= floor) {
-      const maxLines = Math.max(1, Math.floor(bandHeightPx / (fontSize * lineHeight)));
-      return { fontSize, wrapWidthPx, heightPx: maxLines * fontSize * lineHeight, maxLines };
-    }
-  }
 }

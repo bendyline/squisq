@@ -20,7 +20,16 @@
  * ```
  */
 
-import { PDFDocument, StandardFonts, rgb, PDFFont, PDFImage, PDFPage, PDFString } from 'pdf-lib';
+import {
+  BlendMode,
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  PDFFont,
+  PDFImage,
+  PDFPage,
+  PDFString,
+} from 'pdf-lib';
 
 import type { Doc, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { paperPalette } from '../shared/paperPalette.js';
@@ -64,7 +73,14 @@ import type {
   MarkdownInlineIcon,
   MarkdownNode,
 } from '@bendyline/squisq/markdown';
-import { isHtmlLineBreak, readFrontmatterThemeId, sanitizeUrl } from '@bendyline/squisq/markdown';
+import type { MarkdownAlert, MarkdownAlertKind } from '@bendyline/squisq/markdown';
+import {
+  isHtmlLineBreak,
+  readAlert,
+  readFrontmatterThemeId,
+  sanitizeUrl,
+} from '@bendyline/squisq/markdown';
+import { alertPanelColor, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex } from '../shared/footnotes.js';
 import { authoredImageSize, fitWithin, readImageDimensions } from '../shared/images.js';
@@ -105,6 +121,8 @@ import {
   BULLET_CHAR,
   BLOCKQUOTE_INDENT,
   BLOCKQUOTE_BAR_WIDTH,
+  ALERT_INDENT,
+  ALERT_PADDING,
   COLOR_TEXT,
   COLOR_HEADING,
   COLOR_LINK,
@@ -296,6 +314,8 @@ interface ExportContext {
     text: RgbColor;
     heading: RgbColor;
     link: RgbColor;
+    /** Each kind of alert's colour, as a hex string. */
+    alerts: Readonly<Record<MarkdownAlertKind, string>>;
   };
   /**
    * WinAnsi safety net and substitution tally. EVERY string handed to pdf-lib —
@@ -417,6 +437,7 @@ async function createExportContext(
   let colorText = COLOR_TEXT;
   let colorHeading = COLOR_HEADING;
   let colorLink = COLOR_LINK;
+  let alerts = paperAlertColors(undefined);
 
   // Honor an explicit themeId, else the doc's frontmatter theme (`squisq-theme`
   // / legacy) — mirroring PPTX/DOCX/HTML so every format themes consistently,
@@ -433,6 +454,7 @@ async function createExportContext(
       colorText = (palette.text && hexToRgb(palette.text)) || COLOR_TEXT;
       colorHeading = (palette.heading && hexToRgb(palette.heading)) || COLOR_HEADING;
       colorLink = (palette.link && hexToRgb(palette.link)) || COLOR_LINK;
+      alerts = paperAlertColors(theme);
     }
   }
 
@@ -448,7 +470,7 @@ async function createExportContext(
     y: pageHeight - margin,
     contentWidth: pageWidth - 2 * margin,
     bottomY: margin,
-    colors: { text: colorText, heading: colorHeading, link: colorLink },
+    colors: { text: colorText, heading: colorHeading, link: colorLink, alerts },
     footnotes: new FootnoteIndex(doc),
     text,
     runs: new PdfTextRuns(text, unicodeFaces),
@@ -1107,6 +1129,11 @@ function renderBlock(
   extraIndent: number,
   next?: MarkdownBlockNode,
 ): void {
+  const alert = readAlert(node);
+  if (alert) {
+    renderAlert(alert, ctx, extraIndent);
+    return;
+  }
   switch (node.type) {
     case 'heading':
       renderHeading(node as MarkdownHeading, ctx, extraIndent, next);
@@ -1195,6 +1222,8 @@ function renderHeading(
  */
 function openingHeight(node: MarkdownBlockNode, ctx: ExportContext, extraIndent: number): number {
   const line = ctx.fontSize * LINE_HEIGHT_FACTOR;
+  const alert = readAlert(node);
+  if (alert) return alertOpeningHeight(alert, ctx, extraIndent);
   switch (node.type) {
     case 'paragraph': {
       const first = drawnImages(node as MarkdownParagraph, ctx)?.[0];
@@ -1317,7 +1346,9 @@ function imageDrawSize(
 function renderBlockquote(node: MarkdownBlockquote, ctx: ExportContext, extraIndent: number): void {
   const barX = ctx.margin + extraIndent + 4;
   const indent = extraIndent + BLOCKQUOTE_INDENT;
-  const startY = ctx.y;
+  // Its first line's own page break, taken before the bar's start is noted.
+  ensureSpace(ctx, ctx.fontSize * LINE_HEIGHT_FACTOR);
+  const start = positionOf(ctx);
 
   for (const child of node.children) {
     if (child.type === 'paragraph') {
@@ -1327,16 +1358,102 @@ function renderBlockquote(node: MarkdownBlockquote, ctx: ExportContext, extraInd
     }
   }
 
-  // Draw left bar from startY to ctx.y
-  const endY = ctx.y + PARAGRAPH_SPACING; // undo last paragraph spacing
-  if (startY > endY) {
-    // Bar might span pages — draw on current page only
-    ctx.page.drawRectangle({
+  // The bar runs beside the text, not beside the last paragraph's spacing.
+  for (const { page, top, bottom } of spanSince(start, ctx.y + PARAGRAPH_SPACING, ctx)) {
+    page.drawRectangle({
       x: barX,
-      y: endY,
+      y: bottom,
       width: BLOCKQUOTE_BAR_WIDTH,
-      height: startY - endY,
+      height: top - bottom,
       color: rgb(COLOR_BLOCKQUOTE_BAR.r, COLOR_BLOCKQUOTE_BAR.g, COLOR_BLOCKQUOTE_BAR.b),
+    });
+  }
+
+  ctx.y -= PARAGRAPH_SPACING;
+}
+
+interface PagePosition {
+  page: number;
+  y: number;
+}
+
+function positionOf(ctx: ExportContext): PagePosition {
+  return { page: ctx.pdfDoc.getPageCount() - 1, y: ctx.y };
+}
+
+/** The stretch of each page from `start` down to `endY` on the current page. */
+function spanSince(
+  start: PagePosition,
+  endY: number,
+  ctx: ExportContext,
+): { page: PDFPage; top: number; bottom: number }[] {
+  const last = ctx.pdfDoc.getPageCount() - 1;
+  const spans = [];
+  for (let index = start.page; index <= last; index++) {
+    const top = index === start.page ? start.y : ctx.pageHeight - ctx.margin;
+    const bottom = index === last ? endY : ctx.bottomY;
+    if (top > bottom) spans.push({ page: ctx.pdfDoc.getPage(index), top, bottom });
+  }
+  return spans;
+}
+
+// ---- Alert ----
+
+/** What an alert keeps together: its title and the start of its first block. */
+function alertOpeningHeight(alert: MarkdownAlert, ctx: ExportContext, extraIndent: number): number {
+  const line = ctx.fontSize * LINE_HEIGHT_FACTOR;
+  const first = alert.children[0];
+  return ALERT_PADDING + line + (first ? openingHeight(first, ctx, extraIndent + ALERT_INDENT) : 0);
+}
+
+/** An alert: a tinted panel with a bar and a title in its kind's colour. */
+function renderAlert(alert: MarkdownAlert, ctx: ExportContext, extraIndent: number): void {
+  const accent = ctx.colors.alerts[alert.kind];
+  const color = hexToRgb(accent) ?? ctx.colors.heading;
+  const panel = hexToRgb(alertPanelColor(accent));
+  const indent = extraIndent + ALERT_INDENT;
+  const line = ctx.fontSize * LINE_HEIGHT_FACTOR;
+  const pageTop = ctx.pageHeight - ctx.margin;
+
+  let opening = alertOpeningHeight(alert, ctx, extraIndent);
+  // As under a heading: what no page can hold is not worth a fresh one.
+  if (opening > pageTop - ctx.bottomY) opening = ALERT_PADDING + 3 * line;
+  if (ctx.y < pageTop) ensureSpace(ctx, opening);
+  const start = positionOf(ctx);
+  const { contentWidth } = ctx;
+  ctx.contentWidth -= ALERT_PADDING;
+
+  ctx.y -= ALERT_PADDING;
+  const title = flattenInlines([{ type: 'text', value: alert.title }], ctx, {
+    bold: true,
+    italic: false,
+    code: false,
+    color,
+  });
+  drawSpans(title, ctx, ctx.contentWidth - indent, ctx.margin + indent);
+  ctx.y -= alert.children.length ? PARAGRAPH_SPACING / 2 : PARAGRAPH_SPACING;
+  renderBlocks(alert.children, ctx, indent);
+  ctx.contentWidth = contentWidth;
+
+  // How tall the panel is, is known only now, over what it stands behind.
+  // Multiplied, its pale tint leaves the words and pictures as they are.
+  const x = ctx.margin + extraIndent;
+  for (const { page, top, bottom } of spanSince(start, ctx.y, ctx)) {
+    const box = { y: bottom, height: top - bottom };
+    if (panel) {
+      page.drawRectangle({
+        ...box,
+        x,
+        width: contentWidth - extraIndent,
+        color: rgb(panel.r, panel.g, panel.b),
+        blendMode: BlendMode.Multiply,
+      });
+    }
+    page.drawRectangle({
+      ...box,
+      x,
+      width: BLOCKQUOTE_BAR_WIDTH,
+      color: rgb(color.r, color.g, color.b),
     });
   }
 

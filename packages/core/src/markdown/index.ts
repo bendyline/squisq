@@ -102,6 +102,16 @@ export { plainTextToMarkdown, plainTextToMarkdownDoc } from './plainText.js';
 export type { PlainTextToMarkdownOptions } from './plainText.js';
 export { readRichTableCell, RICH_TABLE_CELL_OPEN } from './richTableCell.js';
 
+// Alerts: `> [!NOTE]` quotes and `:::note` directives, read one way.
+export {
+  MARKDOWN_ALERT_KINDS,
+  MARKDOWN_ALERT_LABELS,
+  alertMarkerLine,
+  markdownAlertKind,
+  readAlert,
+} from './alerts.js';
+export type { MarkdownAlert, MarkdownAlertKind } from './alerts.js';
+
 // Conversion layer (for advanced use: working with remark plugins directly)
 export { fromMdast, toMdast } from './convert.js';
 

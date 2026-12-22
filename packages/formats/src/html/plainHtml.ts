@@ -33,11 +33,17 @@ import {
   type MarkdownBlockNode,
   type MarkdownImage,
   type VideoEmbed,
+  readAlert,
   readFrontmatterThemeId,
 } from '@bendyline/squisq/markdown';
 import { withoutAccessorySections } from '@bendyline/squisq/markdown';
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
-import { resolveFontFamily, buildGoogleFontsUrl } from '@bendyline/squisq/schemas';
+import {
+  ALERT_CSS,
+  alertAccents,
+  buildGoogleFontsUrl,
+  resolveFontFamily,
+} from '@bendyline/squisq/schemas';
 import {
   HEADER_FOOTER_ALIGNS,
   fillHeaderFooterPlaceholders,
@@ -50,6 +56,7 @@ import {
   type HeaderFooterKind,
   type HeaderFooterValues,
 } from '@bendyline/squisq/doc';
+import { alertColorCss, alertHtml } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex, footnoteIds } from '../shared/footnotes.js';
 import { imageSizeAttributes } from '../shared/images.js';
@@ -184,6 +191,8 @@ interface RenderCtx {
   footnotes?: FootnoteIndex;
   /** Set once an audio or video player is emitted, so its CSS ships. */
   usesMediaPlayers?: boolean;
+  /** Set once an alert is drawn, so its CSS ships. */
+  usesAlerts?: boolean;
 }
 
 // ── Public API ─────────────────────────────────────────────────────
@@ -368,6 +377,9 @@ function renderPlainHtml(
   const svgCss = docUsesSvgIslands(doc) ? `\n${SVG_ISLAND_CSS}` : '';
   const mediaCss = ctx.usesMediaPlayers ? `\n${MEDIA_PLAYER_CSS}` : '';
   const iconCss = ctx.usesSvgIcons ? `\n${SVG_ICON_CSS}` : '';
+  const alertCss = ctx.usesAlerts
+    ? `\n${ALERT_CSS}${theme ? alertColorCss(alertAccents(theme)) : ''}`
+    : '';
   const runningCss =
     headerHtml || footerHtml
       ? `
@@ -381,7 +393,7 @@ ${RUNNING_CSS}`
     fontsLink,
     iconsLink,
     themedCss,
-    featureCss: `${FEATURE_CSS}${videoCss}${svgCss}${mediaCss}${iconCss}${runningCss}`,
+    featureCss: `${FEATURE_CSS}${videoCss}${svgCss}${mediaCss}${iconCss}${alertCss}${runningCss}`,
   };
 }
 
@@ -984,7 +996,15 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
       return `<pre class="squisq-code-block"><code${lang}>${escapeHtml(node.value ?? '')}</code></pre>`;
     }
     case 'blockquote':
-      return `<blockquote>${childrenToHtml(node, ctx)}</blockquote>`;
+    case 'containerDirective': {
+      const alert = readAlert(node);
+      if (alert) {
+        if (ctx) ctx.usesAlerts = true;
+        return alertHtml(alert, childrenToHtml(alert, ctx));
+      }
+      const body = childrenToHtml(node, ctx);
+      return node.type === 'blockquote' ? `<blockquote>${body}</blockquote>` : body;
+    }
     case 'list': {
       const tag = node.ordered ? 'ol' : 'ul';
       const start =

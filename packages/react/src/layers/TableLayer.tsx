@@ -117,6 +117,8 @@ export function TableLayer({
                   padding: `${verticalCellPadding}px ${horizontalCellPadding}px`,
                   ...(stickyHeader ? { position: 'sticky', top: 0, zIndex: 1 } : {}),
                   ...cellWrap,
+                  // A `<th>` centres itself, adrift of the cells beneath it.
+                  textAlign: 'left',
                   borderBottom: `2px solid ${style.borderColor}`,
                   borderRight:
                     ci < headers.length - 1 ? `1px solid ${style.borderColor}` : undefined,

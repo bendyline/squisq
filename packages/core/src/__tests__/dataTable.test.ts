@@ -206,7 +206,8 @@ describe('dataTable width', () => {
   it('wraps a table too wide for its box and keeps its type readable', () => {
     const fitted = table(wide, portrait);
     expect(fitted.content.wrap).toBe(true);
-    expect(fitted.position.width).toBe('80%');
+    const { width: W } = VIEWPORT_PRESETS.portrait;
+    expect(fitted.position.width).toBe(W - Math.round(W * 0.08) * 2);
     // The template's base size: a short table grows past it, a wrapped one never does.
     const base = themedFontSize(
       28,
@@ -220,7 +221,8 @@ describe('dataTable width', () => {
   it('keeps a table that fits as written on one line per cell', () => {
     const fits = table(makeDataTableBlock(), defaultContext);
     expect(fits.content.wrap).toBeUndefined();
-    expect(fits.position.width).toBe('80%');
+    const { width: W } = VIEWPORT_PRESETS.landscape;
+    expect(Number(fits.position.width)).toBeLessThanOrEqual(W - Math.round(W * 0.07) * 2);
   });
 });
 

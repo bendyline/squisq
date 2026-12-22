@@ -66,17 +66,17 @@ follow their content — a heading over a list becomes a list section, for examp
 | ------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Hero          | A large title, often over or beside an image          | The [cover](#the-cover), `title`, `bigText`                                                                     |
 | Banner        | A full-width chapter divider                          | `sectionHeader`                                                                                                 |
-| Prose         | The heading and its body, as written                  | `content` and plain headings, plus `topFeature`, `bottomFeature`, `mediaOnly`                                   |
+| Prose         | The heading and its body, as written                  | `content` and plain headings, plus `topFeature`, `bottomFeature`, `mediaOnly`, `insight`, `keyPoint`, `callout` |
 | Stat band     | Large numerals with their labels                      | `statHighlight`, `comparisonBar`                                                                                |
 | Quote band    | A pull quote with its attribution                     | `quote`, `pullQuote`, `fullBleedQuote`, `transcript`, `videoPullQuote`                                          |
 | Feature split | An image beside its text                              | `leftFeature`, `rightFeature`                                                                                   |
 | Media figure  | One image or video with its caption                   | `imageWithCaption`, `videoWithCaption`                                                                          |
 | Gallery       | A grid of images                                      | `photoGrid`                                                                                                     |
 | Callout       | A boxed fact or definition                            | `factCard`, `definitionCard`                                                                                    |
-| Card grid     | Two cards side by side                                | `twoColumn`                                                                                                     |
+| Card grid     | Cards side by side                                    | `twoColumn`, `compare`, `groups`                                                                                |
 | Item list     | A styled list                                         | `list`                                                                                                          |
 | Timeline rail | A dated milestone                                     | `dateEvent`                                                                                                     |
-| Table         | A full-width table                                    | `dataTable`                                                                                                     |
+| Table         | A full-width table                                    | `dataTable`, `pairs` with labels                                                                                |
 | Canvas        | The block's slide drawing, scaled to the page's width | `diagram`, `tree`, `timeline`, `map`, `drawing`, `layout`, every chart, [custom templates](custom-templates.md) |
 
 A few things to know:

@@ -22,8 +22,8 @@
  */
 
 import JSZip from 'jszip';
-import type { Doc, AudioSegment, ThemeRegistry } from '@bendyline/squisq/schemas';
-import { contrastRatio, isHex, resolveFontFamily } from '@bendyline/squisq/schemas';
+import type { Doc, AudioSegment, Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
+import { ALERT_CSS, contrastRatio, isHex, resolveFontFamily } from '@bendyline/squisq/schemas';
 import { resolveThemeForDoc } from '@bendyline/squisq/doc';
 import type {
   MarkdownDocument,
@@ -37,7 +37,14 @@ import type {
   MarkdownTableCell,
   MarkdownInlineIcon,
 } from '@bendyline/squisq/markdown';
-import { isHtmlLineBreak, readFrontmatterThemeId, sanitizeUrl } from '@bendyline/squisq/markdown';
+import {
+  isHtmlLineBreak,
+  MARKDOWN_ALERT_KINDS,
+  readAlert,
+  readFrontmatterThemeId,
+  sanitizeUrl,
+} from '@bendyline/squisq/markdown';
+import { alertColorCss, alertHtml, hasAlerts, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex, footnoteIds } from '../shared/footnotes.js';
 import { exportImageBytes, svgIslandsAsImages } from '../shared/svgIslands.js';
@@ -313,6 +320,7 @@ export async function markdownDocToEpub(
       title: chap.title,
       smilFilename,
       duration: audioInfo?.duration,
+      svg: xhtml.includes('<svg '),
     });
   }
 
@@ -384,6 +392,8 @@ interface ChapterFileInfo {
   title: string;
   smilFilename?: string;
   duration?: number;
+  /** Whether it holds inline SVG (an alert's icon), which the manifest declares. */
+  svg?: boolean;
 }
 
 interface ChapterAudioInfo {
@@ -440,6 +450,7 @@ function collectDocImages(nodes: MarkdownBlockNode[]): Set<string> {
         node.children.forEach(walkInline);
         break;
       case 'blockquote':
+      case 'containerDirective':
         node.children.forEach(walkBlock);
         break;
       case 'list':
@@ -597,7 +608,15 @@ function blockToXhtml(node: MarkdownBlockNode, ctx: EpubRenderCtx, nextId?: () =
       return `<p${idAttr()}>${inlinesToXhtml(node.children, ctx)}</p>`;
 
     case 'blockquote':
-      return `<blockquote${idAttr()}>\n${node.children.map((c) => blockToXhtml(c, ctx, nextId)).join('\n')}\n</blockquote>`;
+    case 'containerDirective': {
+      const alert = readAlert(node);
+      if (!alert && node.type === 'containerDirective') return '';
+      const attributes = idAttr();
+      const body = `\n${node.children.map((c) => blockToXhtml(c, ctx, nextId)).join('\n')}\n`;
+      return alert
+        ? alertHtml(alert, body, { xhtml: true, attributes })
+        : `<blockquote${attributes}>${body}</blockquote>`;
+    }
 
     case 'list': {
       const tag = node.ordered ? 'ol' : 'ul';
@@ -937,9 +956,11 @@ function generateContentOpf(params: OpfParams): string {
   }
 
   for (const chap of chapters) {
-    const overlayAttr = chap.smilFilename ? ` media-overlay="${chap.id}-overlay"` : '';
+    const chapterAttrs =
+      (chap.svg ? ' properties="svg"' : '') +
+      (chap.smilFilename ? ` media-overlay="${chap.id}-overlay"` : '');
     manifestItems.push(
-      `    <item id="${chap.id}" href="chapters/${escapeXml(chap.filename)}" media-type="application/xhtml+xml"${overlayAttr}/>`,
+      `    <item id="${chap.id}" href="chapters/${escapeXml(chap.filename)}" media-type="application/xhtml+xml"${chapterAttrs}/>`,
     );
     if (chap.smilFilename) {
       manifestItems.push(
@@ -1065,8 +1086,9 @@ function generateStylesheet(
   iconFonts: FontAwesomeFontFace[] = [],
 ): string {
   let themeVars = '';
+  let theme: Theme | undefined;
   if (themeId) {
-    const theme = resolveThemeForDoc(doc, themeId, registry);
+    theme = resolveThemeForDoc(doc, themeId, registry);
     // The page of an e-book belongs to its reader (paper, sepia, night), so
     // the theme never paints one — `--epub-bg` only records its colour for a
     // host that wants it — and only its inks that read on paper are used: a
@@ -1206,5 +1228,21 @@ li {
 .epub-media-overlay-active {
   background-color: rgba(37, 99, 235, 0.12);
 }
-`;
+${hasAlerts(doc?.children ?? []) ? `\n${alertCss(theme)}` : ''}`;
+}
+
+/**
+ * The shared alert styles, with each kind's rule and title also stated as
+ * plain colours: many e-readers know neither `var()` nor `color-mix()`. The
+ * tint stays with the shared rule, since only a reader that can mix it over
+ * its own page (sepia, night) should paint it.
+ */
+function alertCss(theme: Theme | undefined): string {
+  const colors = paperAlertColors(theme);
+  const plain = MARKDOWN_ALERT_KINDS.map(
+    (kind) =>
+      `.squisq-md-alert-${kind} { border-left: 4px solid ${colors[kind]}; }\n` +
+      `.squisq-md-alert-${kind} > .squisq-md-alert-title { color: ${colors[kind]}; }`,
+  );
+  return `${ALERT_CSS}${alertColorCss(colors)}\n${plain.join('\n')}\n`;
 }

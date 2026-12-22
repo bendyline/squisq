@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { MediaContext } from '../hooks/MediaContext';
-import type { MediaProvider } from '@bendyline/squisq/schemas';
+import { alertAccent, THEMES, type MediaProvider } from '@bendyline/squisq/schemas';
 import {
   parseMarkdown,
   type MarkdownBlockNode,
@@ -603,5 +603,32 @@ describe('MarkdownRenderer', () => {
     const { container } = render(<MarkdownRenderer nodes={[node]} htmlPolicy="trusted" />);
     expect(container.querySelector('style')).toBeNull();
     expect(container.textContent).not.toContain('font-family');
+  });
+
+  it('renders an alert with its title, icon and body instead of a quotation', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        nodes={parseNodes('> [!WARNING] Before you start\n> Back up **first**.\n\n> Just a quote.')}
+        theme={THEMES.standard}
+      />,
+    );
+    const alert = container.querySelector<HTMLElement>('.squisq-md-alert-warning')!;
+    expect(alert.getAttribute('role')).toBe('note');
+    expect(alert.querySelector('.squisq-md-alert-title')?.textContent).toBe('Before you start');
+    expect(alert.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(alert.querySelector('strong')?.textContent).toBe('first');
+    expect(alert.style.getPropertyValue('--squisq-alert-color')).toBe(
+      alertAccent(THEMES.standard, 'warning'),
+    );
+    expect(container.textContent).not.toContain('[!');
+    expect(container.querySelectorAll('blockquote')).toHaveLength(1);
+  });
+
+  it('renders a note directive as the same alert, and other directives as before', () => {
+    const { container } = render(
+      <MarkdownRenderer nodes={parseNodes(':::tip\nUse it.\n:::\n\n:::aside\nText.\n:::')} />,
+    );
+    expect(container.querySelector('.squisq-md-alert-tip')?.textContent).toBe('TipUse it.');
+    expect(container.querySelector('.squisq-md-directive-aside')?.textContent).toBe('Text.');
   });
 });

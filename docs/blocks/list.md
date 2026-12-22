@@ -26,7 +26,8 @@ If the paragraphs matter too, use Content, which shows both.
 - **List** — every item of every list in the body, in order. A bulleted list keeps bullets; a
   numbered list shows `1.` `2.` `3.` Bold, italics, and links inside an item are kept.
 - **Nested items** — shown as extra lines inside their parent item, without their own markers.
-- **Paragraphs and other prose** — not drawn on the slide. They still count toward the slide's
+- **A short line above the list** — sits under the title, as the list's introduction.
+- **Other paragraphs** — not drawn on the slide. They still count toward the slide's
   timing and the teleprompter in [Narrate](../guide/display-modes.md#narrate), and they stay in
   Word, PDF, and EPUB exports.
 - **An image** — the first one becomes an accent strip down the left edge (along the bottom on a
@@ -35,7 +36,8 @@ If the paragraphs matter too, use Content, which shows both.
 A section tagged `{[list]}` whose body has no list is shown as ordinary content, so its paragraphs
 are kept rather than replaced by sample items.
 
-A heading whose body is only a list becomes a List automatically, so the tag is optional there.
+A heading whose body is a list, or a short line and a list, becomes a List automatically, so the tag
+is optional there.
 See [automatic templates](../guide/markup.md#automatic-templates).
 
 ## Examples

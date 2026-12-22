@@ -46,6 +46,7 @@ import {
 } from '../utils/themeUtils.js';
 import { DIAGRAM_LABEL_LINE_HEIGHT, fitDiagramLabel } from '../utils/diagramText.js';
 import { createBackgroundLayer, fitProse, type ProseFit } from './captionUtils.js';
+import { frame as lockupFrame } from './conceptBlocks.js';
 import { layoutGraph } from '@bendyline/squisq-graph';
 import {
   anchorPoint,
@@ -69,16 +70,13 @@ const PADDING = 80;
 // broke two ways: a long heading rendered as one unwrapped line running past
 // both frame edges, and an unconsumed image / mermaid fence (which the
 // materializer paints as an overlay card in the lower-right) landed on top
-// of the shapes. The helpers below measure the title, pick the region of
-// the frame the media card leaves free, and surface the block's own prose
-// as a muted description under the canvas instead of dropping it.
+// of the shapes. The helpers below set the title in the headline lockup every
+// other slide has (`conceptBlocks.frame`), pick the region of the frame the
+// media card leaves free, and surface the block's own prose as a muted
+// description under the canvas instead of dropping it.
 
 /** Frame padding shared by the canvas templates. */
 export const CANVAS_PADDING = PADDING;
-const CANVAS_TITLE_LINE_HEIGHT = 1.15;
-const CANVAS_TITLE_MAX_LINES = 2;
-/** Space between the title's last line and the top of the canvas. */
-const CANVAS_TITLE_GAP_PX = 60;
 const CANVAS_DESCRIPTION_LINE_HEIGHT = 1.35;
 const CANVAS_DESCRIPTION_MAX_LINES = 3;
 /** Space between the canvas bottom and the description's first line. */
@@ -100,14 +98,14 @@ export interface CanvasRegion {
 }
 
 export interface CanvasFrame {
-  /** Pixel region the title + canvas + description lockup may occupy. */
+  /** Pixel region the headline, canvas and description may occupy. */
   region: CanvasRegion;
-  /** Measured title, when the block has one. */
-  title?: ProseFit & { widthPx: number };
+  /** The accent rule and headline, when the block has a title. */
+  lockup: Layer[];
   /** Measured body prose, when the block has any. */
   description?: { text: string; fit: ProseFit; widthPx: number };
-  /** Title height plus its gap to the canvas (0 without a title). */
-  titleBlockPx: number;
+  /** Where the canvas may start: beneath the headline, or the region's padding. */
+  contentTop: number;
   /** Gap plus description height (0 without a description). */
   descriptionBlockPx: number;
   /** Width the scaled canvas may occupy. */
@@ -122,8 +120,6 @@ export interface CanvasPlacement {
   scale: number;
   scaledW: number;
   scaledH: number;
-  /** Top of the whole lockup (title, or canvas when untitled). */
-  groupTop: number;
   /** Viewport-pixel origin of the scaled canvas. */
   offsetX: number;
   offsetY: number;
@@ -221,8 +217,7 @@ function freeRegion(
 
 /**
  * Measure everything that competes with the canvas for frame space: the
- * region left free by an unconsumed-media overlay, the wrapped title
- * (stepped down so a long heading stays within two lines) and the block's
+ * region left free by an unconsumed-media overlay, the headline and the block's
  * prose description (shrunk, then line-clamped, to a short caption band).
  */
 export function planCanvasFrame(
@@ -240,19 +235,22 @@ export function planCanvasFrame(
   const region = freeRegion(viewport, mediaRect);
   const innerWidth = Math.max(1, region.width - PADDING * 2);
 
-  let titleFit: CanvasFrame['title'];
-  if (title) {
-    const baseFontSize = themedFontSize(40, context, true);
-    const fit = fitProse({
-      text: title,
-      baseFontSize,
-      minFontSize: Math.round(baseFontSize * 0.7),
-      maxWidthPx: innerWidth,
-      maxHeightPx: CANVAS_TITLE_MAX_LINES * baseFontSize * CANVAS_TITLE_LINE_HEIGHT,
-      lineHeight: CANVAS_TITLE_LINE_HEIGHT,
-    });
-    titleFit = { ...fit, widthPx: innerWidth };
-  }
+  // The headline keeps its margins at the frame's edges and stops short of
+  // a media card beside it.
+  const headed = title
+    ? lockupFrame({ title }, context, {
+        ...(region.x > 0 ? { left: region.x + PADDING } : {}),
+        ...(region.width < viewport.width - region.x
+          ? { right: region.x + region.width - PADDING }
+          : {}),
+      })
+    : undefined;
+  const lockup = (headed?.layers ?? [])
+    .filter((layer) => layer.id !== 'bg')
+    .map((layer) => ({
+      ...layer,
+      position: { ...layer.position, y: Number(layer.position.y) + region.y },
+    }));
 
   let description: CanvasFrame['description'];
   const descriptionText = canvasDescriptionText(context.block);
@@ -274,23 +272,23 @@ export function planCanvasFrame(
     description = { text: descriptionText, fit, widthPx };
   }
 
-  const titleBlockPx = titleFit ? titleFit.heightPx + CANVAS_TITLE_GAP_PX : 0;
+  const contentTop = headed ? region.y + headed.top : region.y + PADDING;
   const descriptionBlockPx = description ? CANVAS_DESCRIPTION_GAP_PX + description.fit.heightPx : 0;
   return {
     region,
-    ...(titleFit ? { title: titleFit } : {}),
+    lockup,
     ...(description ? { description } : {}),
-    titleBlockPx,
+    contentTop,
     descriptionBlockPx,
     availW: innerWidth,
-    availH: Math.max(1, region.height - PADDING * 2 - titleBlockPx - descriptionBlockPx),
+    availH: Math.max(1, region.y + region.height - PADDING - contentTop - descriptionBlockPx),
     ...(mediaRect ? { mediaRect } : {}),
   };
 }
 
 /**
- * Fit author-unit content of `contentW × contentH` into the frame and centre
- * the title + canvas + description lockup as one group inside the region.
+ * Fit author-unit content of `contentW × contentH` into the room beneath the
+ * headline and centre it, with its description, there.
  */
 export function placeCanvasGroup(
   frame: CanvasFrame,
@@ -300,54 +298,21 @@ export function placeCanvasGroup(
   const scale = Math.min(frame.availW / contentW, frame.availH / contentH, CANVAS_MAX_SCALE);
   const scaledW = contentW * scale;
   const scaledH = contentH * scale;
-  const groupH = frame.titleBlockPx + scaledH + frame.descriptionBlockPx;
-  const groupTop = frame.region.y + Math.max(PADDING / 2, (frame.region.height - groupH) / 2);
   const offsetX = frame.region.x + PADDING + (frame.availW - scaledW) / 2;
-  const offsetY = groupTop + frame.titleBlockPx;
+  const offsetY = frame.contentTop + (frame.availH - scaledH) / 2;
   return {
     scale,
     scaledW,
     scaledH,
-    groupTop,
     offsetX,
     offsetY,
     descriptionY: offsetY + scaledH + CANVAS_DESCRIPTION_GAP_PX,
   };
 }
 
-/** Title layer for a canvas: top-left anchored, wrapped and clamped to two lines. */
-export function canvasTitleLayer(
-  id: string,
-  text: string,
-  frame: CanvasFrame,
-  placement: CanvasPlacement,
-  context: TemplateContext,
-): TextLayer | undefined {
-  const fit = frame.title;
-  if (!fit) return undefined;
-  return {
-    type: 'text',
-    id,
-    content: {
-      text,
-      style: {
-        fontSize: fit.fontSize,
-        fontFamily: getThemeFont(context, 'title'),
-        fontWeight: 'bold',
-        color: context.theme.colors.text,
-        textAlign: 'center',
-        lineHeight: CANVAS_TITLE_LINE_HEIGHT,
-        maxLines: fit.maxLines ?? CANVAS_TITLE_MAX_LINES,
-        shrinkToFit: true,
-      },
-    },
-    position: {
-      x: frame.region.x + PADDING,
-      y: placement.groupTop,
-      width: fit.widthPx,
-      anchor: 'top-left',
-    },
-  };
+/** The accent rule and headline over a canvas, the headline under its own id. */
+export function canvasTitleLayers(id: string, frame: CanvasFrame): Layer[] {
+  return frame.lockup.map((layer) => (layer.id === 'title' ? { ...layer, id } : layer));
 }
 
 /** Muted description under the canvas, centred in the region. */
@@ -636,11 +601,7 @@ export function diagramBlock(input: DiagramBlockInput, context: TemplateContext)
 
   const layers: Layer[] = [...background];
 
-  // Optional title above the diagram.
-  if (input.title) {
-    const titleLayer = canvasTitleLayer('diagram-title', input.title, frame, placement, context);
-    if (titleLayer) layers.push(titleLayer);
-  }
+  layers.push(...canvasTitleLayers('diagram-title', frame));
 
   const containers = resolved.nodes
     .filter((n) => n.isContainer)

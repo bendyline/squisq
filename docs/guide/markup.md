@@ -24,6 +24,7 @@ Squiggly Square reads CommonMark plus GitHub's extensions.
 | `-`, `*`, or `1.` at the start of a line | Bulleted and numbered lists, nested by indenting                       |
 | `- [ ]` and `- [x]`                      | Task lists with checkboxes                                             |
 | `>` at the start of a line               | Blockquotes                                                            |
+| `> [!NOTE]` and four more kinds          | [Alerts](#alerts), with an icon and a color                            |
 | A pipe table with a `---` row            | Tables; `:--`, `:-:`, and `--:` set column alignment                   |
 | `[^1]` and `[^1]: The note.`             | Footnotes                                                              |
 | `H<sub>2</sub>O`, `mc<sup>2</sup>`       | Subscript and superscript                                              |
@@ -44,6 +45,36 @@ recognized video players — is removed when the document is shown.
 > Put a space after a colon in prose. A colon immediately followed by a letter, as in
 > `ratio:high`, is read as a Markdown directive, and the word after the colon disappears from the
 > rendered views. `Note: high` and times like `10:30` are fine.
+
+### Alerts
+
+An alert sets something apart from the text around it. Write a blockquote whose first line is a
+marker, the same way you would on GitHub:
+
+```markdown preview
+## Set up the reader
+
+Install the app and sign in with your work account.
+
+> [!NOTE]
+> You need version 24 or later. Older versions open the file but cannot save it.
+
+Then open the shared folder and choose a document.
+```
+
+There are five kinds, from least to most urgent: `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`
+and `[!CAUTION]`. Each has its own icon and takes its color from the theme.
+
+- **A title of your own** — put it after the marker: `> [!TIP] Shortcut`. The alert's text starts on
+  the next line.
+- **More than a sentence** — an alert can hold paragraphs, lists and code, like any blockquote.
+- **The block form** — `:::note`, the text, then `:::` on a line of its own means the same thing, and
+  `:::note[Shortcut]` gives it a title. `info`, `hint` and `danger` are read as note, tip and caution.
+- **A slide to itself** — when a section holds one alert and nothing else, it becomes a
+  [Callout](../blocks/callout.md).
+
+Alerts stay alerts everywhere: on slides and pages, in the Document view, and in Word, PDF,
+PowerPoint, EPUB and HTML exports.
 
 ### Picture fences
 
@@ -270,17 +301,25 @@ under it, and when the body is clearly one kind of thing it picks the matching t
 | One ASCII box diagram fence                                            | [Diagram](../blocks/diagram.md)                                                                      |
 | One ASCII timeline fence                                               | [Timeline](../blocks/timeline.md)                                                                    |
 | One ASCII tree fence                                                   | [Tree](../blocks/tree.md)                                                                            |
+| One [alert](#alerts)                                                   | [Callout](../blocks/callout.md)                                                                      |
+| Two titled lists                                                       | [Compare](../blocks/compare.md)                                                                      |
+| Three to five titled lists                                             | [Groups](../blocks/groups.md)                                                                        |
+| Lines that answer each other (Myth and Fact, question and answer)      | [Pairs](../blocks/pairs.md)                                                                          |
+| A short passage and one table, code sample or quotation                | [Insight](../blocks/insight.md)                                                                      |
 | One table                                                              | [Data Table](../blocks/dataTable.md)                                                                 |
 | One video — a video file or a YouTube or Vimeo link — and nothing else | [Video with Caption](../blocks/videoWithCaption.md)                                                  |
 | Two to four images, with no other text                                 | [Photo Grid](../blocks/photoGrid.md)                                                                 |
 | Paragraphs that include an image                                       | [Left Feature](../blocks/leftFeature.md) and [Right Feature](../blocks/rightFeature.md), alternating |
 | One blockquote                                                         | [Quote](../blocks/quote.md)                                                                          |
 | A short line built around a figure (`18%`, `$2.3M`, `3×`)              | [Stat Highlight](../blocks/statHighlight.md)                                                         |
-| One list                                                               | [List](../blocks/list.md), or [the drawing its shape suggests](#lists-that-draw-themselves)          |
+| One list, or a short line and a list                                   | [List](../blocks/list.md), or [the drawing its shape suggests](#lists-that-draw-themselves)          |
 
-The rules are checked in that order, and they're deliberately strict: the body must be _only_
-that one thing. A table with an introductory paragraph above it, or a list followed by a closing
-sentence, keeps the default and shows everything as written.
+The rules are deliberately strict: the body must be _only_ what the table describes, and short
+enough to draw without leaving anything out. A section with two tables, or a list between two long
+paragraphs, keeps the default and shows everything as written.
+
+A **titled list** is a list with a line of its own above it: a bold line, a line that ends in a
+colon, or a few plain words. One list whose items each hold a list counts the same way.
 
 ```markdown preview
 ## Catch by species
@@ -290,6 +329,18 @@ sentence, keeps the default and shows everything as written.
 | Herring  |    412 |
 | Cod      |    198 |
 | Mackerel |    155 |
+
+## Repairs
+
+**Done**
+
+- East quay fenders
+- Harbor lights
+
+**Next**
+
+- The slipway winch
+- Crane inspection
 
 ## The skipper's view
 
@@ -360,18 +411,25 @@ A drawing is only chosen when the list itself makes the relationship clear, and 
 would lose something: a list with more than six items, with links, pictures or task boxes in it, or
 with sub-items more than one level deep stays a list. Where the order matters and the items don't settle
 it — is the first layer the core or the crust? — the list stays a list too, and the drawing is
-offered in the editor's template picker instead. A sub-item becomes its item's detail, so
+offered in the editor's template picker instead. Sub-items become the points beneath their item, and
+a short sentence above the list becomes the line under the headline:
 
-```markdown
+```markdown preview
+## How the pier gets built
+
+Work starts in March and never closes the ferry.
+
 1. Survey
    - Count trips at six points
+   - Map the drains
 2. Build
+   - One lane at a time
+3. Open
 ```
 
-reads as `Survey: Count trips at six points`, then `Build`.
-
-To keep every list a plain list while leaving the other automatic templates on, set
-`squisq-auto-templates: structural` in the frontmatter.
+To keep every list a plain list, and to leave the shapes made of several parts (Compare, Groups,
+Pairs and Insight) as ordinary content, set `squisq-auto-templates: structural` in the frontmatter.
+Tables, pictures, quotations, alerts and diagrams still get their templates.
 
 ### Turning automatic templates off
 

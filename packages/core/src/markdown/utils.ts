@@ -128,7 +128,11 @@ export function extractPlainText(
   // same way and cells are spaced, so a table projects as readable lines
   // ("Segment Before After") instead of one fused word ("SegmentBeforeAfter").
   const separator =
-    node.type === 'list' || node.type === 'listItem' || node.type === 'table'
+    node.type === 'list' ||
+    node.type === 'listItem' ||
+    node.type === 'table' ||
+    node.type === 'blockquote' ||
+    node.type === 'containerDirective'
       ? '\n'
       : node.type === 'tableRow'
         ? ' '

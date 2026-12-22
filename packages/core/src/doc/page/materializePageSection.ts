@@ -286,12 +286,15 @@ function unconsumedRichContent(
     chart &&
     (node.type === 'paragraph' || node.type === 'list' || node.type === 'blockquote') &&
     !isLinkTo(node, dataLink);
+  // A section that shows its body as written already holds these nodes.
+  const inBody = new Set(draft.slots.body?.markdown);
   const markdown = block.contents.filter(
     (node) =>
-      (isWidgetFence(node, widgetFenceLangs) && !drawnByCanvas(node)) ||
-      (!templateHasMedia && markdownNodeContainsMedia(node)) ||
-      isUnplayedVideo(node) ||
-      isChartProse(node),
+      !inBody.has(node) &&
+      ((isWidgetFence(node, widgetFenceLangs) && !drawnByCanvas(node)) ||
+        (!templateHasMedia && markdownNodeContainsMedia(node)) ||
+        isUnplayedVideo(node) ||
+        isChartProse(node)),
   );
   if (markdown.length === 0) return undefined;
   return {

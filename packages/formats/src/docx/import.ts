@@ -27,7 +27,11 @@ import {
   splitHeaderFooterZones,
   type HeaderFooterAlign,
 } from '@bendyline/squisq/doc';
-import { findBlockVideoEmbed, stringifyMarkdown } from '@bendyline/squisq/markdown';
+import {
+  findBlockVideoEmbed,
+  MARKDOWN_ALERT_KINDS,
+  stringifyMarkdown,
+} from '@bendyline/squisq/markdown';
 import { readWordVideo } from './videoEmbed.js';
 import type {
   MarkdownDocument,
@@ -63,6 +67,7 @@ import {
   getPartRelationships,
   requireMainPartPath,
 } from '../ooxml/reader.js';
+import { alertBlockquote } from '../shared/alerts.js';
 import { renumberFootnotes } from '../shared/footnotes.js';
 import type { OoxmlOpenOptions } from '../ooxml/reader.js';
 import type { OoxmlPackage, Relationship } from '../ooxml/types.js';
@@ -72,6 +77,7 @@ import type { ContentContainer } from '@bendyline/squisq/storage';
 import { buildContainer } from '../shared/container.js';
 import { extToMime } from '../shared/images.js';
 import {
+  ALERT_STYLE_IDS,
   HEADING_STYLE_MAP,
   QUOTE_STYLE_IDS,
   CODE_STYLE_IDS,
@@ -626,7 +632,7 @@ async function convertBlockElements(
       }
       i++;
     } else if (localName === 'tbl') {
-      const table = await convertTable(el, ctx);
+      const table = (await convertAlertTable(el, ctx)) ?? (await convertTable(el, ctx));
       if (table) result.push(table);
       i++;
     } else if (localName === 'sdt') {
@@ -1298,6 +1304,23 @@ function getNumPr(el: Element): NumPrInfo | null {
 // ============================================
 // Table Conversion
 // ============================================
+
+/** The alert a one-cell table is, when an alert's title paragraph heads it; else null. */
+async function convertAlertTable(
+  tblEl: Element,
+  ctx: ImportContext,
+): Promise<MarkdownBlockquote | null> {
+  const rows = getAllChildElements(tblEl, 'tr');
+  const cells = rows.length === 1 ? getAllChildElements(rows[0]!, 'tc') : [];
+  if (cells.length !== 1) return null;
+  const blocks = Array.from(cells[0]!.children).filter((child) => child.localName !== 'tcPr');
+  const [title, ...body] = blocks;
+  if (title?.localName !== 'p') return null;
+  const styleId = getParagraphStyleId(getFirstChildElement(title, 'pPr'));
+  const kind = MARKDOWN_ALERT_KINDS.find((name) => ALERT_STYLE_IDS[name] === styleId);
+  if (!kind) return null;
+  return alertBlockquote(kind, getElementTextContent(title), await convertBlockElements(body, ctx));
+}
 
 async function convertTable(tblEl: Element, ctx: ImportContext): Promise<MarkdownTable | null> {
   const rows: MarkdownTableRow[] = [];

@@ -20,13 +20,19 @@ import StarterKit from '@tiptap/starter-kit';
 import Table from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import { AlignedTableCell, AlignedTableHeader } from './tiptap/alignedTableCells';
+import { AlertExtension } from './alerts/AlertExtension';
 import { CodeFenceSource } from './tiptap/codeFenceSource';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import Link from '@tiptap/extension-link';
 import { WikiLink } from './WikiLink';
 import Placeholder from '@tiptap/extension-placeholder';
-import { resolveFontFamily, FONT_FALLBACKS, VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
+import {
+  alertAccents,
+  resolveFontFamily,
+  FONT_FALLBACKS,
+  VIEWPORT_PRESETS,
+} from '@bendyline/squisq/schemas';
 import { DEFAULT_THEME, flattenBlocks, markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import type { MarkdownWrapState } from '@bendyline/squisq/markdown';
@@ -78,8 +84,7 @@ import {
 import { saveLibraryTemplate } from './customTemplates/library';
 import { useDocCustomTemplates } from './customTemplates/useDocCustomTemplates';
 import type { CustomTemplateDefinition, MediaProvider } from '@bendyline/squisq/schemas';
-import { profileBlockContents, recommendTemplatesForBlock } from '@bendyline/squisq/recommend';
-import { findBlockSliceByHeadingIndex } from './blockSlice';
+import { findBlockSliceByHeadingIndex, recommendTemplatesForSlice } from './blockSlice';
 import { frontmatterEndOffset, stripFrontmatter } from './frontmatter';
 import { lineToOffset } from './blockRange';
 import { ingestForWrite, persistFromWrite } from './wrapPolicy';
@@ -498,6 +503,7 @@ export function WysiwygEditor({
       }),
       HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
       CodeFenceSource,
+      AlertExtension,
       Superscript,
       Subscript,
       MarkdownEscape,
@@ -1208,6 +1214,8 @@ export function WysiwygEditor({
       out['--squisq-theme-text'] = colors.text;
       out['--squisq-theme-text-muted'] = colors.textMuted;
       out['--squisq-theme-primary'] = colors.primary;
+      for (const [kind, color] of Object.entries(alertAccents(activeTheme)))
+        out[`--squisq-theme-alert-${kind}`] = color;
     }
     return out as CSSProperties;
   }, [activeTheme, themeInheritance]);
@@ -1286,9 +1294,7 @@ export function WysiwygEditor({
               // reflects `editorSource` — the active block's slice in block
               // mode, the full document otherwise.
               const slice = findBlockSliceByHeadingIndex(editorSource, badgeMenu.headingIndex);
-              if (!slice) return undefined;
-              const profile = profileBlockContents(slice);
-              return recommendTemplatesForBlock(profile, TEMPLATE_NAMES).recommended;
+              return slice ? recommendTemplatesForSlice(slice, TEMPLATE_NAMES) : undefined;
             })()}
             previewSource={badgePreviewSource}
             onOpenDesigner={() => {

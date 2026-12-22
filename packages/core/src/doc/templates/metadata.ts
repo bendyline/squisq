@@ -45,6 +45,20 @@ export const TEMPLATE_METADATA: Record<string, TemplateMetadata> = {
     label: 'Content',
     description: 'Shows a heading and the complete body in a loss-averse content-first layout.',
   },
+  insight: {
+    label: 'Insight',
+    description:
+      'A takeaway beside the table, list, code or quote that shows it; a table of numbers becomes a chart.',
+  },
+  keyPoint: {
+    label: 'Key Point',
+    description:
+      'Sets the one sentence that matters large, with everything that supports it beneath.',
+  },
+  callout: {
+    label: 'Callout',
+    description: 'A note, tip, important point, warning or caution, with its icon and color.',
+  },
   statHighlight: {
     label: 'Stat Highlight',
     description: 'Showcases a single key number or metric with supporting context.',
@@ -141,6 +155,19 @@ export const TEMPLATE_METADATA: Record<string, TemplateMetadata> = {
   matrix: {
     label: 'Matrix',
     description: 'Places four ideas on two axes as a two-by-two grid.',
+  },
+  compare: {
+    label: 'Compare',
+    description:
+      'Sets two titled lists against each other as facing panels; pros and cons get ticks and crosses.',
+  },
+  groups: {
+    label: 'Groups',
+    description: 'Shows two to five titled lists side by side as columns.',
+  },
+  pairs: {
+    label: 'Pairs',
+    description: 'One row per pair: myth and fact, problem and solution, question and answer.',
   },
   photoGrid: {
     label: 'Photo Grid',

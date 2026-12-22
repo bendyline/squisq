@@ -2,20 +2,21 @@ import type {
   Block,
   CustomTemplateDefinition,
   DocBlock,
+  Layer,
   MediaProvider,
   Theme,
   ViewportConfig,
 } from '@bendyline/squisq/schemas';
 import {
   coerceTemplateParams,
+  CONCEPT_SPECS,
+  conceptDowngrade,
   deriveTemplateInputs,
   extractBodyPlainText,
   extractEmbeddedVideos,
   extractHostedVideos,
   extractBlockquoteText,
   extractImages,
-  extractListItems,
-  extractTableFromContents,
   isPictureFence,
   materializeBlockLayers,
   type MaterializeBlockLayersOptions,
@@ -109,12 +110,66 @@ export function resolveTemplateContentPreviewResult(
       return { visual: null, warning: materialized.diagnostic.message };
     }
     if (layers.length === 0) return { visual: null, warning };
+    // The block's own template always shows as it draws today. Another one
+    // that would draw some other picture says so instead of posing as it.
+    if (!sameTemplate) {
+      const instead = drawsInstead(templateName, candidate, layers);
+      if (instead) return { visual: null, warning: instead };
+    }
     return {
       visual: { ...candidate, layers },
     };
   } catch {
     return { visual: null, warning };
   }
+}
+
+/** What a body has to hold for each template that reads a whole body. */
+const BODY_SHAPE_NEEDS: Readonly<Record<string, string | undefined>> = {
+  insight: 'Needs a short paragraph with a table, list, code or quote beside it.',
+  keyPoint: 'Needs a few sentences of prose.',
+  callout: 'Needs some text.',
+  compare: 'Needs two titled lists.',
+  groups: 'Needs two to five titled lists.',
+  pairs: 'Needs pairs, such as questions with their answers or a table with two columns.',
+};
+
+const isConceptTemplate = (name: string): name is keyof typeof CONCEPT_SPECS =>
+  Object.prototype.hasOwnProperty.call(CONCEPT_SPECS, name);
+
+/**
+ * Why `templateName` would draw a different picture from its own here, as a
+ * sentence, or `undefined` when it draws itself: a matrix without four ideas
+ * draws cards, and a comparison too long for its panels is shown as content.
+ */
+function drawsInstead(
+  templateName: string,
+  candidate: Block,
+  layers: readonly Layer[],
+): string | undefined {
+  const { items, groups } = {
+    ...candidate,
+    ...candidate.templateData,
+  } as { items?: unknown; groups?: unknown };
+  if (isConceptTemplate(templateName)) {
+    const downgrade = conceptDowngrade(templateName, Array.isArray(items) ? items : undefined);
+    if (!downgrade) return undefined;
+    const drawn =
+      downgrade.drawsAs === 'list'
+        ? 'a list'
+        : downgrade.drawsAs === 'process'
+          ? 'a process'
+          : downgrade.drawsAs;
+    return `This would be drawn as ${drawn}: ${downgrade.reason}.`;
+  }
+  if (!BODY_SHAPE_NEEDS[templateName]) return undefined;
+  if (templateName === 'compare' && Array.isArray(groups) && groups.length > 2) {
+    return `This would be drawn as groups: a comparison sets two lists and this has ${groups.length}.`;
+  }
+  // `body` is the content template's text layer: the drawing had no room.
+  return layers.some((layer) => layer.id === 'body')
+    ? 'This would be shown as content: the section is too long for the drawing.'
+    : undefined;
 }
 
 function buildTemplatePreviewInputs(
@@ -197,12 +252,16 @@ function buildTemplatePreviewInputs(
             ? deriveTemplateInputs(templateName, headingText, contents, { placeholders: false })
             : null,
       };
-    case 'twoColumn':
+    case 'twoColumn': {
+      const derived = deriveTemplateInputs(templateName, headingText, contents, {
+        placeholders: false,
+      });
+      const hasColumns = !!(derived?.left ?? provided.left) && !!(derived?.right ?? provided.right);
       return {
-        inputs:
-          deriveTwoColumnInputs(block, headingText, bodyText) ??
-          (provided.left && provided.right ? {} : null),
+        inputs: hasColumns ? (derived ?? {}) : null,
+        ...(hasColumns ? {} : { warning: 'Needs a list of exactly two short or labelled items.' }),
       };
+    }
     case 'dateEvent':
       if (!hasAuthoredHeadingInput && !hasTextOrNumber(provided.date) && !DATE_RE.test(text)) {
         return { inputs: null, warning: 'No date found in this block' };
@@ -211,12 +270,13 @@ function buildTemplatePreviewInputs(
         inputs: deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }),
       };
     case 'comparisonBar': {
-      const comparisonInputs =
-        deriveComparisonInputs(block) ??
-        (hasTextOrNumber(provided.leftValue) && hasTextOrNumber(provided.rightValue) ? {} : null);
+      // The bars come from the block's own values, never from its body.
+      const hasValues = hasTextOrNumber(provided.leftValue) && hasTextOrNumber(provided.rightValue);
       return {
-        inputs: comparisonInputs,
-        ...(comparisonInputs ? {} : { warning: 'No stat found in this block' }),
+        inputs: hasValues ? {} : null,
+        ...(hasValues
+          ? {}
+          : { warning: 'Needs two values in its block tag: leftValue and rightValue.' }),
       };
     }
     case 'leftFeature':
@@ -345,25 +405,49 @@ function buildTemplatePreviewInputs(
         ...(inputs ? {} : { warning: 'No list found in this block' }),
       };
     }
-    default:
-      return {
-        inputs: deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }),
-      };
+    case 'insight':
+    case 'keyPoint':
+    case 'callout':
+    case 'compare':
+    case 'groups':
+    case 'pairs': {
+      const derived = deriveTemplateInputs(templateName, headingText, contents, {
+        placeholders: false,
+      });
+      const authored = {
+        insight: hasText(provided.takeaway),
+        keyPoint: hasText(provided.point),
+        callout: hasText(provided.text),
+        compare: Array.isArray(provided.groups) && provided.groups.length > 0,
+        groups: Array.isArray(provided.groups) && provided.groups.length > 0,
+        pairs: Array.isArray(provided.pairs) && provided.pairs.length > 0,
+      }[templateName];
+      const inputs = derived ?? (authored ? {} : null);
+      return { inputs, ...(inputs ? {} : { warning: BODY_SHAPE_NEEDS[templateName] }) };
+    }
+    default: {
+      const inputs = deriveTemplateInputs(templateName, headingText, contents, {
+        placeholders: false,
+      });
+      if (inputs || !isConceptTemplate(templateName)) return { inputs };
+      const authored = Array.isArray(provided.items) && provided.items.length > 0;
+      return authored ? { inputs: {} } : { inputs: null, warning: 'No list found in this block' };
+    }
   }
 }
 
 /** Body media a feature template can lead with: pictures, clips, players, diagrams. */
 function hasVisualFeature(contents: Block['contents'], headingText: string): boolean {
+  // Only drawn fences: a plain list can be read as a tree, but a feature
+  // template sets it as text.
+  const fences = (contents ?? []).filter((node) => node.type === 'code');
   return (
     extractImages(contents, 1).length > 0 ||
     extractEmbeddedVideos(contents, 1).length > 0 ||
     extractHostedVideos(contents, 1).length > 0 ||
-    (contents ?? []).some(
-      (node) => node.type === 'code' && isPictureFence(node) && !!node.value.trim(),
-    ) ||
+    fences.some((node) => isPictureFence(node) && !!node.value.trim()) ||
     ['diagram', 'tree', 'timeline'].some(
-      (template) =>
-        !!deriveTemplateInputs(template, headingText, contents, { placeholders: false }),
+      (template) => !!deriveTemplateInputs(template, headingText, fences, { placeholders: false }),
     )
   );
 }
@@ -383,83 +467,6 @@ function derivePullQuoteInputs(
       alt: image.alt || headingText,
     },
   };
-}
-
-function deriveTwoColumnInputs(
-  block: Block,
-  headingText: string,
-  bodyText: string,
-): Record<string, unknown> | null {
-  const items = extractListItems(block.contents);
-  if (items.length >= 2) {
-    return {
-      ...(headingText ? { header: headingText } : {}),
-      left: { label: trimPreviewText(items[0]) },
-      right: { label: trimPreviewText(items[1]) },
-    };
-  }
-
-  const chunks = bodyText
-    .split(/\n{2,}|\n|(?<=[.!?])\s+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (headingText && chunks.length >= 1) {
-    return {
-      left: { label: trimPreviewText(headingText) },
-      right: { label: trimPreviewText(chunks[0]) },
-    };
-  }
-  if (chunks.length >= 2) {
-    return {
-      left: { label: trimPreviewText(chunks[0]) },
-      right: { label: trimPreviewText(chunks[1]) },
-    };
-  }
-  return null;
-}
-
-function deriveComparisonInputs(block: Block): Record<string, unknown> | null {
-  const table = extractTableFromContents(block.contents);
-  if (table) {
-    const values = table.rows
-      .map((row) => ({
-        label: row[0] || 'Value',
-        value: parseNumericValue(row.slice(1).join(' ')),
-      }))
-      .filter((row): row is { label: string; value: number } => row.value !== null);
-    if (values.length >= 2) {
-      return {
-        leftLabel: trimPreviewText(values[0].label, 24),
-        leftValue: values[0].value,
-        rightLabel: trimPreviewText(values[1].label, 24),
-        rightValue: values[1].value,
-      };
-    }
-  }
-
-  const bodyText = extractBodyPlainText(block.contents);
-  const matches = Array.from(bodyText.matchAll(new RegExp(NUMBER_RE.source, 'gi')))
-    .map((match) => parseNumericValue(match[0]))
-    .filter((value): value is number => value !== null);
-  if (matches.length < 2) return null;
-
-  return {
-    leftLabel: 'A',
-    leftValue: matches[0],
-    rightLabel: 'B',
-    rightValue: matches[1],
-  };
-}
-
-function parseNumericValue(raw: string): number | null {
-  const normalized = raw
-    .replace(/[$\u20ac\u00a3\u00a5,%\u2030]/g, '')
-    .replace(/,/g, '')
-    .trim();
-  const match = normalized.match(/-?\d+(?:\.\d+)?/);
-  if (!match) return null;
-  const value = Number.parseFloat(match[0]);
-  return Number.isFinite(value) ? value : null;
 }
 
 function hasTextOrNumber(value: unknown): boolean {
@@ -486,10 +493,4 @@ function firstLine(value: string): string {
       .map((line) => line.trim())
       .find(Boolean) ?? ''
   );
-}
-
-function trimPreviewText(value: string, max = 72): string {
-  const normalized = value.replace(/\s+/g, ' ').trim();
-  if (normalized.length <= max) return normalized;
-  return `${normalized.slice(0, max - 1).trimEnd()}...`;
 }

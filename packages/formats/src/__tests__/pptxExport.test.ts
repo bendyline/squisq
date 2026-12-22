@@ -1004,7 +1004,7 @@ describe('docToPptx — native tables', () => {
     // written as lines of spaced words ("Item Cost Notes").
     const doc = markdownToDoc(
       parseMarkdown(
-        '## Budget\n\nWhat we expect to spend.\n\n| Item | Cost | Notes |\n| --- | --: | --- |\n' +
+        '## Budget {[content]}\n\nWhat we expect to spend.\n\n| Item | Cost | Notes |\n| --- | --: | --- |\n' +
           '| Venue | 1200 | Deposit paid |\n| Catering | 800 | |\n\nPrices include tax.\n',
       ),
       { articleId: 'body-table', generateCoverBlock: false },

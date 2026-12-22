@@ -204,6 +204,50 @@ const CONCEPT_TEMPLATES = [
   'matrix',
 ] as const;
 
+/** Bodies of several parts, for the templates that draw them whole (`groupBlocks.ts`, `proseBlocks.ts`). */
+const TITLED_LISTS_2 = `The council weighed both sides in May.
+
+**Pros**
+
+- Weekend foot traffic doubles
+- The promenade is 13 dB quieter
+- The evening ferry pays for itself
+
+**Cons**
+
+- Two seasons of roadworks on the harbor side
+- A busier bypass at the evening peak`;
+
+const TITLED_LISTS_4 = `**Survey**
+
+- Count trips at six points
+- Map drainage and the tidal range
+
+**Design**
+
+- A shared surface with tactile edges
+- A protected cycle track
+
+**Build**
+
+- One lane at a time
+- Ferry access open throughout
+
+**Measure**
+
+- Dwell time against the baseline
+- Noise at the promenade edge`;
+
+const ANSWERED = `- Myth: the bypass will jam
+- Fact: speeds there did not change in a measurable way
+- Myth: merchants will lose trade
+- Fact: visits last twice as long, and shops now open until nine
+- Myth: the tidal garden will not survive a storm
+- Fact: it came through its first season with minor planting losses`;
+
+const ALERT = `> [!WARNING]
+> The lower path **floods twice a day**. Check the tide board at the east gate, or see [the timetable](https://example.org/harbor/tides).`;
+
 const LABELLED_4 = [
   'Promenade: a shared surface from the ferry to the market',
   'Cycle track: protected, on the harbor side',
@@ -314,6 +358,54 @@ export const CONTENT_VARIANTS: readonly ContentVariant[] = [
     body: bullets(SETS),
     features: ['list'],
     onlyFor: ['venn'],
+  },
+  {
+    id: 'titled-lists',
+    label: 'Two titled lists',
+    description: 'A line, then two lists for and against, each under its title.',
+    body: TITLED_LISTS_2,
+    features: ['list'],
+    onlyFor: ['compare', 'groups'],
+  },
+  {
+    id: 'titled-lists-four',
+    label: 'Four titled lists',
+    description: 'Four lists of two points, each under its title.',
+    body: TITLED_LISTS_4,
+    features: ['list'],
+    onlyFor: ['groups'],
+  },
+  {
+    id: 'answered',
+    label: 'Lines that answer each other',
+    description: 'Three myths, each followed by its fact.',
+    body: ANSWERED,
+    features: ['list'],
+    onlyFor: ['pairs'],
+  },
+  {
+    id: 'alert',
+    label: 'Alert',
+    description: 'One warning with emphasis and a link.',
+    body: ALERT,
+    features: ['text'],
+    onlyFor: ['callout', 'content'],
+  },
+  {
+    id: 'takeaway-table',
+    label: 'Takeaway and table',
+    description: 'A sentence and the table of numbers that shows it.',
+    body: `${P_SHORT}\n\n${TABLE_NUMERIC}`,
+    features: ['text', 'table', 'numeric-table'],
+    onlyFor: ['insight'],
+  },
+  {
+    id: 'takeaway-quote',
+    label: 'Takeaway and quotation',
+    description: 'A sentence and the quotation that shows it.',
+    body: `${P_SHORT}\n\n${QUOTE}`,
+    features: ['text', 'blockquote'],
+    onlyFor: ['insight'],
   },
   {
     id: 'table',
@@ -561,6 +653,36 @@ export const TEMPLATE_SEEDS: Readonly<Record<string, TemplateSeed>> = {
   hub: CONCEPT_SEED('What Draws People In', { center: 'The waterfront' }),
   venn: CONCEPT_SEED('Promenade and Bypass', undefined, ['sets']),
   matrix: CONCEPT_SEED('Where to Invest Next', { xAxis: 'Effort', yAxis: 'Impact' }, ['labelled']),
+  compare: {
+    heading: 'Should the Arterial Close?',
+    bodyExpectation: 'full',
+    variants: ['titled-lists', 'numbered-nested', 'paragraph'],
+  },
+  groups: {
+    heading: 'How the Harbor Project Is Split Up',
+    bodyExpectation: 'full',
+    variants: ['titled-lists', 'titled-lists-four', 'paragraph'],
+  },
+  pairs: {
+    heading: 'What People Feared, What Happened',
+    bodyExpectation: 'full',
+    variants: ['answered', 'paragraph'],
+  },
+  insight: {
+    heading: 'Visits Doubled in a Year',
+    bodyExpectation: 'full',
+    variants: ['takeaway-table', 'takeaway-quote', 'paragraph'],
+  },
+  keyPoint: {
+    heading: 'What the Counts Say',
+    bodyExpectation: 'full',
+    variants: ['short', 'paragraph', 'long', 'rich-inline', 'long-title', 'intl'],
+  },
+  callout: {
+    heading: 'Before You Visit',
+    bodyExpectation: 'full',
+    variants: ['alert', 'paragraph', 'long-title'],
+  },
   photoGrid: {
     heading: 'A four-image grid stresses gutters and crops',
     mediaPrefix: GRID.map((src, i) => `![Grid image ${i + 1}](${src})`).join('\n'),

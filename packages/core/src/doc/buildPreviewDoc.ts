@@ -264,6 +264,14 @@ function getTemplateDefaults(
       // `{[cycle]}` section showed its headline over an empty slide in the
       // preview, the slideshow export and PowerPoint.
       return deriveTemplateInputs(templateName, headingText, block.contents) ?? {};
+    case 'compare':
+    case 'groups':
+    case 'pairs':
+    case 'insight':
+    case 'keyPoint':
+    case 'callout':
+      // Read from the whole body, for the same reason.
+      return deriveTemplateInputs(templateName, headingText, block.contents) ?? {};
     case 'definitionCard':
       return { term: headingText, definition: body || headingText };
     case 'dateEvent':

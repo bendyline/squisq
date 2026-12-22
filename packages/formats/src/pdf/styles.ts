@@ -84,6 +84,12 @@ export const BLOCKQUOTE_INDENT = 24;
 /** Width of the blockquote left bar. */
 export const BLOCKQUOTE_BAR_WIDTH = 3;
 
+/** An alert's panel: its text stands this far in from the coloured bar… */
+export const ALERT_INDENT = 16;
+
+/** …and from its top and right edges. */
+export const ALERT_PADDING = 8;
+
 // ============================================
 // Colours (RGB 0-1)
 // ============================================

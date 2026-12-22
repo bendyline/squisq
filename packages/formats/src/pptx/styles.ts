@@ -10,6 +10,13 @@
  * Font sizes in PPTX are in hundredths of a point (centi-points).
  */
 
+import { MARKDOWN_ALERT_LABELS, type MarkdownAlertKind } from '@bendyline/squisq/markdown';
+
+/** The name of the group an alert's shapes form, by which import knows it. */
+export function alertGroupName(kind: MarkdownAlertKind): string {
+  return `Alert: ${MARKDOWN_ALERT_LABELS[kind]}`;
+}
+
 // ============================================
 // Slide Dimensions (EMU)
 // ============================================

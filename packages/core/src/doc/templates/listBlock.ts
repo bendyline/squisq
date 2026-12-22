@@ -153,7 +153,7 @@ function lockupListLayers(
 ): Layer[] {
   const { theme } = context;
   const lockup = frame(
-    { title: input.title, colorScheme: input.colorScheme },
+    { title: input.title, lead: input.lead, colorScheme: input.colorScheme },
     context,
     accent ? accentTextRegion(accent, context) : {},
   );
@@ -195,7 +195,7 @@ function lockupListLayers(
   // layout did, before it spends any type size.
   const { height: H } = context.viewport;
   const top =
-    heightAt(baseFontSize) > lockup.bottom - lockup.top
+    heightAt(baseFontSize) > lockup.bottom - lockup.top && !input.lead
       ? Math.max(H * 0.1, lockup.top - H * (lockup.portrait ? 0.05 : 0.07) + H * 0.025)
       : lockup.top;
   const availablePx = Math.max(0, lockup.bottom - top);
@@ -222,8 +222,9 @@ function lockupListLayers(
   const checks = itemChecks(context, items.length);
   const listHeightPx = heightAt(fontSize) - gapPx;
   const roomPx = lockup.bottom - H * SHORT_LIST_LIFT - top;
+  // A line above the list introduces it, so the two stay together.
   let itemTop =
-    listHeightPx < availablePx * SHORT_LIST_SHARE
+    listHeightPx < availablePx * SHORT_LIST_SHARE && !input.lead
       ? top + Math.max(0, (roomPx - listHeightPx) / 2)
       : top;
   for (let i = 0; i < items.length; i++) {
@@ -334,6 +335,14 @@ export function listBlock(input: ListBlockInput, context: TemplateContext): Laye
     const contents: MarkdownBlockNode[] = matches
       ? (context.block?.contents ?? [])
       : [
+          ...(input.lead
+            ? [
+                {
+                  type: 'paragraph' as const,
+                  children: [{ type: 'text' as const, value: input.lead }],
+                },
+              ]
+            : []),
           {
             type: 'list',
             ordered: input.ordered !== false,

@@ -295,7 +295,8 @@ None of these are enforced, but most templates need at least the first:
   `templateNames.ts` so existing documents still resolve; a test checks every alias target exists.
 - **Swatch seed.** A `TEMPLATE_SEEDS` entry in `packages/site/src/swatches/content.ts` gives the
   swatch harness a fitting heading, parameters, and media; without one it uses a generic heading.
-- **Template counts.** Update the template counts in the repository's `CLAUDE.md`.
+- **Template counts.** Update the template counts in `packages/core/AGENTS.md`, then copy it over the
+  `CLAUDE.md` beside it.
 
 ## Review it visually
 

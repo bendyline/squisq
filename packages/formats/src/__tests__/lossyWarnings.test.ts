@@ -31,8 +31,8 @@ describe('Markdown exporters warn about unsupported AST extensions', () => {
       },
       {
         type: 'containerDirective',
-        name: 'note',
-        children: [{ type: 'paragraph', children: [{ type: 'text', value: 'Important' }] }],
+        name: 'spoiler',
+        children: [{ type: 'paragraph', children: [{ type: 'text', value: 'The end' }] }],
       },
     ],
   };

@@ -41,9 +41,11 @@ Run this skill:
 ## Squisq Architecture Map
 
 Before reviewing, internalize the full system. Squisq is an open-source monorepo of
-**7 published packages + 1 dev-only site** built with npm workspaces and tsup. The
-canonical, kept-fresh architecture summary lives in **`AGENTS.md`** at the repo root
-— treat that file as authoritative whenever it disagrees with this skill.
+**10 published packages + 1 dev-only site** built with npm workspaces and tsup. The
+canonical, kept-fresh architecture summary lives in the **`AGENTS.md`** files: the root one
+holds repo-wide rules and an index, each `packages/*/AGENTS.md` holds that package's source map
+and exports, and `docs/agents/*.md` holds the design decisions by topic. Treat them as
+authoritative whenever they disagree with this skill.
 
 ```
 squisq/
@@ -51,8 +53,11 @@ squisq/
   tsconfig.base.json        # Shared TS settings (strict mode, ES2020, ESNext modules)
   packages/
     core/                   # @bendyline/squisq — headless, zero-framework-dependency, no Node deps
+    graph/                  # @bendyline/squisq-graph — graph layout, zero dependencies (core depends on it)
+    calc/                   # @bendyline/squisq-calc — spreadsheet calculation engines, zero dependencies
     react/                  # @bendyline/squisq-react — React component library
     formats/                # @bendyline/squisq-formats — document format converters
+    grid-react/             # @bendyline/squisq-grid-react — virtualized data grid for sidecar tables
     editor-react/           # @bendyline/squisq-editor-react — markdown/doc editor
     video/                  # @bendyline/squisq-video — browser-pure MP4 foundation (renderHtml + ffmpeg.wasm)
     video-react/            # @bendyline/squisq-video-react — WebCodecs + ffmpeg.wasm fallback UI
@@ -62,47 +67,50 @@ squisq/
 
 ### Package Inventory
 
-| Package          | npm Name                         | Purpose                                                                                                            | Key Dependencies                                                      |
-| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| **core**         | `@bendyline/squisq`              | Schemas, themes, templates, markdown, spatial, storage, versions, jsonForm, icons, imageEdit, transform, recommend | unified/remark, ngeohash, localforage, genson-js, hast-util-from-html |
-| **react**        | `@bendyline/squisq-react`        | DocPlayer, BlockRenderer, layers, hooks, LinearDocView, MarkdownRenderer, JsonView, standalone IIFE                | react, core                                                           |
-| **formats**      | `@bendyline/squisq-formats`      | DOCX/PDF/HTML/EPUB/PPTX export + import where supported, OOXML infrastructure                                      | jszip, pdf-lib, pdfjs-dist, core                                      |
-| **editor-react** | `@bendyline/squisq-editor-react` | Rich text + raw markdown editor + image editor + recorder + JsonEditor + theme/template pickers                    | tiptap, monaco-editor, fontawesome, react, core, formats, react       |
-| **video**        | `@bendyline/squisq-video`        | Browser-pure foundation: renderHtml generator + ffmpeg.wasm encoder + presets                                      | ffmpeg.wasm, core, react                                              |
-| **video-react**  | `@bendyline/squisq-video-react`  | React UI for video export (WebCodecs primary, ffmpeg.wasm fallback)                                                | mp4-muxer, html2canvas, ffmpeg.wasm, video, react                     |
-| **cli**          | `@bendyline/squisq-cli`          | `squisq` bin command for convert + video                                                                           | commander, playwright-core, vite, core, formats, react, video         |
-| **site**         | _(not published)_                | Dev/demo site for testing components                                                                               | vite, react, all packages                                             |
+| Package          | npm Name                         | Purpose                                                                                                            | Key Dependencies                                                             |
+| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| **graph**        | `@bendyline/squisq-graph`        | Compound layered graph layout, inline and Web Worker engines                                                       | none                                                                         |
+| **core**         | `@bendyline/squisq`              | Schemas, themes, templates, markdown, spatial, storage, versions, jsonForm, icons, imageEdit, transform, recommend | graph, unified/remark, ngeohash, localforage, genson-js, hast-util-from-html |
+| **calc**         | `@bendyline/squisq-calc`         | Calc engine contract, formula parser, in-house evaluator, IronCalc adapter                                         | none (`@ironcalc/wasm` optional peer)                                        |
+| **formats**      | `@bendyline/squisq-formats`      | DOCX/PDF/HTML/EPUB/PPTX/XLSX/CSV export + import where supported, OOXML infrastructure                             | core, jszip, pdf-lib, pdfjs-dist, xmldom (`hyparquet` optional peer)         |
+| **react**        | `@bendyline/squisq-react`        | DocPlayer, BlockRenderer, layers, hooks, LinearDocView, MarkdownRenderer, JsonView, standalone IIFE                | core, graph, mermaid, react                                                  |
+| **grid-react**   | `@bendyline/squisq-grid-react`   | Virtualized, editable data grid + columnar worker store                                                            | core, @tanstack/react-virtual, react                                         |
+| **video**        | `@bendyline/squisq-video`        | Browser-pure foundation: renderHtml generator + ffmpeg.wasm encoder + presets                                      | core, ffmpeg.wasm                                                            |
+| **video-react**  | `@bendyline/squisq-video-react`  | React UI for video, image and audio export (WebCodecs primary, ffmpeg.wasm fallback)                               | core, react, video, html2canvas, ffmpeg.wasm                                 |
+| **editor-react** | `@bendyline/squisq-editor-react` | Rich text + raw markdown editor + image editor + recorder + JsonEditor + theme/template pickers                    | core, calc, formats, grid-react, react, video-react, tiptap, monaco-editor   |
+| **cli**          | `@bendyline/squisq-cli`          | `squisq` bin command for convert, video, image, transform and doctor                                               | core, formats, video, commander, playwright-core                             |
+| **site**         | _(not published)_                | Dev/demo site and the documentation site build                                                                     | vite, react, most packages                                                   |
 
 ### Dependency Graph
 
-Squisq is a strict tree: `core` is the root, and every other package depends on
-some subset of the layers below it. **Reverse dependencies are not allowed** —
-`core` never imports from another squisq package.
+Dependencies run one way only. `graph` and `calc` depend on nothing, `core` depends only on
+`graph`, and every other package builds on `core`. **Reverse dependencies are not allowed.** This
+graph is each package's `dependencies`; check the `package.json` files when in doubt.
 
 ```
-core
-├── react           (depends on: core)
+graph               (no dependencies)
+calc                (no dependencies)
+core                (depends on: graph)
 ├── formats         (depends on: core)
-├── video           (depends on: core, react)
-├── editor-react    (depends on: core, react, formats)
+├── react           (depends on: core, graph)
+├── grid-react      (depends on: core)
+├── video           (depends on: core)
 ├── video-react     (depends on: core, react, video)
-└── cli             (depends on: core, react, formats, video)
+├── editor-react    (depends on: core, calc, formats, grid-react, react, video-react)
+└── cli             (depends on: core, formats, video)
 
-site                (dev-only, depends on all of the above)
+site                (dev-only)
 ```
 
 When evaluating a proposed change, any cross-package import that would violate
-this tree (e.g. `core` importing from `react`, or `formats` importing from
+this order (e.g. `core` importing from `react`, or `formats` importing from
 `editor-react`) is a structural bug — flag it.
 
 ### Subpath Exports
 
-**AGENTS.md's "Subpath Exports" section is the authoritative, kept-fresh list** — read
-it rather than relying on counts here, which rot. As of this writing: **core exposes 17
-subpaths** (root, `schemas`, `doc`, `story` [legacy alias of `doc`], `spatial`, `storage`,
-`markdown`, `timing`, `random`, `generate`, `transform`, `versions`, `jsonForm`,
-`imageEdit`, `icons`, `icon-marker`, `recommend`) and **formats exposes 11** (root, `docx`,
-`pdf`, `html`, `epub`, `pptx`, `xlsx`, `csv`, `ooxml`, `container`, `registry`).
+**The "Exports" section of each `packages/*/AGENTS.md` is the authoritative, kept-fresh list.**
+Check it against the package's `package.json` `exports`; counts are not repeated here because they
+rot.
 
 Notes that the old inlined tables got wrong (fixed here so a reviewer doesn't repeat them):
 
@@ -167,12 +175,14 @@ to catch recent changes. Code drifts between reviews.
 
 ### Essential Files to Read
 
-Read these files at minimum for any review. **Always read AGENTS.md first** — it is the
-authoritative summary and is kept in sync with the codebase.
+Read these files at minimum for any review. **Always read AGENTS.md first**, then the
+`AGENTS.md` of each package under review — together they are the authoritative summary.
 
 ```bash
 # Architecture & conventions
 AGENTS.md
+packages/*/AGENTS.md               # Source map and exports per package
+docs/agents/*.md                   # Design decisions by topic
 package.json
 tsconfig.base.json
 reports/architecture-review-*.md   # Read the most recent prior review
@@ -315,8 +325,8 @@ what needs attention.
 - `editor-react/` depends on Tiptap and Monaco — heavy dependencies intentionally
   isolated from the lighter `react/` package
 - `video/` is browser-pure (ffmpeg.wasm). `video-react/` adds the WebCodecs UI on top.
-- `cli/` uses playwright-core + vite to spin up a dev-server-as-renderer for the
-  video subcommand. This is an intentional dev-time dependency, not a runtime one.
+- `cli/` renders video and images headlessly with playwright-core by passing generated HTML to
+  `page.setContent`. There is no dev server and nothing binds a port.
 - `site/` is dev-only, not published to npm
 - Accepted `any` exceptions are enumerated in `AGENTS.md` → "Code Style" → "Accepted
   `any` exceptions". Any new `any` outside those sites should be flagged.
@@ -420,7 +430,7 @@ the AI-assisted development infrastructure itself.
 
 ### 4.1 AGENTS.md Review
 
-Read `AGENTS.md` and evaluate:
+Read the root `AGENTS.md`, every `packages/*/AGENTS.md` and `docs/agents/*.md`, and evaluate:
 
 - **Accuracy:** Does the documentation match the current codebase? Are file paths correct?
   Are commands still valid? Are all packages listed?
@@ -449,13 +459,13 @@ As of 2026-05, this repo has exactly one squisq-specific skill (`developmentarch
 Consider whether the following skills should be added — they all map to recurring
 mechanical changes that agents are likely to be asked to perform:
 
-- **`add-template`** — Adding a new block template. Steps documented in AGENTS.md's
-  "Adding a New Block Template" section. This is the highest-leverage missing skill
+- **`add-template`** — Adding a new block template. Steps documented in
+  `docs/agents/adding-a-template.md`. This is the highest-leverage missing skill
   because it touches three coordinated files (`BlockTemplates.ts`, the template impl,
-  the registry) plus tests and AGENTS.md.
+  the registry) plus tests and `packages/core/AGENTS.md`.
 - **`add-subpath`** — Adding a new subpath export to any package. Steps documented in
   the "New Subpath Test" section below. Failing to update all three of (tsup config,
-  package.json exports, AGENTS.md) produces confusing failure modes that agents tend
+  package.json exports, the package's AGENTS.md) produces confusing failure modes that agents tend
   to debug instead of just doing the third step.
 - **`add-format-converter`** — Adding a new document-format converter. Steps documented
   in the "New Format Test" section below. The `MarkdownDocument` pivot rule is the
@@ -665,19 +675,9 @@ For each area of the codebase, ask:
 
 ### The "New Template" Test
 
-Imagine adding a new block template (e.g., `comparisonSlide`). Trace the path:
-
-1. Define `ComparisonSlideInput extends BaseTemplateBlock` in `core/src/schemas/BlockTemplates.ts`
-2. Add to the `TemplateBlock` discriminated union — also in `core/src/schemas/BlockTemplates.ts` (not in `Doc.ts`)
-3. Create the template function in `core/src/doc/templates/comparisonSlide.ts` — pure `(input, context) => Layer[]`
-4. Import + register in `core/src/doc/templates/index.ts` under the canonical short id
-5. Verify `expandDocBlocks` and `getLayers` handle it automatically
-6. Add tests in `core/src/__tests__/templates.test.ts`
-7. Update the template count in `AGENTS.md`'s `@bendyline/squisq/doc` subpath line
-
-If any step is unclear or requires touching unexpected files, that's a process gap.
-**Confirm the steps in AGENTS.md's "Adding a New Block Template" section are still accurate** —
-that section is the canonical instruction.
+Imagine adding a new block template (e.g., `comparisonSlide`). Trace the nine steps and four extra
+registries in `docs/agents/adding-a-template.md`, which is the canonical instruction. If any step is
+unclear, out of date, or requires touching unexpected files, that's a process gap.
 
 ### The "New Format" Test
 
@@ -689,7 +689,7 @@ Imagine adding a new format (e.g., RTF export). Trace the path:
 4. Add a new entry to `formats/tsup.config.ts` `entry` map: `'rtf/index': 'src/rtf/index.ts'`
 5. Add a new entry to `formats/package.json` `exports`: `"./rtf": { types, import, default }`
 6. Add tests in `formats/src/__tests__/rtf.test.ts` (round-trip preferred — see `roundTrip.test.ts`)
-7. Update AGENTS.md `@bendyline/squisq-formats` subpath list and the formats section
+7. Update the exports and source map in `packages/formats/AGENTS.md`
 
 ### The "New Subpath" Test (core)
 
@@ -700,10 +700,10 @@ Imagine adding a new core subpath (e.g., `@bendyline/squisq/audio`). Trace the p
 3. Add `"./audio": { types, import, default }` to `core/package.json` exports
 4. Re-export from `core/src/index.ts` if it should appear in the root bundle
 5. Add tests in `core/src/__tests__/`
-6. Update AGENTS.md "Subpath Exports" section + the repository structure tree
+6. Update the exports and source map in `packages/core/AGENTS.md`
 
 Every new subpath touches **three coordinated files** (tsup entry, package.json export,
-AGENTS.md). Forgetting any one of them produces a confusing failure mode:
+the package's AGENTS.md). Forgetting any one of them produces a confusing failure mode:
 
 - Missing tsup entry → consumer imports throw `Cannot find module`
 - Missing package.json export → consumer imports throw `Package subpath not exported`

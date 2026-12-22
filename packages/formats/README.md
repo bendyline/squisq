@@ -255,6 +255,56 @@ const container2 = await zipToContainer(zipData, {
 });
 ```
 
+### All the text in a file
+
+The importers rebuild what a reader sees. To search, index or inspect a file you
+often need the rest too. `extractDocumentText` reads every part of a DOCX, XLSX,
+PPTX or PDF and returns plain text, each piece with the place it came from:
+
+```ts
+import { extractDocumentText } from '@bendyline/squisq-formats/text';
+
+const { format, pieces, unread } = await extractDocumentText(fileBytes, {
+  maxTextLength: 10_000_000,
+  maxUncompressedBytes: 128 * 1024 * 1024,
+});
+
+for (const { source, kind, part, text } of pieces) {
+  // 'Slide 3', 'text', 'ppt/slides/slide3.xml', '…'
+}
+for (const { source, reason } of unread) {
+  // 'ppt/media/image1.png', 'picture'
+}
+```
+
+| `kind`    | Holds                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `text`    | Body, tables, headers, notes, comments, cells, form fields, bookmarks, document properties, custom data and embedded files, whatever the formatting: hidden and white text, hidden sheets and slides, and text outside a PDF page included |
+| `deleted` | Paragraphs as they read before their tracked changes, and lines that only an earlier saved version inside a PDF has                                                                                                                        |
+| `formula` | Cell formulas, defined names and Word field instructions                                                                                                                                                                                   |
+| `script`  | JavaScript in a PDF                                                                                                                                                                                                                        |
+| `link`    | Addresses outside the file that a part points at                                                                                                                                                                                           |
+| `detail`  | Alternative text, authors, document variables, connection strings, pivot table data, comments in the markup, and other long attribute values                                                                                               |
+
+Runs are joined, so a word that turns bold halfway stays one word. `unread` lists
+each part that was not read in full, with a reason: `picture`, `macros`, `binary`,
+`malformed`, `unsupported` or `limit`.
+
+**Limits:** words inside pictures need text recognition, and so does a scanned
+PDF page. Dates and percentages in cells come back as the numbers Excel stores.
+Password-protected, XLSB and pre-2007 files are refused with a `ConversionError`.
+The text is untrusted, and so is `source`, which can hold a sheet name.
+
+**PDF:** pdf.js reads it, and loads with the first PDF. It does not tell the
+replacement text (`ActualText`) that a page can give for its letters, so that is
+missing without a word in `unread`. A font can also map its letters to other
+words than it draws. Some Chinese, Japanese and Korean files need the character
+maps of pdf.js: Node finds them, and a bundle has to pass `cMapUrl`.
+
+**Files from strangers:** a small file can unpack to gigabytes. `maxPartBytes`
+guards the parts of Office files, but pdf.js has no such limit. Read a PDF from a
+stranger in a process that you end when it takes too much memory or time.
+
 ### Archive import safety
 
 Every production ZIP readâ€”container ZIP/DBK sniffing and OOXML-backed DOCX,

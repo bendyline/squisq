@@ -195,6 +195,62 @@ describe('parseAsciiTimeline', () => {
     expect(pointerLabels).toEqual(['A', 'B']);
   });
 
+  // An event named "Event 1" is an author's word lost: labels stand over their
+  // own connector, or under the rail, as often as right above it.
+  it.each([
+    [
+      'over connectors',
+      ['  Kickoff      Beta', '     │          │', '─────●──────────●─────►'],
+      'above',
+    ],
+    ['under the rail', ['─────●──────────●─────►', '  Kickoff      Beta'], 'below'],
+    [
+      'under connectors',
+      ['─────●──────────●─────►', '     │          │', '  Kickoff      Beta'],
+      'below',
+    ],
+    ['under, from the marker on', ['●──────────●─────►', 'Kickoff    Beta'], 'below'],
+  ] as const)('reads labels %s', (_where, art, side) => {
+    const { events } = parseAsciiTimeline(art.join('\n')).tracks[0];
+    expect(events.map((event) => [event.label, event.side])).toEqual([
+      ['Kickoff', side],
+      ['Beta', side],
+    ]);
+  });
+
+  it('reads labels that alternate over and under the rail', () => {
+    const { events } = parseAsciiTimeline(
+      [
+        '  Kickoff               Launch',
+        '─────●──────────●─────────●─────►',
+        '               Beta',
+      ].join('\n'),
+    ).tracks[0];
+    expect(events.map((event) => `${event.label} ${event.side}`)).toEqual([
+      'Kickoff above',
+      'Beta below',
+      'Launch above',
+    ]);
+  });
+
+  it('keeps a second row of words as the description', () => {
+    const { events } = parseAsciiTimeline(
+      ['─────●──────────●─────►', '  Kickoff      Beta', '   March       June'].join('\n'),
+    ).tracks[0];
+    expect(events.map(({ label, description }) => [label, description])).toEqual([
+      ['Kickoff', 'March'],
+      ['Beta', 'June'],
+    ]);
+  });
+
+  it('gives a row between two tracks to one of them', () => {
+    const { tracks } = parseAsciiTimeline(
+      ['Web: ──●──────────●───►', '       Alpha      Beta', 'App: ──●──────────●───►'].join('\n'),
+    );
+    const named = tracks.filter(({ events }) => events.some((event) => event.label === 'Alpha'));
+    expect(named).toHaveLength(1);
+  });
+
   it('does not turn hyphenated Unicode event labels into phantom ASCII markers', () => {
     const timeline = parseAsciiTimeline('Flow: ● Go-live {#go} ─────● Done {#done} ─────►');
 

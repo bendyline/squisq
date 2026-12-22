@@ -99,10 +99,10 @@ describe('content headline and body', () => {
     const viewport = VIEWPORT_PRESETS.landscape;
     const title = text(render(LONG_TITLE, THEMES['tech-dark'], viewport), 'title')!;
     // A narrower wrap box carries the wider glyphs; no renderer scaling needed.
-    expect(px(title.position.width, viewport.width)).toBeLessThan(viewport.width * 0.84);
+    expect(px(title.position.width, viewport.width)).toBeLessThan(viewport.width * 0.86);
     expect(title.content.style.shrinkToFit).toBeUndefined();
     const proportional = text(render(LONG_TITLE, THEMES.standard, viewport), 'title')!;
-    expect(proportional.position.width).toBe('84%');
+    expect(proportional.position.width).toBe('86%');
     expect(proportional.content.style.shrinkToFit).toBe(true);
   });
 });

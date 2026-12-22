@@ -73,7 +73,7 @@ import { markdownDocToDocx } from '@bendyline/squisq-formats/docx';
 
 ```bash
 # Install dependencies (runs `npm install` plus an explicit allowlist of trusted
-# install scripts — see AGENTS.md "Installing Dependencies"). Use this instead
+# install scripts — see docs/dependencies.md "Installing"). Use this instead
 # of a bare `npm install`: the .npmrc disables third-party install scripts as
 # a supply-chain hardening measure, and esbuild needs its postinstall to fetch
 # the native binary tsup depends on.

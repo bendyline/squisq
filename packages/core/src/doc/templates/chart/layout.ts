@@ -1,6 +1,6 @@
 /**
- * Chart frame + series layout math: band allocation (title / plot /
- * legend / table), stacking offsets, legend rows, and category-label
+ * Chart frame + series layout math: band allocation (plot / legend /
+ * table, beneath the headline), stacking offsets, legend rows, and category-label
  * density. Pure functions over pixel dimensions — no theme access.
  */
 
@@ -16,8 +16,8 @@ export interface PxRect {
 export interface ChartFrameOptions {
   viewportWidth: number;
   viewportHeight: number;
-  hasTitle: boolean;
-  titleFontSize: number;
+  /** What the headline leaves: its side margins, and where the chart may start. */
+  room?: { left: number; right: number; top: number };
   /** Extra left gutter for value-axis tick labels (px). 0 for pie/donut. */
   leftGutter: number;
   /** Extra bottom gutter for category/x-axis labels (px). 0 for pie/donut/bar. */
@@ -31,7 +31,6 @@ export interface ChartFrameOptions {
 }
 
 export interface ChartFrame {
-  titleBand?: PxRect;
   /** The axis-inclusive chart area (gutters included). */
   chartArea: PxRect;
   /** The mark-drawing area (chartArea minus gutters). */
@@ -40,20 +39,15 @@ export interface ChartFrame {
   tableBand?: PxRect;
 }
 
-/** Allocate vertical bands: title → chart (plot + gutters) → legend → table. */
+/** Allocate vertical bands: chart (plot + gutters) → legend → table. */
 export function computeChartFrame(options: ChartFrameOptions): ChartFrame {
   const W = options.viewportWidth;
   const H = options.viewportHeight;
-  const marginX = W * 0.06;
+  const marginX = options.room?.left ?? W * 0.06;
   const marginY = H * 0.06;
-  const innerWidth = W - marginX * 2;
+  const innerWidth = (options.room?.right ?? W - marginX) - marginX;
 
-  let cursor = marginY;
-  let titleBand: PxRect | undefined;
-  if (options.hasTitle) {
-    titleBand = { x: marginX, y: cursor, width: innerWidth, height: options.titleFontSize * 2.2 };
-    cursor = titleBand.y + titleBand.height;
-  }
+  let cursor = options.room?.top ?? marginY;
 
   let tableBand: PxRect | undefined;
   let tableHeight = 0;
@@ -90,7 +84,7 @@ export function computeChartFrame(options: ChartFrameOptions): ChartFrame {
     height: Math.max(20, chartArea.height - options.bottomGutter),
   };
 
-  return { titleBand, chartArea, plot, legendBand, tableBand };
+  return { chartArea, plot, legendBand, tableBand };
 }
 
 /** Stacked extent of one series value within one category. */
@@ -197,16 +191,21 @@ export function layoutLegend(labels: string[], fontSize: number, maxWidth: numbe
 }
 
 /**
- * Category-label density: show every `step`-th label so labels keep a
- * minimum pitch (~6 characters of the label font) along the axis.
+ * Category-label density: show every `step`-th label so labels keep apart
+ * along the axis. Pass the longest label's length to thin only names that
+ * would touch ("Q1" needs little room); without it a label is taken for about
+ * six ems wide.
  */
 export function categoryLabelStep(
   categoryCount: number,
   axisLength: number,
   fontSize: number,
+  longestLabel?: number,
 ): number {
   if (categoryCount <= 1) return 1;
-  const minPitch = fontSize * 6;
+  const widthEm =
+    longestLabel === undefined ? 6 : Math.min(6, longestLabel * CHART_CHAR_WIDTH_EM + 0.8);
+  const minPitch = fontSize * widthEm;
   const pitch = axisLength / categoryCount;
   return Math.max(1, Math.ceil(minPitch / Math.max(1, pitch)));
 }

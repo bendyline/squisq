@@ -850,6 +850,9 @@ export {
   markdownShapeSummary,
 } from './markdownShapeGuide.js';
 export type { MarkdownShapeExample } from './markdownShapeGuide.js';
+export { compareBlock, groupsBlock, pairsBlock } from './groupBlocks.js';
+export { calloutBlock, insightBlock, keyPointBlock, readTableChart } from './proseBlocks.js';
+export type { ChartReading } from './proseBlocks.js';
 export { photoGrid } from './photoGrid.js';
 export { definitionCard } from './definitionCard.js';
 export { comparisonBar } from './comparisonBar.js';

@@ -32,6 +32,8 @@ import {
 import { detectTree, isEligibleTreeFenceLang, isExplicitTreeLang } from '../doc/treeview/detect.js';
 import { extractConceptItems, isPictureFence } from '../doc/templateInputs.js';
 import { matchNumberHighlight } from './numberHighlight.js';
+import { isFlatList, readLedList } from '../doc/bodyShape.js';
+import { classifyBody, type BodyTemplateResult } from './bodyTemplate.js';
 import { classifyListShape, type ListShapeResult } from './listShape.js';
 
 export interface BlockContentProfile {
@@ -47,7 +49,9 @@ export interface BlockContentProfile {
   /**
    * True when a structural body node (list, table, quote, fence, etc.) has
    * top-level siblings. Specialized templates generally consume only one
-   * structure; the complete-body template is the safe recommendation.
+   * structure; the complete-body template is the safe recommendation. A
+   * short line and the list it introduces are not compound: the templates
+   * that draw a list draw its lead line too.
    */
   hasCompoundBody?: boolean;
   /**
@@ -67,9 +71,16 @@ export interface BlockContentProfile {
   /**
    * What the body's list is a picture of — a process, a cycle, key numbers…
    * (see `classifyListShape`). Set when the body is one list of two to six
-   * items; a `strong` shape picks its template automatically.
+   * items, with or without a line that introduces it; a `strong` shape picks
+   * its template automatically.
    */
   listShape?: ListShapeResult;
+  /**
+   * The template that draws the body as a whole: a comparison of two titled
+   * lists, pairs, a takeaway and its evidence, an alert (see `classifyBody`).
+   * A `strong` one is picked automatically.
+   */
+  bodyTemplate?: BodyTemplateResult;
 }
 
 /** What `profileBlockContents` may know beyond the body itself. */
@@ -282,14 +293,19 @@ export function profileBlockContents(
 
   // The shape of a body that is one list: its items, its heading, and whether
   // it was numbered say what the list is a picture of.
-  const onlyList = nodes.length === 1 && nodes[0]!.type === 'list' ? nodes[0] : undefined;
-  const listShape = onlyList
+  const led = readLedList(nodes);
+  const listShape = led
     ? classifyListShape({
         heading: options.heading,
-        items: extractConceptItems([onlyList]),
-        ordered: (onlyList as { ordered?: boolean | null }).ordered === true,
+        items: extractConceptItems([led.list]),
+        ordered: led.list.ordered === true,
+        ...(led.lead ? { intro: led.lead } : {}),
       })
     : undefined;
+  const bodyTemplate = classifyBody(nodes, { heading: options.heading, listShape });
+  // The list itself draws a lead line over flat items; a list with items of
+  // its own beneath it keeps them on a content slide.
+  const drawnList = !!led && (!led.lead || listShape?.shape !== 'plain' || isFlatList(led.list));
 
   return {
     hasImage: imageCount > 0,
@@ -301,17 +317,26 @@ export function profileBlockContents(
     hasDate,
     hasNumberHighlight,
     wordCount,
-    hasCompoundBody: nodes.length > 1 && nodes.some((node) => node.type !== 'paragraph'),
+    hasCompoundBody:
+      !drawnList && nodes.length > 1 && nodes.some((node) => node.type !== 'paragraph'),
     hasAsciiDiagram,
     hasTimeline,
     hasTree,
     ...(listShape ? { listShape } : {}),
+    ...(bodyTemplate ? { bodyTemplate } : {}),
   };
 }
 
 // ── Recommendation rules ───────────────────────────────────────────
 
 const UNIVERSAL_DEFAULTS = ['title', 'sectionHeader', 'content', 'factCard', 'twoColumn'];
+
+/** The body template, and the plainer one that also holds the same parts. */
+function bodyTemplateNames(body: BodyTemplateResult | undefined): string[] {
+  if (!body) return [];
+  // Two lists stand as columns as well as they face each other.
+  return body.template === 'compare' ? ['compare', 'groups'] : [body.template];
+}
 
 /**
  * Given a content profile, return the canonical template-name list that
@@ -324,14 +349,18 @@ function recommendedNamesForProfile(profile: BlockContentProfile): string[] {
   // body node. Recommending a list/stat/table template here presents a lossy
   // extraction as though it were an equivalent layout choice. The media-led
   // features keep the complete body too, so a body with media may lead with it.
+  // The body templates draw every part of the body they were read from.
+  const whole = bodyTemplateNames(profile.bodyTemplate);
   if (profile.hasCompoundBody) {
     return profile.hasImage || profile.hasVideo
-      ? ['content', 'topFeature', 'bottomFeature']
-      : ['content'];
+      ? [...whole, 'content', 'topFeature', 'bottomFeature']
+      : [...whole, 'content'];
   }
 
-  const names = new Set<string>();
-  let anyContentSignal = false;
+  const names = new Set<string>(whole);
+  let anyContentSignal = whole.length > 0;
+  // An alert is not a quotation, a list or a number: it is a callout.
+  if (profile.bodyTemplate?.template === 'callout') return [...whole, 'content'];
 
   if (profile.hasAsciiDiagram) {
     anyContentSignal = true;
@@ -424,8 +453,9 @@ function recommendedNamesForProfile(profile: BlockContentProfile): string[] {
 export interface AutoTemplateOptions {
   /**
    * Draw a list as what it is a picture of (a process, a cycle, key
-   * numbers…) when its shape is clear. `false` keeps every list a `list`.
-   * Default true.
+   * numbers…) and a body as what it sets out (a comparison, pairs, a
+   * takeaway and its evidence) when its shape is clear. `false` keeps every
+   * list a `list` and every mixed body as content. Default true.
    */
   concepts?: boolean;
 }
@@ -435,7 +465,8 @@ export interface AutoTemplateOptions {
  * from strong content signals only. Returns `undefined` when no signal is
  * decisive — the caller keeps its structural default (`sectionHeader`).
  *
- * Precedence favors the most specific/structured content: a table beats
+ * Precedence favors the most specific/structured content: what the whole body
+ * is (an alert, a comparison, a takeaway and its evidence), then a table beats
  * a video beats an image beats a blockquote beats a stat-looking line. `blockIndex`
  * alternates left/right feature composition for single-image blocks so a
  * run of image sections doesn't stack the same layout.
@@ -449,7 +480,12 @@ export function pickAutoTemplate(
   blockIndex = 0,
   options: AutoTemplateOptions = {},
 ): string | undefined {
-  if (profile.hasCompoundBody) return undefined;
+  const body = profile.bodyTemplate;
+  // An alert is one whatever the caller draws of lists.
+  if (body && body.confidence === 'strong') {
+    if (body.template === 'callout' || options.concepts !== false) return body.template;
+  }
+  if (profile.hasCompoundBody || body?.template === 'callout') return undefined;
   if (profile.hasAsciiDiagram) return 'diagram';
   if (profile.hasTimeline) return 'timeline';
   if (profile.hasTree) return 'tree';
@@ -458,7 +494,7 @@ export function pickAutoTemplate(
   if (profile.imageCount >= 2) return 'photoGrid';
   if (profile.hasImage) return blockIndex % 2 === 0 ? 'leftFeature' : 'rightFeature';
   if (profile.hasBlockquote) return 'quote';
-  if (profile.hasNumberHighlight) return 'statHighlight';
+  if (profile.hasNumberHighlight && !profile.hasList) return 'statHighlight';
   if (profile.hasList)
     return options.concepts !== false && profile.listShape?.confidence === 'strong'
       ? profile.listShape.template
