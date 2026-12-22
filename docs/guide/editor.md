@@ -194,6 +194,7 @@ the selection into a **Table** or **Task List**.
 | **Link**                                | A link, through a dialog with Text and URL fields                                                                                     |
 | **Table**                               | A starter table                                                                                                                       |
 | **Task List**                           | A checklist                                                                                                                           |
+| **Alert** ›                             | A note, tip, important, warning or caution box — see [Alerts](markup.md#alerts). In a quote or an alert, it changes the kind          |
 | **Chart** ›                             | A chart block with a starter table: Column, Bar, Line, Area, Pie, Donut, or Scatter. Edit the table to change the chart               |
 | **Diagram**                             | A box-and-line diagram you can edit on a canvas — see [Diagrams](diagrams.md)                                                         |
 | **Complex Diagram (Mermaid)** ›         | A Mermaid diagram, from flowcharts and sequence diagrams to Gantt charts, mind maps, and Sankey diagrams                              |
