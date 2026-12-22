@@ -1,3 +1,17 @@
+## @bendyline/squisq-cli [2.9.50](https://github.com/bendyline/squisq/compare/@bendyline/squisq-cli@2.9.49...@bendyline/squisq-cli@2.9.50) (2026-12-22)
+
+### Bug Fixes
+
+* Cover numbering and header/footer editing ([#148](https://github.com/bendyline/squisq/issues/148)) ([17c76b3](https://github.com/bendyline/squisq/commit/17c76b3015e253eb573fd7d64995fcda759a570f))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.1
+* **@bendyline/squisq-formats:** upgraded to 2.9.1
+* **@bendyline/squisq-video:** upgraded to 2.4.39
+* **@bendyline/squisq-react:** upgraded to 2.13.1
+
 ## @bendyline/squisq-cli [2.9.49](https://github.com/bendyline/squisq/compare/@bendyline/squisq-cli@2.9.48...@bendyline/squisq-cli@2.9.49) (2026-12-15)
 
 

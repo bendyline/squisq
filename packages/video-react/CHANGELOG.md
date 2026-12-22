@@ -1,3 +1,16 @@
+## @bendyline/squisq-video-react [2.5.49](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video-react@2.5.48...@bendyline/squisq-video-react@2.5.49) (2026-12-22)
+
+### Bug Fixes
+
+* Cover numbering and header/footer editing ([#148](https://github.com/bendyline/squisq/issues/148)) ([17c76b3](https://github.com/bendyline/squisq/commit/17c76b3015e253eb573fd7d64995fcda759a570f))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.1
+* **@bendyline/squisq-video:** upgraded to 2.4.39
+* **@bendyline/squisq-react:** upgraded to 2.13.1
+
 ## @bendyline/squisq-video-react [2.5.48](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video-react@2.5.47...@bendyline/squisq-video-react@2.5.48) (2026-12-15)
 
 

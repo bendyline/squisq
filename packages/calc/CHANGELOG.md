@@ -1,3 +1,9 @@
+## @bendyline/squisq-calc [2.11.3](https://github.com/bendyline/squisq/compare/@bendyline/squisq-calc@2.11.2...@bendyline/squisq-calc@2.11.3) (2026-12-22)
+
+### Bug Fixes
+
+* Cover numbering and header/footer editing ([#148](https://github.com/bendyline/squisq/issues/148)) ([17c76b3](https://github.com/bendyline/squisq/commit/17c76b3015e253eb573fd7d64995fcda759a570f))
+
 ## @bendyline/squisq-calc [2.11.2](https://github.com/bendyline/squisq/compare/@bendyline/squisq-calc@2.11.1...@bendyline/squisq-calc@2.11.2) (2026-10-11)
 
 ### Bug Fixes

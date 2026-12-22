@@ -1,3 +1,14 @@
+## @bendyline/squisq-grid-react [2.11.62](https://github.com/bendyline/squisq/compare/@bendyline/squisq-grid-react@2.11.61...@bendyline/squisq-grid-react@2.11.62) (2026-12-22)
+
+### Bug Fixes
+
+* Cover numbering and header/footer editing ([#148](https://github.com/bendyline/squisq/issues/148)) ([17c76b3](https://github.com/bendyline/squisq/commit/17c76b3015e253eb573fd7d64995fcda759a570f))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.1
+
 ## @bendyline/squisq-grid-react [2.11.61](https://github.com/bendyline/squisq/compare/@bendyline/squisq-grid-react@2.11.60...@bendyline/squisq-grid-react@2.11.61) (2026-12-15)
 
 

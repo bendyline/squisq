@@ -1,3 +1,14 @@
+## @bendyline/squisq-formats [2.9.1](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.9.0...@bendyline/squisq-formats@2.9.1) (2026-12-22)
+
+### Bug Fixes
+
+* Cover numbering and header/footer editing ([#148](https://github.com/bendyline/squisq/issues/148)) ([17c76b3](https://github.com/bendyline/squisq/commit/17c76b3015e253eb573fd7d64995fcda759a570f))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.1
+
 ## @bendyline/squisq-formats [2.9.0](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.8.33...@bendyline/squisq-formats@2.9.0) (2026-12-15)
 
 ### Features

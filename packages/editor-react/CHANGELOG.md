@@ -1,3 +1,19 @@
+## @bendyline/squisq-editor-react [2.15.1](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.15.0...@bendyline/squisq-editor-react@2.15.1) (2026-12-22)
+
+### Bug Fixes
+
+* Cover numbering and header/footer editing ([#148](https://github.com/bendyline/squisq/issues/148)) ([17c76b3](https://github.com/bendyline/squisq/commit/17c76b3015e253eb573fd7d64995fcda759a570f))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.1
+* **@bendyline/squisq-calc:** upgraded to 2.11.3
+* **@bendyline/squisq-formats:** upgraded to 2.9.1
+* **@bendyline/squisq-grid-react:** upgraded to 2.11.62
+* **@bendyline/squisq-react:** upgraded to 2.13.1
+* **@bendyline/squisq-video-react:** upgraded to 2.5.49
+
 ## @bendyline/squisq-editor-react [2.15.0](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.14.10...@bendyline/squisq-editor-react@2.15.0) (2026-12-15)
 
 ### Features
