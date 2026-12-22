@@ -488,43 +488,49 @@ Required fields are shown without `?`. Every template also inherits the
 `BaseTemplateBlock` fields above. `colorScheme` is a theme colour-scheme name
 (`string`); `ambientMotion` is `'zoomIn' | 'zoomOut' | 'panLeft' | 'panRight'`.
 
-| Template           | Required                                                                | Optional                                                                                                                        |
-| ------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `title`            | `title`                                                                 | `subtitle`, `backgroundColor`                                                                                                   |
-| `sectionHeader`    | `title`                                                                 | `colorScheme`, `imageSrc`, `imageAlt`, `ambientMotion`                                                                          |
-| `statHighlight`    | `stat`, `description`                                                   | `detail`, `colorScheme`, `accentImage`                                                                                          |
-| `quote`            | `quote`                                                                 | `attribution`, `accentImage`                                                                                                    |
-| `factCard`         | `fact`, `explanation`                                                   | `source`, `accentImage`                                                                                                         |
-| `twoColumn`        | `left {label, sublabel?}`, `right {label, sublabel?}`                   | `header`, `leftColor`, `rightColor`                                                                                             |
-| `dateEvent`        | `date`, `description`                                                   | `footer`, `mood` (`neutral`\|`somber`\|`celebratory`), `accentImage`                                                            |
-| `imageWithCaption` | `imageSrc`, `imageAlt`                                                  | `caption`, `captionPosition` (`bottom`\|`top`\|`center`), `ambientMotion`, `isTitle`, `subtitle`, `imageCredit`, `imageLicense` |
-| `leftFeature`      | `imageSrc`                                                              | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                        |
-| `rightFeature`     | `imageSrc`                                                              | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                        |
-| `topFeature`       | — (body and media come from the block's markdown)                       | `title`                                                                                                                         |
-| `bottomFeature`    | — (body and media come from the block's markdown)                       | `title`                                                                                                                         |
-| `mediaOnly`        | — (media comes from the block's markdown)                               | `title` (shown only when the block has no media)                                                                                |
-| `map`              | `center {lat, lng}`, `zoom`                                             | `mapStyle`, `title`, `caption`, `markers`, `ambientMotion`, `staticSrc`                                                         |
-| `fullBleedQuote`   | `text`                                                                  | `colorScheme`                                                                                                                   |
-| `list`             | `items[]`                                                               | `title`, `colorScheme`, `accentImage`                                                                                           |
-| `photoGrid`        | `images[] {src, alt, credit?, license?}`                                | `caption`, `ambientMotion`                                                                                                      |
-| `definitionCard`   | `term`, `definition`                                                    | `origin`, `colorScheme`, `accentImage`                                                                                          |
-| `comparisonBar`    | `leftLabel`, `leftValue`, `rightLabel`, `rightValue`                    | `unit`, `colorScheme`                                                                                                           |
-| `pullQuote`        | `text`, `backgroundImage {src, alt, credit?, license?}`                 | `attribution`, `ambientMotion`                                                                                                  |
-| `videoWithCaption` | `videoSrc`, `videoAlt`, `clipStart`, `clipEnd`                          | `posterSrc`, `sourceDuration`, `caption`, `captionPosition`, `videoCredit`, `videoLicense`                                      |
-| `videoPullQuote`   | `text`, `backgroundVideo {src, posterSrc?, alt, clipStart, clipEnd, …}` | `attribution`                                                                                                                   |
-| `dataTable`        | `headers[]`, `rows[][]`                                                 | `title`, `align`, `colorScheme`                                                                                                 |
-| `barChart`         | — (`headers`/`rows` derive from the block's markdown table)             | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`             |
-| `columnChart`      | — (`headers`/`rows` derive from the block's markdown table)             | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`             |
-| `pieChart`         | — (`headers`/`rows` derive from the block's markdown table)             | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `donutChart`       | — (`headers`/`rows` derive from the block's markdown table)             | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `lineChart`        | — (`headers`/`rows` derive from the block's markdown table)             | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `areaChart`        | — (`headers`/`rows` derive from the block's markdown table)             | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `scatterChart`     | — (`headers`/`rows` derive from the block's markdown table)             | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `diagram`          | — (nodes/edges come from child headings)                                | `title`, `colorScheme`, `nodeShape`, `edgeStyle`, `startStyle`, `endStyle`, `lineStyle`                                         |
-| `tree`             | — (`items` derive from an ASCII tree fence)                             | `items`, `title`, `colorScheme`                                                                                                 |
-| `timeline`         | — (`tracks` derive from an ASCII timeline fence)                        | `tracks`, `links`, `title`, `colorScheme`                                                                                       |
-| `layout`           | — (`Layer[]` authored via the Scene engine, children-driven)            | —                                                                                                                               |
-| `drawing`          | — (shapes come from child headings)                                     | `title`, `colorScheme`, `fill`, `stroke`                                                                                        |
+| Template           | Required                                                                               | Optional                                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `title`            | `title`                                                                                | `subtitle`, `backgroundColor`                                                                                                   |
+| `sectionHeader`    | `title`                                                                                | `colorScheme`, `imageSrc`, `imageAlt`, `ambientMotion`                                                                          |
+| `statHighlight`    | `stat`, `description`                                                                  | `detail`, `colorScheme`, `accentImage`                                                                                          |
+| `quote`            | `quote`                                                                                | `attribution`, `accentImage`                                                                                                    |
+| `factCard`         | `fact`, `explanation`                                                                  | `source`, `accentImage`                                                                                                         |
+| `twoColumn`        | `left {label, sublabel?}`, `right {label, sublabel?}`                                  | `header`, `leftColor`, `rightColor`, `mark`                                                                                     |
+| `compare`          | `groups[] {title, items[], ordered?}` (two)                                            | `title`, `lead`, `note`, `mark` (`auto`\|`vs`\|`arrow`\|`none`), `colorScheme`                                                  |
+| `groups`           | `groups[] {title, items[], ordered?}` (two to five)                                    | `title`, `lead`, `note`, `colorScheme`                                                                                          |
+| `pairs`            | `pairs[] {left, right}` (two to six)                                                   | `leftLabel`, `rightLabel`, `title`, `lead`, `colorScheme`                                                                       |
+| `insight`          | `takeaway`, `evidence` and its own fields (`headers`/`rows`, `items`, `code`, `quote`) | `after`, `chart`, `side`, `title`, `colorScheme`                                                                                |
+| `keyPoint`         | `point`                                                                                | `support`, `title`, `colorScheme`                                                                                               |
+| `callout`          | `text`                                                                                 | `kind`, `label`, `title`                                                                                                        |
+| `dateEvent`        | `date`, `description`                                                                  | `footer`, `mood` (`neutral`\|`somber`\|`celebratory`), `accentImage`                                                            |
+| `imageWithCaption` | `imageSrc`, `imageAlt`                                                                 | `caption`, `captionPosition` (`bottom`\|`top`\|`center`), `ambientMotion`, `isTitle`, `subtitle`, `imageCredit`, `imageLicense` |
+| `leftFeature`      | `imageSrc`                                                                             | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                        |
+| `rightFeature`     | `imageSrc`                                                                             | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                        |
+| `topFeature`       | — (body and media come from the block's markdown)                                      | `title`                                                                                                                         |
+| `bottomFeature`    | — (body and media come from the block's markdown)                                      | `title`                                                                                                                         |
+| `mediaOnly`        | — (media comes from the block's markdown)                                              | `title` (shown only when the block has no media)                                                                                |
+| `map`              | `center {lat, lng}`, `zoom`                                                            | `mapStyle`, `title`, `caption`, `markers`, `ambientMotion`, `staticSrc`                                                         |
+| `fullBleedQuote`   | `text`                                                                                 | `colorScheme`                                                                                                                   |
+| `list`             | `items[]`                                                                              | `title`, `colorScheme`, `accentImage`                                                                                           |
+| `photoGrid`        | `images[] {src, alt, credit?, license?}`                                               | `caption`, `ambientMotion`                                                                                                      |
+| `definitionCard`   | `term`, `definition`                                                                   | `origin`, `colorScheme`, `accentImage`                                                                                          |
+| `comparisonBar`    | `leftLabel`, `leftValue`, `rightLabel`, `rightValue`                                   | `unit`, `colorScheme`                                                                                                           |
+| `pullQuote`        | `text`, `backgroundImage {src, alt, credit?, license?}`                                | `attribution`, `ambientMotion`                                                                                                  |
+| `videoWithCaption` | `videoSrc`, `videoAlt`, `clipStart`, `clipEnd`                                         | `posterSrc`, `sourceDuration`, `caption`, `captionPosition`, `videoCredit`, `videoLicense`                                      |
+| `videoPullQuote`   | `text`, `backgroundVideo {src, posterSrc?, alt, clipStart, clipEnd, …}`                | `attribution`                                                                                                                   |
+| `dataTable`        | `headers[]`, `rows[][]`                                                                | `title`, `align`, `colorScheme`                                                                                                 |
+| `barChart`         | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`             |
+| `columnChart`      | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`             |
+| `pieChart`         | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
+| `donutChart`       | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
+| `lineChart`        | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
+| `areaChart`        | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
+| `scatterChart`     | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
+| `diagram`          | — (nodes/edges come from child headings)                                               | `title`, `colorScheme`, `nodeShape`, `edgeStyle`, `startStyle`, `endStyle`, `lineStyle`                                         |
+| `tree`             | — (`items` derive from an ASCII tree fence)                                            | `items`, `title`, `colorScheme`                                                                                                 |
+| `timeline`         | — (`tracks` derive from an ASCII timeline fence)                                       | `tracks`, `links`, `title`, `colorScheme`                                                                                       |
+| `layout`           | — (`Layer[]` authored via the Scene engine, children-driven)                           | —                                                                                                                               |
+| `drawing`          | — (shapes come from child headings)                                                    | `title`, `colorScheme`, `fill`, `stroke`                                                                                        |
 
 `AccentImage = { src, alt, position, ambientMotion?, credit?, license? }` where
 `position` is `'left-strip' | 'right-strip' | 'bottom-strip' | 'corner-inset'`.
@@ -631,7 +637,7 @@ interface LayoutHints {
 
 ### Subpath: Doc
 
-**Import:** `@bendyline/squisq/doc` — the template registry, all 48 templates,
+**Import:** `@bendyline/squisq/doc` — the template registry, all 54 templates,
 markdown↔doc conversion, canonical layer materialization, and
 theme/validation helpers.
 
@@ -712,7 +718,14 @@ const HEADER_FOOTER_FRONTMATTER_KEYS: { header: 'squisq-header'; footer: 'squisq
 interface HeaderFooterRow { left?: MarkdownInlineNode[]; center?: MarkdownInlineNode[]; right?: MarkdownInlineNode[] }
 interface HeaderFooterContent { rows: HeaderFooterRow[] }
 interface HeaderFooterValues { page: number; pages: number; now: Date; locale?: string }
-interface SlideHeaderFooter { header?: HeaderFooterContent; footer?: HeaderFooterContent; now: Date; locale?: string }
+interface SlideHeaderFooter {
+  header?: HeaderFooterContent;
+  footer?: HeaderFooterContent;
+  now: Date;
+  locale?: string;
+  uncountedSlides?: number; // leading slides left unnumbered (1 = a cover drawn as the first block)
+}
+interface SlideChromePlacement { theme: Theme; viewport: ViewportConfig; index: number; total: number }
 
 function readDocHeaderFooter(frontmatter): { header?: HeaderFooterContent; footer?: HeaderFooterContent };
 function resolveDocHeaderFooter(doc: MarkdownDocument): { header?; footer? }; // + legacy :::docx-* blocks
@@ -724,6 +737,8 @@ function splitHeaderFooterPlaceholders(text: string): Array<string | HeaderFoote
 function fillHeaderFooterPlaceholders(nodes: MarkdownInlineNode[], values: HeaderFooterValues): MarkdownInlineNode[];
 function formatHeaderFooterDate(now: Date, format?: 'long' | 'short' | 'iso', locale?: string): string;
 function buildSlideChromeLayers(headerFooter: SlideHeaderFooter, options: SlideChromeOptions): TextLayer[];
+function slideChromeNumbering(headerFooter, index: number, total: number): { page: number; pages: number } | null;
+function withSlideChrome(layers: Layer[], headerFooter: SlideHeaderFooter, placement: SlideChromePlacement): Layer[];
 ```
 
 `squisq-header` / `squisq-footer` hold one row of inline Markdown per line; a
@@ -733,11 +748,18 @@ one is centered, two are left and right, three are left, center, and right.
 Zones are parsed with `parseMarkdown` only, so a zone that is just `{[date]}`
 never reads as a block tag. Nothing reads the clock: every caller passes `now`.
 
-`materializeBlockLayers` draws the band with `{[page]}` = `blockIndex + 1` and
-`{[pages]}` = `totalBlocks`, between the content and the theme's top persistent
-layers; a block with `useHeaderFooter: false` opts out. Layers are `keepSize`
-text layers with ids starting `header-footer-` (`SLIDE_CHROME_LAYER_PREFIX`);
-paragraphs carry `TextParagraph.fields` ranges so PPTX can write live fields.
+`materializeBlockLayers` draws the band through `withSlideChrome` with
+`{[page]}` = `blockIndex + 1` and `{[pages]}` = `totalBlocks`, both less
+`uncountedSlides` (an uncounted slide gets no band), between the content and
+the theme's top persistent layers; a block with `useHeaderFooter: false` opts
+out. Players and the PPTX exporter pass `uncountedSlides: 1` when the cover is
+drawn as the first block's slide (`coverRepeatsLeadingBlock`), so the slide
+after the cover is slide 1 either way. Under a header, `withSlideChrome` also
+moves each `accent-rule` layer down to sit just above its headline, so the bar
+belongs to the headline rather than reading as an underline of the header.
+Layers are `keepSize` text layers with ids starting `header-footer-`
+(`SLIDE_CHROME_LAYER_PREFIX`); paragraphs carry `TextParagraph.fields` ranges so
+PPTX can write live fields.
 
 #### Page Section Resolution
 
@@ -2983,6 +3005,65 @@ root and `/ooxml`. Codes: `invalid-limit`, `invalid-archive`, `unsafe-path`,
 Plus ~40 namespace / content-type / relationship constants (`NS_WML`, `NS_PML`,
 `NS_SML`, `NS_DRAWINGML`, `REL_IMAGE`, `REL_SLIDE`, `CONTENT_TYPE_DOCX_DOCUMENT`,
 `CONTENT_TYPE_PPTX_SLIDE`, `CONTENT_TYPE_XLSX_WORKBOOK`, …).
+
+### Subpath: Text
+
+**Import:** `@bendyline/squisq-formats/text` (also re-exported from the package
+root) — every piece of text in a DOCX, XLSX, PPTX or PDF file, for search, indexing
+and inspection. The importers return what a reader sees; this returns what the
+file contains.
+
+```ts
+function extractDocumentText(
+  data: ArrayBuffer | Uint8Array | Blob,
+  options?: DocumentTextOptions,
+): Promise<DocumentText>;
+
+interface DocumentTextOptions extends ZipSafetyLimits {
+  maxTextLength?: number; // characters across all pieces; default DEFAULT_MAX_TEXT_LENGTH (64 Mi)
+  maxPartBytes?: number; // largest part to unpack; default DEFAULT_MAX_PART_BYTES (64 MiB)
+  maxPages?: number; // most PDF pages to read; default DEFAULT_MAX_PAGES (10,000)
+  cMapUrl?: string; // folder of pdfjs-dist/cmaps/, for browsers and bundles
+}
+
+interface DocumentText {
+  format: 'docx' | 'xlsx' | 'pptx' | 'pdf';
+  pieces: DocumentTextPiece[]; // the main part, then slides, sheets or pages in order, then the rest
+  unread: UnreadPart[]; // every part that was not read in full
+}
+
+interface DocumentTextPiece {
+  source: string; // 'Slide 3', 'Sheet "Costs" (hidden)', 'Page 2 (outside the page)'
+  kind: 'text' | 'deleted' | 'formula' | 'script' | 'link' | 'detail'; // DOCUMENT_TEXT_KINDS
+  part: string; // 'word/comments.xml', 'ppt/embeddings/Book1.xlsx!/xl/workbook.xml', 'pages/2'
+  text: string; // one line per paragraph or row
+}
+
+interface UnreadPart {
+  source: string;
+  part: string; // '' when it is about the archive itself
+  reason: 'picture' | 'macros' | 'binary' | 'malformed' | 'unsupported' | 'limit';
+}
+```
+
+Parts are recognized by content, not by name, and parts that nothing refers to
+are read too. Embedded files are read up to three levels deep, within the
+same byte and text limits. A part above `maxPartBytes` is listed as unread and
+the rest is read; parsing needs up to 200 times a part's size in memory, so lower
+the limit for files from strangers. A paragraph with tracked changes is returned as it
+reads now (`text`) and as it read before (`deleted`).
+
+Of a PDF you also get text outside the page, invisible text, notes, form fields,
+scripts, bookmarks, properties, attached files, and lines that only an earlier
+saved version in the file has (`deleted`). `ActualText` is not available from
+pdf.js and is not listed in `unread` either. `maxPartBytes` applies only to the
+attached files of a PDF: pdf.js unpacks the rest without a limit, so read PDFs
+from strangers in a process with a limit on memory and time.
+
+Throws `ConversionError` with `unsupported-input` for password-protected files and
+pre-2007 Office files, `invalid-input` for other archives and damaged PDFs, and
+`ZipSafetyError` when the archive is damaged or passes a limit. Both classes are exported from
+`/text` too.
 
 ### Subpath: EPUB
 

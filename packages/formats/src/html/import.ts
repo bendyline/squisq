@@ -25,6 +25,7 @@ import {
   type HtmlElement,
   type HtmlNode,
   extractPlainText,
+  markdownAlertKind,
   parseHtmlToNodes,
   sanitizeHtmlNodes,
   stringifyMarkdown,
@@ -32,6 +33,7 @@ import {
 } from '@bendyline/squisq/markdown';
 import { docToMarkdown } from '@bendyline/squisq/doc';
 import type { Doc } from '@bendyline/squisq/schemas';
+import { alertBlockquote } from '../shared/alerts.js';
 import {
   extractFootnoteSection,
   linkFootnoteReferences,
@@ -699,6 +701,8 @@ function blockForElement(
     const table = tableFromElement(node, ctx);
     return table ? [table] : [];
   }
+  const alert = alertFromElement(node, ctx);
+  if (alert) return [alert];
   if (TRANSPARENT_BLOCK.has(tag)) {
     return blocksFromNodes(node.children, ctx);
   }
@@ -717,6 +721,30 @@ function blockForElement(
   }
   // Unknown element: treat as a transparent container so its content survives.
   return blocksFromNodes(node.children, ctx);
+}
+
+const classesOf = (node: HtmlElement): string[] =>
+  (node.attributes.class ?? '').split(/\s+/u).filter(Boolean);
+
+/**
+ * A note, tip or warning set apart from the text: the markup squisq's own HTML
+ * exports write (`squisq-md-alert-note`) and GitHub's (`markdown-alert-note`).
+ * Its title line is the alert's, not text of its own.
+ */
+function alertFromElement(node: HtmlElement, ctx: WalkContext): MarkdownBlockNode | null {
+  const kind = classesOf(node)
+    .map((name) => markdownAlertKind(/^(?:squisq-md|markdown)-alert-(\w+)$/u.exec(name)?.[1]))
+    .find((found) => found !== undefined);
+  if (!kind) return null;
+  const isTitle = (child: HtmlNode): child is HtmlElement =>
+    isElement(child) &&
+    classesOf(child).some((name) => /^(?:squisq-md|markdown)-alert-title$/u.test(name));
+  const title = node.children.find(isTitle);
+  const children = blocksFromNodes(
+    node.children.filter((child) => child !== title),
+    ctx,
+  );
+  return alertBlockquote(kind, title ? textContent(title) : '', children);
 }
 
 function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext): MarkdownBlockNode {

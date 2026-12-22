@@ -9,7 +9,9 @@ import type {
   MarkdownBlockNode,
   MarkdownDocument,
   MarkdownInlineNode,
+  MarkdownNode,
 } from '@bendyline/squisq/markdown';
+import { readAlert } from '@bendyline/squisq/markdown';
 
 type ContentNodeType = MarkdownBlockNode['type'] | MarkdownInlineNode['type'];
 export type MarkdownExportProfile = 'docx' | 'pdf' | 'pptx' | 'epub';
@@ -110,7 +112,9 @@ export function markdownFidelityWarnings(
     const type = node.type as ContentNodeType | undefined;
 
     if (type && Object.prototype.hasOwnProperty.call(CONTENT_NODE_TYPES, type)) {
-      if (!supported.has(type)) {
+      // Every exporter draws an alert, however it was written; any other
+      // directive names something only its own tool knows.
+      if (!supported.has(type) && !readAlert(candidate as MarkdownNode)) {
         // The exporter drops this whole subtree, so report the highest-fidelity
         // boundary once instead of inflating the count with its descendants.
         omitted.set(type, (omitted.get(type) ?? 0) + 1);

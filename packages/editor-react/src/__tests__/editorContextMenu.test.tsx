@@ -441,6 +441,46 @@ describe('EditorContextMenu', () => {
     expect(screen.getByRole('menuitem', { name: 'Insert column to the left' })).toBeDefined();
     expect(screen.getByRole('menuitem', { name: 'Insert column to the right' })).toBeDefined();
     expect(screen.getByRole('menuitem', { name: 'Delete column' })).toBeDefined();
+    expect(screen.getByRole('menuitem', { name: 'Delete table' })).toBeDefined();
+    editor.destroy();
+  });
+
+  it('deletes the whole table from any table selection', async () => {
+    const editor = makeTableEditor();
+    const cells = tableCellPositions(editor);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(
+        CellSelection.rowSelection(
+          editor.state.doc.resolve(cells[0]),
+          editor.state.doc.resolve(cells[2]),
+        ),
+      ),
+    );
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(null);
+    render(<TableHarness editor={editor} />);
+
+    fireEvent.contextMenu(editor.view.dom.querySelectorAll('td')[0], { clientX: 40, clientY: 60 });
+
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete table' }));
+    await waitFor(() => expect(tableRowCount(editor)).toBe(0));
+    expect(editor.view.dom.querySelector('table')).toBeNull();
+    editor.destroy();
+  });
+
+  it('disables Delete table in a read-only editor', async () => {
+    const editor = makeTableEditor();
+    // Select "A1" so Copy keeps the read-only menu open.
+    const a1 = tableCellPositions(editor)[0] + 2;
+    editor.commands.setTextSelection({ from: a1, to: a1 + 2 });
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(null);
+    render(<TableHarness editor={editor} readOnly />);
+
+    fireEvent.contextMenu(editor.view.dom.querySelectorAll('td')[0], { clientX: 40, clientY: 60 });
+
+    expect(
+      ((await screen.findByRole('menuitem', { name: 'Delete table' })) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     editor.destroy();
   });
 
@@ -508,6 +548,7 @@ describe('EditorContextMenu', () => {
         'Insert column to the left',
         'Insert column to the right',
         'Delete column',
+        'Delete table',
       ]);
       const heading = document.getElementById(menu.getAttribute('aria-describedby') ?? '');
       expect(heading?.textContent).toBe('Did you mean to spell “Qwen” this way?');

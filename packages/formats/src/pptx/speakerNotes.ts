@@ -64,6 +64,7 @@ const BLOCK_TYPES = new Set([
   'list',
   'listItem',
   'blockquote',
+  'containerDirective',
   'table',
   'tableRow',
   'tableCell',

@@ -9,8 +9,7 @@
 import { useCallback, useId, useMemo } from 'react';
 import type { Block, Doc, Theme, ViewportConfig } from '@bendyline/squisq/schemas';
 import { flattenBlocks, previewBlockTemplate } from '@bendyline/squisq/doc';
-import { profileBlockContents, recommendTemplatesForBlock } from '@bendyline/squisq/recommend';
-import { findBlockSliceAtLineInDoc } from '../blockSlice';
+import { findBlockSliceAtLineInDoc, recommendTemplatesForSlice } from '../blockSlice';
 import { useEditorContext } from '../EditorContext';
 import { setSourceHeadingTemplate } from '../headingTemplateLine';
 import { TemplatePicker, TEMPLATE_NAMES, templateLabel } from '../TemplatePicker';
@@ -127,8 +126,7 @@ export function SlideBlockTypeControl({
   const recommended = useMemo(() => {
     if (headingLine === null || !markdownDoc) return undefined;
     const slice = findBlockSliceAtLineInDoc(markdownDoc, headingLine);
-    if (slice === null) return undefined;
-    return recommendTemplatesForBlock(profileBlockContents(slice), TEMPLATE_NAMES).recommended;
+    return slice === null ? undefined : recommendTemplatesForSlice(slice, TEMPLATE_NAMES);
   }, [headingLine, markdownDoc]);
 
   const previewSource = useMemo(

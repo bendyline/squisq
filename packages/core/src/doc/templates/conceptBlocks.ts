@@ -44,10 +44,17 @@ import {
   themedFontSize,
   themedSurfaceGradient,
 } from '../utils/themeUtils.js';
-import { createBackgroundLayer, estimateProseLineCount, fitProse } from './captionUtils.js';
+import {
+  createBackgroundLayer,
+  estimateProseLineCount,
+  fitProse,
+  type ProseFit,
+} from './captionUtils.js';
 import { countUpSpecFor } from '../utils/countUp.js';
+import { fitWrapWidth } from './featureBlock.js';
 import { listBlock } from './listBlock.js';
 import {
+  conceptDetailText,
   splitConceptItem,
   splitStatItem,
   timelineItems,
@@ -66,7 +73,7 @@ type ConceptInput = CardsBlockInput | ProcessBlockInput | CycleBlockInput | Laye
 /** Every template that draws a handful of ideas (`conceptShapes.ts` holds the later ones). */
 export type { ConceptTemplateName } from './conceptSpecs.js';
 /** What the shared lockup draws: a headline in an accent. */
-export type Headed = Pick<ConceptInput, 'title' | 'colorScheme'>;
+export type Headed = Pick<ConceptInput, 'title' | 'lead' | 'colorScheme'>;
 
 export { splitConceptItem, type ConceptItem } from './conceptItems.js';
 
@@ -76,6 +83,11 @@ const MAX_ITEMS = CONCEPT_MAX_DRAWN;
 
 const HEADLINE_BASE = 60;
 const HEADLINE_MIN = 40;
+/** The line that introduces the ideas, under the headline. */
+const LEAD_IN_BASE = 34;
+const LEAD_IN_MIN = 24;
+const LEAD_IN_LINE_HEIGHT = 1.35;
+const LEAD_IN_MAX_LINES = 3;
 export const HEADLINE_LINE_HEIGHT = 1.15;
 export const LABEL_BASE = 44;
 export const DETAIL_BASE = 33;
@@ -110,21 +122,25 @@ export interface ItemMeasure {
   height: number;
 }
 
+/** The words set beneath an item's label, as they are measured and drawn. */
+const detailText = conceptDetailText;
+
 export function measureItem(item: ConceptItem, sizes: Ramp, width: number): ItemMeasure {
+  const detail = detailText(item);
   const labelH = item.label
     ? estimateProseLineCount(item.label, sizes.label, width) * sizes.label * LABEL_LINE_HEIGHT
     : 0;
   const size = item.label ? sizes.detail : sizes.plain;
-  const detailH = item.detail
-    ? estimateProseLineCount(item.detail, size, width) * size * DETAIL_LINE_HEIGHT
+  const detailH = detail
+    ? estimateProseLineCount(detail, size, width) * size * DETAIL_LINE_HEIGHT
     : 0;
-  const gap = item.label && item.detail ? sizes.label * 0.35 : 0;
+  const gap = item.label && detail ? sizes.label * 0.35 : 0;
   // A word wider than its column would break mid-word ("Chlorofluoroca-rbons"):
   // no size that lets it is a fit. Bold display faces run about 0.6em a letter.
   const widest = (text: string, size: number, em: number) =>
     Math.max(0, ...text.split(/\s+/u).map((word) => word.length)) * size * em;
   const overflows =
-    widest(item.label, sizes.label, 0.62) > width || widest(item.detail, size, 0.56) > width;
+    widest(item.label, sizes.label, 0.62) > width || widest(detail, size, 0.56) > width;
   return { labelH, gap, detailH, height: overflows ? Infinity : labelH + gap + detailH };
 }
 
@@ -133,7 +149,7 @@ export function measureItem(item: ConceptItem, sizes: Ramp, width: number): Item
  * labels and details set in a handful of sizes rather than a different size
  * on every slide.
  */
-const SCALES = [MAX_SCALE, 1, 0.82, MIN_SCALE];
+export const SCALES = [MAX_SCALE, 1, 0.82, MIN_SCALE];
 
 /**
  * The largest ramp step at which every item fits `width` × `height`. Short
@@ -184,7 +200,40 @@ export interface FrameRegion {
   bottom?: number;
 }
 
-/** Background, accent rule and headline; returns the region beneath them. */
+/**
+ * The headline's largest size that holds it in two lines (a little over three
+ * in portrait), and the box it wraps in. Monospace and CJK faces paint wider
+ * than the renderer's wrap estimate, so at each size their box is narrowed
+ * until their lines break inside the column.
+ */
+function fitHeadline(
+  text: string,
+  base: number,
+  column: number,
+  portrait: boolean,
+  context: TemplateContext,
+): { fit: ProseFit; width: number } {
+  const font = getThemeFont(context, 'title');
+  // In proportion, since a portrait title scale maps both sizes to one.
+  const floor = base * (HEADLINE_MIN / HEADLINE_BASE);
+  for (let size = base; ; size = Math.max(floor, size - 2)) {
+    const width = fitWrapWidth(text, size, column, font);
+    const fit = fitProse({
+      text,
+      baseFontSize: size,
+      minFontSize: size,
+      maxWidthPx: width,
+      maxHeightPx: base * HEADLINE_LINE_HEIGHT * (portrait ? 3.4 : 2),
+      lineHeight: HEADLINE_LINE_HEIGHT,
+    });
+    if (!fit.maxLines || size <= floor) return { fit, width };
+  }
+}
+
+/**
+ * Background, accent rule, headline and the line that introduces what
+ * follows; returns the region beneath them.
+ */
 export function frame(input: Headed, context: TemplateContext, region: FrameRegion = {}): Frame {
   const { theme, viewport } = context;
   const { width: W, height: H } = viewport;
@@ -195,18 +244,13 @@ export function frame(input: Headed, context: TemplateContext, region: FrameRegi
   const right = region.right ?? W - margin;
   const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
   const title = (input.title ?? '').trim();
+  const leadIn = (input.lead ?? '').trim();
+  const gap = H * (portrait ? 0.05 : 0.07);
   let top = H * 0.1;
   if (title) {
     const headlineTop = H * (portrait ? 0.08 : 0.11);
     const base = themedFontSize(HEADLINE_BASE, context, true);
-    const fit = fitProse({
-      text: title,
-      baseFontSize: base,
-      minFontSize: Math.min(base, themedFontSize(HEADLINE_MIN, context, true)),
-      maxWidthPx: right - left,
-      maxHeightPx: base * HEADLINE_LINE_HEIGHT * 2,
-      lineHeight: HEADLINE_LINE_HEIGHT,
-    });
+    const { fit, width } = fitHeadline(title, base, right - left, portrait, context);
     const ruleH = Math.max(4, Math.round(H * 0.006));
     layers.push({
       type: 'shape',
@@ -221,18 +265,51 @@ export function frame(input: Headed, context: TemplateContext, region: FrameRegi
       animation: entrance(context, 'rule', 0),
     });
     layers.push({
-      ...textLayer('title', title, box(left, headlineTop, right - left, fit.heightPx), {
+      // Slack under the last line: a face taller than its line (monospace)
+      // would otherwise be scaled down to the box, one-line headlines most.
+      ...textLayer(
+        'title',
+        title,
+        box(left, headlineTop, width, fit.heightPx + fit.fontSize * 0.4),
+        {
+          fontSize: fit.fontSize,
+          fontFamily: getThemeFont(context, 'title'),
+          fontWeight: 'bold',
+          color: theme.colors.text,
+          lineHeight: HEADLINE_LINE_HEIGHT,
+          shadow: shouldUseShadow(context),
+          // A box narrowed for a wide face already keeps its lines in the column.
+          shrinkToFit: width >= right - left,
+          ...(fit.maxLines ? { maxLines: fit.maxLines } : {}),
+        },
+      ),
+      animation: entrance(context, 'text', 0.1),
+    });
+    top = headlineTop + fit.heightPx + (leadIn ? fit.fontSize * 0.3 : gap);
+  }
+  if (leadIn) {
+    const base = themedFontSize(LEAD_IN_BASE, context, false);
+    const width = (right - left) * (portrait ? 1 : 0.88);
+    const fit = fitProse({
+      text: leadIn,
+      baseFontSize: base,
+      minFontSize: Math.min(base, themedFontSize(LEAD_IN_MIN, context, false)),
+      maxWidthPx: width,
+      maxHeightPx: base * LEAD_IN_LINE_HEIGHT * LEAD_IN_MAX_LINES * (portrait ? 1.8 : 1),
+      lineHeight: LEAD_IN_LINE_HEIGHT,
+    });
+    layers.push({
+      ...textLayer('lead-in', leadIn, box(left, top, width, fit.heightPx + fit.fontSize * 0.4), {
         fontSize: fit.fontSize,
-        fontFamily: getThemeFont(context, 'title'),
-        fontWeight: 'bold',
-        color: theme.colors.text,
-        lineHeight: HEADLINE_LINE_HEIGHT,
+        fontFamily: getThemeFont(context, 'body'),
+        color: withAlpha(theme.colors.text, 0.8),
+        lineHeight: LEAD_IN_LINE_HEIGHT,
         shadow: shouldUseShadow(context),
         ...(fit.maxLines ? { maxLines: fit.maxLines } : {}),
       }),
-      animation: entrance(context, 'text', 0.1),
+      animation: entrance(context, 'text', 0.3),
     });
-    top = headlineTop + fit.heightPx + H * (portrait ? 0.05 : 0.07);
+    top += fit.heightPx + gap * 0.75;
   }
   return {
     layers,
@@ -306,7 +383,7 @@ export function itemText(
     layers.push(
       textLayer(
         `${id}-detail`,
-        item.detail,
+        detailText(item, align),
         box(left, top + measure.labelH + measure.gap, width, measure.detailH + slack(size)),
         {
           fontSize: size,
@@ -390,18 +467,19 @@ export function conceptBuildStepTexts(
       const { number, unit } = splitFigure(stat.figure);
       return [number, unit, stat.caption].filter(Boolean).join(' ');
     });
-  if (template !== 'process' && template !== 'cycle')
-    return shown.map((item) => [item.label, item.detail].filter(Boolean).join(' '));
+  if (template !== 'process' && template !== 'cycle') return shown.map(spokenItem);
   // A process of dated stages draws as a timeline: each station is its date,
   // then its words. A cycle too short or too wordy for a ring draws as a process.
   const asProcess = template === 'process' || cycleDrawsAsProcess(shown);
   const dated = asProcess ? timelineItems(shown) : undefined;
-  if (dated)
-    return dated.map((item) => [item.when, item.label, item.detail].filter(Boolean).join(' '));
+  if (dated) return dated.map((item) => `${item.when} ${spokenItem(item)}`.trim());
   // A cycle of one item draws as a process.
-  return shown.map((item, index) =>
-    [String(index + 1), item.label, item.detail].filter(Boolean).join(' '),
-  );
+  return shown.map((item, index) => `${index + 1} ${spokenItem(item)}`);
+}
+
+/** An item's words as its layers show them, on one line. */
+function spokenItem(item: ConceptItem): string {
+  return [item.label, detailText(item)].filter(Boolean).join(' ').replace(/\s+/gu, ' ');
 }
 
 // ---- Motion --------------------------------------------------------------

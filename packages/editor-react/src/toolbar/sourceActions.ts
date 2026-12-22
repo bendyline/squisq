@@ -15,6 +15,7 @@
  */
 
 import type { IRange, editor as MonacoEditor } from 'monaco-editor';
+import { alertMarkerLine, type MarkdownAlertKind } from '@bendyline/squisq/markdown';
 import { chartStarterMarkdown, DEFAULT_CHART_TYPE } from '../chart/chartTypes';
 import { sourceWikiLink, type WikiLinkEdit } from '../wikiLinkEditing';
 import {
@@ -37,6 +38,43 @@ export interface SourceLinkRequest {
   initialUrl: string;
   /** The `[text](url)` under the caret to replace; null uses the selection. */
   rawRange: IRange | null;
+}
+
+/** An alert as Markdown, on lines of its own, saying `text`. */
+export function alertMarkdown(kind: MarkdownAlertKind, text = 'Text'): string {
+  const lines = [alertMarkerLine(kind), ...text.replace(/[\r\n]+$/, '').split(/\r?\n/)];
+  return `\n${lines.map((line) => (line ? `> ${line}` : '>')).join('\n')}\n`;
+}
+
+/** Type an alert at the Monaco selection, around the selected text when there is some. */
+export function insertSourceAlert(
+  monacoEditor: MonacoEditor.ICodeEditor,
+  kind: MarkdownAlertKind,
+): void {
+  const selection = monacoEditor.getSelection();
+  const model = monacoEditor.getModel();
+  if (!selection || !model) return;
+  const selected = model.getValueInRange(selection);
+  const markdown = alertMarkdown(kind, selected || undefined);
+  const { startLineNumber, endLineNumber, endColumn } = selection;
+  // Text right under a quote still belongs to it, so what follows on the line
+  // is kept out of the alert by a blank line.
+  const rest = model.getLineContent(endLineNumber).slice(endColumn - 1);
+  monacoEditor.executeEdits('toolbar-alert', [
+    { range: selection, text: rest.trim() ? `${markdown}\n` : markdown },
+  ]);
+  // Select the placeholder, so typing replaces it; otherwise end on the
+  // alert's last line. Counted in lines: a CRLF file has longer offsets.
+  const lineNumber = startLineNumber + markdown.split('\n').length - 2;
+  const column = model.getLineMaxColumn(lineNumber);
+  monacoEditor.setSelection({
+    startLineNumber: lineNumber,
+    startColumn: selected ? column : '> '.length + 1,
+    endLineNumber: lineNumber,
+    endColumn: column,
+  });
+  monacoEditor.revealPositionInCenterIfOutsideViewport({ lineNumber, column });
+  monacoEditor.focus();
 }
 
 /**

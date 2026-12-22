@@ -27,7 +27,17 @@ import {
   type ReactNode,
 } from 'react';
 import type { TextLayer as TextLayerType } from '@bendyline/squisq/schemas';
-import { DEFAULT_DOC_FONT } from '@bendyline/squisq/schemas';
+import {
+  ALERT_COLORS_DARK,
+  ALERT_COLORS_LIGHT,
+  ALERT_ICONS,
+  ALERT_ICON_SIZE,
+  DEFAULT_DOC_FONT,
+  isHex,
+  relativeLuminance,
+  withAlpha,
+} from '@bendyline/squisq/schemas';
+import { MARKDOWN_ALERT_KINDS } from '@bendyline/squisq/markdown';
 import { formatCountUp, wordRevealDelay } from '@bendyline/squisq/doc';
 import {
   parseHtmlToNodes,
@@ -503,6 +513,36 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
 }
 
 /**
+ * An alert inside a slide's prose: a tinted panel with a bar, its icon and
+ * its title in the kind's colour. The sanitizer drops inline SVG, so the icon
+ * is painted as the title's `::before`, as a data URL in that colour.
+ */
+function alertCss(cls: string, layer: TextLayerType): string {
+  const text = layer.content.style.color ?? '';
+  const standard =
+    isHex(text) && relativeLuminance(text) > 0.5 ? ALERT_COLORS_DARK : ALERT_COLORS_LIGHT;
+  const at = `.${cls} [data-squisq-alert]`;
+  return (
+    `${at}{margin:.5em 0;padding:.5em .8em .55em;border-left:.16em solid;border-radius:.18em}` +
+    `${at}>[data-squisq-alert-title]{display:flex;align-items:center;gap:.4em;margin:0 0 .15em;font-weight:700;line-height:1.3}` +
+    `${at}>[data-squisq-alert-title]::before{content:'';flex:none;width:1.05em;height:1.05em;background:center/contain no-repeat}` +
+    MARKDOWN_ALERT_KINDS.map((kind) => {
+      const color = layer.content.alertColors?.[kind] ?? standard[kind];
+      const { shape, mark } = ALERT_ICONS[kind];
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ALERT_ICON_SIZE} ${ALERT_ICON_SIZE}">` +
+        `<path fill="${color}" fill-rule="evenodd" d="${shape}${mark}"/></svg>`;
+      const own = `.${cls} [data-squisq-alert="${kind}"]`;
+      return (
+        `${own}{border-color:${color};background:${withAlpha(color, 0.12)}}` +
+        `${own}>[data-squisq-alert-title]{color:${color}}` +
+        `${own}>[data-squisq-alert-title]::before{background-image:url("data:image/svg+xml,${encodeURIComponent(svg)}")}`
+      );
+    }).join('')
+  );
+}
+
+/**
  * Rich-text path: render `content.html` as sanitized HTML inside a
  * `<foreignObject>` so individual runs can carry their own formatting
  * (bold/italic/links, and headings/lists for layout textboxes). The box
@@ -624,7 +664,8 @@ function RichTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
     `.${cls} th{${stickyHeader ? 'position:sticky;top:0;z-index:1;' : ''}background:rgba(127,127,127,.16);background:color-mix(in srgb,currentColor 12%,transparent);font-weight:600}` +
     `.${cls} tbody tr:nth-child(even){background:rgba(127,127,127,.07);background:color-mix(in srgb,currentColor 5%,transparent)}` +
     `.${cls} *:first-child{margin-top:0}.${cls} *:last-child{margin-bottom:0}` +
-    `.${cls} a{color:inherit;text-decoration:underline}`;
+    `.${cls} a{color:inherit;text-decoration:underline}` +
+    (safeHtml.includes('data-squisq-alert') ? alertCss(cls, layer) : '');
 
   return (
     <g

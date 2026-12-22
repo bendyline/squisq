@@ -180,6 +180,57 @@ export const TEMPLATE_ENTRIES: TemplateEntry[] = [
     ),
   },
   {
+    name: 'insight',
+    label: 'Insight',
+    description:
+      'A takeaway beside the table, list, code or quote that shows it; a table of numbers becomes a chart.',
+    icon: (
+      <TemplateIcon>
+        <rect x={4} y={5} width={30} height={4} rx={1} fill={F2} />
+        <rect x={4} y={15} width={2} height={18} rx={1} fill={FA} />
+        <rect x={9} y={17} width={14} height={3} rx={1} fill={F2} />
+        <rect x={9} y={22.5} width={14} height={3} rx={1} fill={F2} />
+        <rect x={9} y={28} width={9} height={3} rx={1} fill={F2} />
+        <rect x={30} y={34} width={22} height={1} fill={F2} />
+        <rect x={31} y={26} width={5} height={8} rx={1} fill={FA} opacity={0.5} />
+        <rect x={38.5} y={20} width={5} height={14} rx={1} fill={FA} opacity={0.75} />
+        <rect x={46} y={14} width={5} height={20} rx={1} fill={FA} />
+      </TemplateIcon>
+    ),
+  },
+  {
+    name: 'keyPoint',
+    label: 'Key Point',
+    description:
+      'Sets the one sentence that matters large, with everything that supports it beneath.',
+    icon: (
+      <TemplateIcon>
+        <rect x={4} y={6} width={8} height={2} rx={1} fill={FA} />
+        <rect x={4} y={11} width={46} height={6} rx={1} fill={F2} />
+        <rect x={4} y={19} width={30} height={6} rx={1} fill={F2} />
+        <rect x={4} y={29} width={40} height={2} rx={1} fill={F1} />
+        <rect x={4} y={33.5} width={32} height={2} rx={1} fill={F1} />
+      </TemplateIcon>
+    ),
+  },
+  {
+    name: 'callout',
+    label: 'Callout',
+    description: 'A note, tip, important point, warning or caution, with its icon and color.',
+    icon: (
+      <TemplateIcon>
+        <rect x={4} y={8} width={48} height={24} rx={2} fill={FA} opacity={0.2} />
+        <rect x={4} y={8} width={2.5} height={24} rx={1} fill={FA} />
+        <circle cx={16} cy={20} r={5.5} fill={FA} />
+        <rect x={15.2} y={16.6} width={1.6} height={4.2} rx={0.8} fill="white" />
+        <circle cx={16} cy={22.8} r={0.9} fill="white" />
+        <rect x={26} y={14} width={12} height={3} rx={1} fill={FA} />
+        <rect x={26} y={20} width={22} height={2.5} rx={1} fill={F2} />
+        <rect x={26} y={25} width={16} height={2.5} rx={1} fill={F2} />
+      </TemplateIcon>
+    ),
+  },
+  {
     name: 'statHighlight',
     label: 'Stat Highlight',
     description: 'Showcases a single key number or metric with supporting context.',
@@ -563,6 +614,63 @@ export const TEMPLATE_ENTRIES: TemplateEntry[] = [
           <g key={`${x}-${y}`}>
             <rect x={x} y={y} width={20} height={13} rx={2} fill={F2} opacity={0.35} />
             <rect x={x + 2} y={y + 3} width={6} height={2} rx={1} fill={FA} />
+          </g>
+        ))}
+      </TemplateIcon>
+    ),
+  },
+  {
+    name: 'compare',
+    label: 'Compare',
+    description:
+      'Sets two titled lists against each other as facing panels; pros and cons get ticks and crosses.',
+    icon: (
+      <TemplateIcon>
+        <rect x={4} y={5} width={30} height={4} rx={1} fill={F2} />
+        {[4, 31].map((x) => (
+          <g key={x}>
+            <rect x={x} y={13} width={21} height={23} rx={2} fill={F2} opacity={0.35} />
+            <rect x={x + 3} y={16} width={8} height={2.5} rx={1} fill={FA} />
+            <rect x={x + 3} y={22} width={13} height={2} rx={1} fill={F2} />
+            <rect x={x + 3} y={26} width={11} height={2} rx={1} fill={F2} />
+            <rect x={x + 3} y={30} width={13} height={2} rx={1} fill={F2} />
+          </g>
+        ))}
+        <circle cx={28} cy={24.5} r={4.5} fill={FA} />
+      </TemplateIcon>
+    ),
+  },
+  {
+    name: 'groups',
+    label: 'Groups',
+    description: 'Shows two to five titled lists side by side as columns.',
+    icon: (
+      <TemplateIcon>
+        <rect x={4} y={5} width={30} height={4} rx={1} fill={F2} />
+        {[4, 22, 40].map((x) => (
+          <g key={x}>
+            <rect x={x} y={14} width={13} height={1.5} rx={0.75} fill={FA} />
+            <rect x={x} y={18} width={9} height={3} rx={1} fill={F2} />
+            <rect x={x} y={24.5} width={13} height={2} rx={1} fill={F1} />
+            <rect x={x} y={29} width={11} height={2} rx={1} fill={F1} />
+            <rect x={x} y={33.5} width={13} height={2} rx={1} fill={F1} />
+          </g>
+        ))}
+      </TemplateIcon>
+    ),
+  },
+  {
+    name: 'pairs',
+    label: 'Pairs',
+    description: 'One row per pair: myth and fact, problem and solution, question and answer.',
+    icon: (
+      <TemplateIcon>
+        {[5, 16.5, 28].map((y) => (
+          <g key={y}>
+            <rect x={4} y={y} width={48} height={9} rx={2} fill={F2} opacity={0.3} />
+            <rect x={7} y={y + 3} width={14} height={3} rx={1} fill={F2} />
+            <rect x={25} y={y + 1.75} width={1.5} height={5.5} rx={0.75} fill={FA} />
+            <rect x={30} y={y + 3} width={18} height={3} rx={1} fill={F2} />
           </g>
         ))}
       </TemplateIcon>

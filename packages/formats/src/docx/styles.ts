@@ -6,6 +6,8 @@
  * formatting values.
  */
 
+import type { MarkdownAlertKind } from '@bendyline/squisq/markdown';
+
 // ============================================
 // Built-in Style IDs
 // ============================================
@@ -49,6 +51,18 @@ export const DEPTH_TO_STYLE_ID: Record<number, string> = {
  * Paragraph style IDs that map to blockquotes on import.
  */
 export const QUOTE_STYLE_IDS = new Set(['Quote', 'IntenseQuote', 'quote', 'BlockQuote']);
+
+/**
+ * The style of an alert's title paragraph. Import knows an alert, and which
+ * kind it is, by finding one at the head of a one-cell table.
+ */
+export const ALERT_STYLE_IDS: Readonly<Record<MarkdownAlertKind, string>> = {
+  note: 'AlertNote',
+  tip: 'AlertTip',
+  important: 'AlertImportant',
+  warning: 'AlertWarning',
+  caution: 'AlertCaution',
+};
 
 /**
  * Paragraph style ID for code blocks.

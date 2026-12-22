@@ -22,3 +22,6 @@ export { pickAutoTemplate, profileBlockContents, recommendTemplatesForBlock } fr
 // What a list is a picture of: a process, a cycle, key numbers, a hierarchy…
 export type { ListShape, ListShapeInput, ListShapeResult, ShapeEvidence } from './listShape.js';
 export { classifyListShape, shapeIsStated, unstatedShapeFallback } from './listShape.js';
+// What a body of more than one part is: a comparison, pairs, a takeaway and its evidence…
+export type { BodyTemplateResult, ClassifyBodyOptions } from './bodyTemplate.js';
+export { classifyBody } from './bodyTemplate.js';

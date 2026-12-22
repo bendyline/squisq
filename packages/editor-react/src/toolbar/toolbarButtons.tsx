@@ -142,6 +142,15 @@ export const BUTTONS: ToolbarButton[] = [
     faIcon: 'fa-solid fa-list-check',
   },
   {
+    // Opens a list of kinds; see toolbar/AlertMenu.tsx.
+    id: 'alert',
+    label: 'alert',
+    icon: '',
+    title: 'Insert alert',
+    group: 'media',
+    faIcon: 'fa-solid fa-circle-info',
+  },
+  {
     id: 'chart',
     label: 'chart',
     icon: '',

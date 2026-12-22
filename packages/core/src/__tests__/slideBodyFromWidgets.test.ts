@@ -120,12 +120,11 @@ describe('a task list on a slide', () => {
       '# Plan\n\n## To do\n\nBefore we leave.\n\n- [ ] Book the venue\n- [x] Send invitations\n',
       'To do',
     );
-    const body = layers.find(
-      (layer): layer is TextLayer =>
-        layer.type === 'text' && (layer.content.paragraphs?.length ?? 0) > 0,
+    const texts = layers.filter((layer): layer is TextLayer => layer.type === 'text');
+    const items = texts.flatMap(
+      (layer) => layer.content.paragraphs?.filter((paragraph) => paragraph.list) ?? [],
     );
-    const items = body?.content.paragraphs?.filter((paragraph) => paragraph.list) ?? [];
     expect(items.map((item) => item.list?.checked)).toEqual([false, true]);
-    expect(body?.content.text).toContain('☐ Book the venue');
+    expect(texts.map((layer) => layer.content.text).join('\n')).toContain('☐');
   });
 });

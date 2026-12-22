@@ -23,7 +23,12 @@ import { parseMarkdown } from './parse.js';
 import { condenseMarkdownSource } from './condenseMarkdown.js';
 import { stringifyMarkdown } from './stringify.js';
 import { getChildren, splitFrontmatterBlock } from './utils.js';
-import type { MarkdownDocument, MarkdownNode, MarkdownParagraph } from './types.js';
+import type {
+  MarkdownBlockquote,
+  MarkdownDocument,
+  MarkdownNode,
+  MarkdownParagraph,
+} from './types.js';
 
 // ============================================
 // Public types
@@ -281,14 +286,29 @@ function collectInlineSpans(
   info.unbreakableSpans = mergeSpans(clippedUnbreakable);
 }
 
+/**
+ * How much of an alert's first paragraph is its marker line, up to the first
+ * character of the text beneath it; 0 when the text shares the marker's line.
+ */
+function alertMarkerLength(paragraph: string, alert: MarkdownBlockquote): number {
+  const line = alert.alertTitle ? /^\[![a-z]+\][^\n]*\n/iu : /^\[![a-z]+\][^\S\n]*\\?[^\S\n]*\n/iu;
+  const marker = paragraph.match(line)?.[0];
+  if (!marker) return 0;
+  const prefix = paragraph.slice(marker.length).match(CONTINUATION_PREFIX_RE)?.[0] ?? '';
+  return marker.length + prefix.length;
+}
+
 /** Collect every paragraph with trustworthy geometry, in document order. */
 function analyzeParagraphs(source: string, doc: MarkdownDocument): ParagraphInfo[] {
   const paragraphs: ParagraphInfo[] = [];
 
-  const walk = (node: MarkdownNode): void => {
+  const walk = (node: MarkdownNode, alert?: MarkdownBlockquote): void => {
     if (node.type === 'paragraph') {
       const span = nodeSpan(node);
       if (span) {
+        // An alert's marker stands alone on its line: joined with the text
+        // below it, GitHub shows a plain quotation that prints the marker.
+        if (alert) span.start += alertMarkerLength(source.slice(span.start, span.end), alert);
         const lineStart = source.lastIndexOf('\n', span.start - 1) + 1;
         const firstLinePrefix = source.slice(lineStart, span.start);
         if (SANE_PREFIX_RE.test(firstLinePrefix)) {
@@ -309,7 +329,8 @@ function analyzeParagraphs(source: string, doc: MarkdownDocument): ParagraphInfo
       }
       return; // paragraphs never nest
     }
-    for (const child of getChildren(node)) walk(child);
+    const quote = node.type === 'blockquote' && node.alert ? node : undefined;
+    getChildren(node).forEach((child, index) => walk(child, index === 0 ? quote : undefined));
   };
   walk(doc);
   return paragraphs;

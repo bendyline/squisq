@@ -269,12 +269,12 @@ describe('concept shapes', () => {
     );
     const block = doc.blocks[0]!;
     expect(extractConceptItems(block.contents)).toEqual([
-      'Discover: Interview customers; Review existing data',
-      'Deliver: Prototype',
+      'Discover:\n• Interview customers\n• Review existing data',
+      'Deliver:\n• Prototype',
     ]);
     expect(deriveTemplateInputs('process', 'Our approach', block.contents)).toMatchObject({
       title: 'Our approach',
-      items: ['Discover: Interview customers; Review existing data', 'Deliver: Prototype'],
+      items: ['Discover:\n• Interview customers\n• Review existing data', 'Deliver:\n• Prototype'],
     });
   });
 

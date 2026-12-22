@@ -27,7 +27,7 @@ import {
 
 export type OoxmlOpenOptions = ZipSafetyLimits;
 
-type DomParserLike = new () => {
+type DomParserLike = new (options?: { onError?: (level: string, message: string) => void }) => {
   parseFromString(source: string, mimeType: string): unknown;
 };
 
@@ -56,8 +56,12 @@ async function cancellationCheckpoint(index: number, signal?: AbortSignal): Prom
  * Parse XML in browsers and Node. Test runners and SSR hosts can install a
  * partial browser DOMParser whose namespace behavior differs from browsers,
  * so Node always uses the package-owned, namespace-aware xmldom parser.
+ *
+ * Without `onProblem`, xmldom prints what it had to repair to the console,
+ * quoting the part. With it, nothing is printed and the callback is told.
+ * Markup that cannot be repaired throws either way.
  */
-function parseXml(source: string, signal?: AbortSignal): Document {
+export function parseXml(source: string, signal?: AbortSignal, onProblem?: () => void): Document {
   throwIfOoxmlAborted(signal);
   const runtime = globalThis as {
     DOMParser?: DomParserLike;
@@ -65,7 +69,8 @@ function parseXml(source: string, signal?: AbortSignal): Document {
   };
   const nativeParser = runtime.process?.versions?.node ? undefined : runtime.DOMParser;
   const Parser = nativeParser ?? (XmldomDOMParser as unknown as DomParserLike);
-  const doc = new Parser().parseFromString(source, 'application/xml') as Document;
+  const parser = onProblem ? new Parser({ onError: () => onProblem() }) : new Parser();
+  const doc = parser.parseFromString(source, 'application/xml') as Document;
   const parserErrors = doc.getElementsByTagName('parsererror');
   if (parserErrors.length > 0) {
     throw new Error(`Invalid OOXML XML part: ${parserErrors[0]?.textContent ?? 'parse error'}`);

@@ -194,6 +194,7 @@ the selection into a **Table** or **Task List**.
 | **Link**                                | A link, through a dialog with Text and URL fields                                                                                     |
 | **Table**                               | A starter table                                                                                                                       |
 | **Task List**                           | A checklist                                                                                                                           |
+| **Alert** ›                             | A note, tip, important, warning or caution box — see [Alerts](markup.md#alerts). In a quote or an alert, it changes the kind          |
 | **Chart** ›                             | A chart block with a starter table: Column, Bar, Line, Area, Pie, Donut, or Scatter. Edit the table to change the chart               |
 | **Diagram**                             | A box-and-line diagram you can edit on a canvas — see [Diagrams](diagrams.md)                                                         |
 | **Complex Diagram (Mermaid)** ›         | A Mermaid diagram, from flowcharts and sequence diagrams to Gantt charts, mind maps, and Sankey diagrams                              |
@@ -462,9 +463,10 @@ document:
 ## Header and footer
 
 **Header and footer**, beside **Document settings**, opens two small editors: one for the text at
-the top of every slide and page, one for the text at the bottom. Each has the formatting
-buttons, **Insert**, and three buttons of its own: **Page number**, **Page count**, and **Date**,
-which insert `{[page]}`, `{[pages]}`, and `{[date]}`. Under each editor a preview shows the line
+the top of every slide and page, one for the text at the bottom. Each line is inline text, so
+each editor has the inline formatting buttons (bold, italics, and the like), **Insert** for links
+and emoji, and three buttons of its own: **Page number**, **Page count**, and **Date**, which
+insert `{[page]}`, `{[pages]}`, and `{[date]}`. Under each editor a preview shows the line
 as it will look, with sample page numbers and today's date.
 
 Type `|` (a pipe with a space each side) to split a line: `Acme | Q3` puts `Acme` on the left

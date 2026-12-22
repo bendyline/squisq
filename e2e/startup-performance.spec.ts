@@ -57,7 +57,16 @@ test('startup keeps optional encoders and diagrams out of the initial script pay
   // (`{[barChart data=#id]}`) and summarizes their rows (groupBy/aggregate/
   // bucket) while it parses, synchronously, so `table/summarize.ts` and
   // `doc/tableReferences.ts` (~9 KB minified) load with the parser.
-  expect(total).toBeLessThan(4_100_000);
+  // 4.11 MB since 2026-12-18: slides draw annotations over their pictures
+  // (`doc/annotations.ts`, `AnnotationOverlay.tsx`, ~10 KB minified). They load
+  // with the block renderer, since a frame captured before they arrived would
+  // be missing them.
+  // 4.18 MB since 2026-12-21: six templates that draw a whole section (compare,
+  // groups, pairs, insight, keyPoint, callout), the body reading that picks
+  // them, and alerts (~64 KB minified in core, ~14 KB in the editor). Templates
+  // and alerts are drawn synchronously with the first document; the exporters'
+  // alert code stays lazy.
+  expect(total).toBeLessThan(4_180_000);
   expect(
     payload.filter((script) =>
       /\/(?:rnnoise|mermaid|html2canvas|captureVideoCodecs|pdf|jszip)[.-]/.test(script.name),

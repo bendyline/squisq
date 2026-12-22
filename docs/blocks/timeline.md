@@ -30,8 +30,9 @@ Library: ● Design :: spring 2024 ──────● Demolition :: winter �
   description, as in `● Design :: spring 2024`.
 - **Track names** — text before a colon at the start of the line, as in `Library:`, names the
   track.
-- **Labels above the rail** — instead of writing labels inline, you can put them on the line just
-  above the rail, each starting in its marker's column.
+- **Labels above or below the rail** — instead of writing labels inline, you can put them on a line
+  above or below the rail, each lined up with its marker. A `│` may join a label to its marker, and a
+  second line of words becomes the descriptions.
 - **Links between tracks** — give events ids with `{#id}`, then add a line such as
   `branch: v1 -> hotfix : security patch` to draw a labeled link from one to the other.
 - **Heading** — the title above the timeline.

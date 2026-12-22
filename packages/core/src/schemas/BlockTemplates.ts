@@ -24,6 +24,7 @@ import type { BuildSpec, BuildTiming } from './Build.js';
 
 import type { Layer, Block, Transition, MapTileStyle, MapMarker, MarkerStyle } from './Doc.js';
 import type { ViewportConfig, ViewportOrientation } from './Viewport.js';
+import type { Annotation } from './Annotations.js';
 import type { LayoutHints } from './LayoutStrategy.js';
 import type { Theme } from './Theme.js';
 import { resolveMotionForDoc, type MotionProfile, type MotionSpec } from './Motion.js';
@@ -90,6 +91,14 @@ export interface AccentImage {
  * Base properties shared by all template blocks.
  */
 interface BaseTemplateBlock {
+  /**
+   * Words and marks drawn over the slide's picture (a badge, pins, arrows, rings;
+   * schemas/Annotations.ts), by the player and in rendered video alike. Carried onto
+   * the expanded block by `expandDocBlocks`.
+   */
+  annotations?: Annotation[];
+  /** The picture's width ÷ height when annotation points are on it (it fills the slide). */
+  annotationAspect?: number;
   build?: BuildSpec;
   buildTiming?: BuildTiming;
   /** Projection-only source range for exact narration alignment. */
@@ -346,6 +355,12 @@ export interface TwoColumnInput extends BaseTemplateBlock {
   };
   /** Optional header above columns */
   header?: string;
+  /**
+   * What stands between the columns. The default, `auto`, draws an arrow only
+   * when the labels say one leads to the other (Before and After, Problem and
+   * Solution), and nothing between two equal options.
+   */
+  mark?: 'auto' | 'arrow' | 'vs' | 'none';
   /** Color schemes for left and right */
   leftColor?: ColorScheme;
   rightColor?: ColorScheme;
@@ -527,6 +542,8 @@ export interface ListBlockInput extends BaseTemplateBlock {
   ordered?: boolean;
   /** Optional header above the list */
   title?: string;
+  /** A line under the header that introduces the list. */
+  lead?: string;
   /** Color scheme for numbering accents */
   colorScheme?: ColorScheme;
   /** Optional accent image */
@@ -543,6 +560,8 @@ interface ConceptBlockBase extends BaseTemplateBlock {
   items: string[];
   /** Optional headline above the ideas */
   title?: string;
+  /** A line under the headline that introduces the ideas. */
+  lead?: string;
   /** Accent color scheme (default: the theme's highlight) */
   colorScheme?: ColorScheme;
 }
@@ -614,6 +633,123 @@ export interface MatrixBlockInput extends ConceptBlockBase {
   xAxis?: string;
   /** What grows from bottom to top (for example "Impact"). */
   yAxis?: string;
+}
+
+/** A titled list: one side of a comparison, or one column of several. */
+export interface PointGroup {
+  /** What the points are about; empty for an untitled list. */
+  title: string;
+  items: string[];
+  /** Whether the points were numbered. */
+  ordered?: boolean;
+}
+
+/** What `compare` and `groups` share: titled lists under one headline. */
+interface GroupedBlockBase extends BaseTemplateBlock {
+  /** The titled lists, in order (derived from the body). */
+  groups: PointGroup[];
+  title?: string;
+  /** A line under the headline that introduces the lists. */
+  lead?: string;
+  /** A closing line under the lists. */
+  note?: string;
+  colorScheme?: ColorScheme;
+}
+
+/**
+ * Two titled lists set against each other as facing panels. Labels that are
+ * a side for and a side against (Pros and Cons, Do and Don't) mark their
+ * points with ticks and crosses.
+ */
+export interface CompareBlockInput extends GroupedBlockBase {
+  template: 'compare';
+  /** What stands between the panels (default `auto`: read from the two labels). */
+  mark?: 'auto' | 'vs' | 'arrow' | 'none';
+}
+
+/** Two to five titled lists side by side as columns. */
+export interface GroupsBlockInput extends GroupedBlockBase {
+  template: 'groups';
+}
+
+/** One row of a `pairs` block. */
+export interface PairItem {
+  left: string;
+  right: string;
+}
+
+/** Two to six pairs, one row each: myth and fact, question and answer. */
+export interface PairsBlockInput extends BaseTemplateBlock {
+  template: 'pairs';
+  /** The rows, in order (derived from the body). */
+  pairs: PairItem[];
+  /** What the left column holds, such as "Myth"; empty for questions and answers. */
+  leftLabel?: string;
+  rightLabel?: string;
+  title?: string;
+  /** A line under the headline that introduces the pairs. */
+  lead?: string;
+  colorScheme?: ColorScheme;
+}
+
+/** What an `insight` block shows beside its takeaway. */
+export type InsightEvidence = 'table' | 'list' | 'code' | 'quote';
+
+/**
+ * A takeaway in prose beside the one thing that shows it: a table (drawn as a
+ * chart when its cells are numbers), a list, a code sample or a quotation.
+ */
+export interface InsightBlockInput extends BaseTemplateBlock {
+  template: 'insight';
+  /** The takeaway, one paragraph per line. */
+  takeaway: string;
+  /** Prose that follows the evidence, under the takeaway. */
+  after?: string;
+  evidence: InsightEvidence;
+  title?: string;
+  /** Table evidence. */
+  headers?: string[];
+  rows?: string[][];
+  align?: (('left' | 'right' | 'center') | null)[];
+  /** How a table is drawn (default `auto`: a chart when its columns are comparable numbers). */
+  chart?: 'auto' | 'none' | 'bar' | 'column' | 'line';
+  /** List evidence. */
+  items?: string[];
+  ordered?: boolean;
+  /** Code evidence. */
+  code?: string;
+  language?: string;
+  /** Quotation evidence. */
+  quote?: string;
+  attribution?: string;
+  /** Which side the evidence sits on (default `right`). */
+  side?: 'left' | 'right';
+  colorScheme?: ColorScheme;
+}
+
+/** One sentence set large, with what supports it beneath. */
+export interface KeyPointBlockInput extends BaseTemplateBlock {
+  template: 'keyPoint';
+  /** The sentence the section makes: its bold sentence, or its first. */
+  point: string;
+  /** Everything else in the section, one paragraph per line. */
+  support?: string;
+  /** The section's heading, set small above the point. */
+  title?: string;
+  colorScheme?: ColorScheme;
+}
+
+/** An alert filling a slide: a note, tip, important point, warning or caution. */
+export interface CalloutBlockInput extends BaseTemplateBlock {
+  template: 'callout';
+  /** Which alert; sets the icon and its color (default `note`). */
+  kind?: 'note' | 'tip' | 'important' | 'warning' | 'caution';
+  /** What the alert says. */
+  text: string;
+  /** The words beside the icon (default: the kind's own name). */
+  label?: string;
+  /** Headline above the alert. */
+  title?: string;
 }
 
 /**
@@ -791,8 +927,21 @@ export interface VideoWithCaptionInput extends BaseTemplateBlock {
   clipStart?: number;
   /** End time within source video (seconds). Defaults to the block duration. */
   clipEnd?: number;
-  /** Source video total duration (for validation) */
+  /**
+   * Source video total duration (for validation). Prefer `videoDuration`: on any other block
+   * `sourceDuration` is the length of the narration the block shows (BaseTemplateBlock), and a
+   * clip's length there has stretched slides in callers that time blocks by it.
+   */
   sourceDuration?: number;
+  /** The clip's own length in seconds. A block longer than the clip holds its last frame. */
+  videoDuration?: number;
+  /**
+   * Another clip for a slide of a given shape: a tall film of the same shot for a portrait
+   * slide, a square crop for a square one. Chosen by the slide's orientation; `videoSrc` plays
+   * where none is given. A source may carry its own annotations (a tall film shows a place
+   * elsewhere in its frame than the wide one) and its picture's aspect.
+   */
+  sources?: Partial<Record<ViewportOrientation, VideoSourceVariant>>;
   /** Caption text overlay */
   caption?: string;
   /** Caption position */
@@ -801,6 +950,18 @@ export interface VideoWithCaptionInput extends BaseTemplateBlock {
   videoCredit?: string;
   /** License identifier */
   videoLicense?: string;
+}
+
+/** A `videoWithCaption` clip for slides of one orientation (`sources`). */
+export interface VideoSourceVariant {
+  videoSrc: string;
+  posterSrc?: string;
+  /** The clip's own length in seconds. */
+  videoDuration?: number;
+  /** Its picture's width ÷ height, for annotation points on it. */
+  aspect?: number;
+  /** Annotations for this clip, in place of the block's. */
+  annotations?: Annotation[];
 }
 
 /**
@@ -1074,6 +1235,9 @@ export type TemplateBlock =
   | BigTextInput
   | TranscriptBlockInput
   | ContentBlockInput
+  | InsightBlockInput
+  | KeyPointBlockInput
+  | CalloutBlockInput
   | StatHighlightInput
   | QuoteBlockInput
   | FactCardInput
@@ -1098,6 +1262,9 @@ export type TemplateBlock =
   | HubBlockInput
   | VennBlockInput
   | MatrixBlockInput
+  | CompareBlockInput
+  | GroupsBlockInput
+  | PairsBlockInput
   | PhotoGridInput
   | DefinitionCardInput
   | ComparisonBarInput

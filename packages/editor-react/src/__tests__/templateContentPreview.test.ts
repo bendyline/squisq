@@ -54,7 +54,7 @@ Dense vs Mixture of Experts (MoE)
     expect(body && body.type === 'text' ? body.content.html : '').toContain(
       '</ul><p>Dense vs Mixture of Experts (MoE)</p><ul>',
     );
-    for (const templateName of ['list', 'statHighlight', 'twoColumn', 'title']) {
+    for (const templateName of ['list', 'statHighlight', 'title']) {
       const result = resolveTemplateContentPreviewResult(templateName, source);
       expect(result.visual, templateName).not.toBeNull();
       expect(result.warning, templateName).toBeUndefined();
@@ -315,5 +315,104 @@ describe('media-led template previews', () => {
     );
     expect(result.visual).toBeNull();
     expect(result.warning).toBe('No image or video found in this block');
+  });
+
+  it('previews the whole-section templates from the shape of the body', () => {
+    const twoLists = previewSource(
+      '## Plan\n\n**Pros**\n\n- Cheap\n- Quick\n\n**Cons**\n\n- Risky\n- New',
+    );
+    const cases: [string, TemplatePreviewSource, string][] = [
+      ['compare', twoLists, 'side-1-label'],
+      ['groups', twoLists, 'group-1-label'],
+      [
+        'pairs',
+        previewSource('## FAQ\n\n**Is it free?**\n\nYes, for one user.\n\n**Offline?**\n\nYes.'),
+        'pair-1-right',
+      ],
+      [
+        'insight',
+        previewSource('## Sales\n\nSales doubled.\n\n| Q | $ |\n| - | - |\n| 1 | 2 |\n| 2 | 4 |'),
+        'takeaway',
+      ],
+      ['keyPoint', previewSource('## Drill\n\nPractice it. It pays off later.'), 'point'],
+      ['callout', previewSource('## Care\n\n> [!WARNING]\n> Back up first.'), 'callout'],
+    ];
+    for (const [templateName, source, layer] of cases) {
+      const { visual, warning } = resolveTemplateContentPreviewResult(templateName, source);
+      expect(warning, templateName).toBeUndefined();
+      expect(visual?.layers?.map(({ id }) => id).join(' '), templateName).toContain(layer);
+    }
+  });
+
+  it('says in a sentence what a whole-section template needs', () => {
+    const prose = previewSource('## About\n\nSome context.');
+    const warningFor = (templateName: string, source = prose) =>
+      resolveTemplateContentPreviewResult(templateName, source).warning;
+    expect(warningFor('compare')).toBe('Needs two titled lists.');
+    expect(warningFor('groups')).toBe('Needs two to five titled lists.');
+    expect(warningFor('pairs')).toMatch(/^Needs pairs, .*\.$/);
+    expect(warningFor('insight')).toMatch(/^Needs a short paragraph .*\.$/);
+    expect(warningFor('keyPoint', previewSource('## A\n\n- One\n- Two'))).toMatch(/^Needs .*\.$/);
+    expect(warningFor('matrix', previewSource('## Empty'))).toBe('No list found in this block');
+  });
+
+  it('does not take a plain list for the picture a feature template needs', () => {
+    const list = previewSource('## Options\n\n- Speed\n- Trust\n- Reach');
+    const tree = previewSource('## Files\n\n```tree\nsrc/\n├── a.ts\n└── b.ts\n```');
+    for (const templateName of ['leftFeature', 'topFeature', 'mediaOnly']) {
+      expect(resolveTemplateContentPreviewResult(templateName, list).visual).toBeNull();
+      expect(resolveTemplateContentPreviewResult(templateName, tree).visual).not.toBeNull();
+    }
+  });
+
+  it('previews two columns and comparison bars only where the block would draw them', () => {
+    const columns = resolveTemplateContentPreviewResult(
+      'twoColumn',
+      previewSource('## Where it runs\n\n- Web: in a browser\n- Desktop: in your folders'),
+    );
+    expect(JSON.stringify(columns.visual?.layers)).toContain('in your folders');
+    expect(
+      resolveTemplateContentPreviewResult(
+        'twoColumn',
+        previewSource('## Where it runs\n\n- Web\n- Desktop\n- Phone'),
+      ),
+    ).toEqual({ visual: null, warning: 'Needs a list of exactly two short or labelled items.' });
+    expect(
+      resolveTemplateContentPreviewResult(
+        'comparisonBar',
+        previewSource(
+          '## Sales\n\n| Region | Share |\n| --- | --- |\n| East | 40 |\n| West | 60 |',
+        ),
+      ),
+    ).toEqual({
+      visual: null,
+      warning: 'Needs two values in its block tag: leftValue and rightValue.',
+    });
+  });
+
+  it('says so when a template would draw a different picture', () => {
+    const three = '## Options\n\n- One: a\n- Two: b\n- Three: c';
+    expect(resolveTemplateContentPreviewResult('matrix', previewSource(three))).toEqual({
+      visual: null,
+      warning: 'This would be drawn as cards: a matrix places exactly four items and this has 3.',
+    });
+    expect(resolveTemplateContentPreviewResult('cards', previewSource(three)).visual).toBeTruthy();
+    // The type the block already has shows what it draws now.
+    const own = resolveTemplateContentPreviewResult(
+      'matrix',
+      previewSource(three.replace('Options', 'Options {[matrix]}')),
+    );
+    expect(own.visual).toBeTruthy();
+    expect(own.warning).toBeUndefined();
+  });
+
+  it('offers groups, not a comparison, for three titled lists', () => {
+    const source = previewSource(
+      '## Plans\n\n**Free**\n\n- One user\n\n**Team**\n\n- Ten users\n\n**Big**\n\n- Everyone',
+    );
+    expect(resolveTemplateContentPreviewResult('groups', source).visual).toBeTruthy();
+    expect(resolveTemplateContentPreviewResult('compare', source).warning).toBe(
+      'This would be drawn as groups: a comparison sets two lists and this has 3.',
+    );
   });
 });

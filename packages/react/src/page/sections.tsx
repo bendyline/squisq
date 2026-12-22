@@ -25,6 +25,17 @@ export interface SectionProps {
   block?: Block;
 }
 
+/** A section's title and the line that introduces it, when it has one. */
+function SectionTitle({ section, className }: { section: PageSection; className: string }) {
+  const { title, subtitle } = section.slots;
+  return (
+    <>
+      {title && <h2 className={`squisq-page-section-title ${className}`}>{title}</h2>}
+      {subtitle && <p className="squisq-page-section-lead">{subtitle}</p>}
+    </>
+  );
+}
+
 /** Media-resolved, lazy `<img>` for section media slots. */
 function PageImg({
   media,
@@ -172,9 +183,7 @@ export function StatBandSection({ section }: SectionProps) {
 
   return (
     <>
-      {section.slots.title && (
-        <h2 className="squisq-page-section-title squisq-page-stats-title">{section.slots.title}</h2>
-      )}
+      <SectionTitle section={section} className="squisq-page-stats-title" />
       <div className="squisq-page-stats">
         {items.map((item, i) => (
           <div key={i} className={`squisq-page-stat${comparison ? ' squisq-page-stat--bars' : ''}`}>
@@ -360,13 +369,11 @@ export function CalloutSection({ section }: SectionProps) {
 // ── Card grid ──────────────────────────────────────────────────────
 
 export function CardGridSection({ section }: SectionProps) {
-  const { theme } = usePageView();
+  const { theme, htmlPolicy, linkSchemes } = usePageView();
   const items = section.slots.items ?? [];
   return (
     <>
-      {section.slots.title && (
-        <h2 className="squisq-page-section-title squisq-page-cards-title">{section.slots.title}</h2>
-      )}
+      <SectionTitle section={section} className="squisq-page-cards-title" />
       <div className="squisq-page-cards">
         {items.map((item, i) => {
           const scheme = item.accentScheme ? theme.colorSchemes?.[item.accentScheme] : undefined;
@@ -382,10 +389,21 @@ export function CardGridSection({ section }: SectionProps) {
             >
               {item.title && <h3 className="squisq-page-card-title">{item.title}</h3>}
               {item.body && <p className="squisq-page-card-body">{item.body}</p>}
+              {item.markdown && (
+                <div className="squisq-page-card-body">
+                  <MarkdownRenderer
+                    nodes={item.markdown}
+                    theme={theme}
+                    htmlPolicy={htmlPolicy}
+                    linkSchemes={linkSchemes}
+                  />
+                </div>
+              )}
             </div>
           );
         })}
       </div>
+      {section.slots.caption && <p className="squisq-page-cards-note">{section.slots.caption}</p>}
     </>
   );
 }
@@ -398,13 +416,13 @@ export function ItemListSection({ section }: SectionProps) {
   const items = section.slots.items ?? [];
   return (
     <>
-      {section.slots.title && (
-        <h2 className="squisq-page-section-title squisq-page-items-title">{section.slots.title}</h2>
-      )}
+      <SectionTitle section={section} className="squisq-page-items-title" />
       <ol className="squisq-page-items">
         {items.map((item, i) => (
           <li key={i}>
             <div className="squisq-page-item-body">
+              {item.title && <div className="squisq-page-item-title">{item.title}</div>}
+              {item.title && item.markdown && item.body && <div>{item.body}</div>}
               {item.markdown ? (
                 <MarkdownRenderer
                   nodes={item.markdown}
@@ -415,6 +433,8 @@ export function ItemListSection({ section }: SectionProps) {
                   htmlPolicy={htmlPolicy}
                   linkSchemes={linkSchemes}
                 />
+              ) : item.title ? (
+                item.body && <div>{item.body}</div>
               ) : (
                 item.body
               )}
@@ -452,9 +472,7 @@ export function TableSection({ section }: SectionProps) {
     table.align?.[i] ?? undefined;
   return (
     <>
-      {section.slots.title && (
-        <h2 className="squisq-page-section-title squisq-page-table-title">{section.slots.title}</h2>
-      )}
+      <SectionTitle section={section} className="squisq-page-table-title" />
       <div className="squisq-page-table-scroll">
         <table className="squisq-page-table">
           <thead>

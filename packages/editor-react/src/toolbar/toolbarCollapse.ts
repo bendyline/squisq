@@ -27,16 +27,20 @@ export const DOCUMENT_ACTIONS_ITEM = 'documentActions';
  * Collapse order, first to go → last to go. Ids are toolbar BUTTONS ids, the
  * synthetic `insert` dropdown, the Attachments toggle (`files`), the
  * document-actions group, and `contextual:<data-contextual>` for the
- * template / transition / table / list groups (which only ever borrow
- * whatever width is left over, as before). An id missing from this list
+ * template / transition / table / list groups. An id missing from this list
  * collapses before every listed one.
+ *
+ * The template, transition and list groups only borrow whatever width is
+ * left over. The table controls outrank the rarely used formatting: they are
+ * the only way to change a table besides its right-click menu, and they are
+ * shown only while the caret is in one, so the formatting gives way to them
+ * there and comes back when the caret leaves.
  *
  * The document actions fold after the rarely used formatting but before the
  * headings, lists, Bold and Italic: on a phone, one menu for settings, AI,
  * read aloud and export buys back room for the everyday formatting.
  */
 export const TOOLBAR_COLLAPSE_ORDER: readonly string[] = [
-  'contextual:table',
   'contextual:transition',
   'contextual:template',
   'contextual:list',
@@ -50,6 +54,7 @@ export const TOOLBAR_COLLAPSE_ORDER: readonly string[] = [
   'files',
   'strikethrough',
   'quote',
+  'contextual:table',
   DOCUMENT_ACTIONS_ITEM,
   'h3',
   'ol',
@@ -141,7 +146,13 @@ export function requiredRowWidth(layout: CollapseLayout, collapsed: ReadonlySet<
 /**
  * Collapse items in TOOLBAR_COLLAPSE_ORDER until the rest fit. The result is
  * a prefix of that order (restricted to the items present), so a narrower
- * row collapses a superset of what a wider one does — with one exception.
+ * row collapses a superset of what a wider one does — with two exceptions.
+ *
+ * A contextual group (the table controls) that has to go even after the
+ * items ranked below it went leaves the row as it is without the group: it
+ * goes first instead, and only what then still does not fit follows it. The
+ * formatting that made way for it comes back, as it was outside the table.
+ *
  * Folding the document actions frees several buttons' width in one step,
  * which can leave a wide empty stretch in the row. When the fold is what
  * made the row fit, buttons that collapsed before it come back into that
@@ -150,17 +161,27 @@ export function requiredRowWidth(layout: CollapseLayout, collapsed: ReadonlySet<
 export function chooseCollapsedItems(layout: CollapseLayout): Set<string> {
   const present = [...layout.groups.flatMap((group) => group.items), ...layout.chrome];
   // Array.prototype.sort is stable, so unlisted ids keep their layout order.
-  const order = [...present].sort((a, b) => collapseRank(a) - collapseRank(b));
+  let order = [...present].sort((a, b) => collapseRank(a) - collapseRank(b));
   const fits = (collapsed: ReadonlySet<string>) =>
     requiredRowWidth(layout, collapsed) <= layout.budget + FIT_TOLERANCE;
   const foldsInPlace = (id: string) => layout.foldedWidthOf?.(id) !== undefined;
 
-  const collapsed = new Set<string>();
-  let last = -1;
-  for (const [index, id] of order.entries()) {
-    if (fits(collapsed)) break;
-    collapsed.add(id);
-    last = index;
+  const collapseInOrder = () => {
+    const collapsed = new Set<string>();
+    let last = -1;
+    for (const [index, id] of order.entries()) {
+      if (fits(collapsed)) break;
+      collapsed.add(id);
+      last = index;
+    }
+    return { collapsed, last };
+  };
+
+  let { collapsed, last } = collapseInOrder();
+  const group = last >= 0 ? order[last]! : '';
+  if (group.startsWith('contextual:')) {
+    order = [group, ...order.filter((id) => id !== group)];
+    ({ collapsed, last } = collapseInOrder());
   }
 
   // Only when the fold was the last step: anything collapsed after it outranks

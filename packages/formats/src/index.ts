@@ -109,6 +109,24 @@ export {
   resolveConversionLimits,
 } from './registry/index.js';
 
+// Every piece of text in an Office or PDF file, for search and inspection
+export {
+  extractDocumentText,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_MAX_PART_BYTES,
+  DEFAULT_MAX_TEXT_LENGTH,
+  DOCUMENT_TEXT_KINDS,
+} from './text/index.js';
+export type {
+  DocumentText,
+  DocumentTextFormat,
+  DocumentTextKind,
+  DocumentTextOptions,
+  DocumentTextPiece,
+  UnreadPart,
+  UnreadReason,
+} from './text/index.js';
+
 // Outside-in editing (rendered file ↔ hidden Markdown companion directory)
 export {
   OUTSIDE_IN_FORMAT_IDS,

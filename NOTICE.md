@@ -252,7 +252,7 @@ https://openfontlicense.org/open-font-license-official-text/
 | @chevrotain/types       | 11.1.2  | Apache-2.0            | Mermaid parser |
 | d3                      | 7.9.0   | ISC                   | Mermaid        |
 | d3-sankey               | 0.12.3  | BSD-3-Clause          | Mermaid        |
-| dompurify               | 3.4.12  | MPL-2.0 OR Apache-2.0 | Mermaid        |
+| dompurify               | 3.5.1   | MPL-2.0 OR Apache-2.0 | Mermaid        |
 | khroma                  | 2.1.0   | MIT (shipped license) | Mermaid        |
 | robust-predicates       | 3.0.3   | Unlicense             | Mermaid / D3   |
 

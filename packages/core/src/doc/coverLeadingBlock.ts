@@ -9,6 +9,7 @@
  */
 
 import type { Block, Doc } from '../schemas/Doc.js';
+import type { MarkdownNode } from '../markdown/types.js';
 import { extractPlainText } from '../markdown/utils.js';
 
 /**
@@ -37,6 +38,16 @@ export function coverRepeatsLeadingBlock(doc: Doc): boolean {
     contents.length === 1 &&
     contents[0].type === 'paragraph' &&
     !!cover.subtitle &&
-    extractPlainText(contents[0]).trim() === cover.subtitle.trim()
+    repeatsCoverSubtitle(contents[0], cover.subtitle)
   );
+}
+
+/**
+ * Whether a paragraph says what the cover's subtitle says, however either
+ * breaks its lines: the cover reads a wrapped source line as one line, and a
+ * doc saved before it did keeps the newline.
+ */
+export function repeatsCoverSubtitle(paragraph: MarkdownNode, subtitle: string): boolean {
+  const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+  return words(extractPlainText(paragraph)) === words(subtitle);
 }

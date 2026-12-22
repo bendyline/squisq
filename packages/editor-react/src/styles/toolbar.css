@@ -1033,7 +1033,8 @@
 .squisq-toolbar-overflow-menu {
   position: absolute;
   right: 0;
-  z-index: 100;
+  /* Above a dialog whose editor opened it (see --squisq-popover-z). */
+  z-index: var(--squisq-popover-z, 100);
   min-width: 220px;
   max-width: 280px;
   padding: 4px 0;
@@ -1223,7 +1224,7 @@
 /* ─── Insert Menu Dropdown ──────────────────────────── */
 
 .squisq-insert-menu {
-  z-index: 100;
+  z-index: var(--squisq-popover-z, 100);
   box-sizing: border-box;
   width: max-content;
   min-width: min(200px, calc(100vw - 16px));
@@ -1296,6 +1297,26 @@
   width: 220px;
   max-height: min(440px, calc(100vh - 16px));
   overflow-y: auto;
+}
+
+.squisq-alert-menu {
+  width: max-content;
+  white-space: nowrap;
+}
+
+.squisq-alert-menu-hint {
+  margin-left: auto;
+  padding-left: 20px;
+  color: var(--squisq-text-muted);
+  font-size: 11px;
+}
+
+.squisq-alert-menu-item[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.squisq-alert-menu-item[aria-checked='true'] .squisq-alert-menu-hint {
+  font-weight: 400;
 }
 
 .squisq-code-snippet-language {

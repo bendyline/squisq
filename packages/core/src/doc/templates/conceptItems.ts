@@ -17,13 +17,61 @@
 /** One idea: an optional bold label and the words beneath it. */
 export interface ConceptItem {
   label: string;
+  /** The words beneath the label, sub-points included as one run ("Fast; Cheap"). */
   detail: string;
+  /** Sub-points, drawn as bullets by a template that has the room for them. */
+  points?: string[];
+  /** With `points`: the item's own words above them, when it has any. */
+  opening?: string;
+}
+
+/** What separates an item's sub-points in its string form, one per line. */
+const POINT_LINE = /\r?\n\s*(?:[•*-]\s+)?/u;
+
+/**
+ * An idea with sub-points, as the one string every template takes it as:
+ * "Strengths:" with "• Fast" and "• Cheap" on lines of their own.
+ */
+export function joinConceptPoints(own: string, points: readonly string[]): string {
+  const label = own.trim().replace(/[:;,.]$/u, '');
+  // An item with its own "Label: detail" keeps it; the points extend the detail.
+  const head = /:\s/u.test(own) ? own.trim() : label ? `${label}:` : '';
+  return [head, ...points.map((point) => `• ${point}`)].filter(Boolean).join('\n');
+}
+
+/**
+ * The words drawn beneath a label: its sub-points as lines, each with its
+ * bullet unless they are centred, where a bullet floats loose of its line.
+ */
+export function conceptDetailText(
+  item: ConceptItem,
+  align: 'left' | 'center' | 'right' = 'left',
+): string {
+  if (!item.points?.length) return item.detail;
+  const lines = align === 'left' ? item.points.map((point) => `• ${point}`) : item.points;
+  return [item.opening, ...lines].filter(Boolean).join('\n');
 }
 
 const LABEL_WORDS = 7;
 
 /** Split `Label: detail` or `Label — detail`; anything else is all detail. */
 export function splitConceptItem(text: string): ConceptItem {
+  const [head = '', ...lines] = text.trim().split(POINT_LINE);
+  const points = lines.map((line) => line.replace(/\s+/gu, ' ').trim()).filter(Boolean);
+  if (points.length) {
+    const label = head.trim().replace(/:$/u, '');
+    const own: ConceptItem = head.trim().endsWith(':')
+      ? { label, detail: '' }
+      : splitConceptItem(head);
+    // A bullet with no words of its own opens on its first point.
+    const pointless = !own.label && !own.detail;
+    return {
+      label: pointless ? '' : own.label || own.detail,
+      detail: [own.label ? own.detail : '', ...points].filter(Boolean).join('; '),
+      points,
+      ...(own.label && own.detail ? { opening: own.detail } : {}),
+    };
+  }
   const clean = text.replace(/\s+/gu, ' ').trim();
   const match = clean.match(/^(.{1,64}?)(:\s|\s[—–-]\s)(.+)$/u);
   // A dash between numbers is a range ("1.1 – 1.3 degrees"), not a label; a
@@ -221,4 +269,60 @@ export function readMatrixItems(items: readonly string[]): MatrixReading | undef
     placed[corner(levels, first, second)] = items[index]!;
   });
   return { xAxis: name(first), yAxis: name(second), items: placed, reordered: true };
+}
+
+/**
+ * How a known pair of labels relates: `polarity` is a side in favour and a
+ * side against, `change` runs from the first to the second, `contrast` is
+ * only a difference.
+ */
+export type LabelRelation = 'polarity' | 'change' | 'contrast';
+
+/** Label pairs that are opposites whatever surrounds them. */
+const OPPOSITES: ReadonlyArray<readonly [left: RegExp, right: RegExp, LabelRelation]> = [
+  [/^before$/iu, /^after$/iu, 'change'],
+  [/^then$/iu, /^now$/iu, 'change'],
+  [/^(?:the )?old(?: way)?$/iu, /^(?:the )?new(?: way)?$/iu, 'change'],
+  [/^from$/iu, /^to$/iu, 'change'],
+  [/^today$/iu, /^tomorrow$/iu, 'change'],
+  [/^problems?$/iu, /^solutions?$/iu, 'change'],
+  [/^causes?$/iu, /^effects?$/iu, 'change'],
+  [/^inputs?$/iu, /^outputs?$/iu, 'change'],
+  [/^pros?$/iu, /^cons?$/iu, 'polarity'],
+  [/^advantages?$/iu, /^disadvantages?$/iu, 'polarity'],
+  [/^strengths?$/iu, /^weakness(?:es)?$/iu, 'polarity'],
+  [
+    /^(?:benefits?|rewards?|gains?|upsides?)$/iu,
+    /^(?:risks?|costs?|drawbacks?|losses|downsides?)$/iu,
+    'polarity',
+  ],
+  [/^do(?:[’']?s)?$/iu, /^don[’']?ts?(?:[’']?s)?$/iu, 'polarity'],
+  [/^for$/iu, /^against$/iu, 'polarity'],
+  [/^(?:good|works?|what works)$/iu, /^(?:bad|avoid|what doesn[’']?t(?: work)?)$/iu, 'polarity'],
+  [/^(?:in scope|included)$/iu, /^(?:out of scope|not included|excluded)$/iu, 'polarity'],
+  [/^with$/iu, /^without$/iu, 'contrast'],
+  [/^myth$/iu, /^(?:fact|reality|truth)$/iu, 'contrast'],
+  [/^expectations?$/iu, /^reality$/iu, 'contrast'],
+];
+
+/** How two labels relate, and whether they were written the other way round. */
+export interface LabelPair {
+  relation: LabelRelation;
+  /** `true` for "Cons" then "Pros". */
+  reversed: boolean;
+}
+
+/** The relation of a known pair of opposite labels, in either order; `null` when they are not one. */
+export function labelPair(a: string, b: string): LabelPair | null {
+  const [x = '', y = ''] = [a, b].map((label) => label.trim().replace(/:$/u, ''));
+  for (const [left, right, relation] of OPPOSITES) {
+    if (left.test(x) && right.test(y)) return { relation, reversed: false };
+    if (left.test(y) && right.test(x)) return { relation, reversed: true };
+  }
+  return null;
+}
+
+/** Whether two labels are a known pair of opposites, in either order. */
+export function oppositeLabels(a: string, b: string): boolean {
+  return labelPair(a, b) !== null;
 }

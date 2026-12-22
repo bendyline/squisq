@@ -25,7 +25,9 @@ Choose it over [List](list.md) when each point has a name and a short explanatio
 
 - **Heading** — the headline above the cards, with the theme's accent rule.
 - **List** — one card per item, up to six. `Label: detail` (or `Label — detail`) sets the label
-  bold above its detail; an item without a label sets as plain words.
+  bold above its detail; an item without a label sets as plain words. Sub-items become short points
+  under the label.
+- **A short line above the list** — sits under the headline.
 - **No list** — each paragraph becomes a card.
 - **Layout** — up to three cards sit in a row; four sit two by two unless they are only a few
   words each; five or six sit three to a row. On a portrait stage the cards stack.

@@ -27,6 +27,7 @@
 
 import {
   isFigureText,
+  oppositeLabels,
   splitConceptItem,
   splitStatItem,
   timelineItems,
@@ -108,24 +109,8 @@ const ORDINAL_OPENER =
   /^(?:(?:first|second|third|fourth|fifth)(?:ly)?|then|next|after(?:wards| that)?|finally|lastly|step \d+)\b/iu;
 const CONTRAST_CUE =
   /\b(?:vs\.?|versus|compared (?:to|with)|comparison|differences? between|contrast)\b|\bor\b[^?]*\?/iu;
-/** Label pairs that are a contrast whatever the heading says. */
-const OPPOSITES: ReadonlyArray<readonly [RegExp, RegExp]> = [
-  [/^before$/iu, /^after$/iu],
-  [/^then$/iu, /^now$/iu],
-  [/^pros?$/iu, /^cons?$/iu],
-  [/^advantages?$/iu, /^disadvantages?$/iu],
-  [/^strengths?$/iu, /^weakness(?:es)?$/iu],
-  [/^benefits?$/iu, /^(?:risks?|costs?|drawbacks?)$/iu],
-  [/^(?:risks?|costs?)$/iu, /^(?:benefits?|rewards?)$/iu],
-  [/^old$/iu, /^new$/iu],
-  [/^myth$/iu, /^(?:fact|reality|truth)$/iu],
-  [/^expectations?$/iu, /^reality$/iu],
-  [/^problem$/iu, /^solution$/iu],
-  [/^causes?$/iu, /^effects?$/iu],
-  [/^do$/iu, /^don[’']?t$/iu],
-  [/^with$/iu, /^without$/iu],
-  [/^for$/iu, /^against$/iu],
-];
+/** Whether a heading or a lead line sets two things against each other. */
+export const saysContrast = (text: string): boolean => CONTRAST_CUE.test(text);
 const OVERLAP_CUE = /\b(?:overlap(?:s|ping)?|in common|venn|intersection|common ground)\b/iu;
 const MATRIX_CUE =
   /\b(?:matrix|quadrants?|2\s?[x×]\s?2|two[- ]by[- ]two|four[- ]box|eisenhower|swot)\b/iu;
@@ -163,21 +148,14 @@ function result(
 
 const PLAIN = (reason: string) => result('plain', 'list', 'strong', reason);
 
-/** Whether two labels are a known pair of opposites, in either order. */
-function opposites(a: string, b: string): boolean {
-  const [x, y] = [a.trim(), b.trim()];
-  return OPPOSITES.some(
-    ([left, right]) => (left.test(x) && right.test(y)) || (left.test(y) && right.test(x)),
-  );
-}
-
 /**
  * Name the relationship among a list's items and the template that draws it.
  * A list no concept template can hold (one item, more than six, or items the
  * length of paragraphs) is `plain`.
  */
 export function classifyListShape(input: ListShapeInput): ListShapeResult {
-  const texts = input.items.map((item) => item.replace(/\s+/gu, ' ').trim()).filter(Boolean);
+  // Sub-points stay on their own lines: a reversed order hands these back.
+  const texts = input.items.map((item) => item.replace(/[^\S\n]+/gu, ' ').trim()).filter(Boolean);
   if (texts.length < 2) return PLAIN('fewer than two items');
   if (texts.length > MAX_IDEAS) return PLAIN(`more than ${MAX_IDEAS} items`);
   if (texts.some((text) => text.length > MAX_IDEA_CHARACTERS)) return PLAIN('items run long');
@@ -220,7 +198,11 @@ export function classifyListShape(input: ListShapeInput): ListShapeResult {
   if (vennOverlapIndex(items) >= 0 && n === 3)
     return result('overlap', 'venn', 'strong', 'two sets and an item naming what they share');
 
-  if (n === 2 && items.every((item) => item.label) && opposites(items[0]!.label, items[1]!.label))
+  if (
+    n === 2 &&
+    items.every((item) => item.label) &&
+    oppositeLabels(items[0]!.label, items[1]!.label)
+  )
     return result('contrast', 'cards', 'strong', 'two items labelled as opposites', {
       versus: true,
     });

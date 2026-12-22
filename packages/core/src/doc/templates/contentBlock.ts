@@ -1,4 +1,3 @@
-import { planContentBuilds } from '../builds.js';
 /**
  * Content-first template.
  *
@@ -10,8 +9,16 @@ import { planContentBuilds } from '../builds.js';
 
 import { taskMarker, type Layer, type TextParagraph } from '../../schemas/Doc.js';
 import type { ContentBlockInput, TemplateContext } from '../../schemas/BlockTemplates.js';
-import type { MarkdownBlockNode, MarkdownList, MarkdownTable } from '../../markdown/types.js';
-import { extractPlainText } from '../../markdown/utils.js';
+import { readAlert } from '../../markdown/alerts.js';
+import type {
+  MarkdownBlockNode,
+  MarkdownList,
+  MarkdownNode,
+  MarkdownTable,
+} from '../../markdown/types.js';
+import { extractPlainText, getChildren } from '../../markdown/utils.js';
+import { alertAccents } from '../../schemas/alertStyle.js';
+import { planContentBuilds } from '../builds.js';
 import {
   isMaterializedMediaNode,
   isPictureParagraph,
@@ -53,7 +60,8 @@ function bodyNodes(context: TemplateContext): MarkdownBlockNode[] {
   );
 }
 
-function listParagraphs(list: MarkdownList, level = 0): TextParagraph[] {
+/** A list as structured paragraphs, each item with its depth and marker. */
+export function listParagraphs(list: MarkdownList, level = 0): TextParagraph[] {
   const ordered = Boolean(list.ordered);
   return list.children.flatMap((item, index) => {
     const ownText = item.children
@@ -102,7 +110,7 @@ function tableParagraph(table: MarkdownTable): TextParagraph {
 }
 
 /** A paragraph as plain text: list items carry their indent and marker. */
-function plainParagraphText({ text, list }: TextParagraph): string {
+export function plainParagraphText({ text, list }: TextParagraph): string {
   if (!list) return text;
   const marker =
     list.checked !== undefined
@@ -113,19 +121,29 @@ function plainParagraphText({ text, list }: TextParagraph): string {
   return `${'  '.repeat(list.level)}${marker} ${text}`;
 }
 
+/** An alert's name and then its body, as paragraphs; `null` for any other node. */
+function alertParagraphs(node: MarkdownBlockNode): TextParagraph[] | null {
+  const alert = readAlert(node);
+  return alert && [{ text: alert.title }, ...bodyParagraphs(alert.children)];
+}
+
+/** Whether an alert stands anywhere in the body, so its colours are needed. */
+const holdsAlert = (node: MarkdownNode): boolean =>
+  readAlert(node) !== null || getChildren(node).some(holdsAlert);
+
 /**
  * The body as paragraphs, list items kept structured, with blank paragraphs
  * standing in for the blank lines between blocks. Trimmed like the plain
  * text it projects to, so `text` stays exactly the historical body string.
  */
-function completeBodyParagraphs(nodes: readonly MarkdownBlockNode[]): TextParagraph[] {
+export function bodyParagraphs(nodes: readonly MarkdownBlockNode[]): TextParagraph[] {
   const paragraphs = nodes.flatMap((node, index): TextParagraph[] => {
     const own =
       node.type === 'list'
         ? listParagraphs(node)
         : node.type === 'table'
           ? [tableParagraph(node)]
-          : [{ text: extractPlainText(node, SLIDE_TEXT) }];
+          : (alertParagraphs(node) ?? [{ text: extractPlainText(node, SLIDE_TEXT) }]);
     if (index === 0) return own;
     const blankLines = markdownBlockSeparatorLines(nodes[index - 1], node) - 1;
     return [...Array.from({ length: blankLines }, () => ({ text: '' })), ...own];
@@ -163,14 +181,19 @@ function bodyFontSize(body: string, context: TemplateContext): number {
 }
 
 /**
- * The headline: the concept slides' lockup size (60px at 1080p), so a content
- * slide's heading reads as clearly larger than its body (a 40px body at most),
- * with an accent rule above it as theirs have. It holds its size while the
- * slideshow grows the body, so its box is sized to the lines it wraps to.
+ * The headline: the concept slides' lockup (60px at 1080p, at their margin and
+ * height, under their accent rule), so it stays put as a deck moves between
+ * drawn slides and plain ones, and reads as clearly larger than its body (a
+ * 40px body at most). It holds its size while the slideshow grows the body, so
+ * its box is sized to the lines it wraps to.
  */
 const HEADLINE_PX = 60;
 const HEADLINE_LINE_HEIGHT = 1.15;
-const HEADLINE_TOP_PCT = 9;
+/** The gap between the accent rule and the headline, in ems of the headline. */
+const RULE_GAP_EM = 0.55;
+/** Where the lockup stands, in percent of the slide: its side margin and the headline's top. */
+const lockupAt = ({ width, height }: { width: number; height: number }) =>
+  height > width ? { margin: 8, top: 8 } : { margin: 7, top: 11 };
 /** A headline longer than three lines steps down toward this size first. */
 const HEADLINE_MIN_PX = 44;
 const HEADLINE_MAX_LINES = 3;
@@ -197,10 +220,11 @@ interface HeadlineFit {
  * paints wider than the estimate — is scaled into its box by the renderer.
  */
 function fitHeadline(title: string, context: TemplateContext): HeadlineFit {
-  const columnPx = context.viewport.width * 0.84;
+  const columnPx = (context.viewport.width * (100 - lockupAt(context.viewport).margin * 2)) / 100;
   const font = getThemeFont(context, 'title');
   const base = themedFontSize(HEADLINE_PX, context, true);
-  const floor = Math.min(base, themedFontSize(HEADLINE_MIN_PX, context, true));
+  // In proportion: a portrait title scale maps both sizes to nearly one.
+  const floor = Math.round(base * (HEADLINE_MIN_PX / HEADLINE_PX));
   for (let fontSize = base; ; fontSize = Math.max(floor, fontSize - 2)) {
     const wrapWidthPx = fitWrapWidth(title, fontSize, columnPx, font);
     const lines = estimateWrappedLineCount(title, fontSize, wrapWidthPx);
@@ -252,23 +276,25 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
   const { theme } = context;
   const title = input.title ?? context.block?.title ?? '';
   const markdown = bodyNodes(context);
-  const paragraphs = completeBodyParagraphs(markdown);
+  const paragraphs = bodyParagraphs(markdown);
   const body = paragraphs.map(plainParagraphText).join('\n');
   const builds = planContentBuilds(markdown, input.build ?? context.block?.build);
   const bodyHtml = renderMarkdownBlocksHtml(markdown, builds);
   const layers: Layer[] = [createBackgroundLayer('bg', theme.colors.background)];
   const { width: W, height: H } = context.viewport;
+  const { margin, top: headlineTopPct } = lockupAt(context.viewport);
+  const columnPct = 100 - margin * 2;
   const headline = title ? fitHeadline(title, context) : undefined;
   const headlineHeightPct = headline
     ? ((headline.lines * headline.fontSize * HEADLINE_LINE_HEIGHT) / H) * 100
     : 0;
   const bodyGapPct = headline ? ((BODY_GAP_EM * headline.fontSize) / H) * 100 : 0;
-  const bodyTopPct = Math.max(BODY_TOP_PCT, HEADLINE_TOP_PCT + headlineHeightPct + bodyGapPct);
+  const bodyTopPct = Math.max(BODY_TOP_PCT, headlineTopPct + headlineHeightPct + bodyGapPct);
 
   if (title && headline) {
     const titleFontSize = headline.fontSize;
     const ruleHeight = Math.max(4, Math.round(H * 0.006));
-    const ruleTopPct = HEADLINE_TOP_PCT - ((ruleHeight + titleFontSize * 0.3) / H) * 100;
+    const ruleTopPct = headlineTopPct - ((ruleHeight + titleFontSize * RULE_GAP_EM) / H) * 100;
     layers.push({
       type: 'shape',
       id: 'accent-rule',
@@ -278,7 +304,7 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
         borderRadius: ruleHeight / 2,
       },
       position: {
-        x: '8%',
+        x: `${margin}%`,
         y: `${Math.max(1, ruleTopPct)}%`,
         width: '4.5%',
         height: `${(ruleHeight / H) * 100}%`,
@@ -306,8 +332,8 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
         },
       },
       position: {
-        x: '8%',
-        y: `${HEADLINE_TOP_PCT}%`,
+        x: `${margin}%`,
+        y: `${headlineTopPct}%`,
         width: pct((headline.wrapWidthPx / W) * 100),
         // Slack for faces whose glyphs stand taller than the line (Oswald's run
         // ~1.45em): a box the painted headline overflows held the whole slide at
@@ -329,7 +355,7 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
       headline?.fontSize,
       builds.steps.length > 0,
       ((92 - topPct) / 100) * H,
-      0.84 * W,
+      (columnPct / 100) * W,
     );
     const bottomPct = centered ? CENTERED_BODY_BOTTOM_PCT : 92;
     layers.push({
@@ -339,6 +365,7 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
         text: body,
         ...(builds.steps.length ? { buildSteps: builds.steps } : {}),
         ...(bodyHtml ? { html: bodyHtml } : {}),
+        ...(markdown.some(holdsAlert) ? { alertColors: alertAccents(theme) } : {}),
         // Only a body with list items or tables has structure `text` cannot carry.
         ...(paragraphs.some((paragraph) => paragraph.list || paragraph.table)
           ? { paragraphs }
@@ -354,9 +381,9 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
         },
       },
       position: {
-        x: '8%',
+        x: `${margin}%`,
         y: pct(topPct),
-        width: '84%',
+        width: `${columnPct}%`,
         height: pct(bottomPct - topPct),
         anchor: 'top-left',
       },

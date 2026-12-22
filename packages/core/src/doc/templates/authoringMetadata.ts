@@ -64,6 +64,24 @@ export const TEMPLATE_AUTHORING_METADATA = {
     safeForContentFirst: false,
     placement: 'heading',
   },
+  insight: {
+    role: 'content',
+    bodyPolicy: 'derived',
+    safeForContentFirst: false,
+    placement: 'heading',
+  },
+  keyPoint: {
+    role: 'highlight',
+    bodyPolicy: 'derived',
+    safeForContentFirst: false,
+    placement: 'heading',
+  },
+  callout: {
+    role: 'highlight',
+    bodyPolicy: 'derived',
+    safeForContentFirst: false,
+    placement: 'heading',
+  },
   statHighlight: {
     role: 'highlight',
     bodyPolicy: 'derived',
@@ -198,6 +216,24 @@ export const TEMPLATE_AUTHORING_METADATA = {
     placement: 'heading',
   },
   matrix: {
+    role: 'comparison',
+    bodyPolicy: 'derived',
+    safeForContentFirst: false,
+    placement: 'heading',
+  },
+  compare: {
+    role: 'comparison',
+    bodyPolicy: 'derived',
+    safeForContentFirst: false,
+    placement: 'heading',
+  },
+  groups: {
+    role: 'content',
+    bodyPolicy: 'derived',
+    safeForContentFirst: false,
+    placement: 'heading',
+  },
+  pairs: {
     role: 'comparison',
     bodyPolicy: 'derived',
     safeForContentFirst: false,

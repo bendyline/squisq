@@ -198,6 +198,16 @@
   /* Alpha checkerboard behind transparent images. */
   --squisq-checkerboard: #e5e7eb;
 
+  /* Notes, tips and warnings: the rule, icon and title of an alert in the
+     Write view and the Insert menu. Core's ALERT_COLORS_LIGHT / _DARK; the
+     document theme's own (`--squisq-theme-alert-*`) win when Write follows
+     the theme's colors. */
+  --squisq-alert-note: #0969da;
+  --squisq-alert-tip: #1a7f37;
+  --squisq-alert-important: #8250df;
+  --squisq-alert-warning: #9a6700;
+  --squisq-alert-caution: #cf222e;
+
   /* ── Depth ────────────────────────────────────────────
      Elevations are built from one color so a warm or dark host palette
      retints every shadow at once. */
@@ -294,6 +304,12 @@
   --squisq-shadow-md: 0 4px 12px rgb(var(--squisq-shadow-rgb) / 45%);
   --squisq-shadow-lg: 0 12px 32px rgb(var(--squisq-shadow-rgb) / 55%);
   --squisq-scrim: rgb(var(--squisq-shadow-rgb) / 60%);
+
+  --squisq-alert-note: #4493f8;
+  --squisq-alert-tip: #3fb950;
+  --squisq-alert-important: #ab7df8;
+  --squisq-alert-warning: #d29922;
+  --squisq-alert-caution: #f85149;
 
   --squisq-template-gallery-backdrop: rgb(var(--squisq-shadow-rgb) / 64%);
   --squisq-template-gallery-backdrop-blur: 2px;

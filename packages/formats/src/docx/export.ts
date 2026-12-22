@@ -55,14 +55,19 @@ import type {
 import {
   findBlockVideoEmbed,
   isSvgIslandLang,
+  MARKDOWN_ALERT_LABELS,
+  readAlert,
   readFrontmatterThemeId,
   svgSourceFromBytes,
   type BlockVideoEmbed,
+  type MarkdownAlert,
+  type MarkdownAlertKind,
 } from '@bendyline/squisq/markdown';
 
 import { createPackage } from '../ooxml/writer.js';
 import { RelIdAllocator } from '../ooxml/relIds.js';
 import { xmlDeclaration, escapeXml } from '../ooxml/xmlUtils.js';
+import { alertPanelColor, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { authoredImageSize, fitWithin, readImageDimensions } from '../shared/images.js';
 import { stripHtmlTags } from '../shared/text.js';
@@ -119,6 +124,7 @@ import {
   CONTENT_TYPE_DOCX_FOOTER,
 } from '../ooxml/namespaces.js';
 import {
+  ALERT_STYLE_IDS,
   DEPTH_TO_STYLE_ID,
   HEADING_FONT_SIZES,
   DEFAULT_FONT,
@@ -413,6 +419,11 @@ class ExportContext {
   /** Page background color (hex without #), or undefined for default white. */
   readonly backgroundColor: string | undefined;
 
+  /** Each kind of alert's colour on this page. */
+  readonly alertColors: Readonly<Record<MarkdownAlertKind, string>>;
+  /** The kinds of alert drawn, whose title styles the document needs. */
+  readonly alertKinds = new Set<MarkdownAlertKind>();
+
   /** Pre-resolved image data keyed by markdown image URL */
   readonly resolvedImages: NonNullable<DocxExportOptions['images']>;
   readonly allowRelativeHyperlinks: boolean;
@@ -437,6 +448,8 @@ class ExportContext {
     let themeMutedColor: string | undefined;
     let themeBackgroundColor: string | undefined;
     let themeTextColor: string | undefined;
+
+    let alertColors = paperAlertColors(undefined);
 
     if (options.themeId) {
       const theme: Theme = resolveThemeForDoc(doc, options.themeId, options.themeRegistry);
@@ -464,6 +477,7 @@ class ExportContext {
       themeMutedColor = normalizeOoxmlHex(palette.muted);
       themeBackgroundColor = normalizeOoxmlHex(palette.page);
       themeTextColor = palette.text;
+      alertColors = paperAlertColors(theme, palette.page);
     }
 
     this.font = options.defaultFont ?? themeFont ?? DEFAULT_FONT;
@@ -475,6 +489,7 @@ class ExportContext {
     this.bodyColor = themeBodyColor;
     this.mutedColor = themeMutedColor;
     this.backgroundColor = themeBackgroundColor;
+    this.alertColors = alertColors;
     this.resolvedImages = options.images ?? new Map();
     this.svgIslandFallbacks = options.svgIslandFallbacks;
     this.islandColor = themeTextColor;
@@ -670,6 +685,8 @@ function convertVideoEmbed(video: BlockVideoEmbed, ctx: ExportContext): string {
 }
 
 function convertBlock(node: MarkdownBlockNode, ctx: ExportContext, listDepth: number): string {
+  const alert = readAlert(node);
+  if (alert) return convertAlert(alert, ctx);
   switch (node.type) {
     case 'heading':
       return convertHeading(node, ctx);
@@ -751,6 +768,51 @@ function convertBlockquote(node: MarkdownBlockquote, ctx: ExportContext): string
   }
   return parts.join('');
 }
+
+/**
+ * An alert as a one-cell table across the text column: the cell tinted and
+ * ruled down its left edge in the alert's colour, its title set in the kind's
+ * own style. Word shades and borders each paragraph at that paragraph's
+ * indent, so an alert holding a list or code would have a ragged panel; a
+ * cell stays one box around anything, and import reads it back whole.
+ */
+function convertAlert(alert: MarkdownAlert, ctx: ExportContext): string {
+  ctx.alertKinds.add(alert.kind);
+  const accent = ctx.alertColors[alert.kind];
+  const color = normalizeOoxmlHex(accent) ?? '000000';
+  const page = ctx.backgroundColor ? `#${ctx.backgroundColor}` : undefined;
+  const fill = normalizeOoxmlHex(alertPanelColor(accent, page)) ?? 'FFFFFF';
+  const title =
+    `<w:p><w:pPr><w:pStyle w:val="${ALERT_STYLE_IDS[alert.kind]}"/></w:pPr>` +
+    `${makeRun(alert.title, { bold: true, color })}</w:p>`;
+  const body = convertBlocks(alert.children, ctx);
+  return (
+    `<w:tbl>` +
+    `<w:tblPr>` +
+    `<w:tblW w:w="5000" w:type="pct"/>` +
+    `<w:tblBorders><w:left w:val="single" w:sz="36" w:space="0" w:color="${color}"/></w:tblBorders>` +
+    `<w:tblCellMar>` +
+    `<w:top w:w="120" w:type="dxa"/><w:left w:w="200" w:type="dxa"/>` +
+    // The last paragraph's own space after it is the padding at the foot.
+    `<w:bottom w:w="0" w:type="dxa"/><w:right w:w="200" w:type="dxa"/>` +
+    `</w:tblCellMar>` +
+    `</w:tblPr>` +
+    // Readers that skip the percentage take the width from the grid.
+    `<w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>` +
+    `<w:tr><w:tc>` +
+    `<w:tcPr><w:tcW w:w="5000" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/></w:tcPr>` +
+    // A cell must end in a paragraph; one that ends in a table gets an empty one.
+    `${title}${body}${body.endsWith('</w:tbl>') ? SPACER : ''}` +
+    `</w:tc></w:tr></w:tbl>` +
+    // Word joins tables that touch, and gives a table no space after it.
+    SPACER
+  );
+}
+
+/** An empty paragraph as tall as the space between two paragraphs. */
+const SPACER =
+  `<w:p><w:pPr><w:spacing w:after="0" w:line="${PARAGRAPH_SPACING_AFTER_TWIPS}" ` +
+  `w:lineRule="exact"/></w:pPr></w:p>`;
 
 function convertList(node: MarkdownList, ctx: ExportContext, depth: number): string {
   const numId = ctx.allocNumbering(node.ordered ?? false);
@@ -1521,6 +1583,20 @@ function buildStylesXml(options: DocxExportOptions, ctx: ExportContext): string 
     `<w:pPr><w:ind w:left="720"/></w:pPr>` +
     `<w:rPr><w:i/><w:color w:val="${quoteColor}"/></w:rPr>` +
     `</w:style>` +
+    // An alert's title, one style for each kind the document uses
+    [...ctx.alertKinds]
+      .map(
+        (kind) =>
+          `<w:style w:type="paragraph" w:customStyle="1" w:styleId="${ALERT_STYLE_IDS[kind]}">` +
+          `<w:name w:val="Alert ${MARKDOWN_ALERT_LABELS[kind]}"/>` +
+          `<w:basedOn w:val="Normal"/>` +
+          `<w:next w:val="Normal"/>` +
+          `<w:qFormat/>` +
+          `<w:pPr><w:keepNext/><w:spacing w:after="60"/></w:pPr>` +
+          `<w:rPr><w:b/><w:color w:val="${normalizeOoxmlHex(ctx.alertColors[kind]) ?? '000000'}"/></w:rPr>` +
+          `</w:style>`,
+      )
+      .join('') +
     // Code style
     `<w:style w:type="paragraph" w:styleId="Code">` +
     `<w:name w:val="Code"/>` +

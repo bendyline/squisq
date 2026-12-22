@@ -29,7 +29,8 @@ import { resolveTemplateName } from './templateNames.js';
 import { cloneData } from '../../internal/immutable.js';
 import type { ViewportConfig } from '../../schemas/Viewport.js';
 import type { SlideHeaderFooter } from '../headerFooter/slideChrome.js';
-import { VIEWPORT_PRESETS } from '../../schemas/Viewport.js';
+import { VIEWPORT_PRESETS, getViewportOrientation } from '../../schemas/Viewport.js';
+import { annotationsForOrientation } from '../annotations.js';
 import { buildRegistry, templateRegistry, type RuntimeTemplateRegistry } from './registry.js';
 import {
   materializeBlockLayersWithRuntime,
@@ -226,6 +227,19 @@ export interface ExpandDocBlocksOptions {
  * Materialize one block through the canonical layer contract, then add its
  * timeline envelope and resolved transition.
  */
+/** A template block's annotations for a slide of `viewport`'s shape, as expanded-block fields. */
+function blockAnnotationFields(
+  block: DocBlock,
+  viewport: ViewportConfig,
+): Pick<Block, 'annotations' | 'annotationAspect'> {
+  const chosen = annotationsForOrientation(block, getViewportOrientation(viewport));
+  if (!chosen) return {};
+  return {
+    annotations: cloneData(chosen.annotations),
+    ...(chosen.aspect ? { annotationAspect: chosen.aspect } : {}),
+  };
+}
+
 function materializeScheduledBlock(
   sourceBlock: DocBlock,
   blockIndex: number,
@@ -281,6 +295,9 @@ function materializeScheduledBlock(
         buildSource: sourceBlock.buildSource,
         sourceBlockId: sourceBlock.sourceBlockId,
         sourceCharOffset: sourceBlock.sourceCharOffset,
+        // Words and marks over the picture (doc/annotations.ts): the renderer draws them on the
+        // block's clock. A video source made for this slide's shape may bring its own.
+        ...blockAnnotationFields(sourceBlock, viewport),
       }
     : {
         ...cloneData(sourceBlock as Block),
@@ -833,6 +850,9 @@ export {
   markdownShapeSummary,
 } from './markdownShapeGuide.js';
 export type { MarkdownShapeExample } from './markdownShapeGuide.js';
+export { compareBlock, groupsBlock, pairsBlock } from './groupBlocks.js';
+export { calloutBlock, insightBlock, keyPointBlock, readTableChart } from './proseBlocks.js';
+export type { ChartReading } from './proseBlocks.js';
 export { photoGrid } from './photoGrid.js';
 export { definitionCard } from './definitionCard.js';
 export { comparisonBar } from './comparisonBar.js';

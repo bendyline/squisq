@@ -51,7 +51,7 @@ A **bold** statement with an [example link](https://example.com).
 
   it('preserves list markers and separation from the following paragraph', () => {
     const slide =
-      firstPreviewSlide(`### You can create a codebase of a high quality just through prompts; writing code by hand is done.
+      firstPreviewSlide(`### You can create a codebase of a high quality just through prompts; writing code by hand is done. {[content]}
 
 - There is some combination of prompts + frontier models that can create a codebase of high quality (e.g., that a panel of people would rate as "high quality, well architected, well tested".)
 - We may not have "discovered" that exact combination of prompts yet, but it's out there.
@@ -79,7 +79,7 @@ Implication: A massive industry wide change management process is happening`);
   // A model writes deck markdown wrapped at about 80 columns. Each soft break
   // became a line break on the PPTX slide, so a bullet broke mid-sentence.
   it('reads a soft-wrapped bullet as one line and keeps a hard break', () => {
-    const slide = firstPreviewSlide(`# Origins in China
+    const slide = firstPreviewSlide(`# Origins in China {[content]}
 
 - Tea's native region is southwest China, where the oldest
   known wild trees grow.
@@ -99,7 +99,7 @@ after a hard break`);
   });
 
   it('keeps a table in the rich content layer when prose shares its slide', () => {
-    const slide = firstPreviewSlide(`## Results
+    const slide = firstPreviewSlide(`## Results {[content]}
 
 Supporting context that must remain visible.
 
@@ -274,7 +274,7 @@ An opening paragraph.
   });
 
   it('preserves prose-separated lists as complete content instead of a stat extraction', () => {
-    const slide = firstPreviewSlide(`### What's in a model name
+    const slide = firstPreviewSlide(`### What's in a model name {[content]}
 
 Take: Qwen 3.6 35B-A3B-Q4
 
@@ -585,9 +585,10 @@ describe('buildPreviewDoc container templates', () => {
     const [, drawing, layout] = previewSlides(markdown) as unknown as DocBlock[];
     const drawingLayers = materializeBlockLayers(drawing!).layers;
     expect(drawingLayers.some((layer) => layer.id.endsWith('-empty'))).toBe(false);
-    // Two drawn shapes over the theme's page (`bg`).
+    // Two drawn shapes, besides the theme's page and the headline's rule.
+    const chrome = ['bg', 'accent-rule'];
     expect(
-      drawingLayers.filter((layer) => layer.type === 'shape' && layer.id !== 'bg'),
+      drawingLayers.filter((layer) => layer.type === 'shape' && !chrome.includes(layer.id)),
     ).toHaveLength(2);
     const layoutText = materializeBlockLayers(layout!)
       .layers.filter((layer): layer is TextLayer => layer.type === 'text')

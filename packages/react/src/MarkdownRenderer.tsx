@@ -6,7 +6,8 @@
  * non-annotated document sections as flowing text.
  *
  * Supports all block and inline node types from the markdown DOM:
- * - Block: paragraph, heading, blockquote, list, code, table,
+ * - Block: paragraph, heading, blockquote, alert (`> [!NOTE]`, `:::note`),
+ *   list, code, table,
  *   thematicBreak, math, htmlBlock, definitionList, directives
  *   (a paragraph that is only a link to a YouTube/Vimeo/… page, or an HTML
  *   block holding that provider's `<iframe>` embed code, renders as the
@@ -19,19 +20,21 @@
  */
 
 import { Component, Fragment, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import type { Theme } from '@bendyline/squisq/schemas';
+import type { CSSProperties, ReactNode } from 'react';
+import { ALERT_ICONS, ALERT_ICON_SIZE, alertAccent, type Theme } from '@bendyline/squisq/schemas';
 import type { FenceRendererMap } from '@bendyline/squisq/fence';
 import { mayBeAnimatedImage } from '@bendyline/squisq/imageEdit';
 import {
   findBlockVideoEmbed,
   sanitizeHtmlNodes,
   mediaKindForUrl,
+  readAlert,
   sanitizeUrl,
   videoEmbedFromIframe,
   type HtmlPolicy,
   type HtmlElement,
   type HtmlNode,
+  type MarkdownAlert,
   MarkdownBlockNode,
   MarkdownInlineNode,
   MarkdownListItem,
@@ -501,12 +504,15 @@ function renderBlock(
       );
     }
 
-    case 'blockquote':
+    case 'blockquote': {
+      const alert = readAlert(node);
+      if (alert) return renderAlert(alert, key, ctx);
       return (
         <blockquote key={key} className="squisq-md-blockquote">
           {renderBlocks(node.children, key, nestedCtx(ctx))}
         </blockquote>
       );
+    }
 
     case 'list':
       if (node.ordered) {
@@ -600,7 +606,9 @@ function renderBlock(
         </div>
       );
 
-    case 'containerDirective':
+    case 'containerDirective': {
+      const alert = readAlert(node);
+      if (alert) return renderAlert(alert, key, ctx);
       return (
         <div
           key={key}
@@ -611,6 +619,7 @@ function renderBlock(
           {renderBlocks(node.children, key, nestedCtx(ctx))}
         </div>
       );
+    }
 
     case 'leafDirective':
       return (
@@ -649,6 +658,38 @@ function renderBlock(
 }
 
 /** Render a list item, including task-list checkbox support. */
+/** An alert: its icon and title in its colour, over what it says. */
+function renderAlert(alert: MarkdownAlert, key: string, ctx: RenderCtx): ReactNode {
+  const { shape, mark } = ALERT_ICONS[alert.kind];
+  // The theme's own blue, green or red; the stylesheet has a standard one.
+  const style = ctx.theme
+    ? ({ '--squisq-alert-color': alertAccent(ctx.theme, alert.kind) } as CSSProperties)
+    : undefined;
+  return (
+    <div
+      key={key}
+      className={`squisq-md-alert squisq-md-alert-${alert.kind}`}
+      role="note"
+      style={style}
+    >
+      <p className="squisq-md-alert-title">
+        <svg
+          className="squisq-md-alert-icon"
+          viewBox={`0 0 ${ALERT_ICON_SIZE} ${ALERT_ICON_SIZE}`}
+          width="1.15em"
+          height="1.15em"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path fill="currentColor" fillRule="evenodd" d={`${shape}${mark}`} />
+        </svg>
+        {alert.title}
+      </p>
+      {renderBlocks(alert.children, key, nestedCtx(ctx))}
+    </div>
+  );
+}
+
 function renderListItem(
   item: MarkdownListItem,
   key: string,

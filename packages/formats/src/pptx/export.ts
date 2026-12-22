@@ -40,7 +40,7 @@ import type {
   TransitionDirection,
   TreeLayerItem,
 } from '@bendyline/squisq/schemas';
-import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
+import { ALERT_COLORS_LIGHT, alertAccents, VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import {
   buildPreviewDoc,
@@ -76,10 +76,13 @@ import type {
   MarkdownLink,
   MarkdownImage,
   MarkdownInlineIcon,
+  MarkdownAlert,
+  MarkdownAlertKind,
 } from '@bendyline/squisq/markdown';
 import {
   isSvgImageSource,
   parseVideoEmbedUrl,
+  readAlert,
   readFrontmatterThemeId,
   withoutAccessorySections,
 } from '@bendyline/squisq/markdown';
@@ -121,7 +124,8 @@ import {
   type PathSegment,
 } from './pathGeometry.js';
 import { buildLayerTextShape } from './layerText.js';
-import { hasTableParagraphs, tableLayerXml, textLayerWithTablesXml } from './tables.js';
+import { bodyBlocksXml, hasBodyBlocks } from './bodyBlocks.js';
+import { tableLayerXml } from './tables.js';
 import {
   buildDeckLayoutXml,
   buildDeckMasterXml,
@@ -377,10 +381,23 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
       mediaAspectRatios[source] = picture.width / picture.height;
     }
   }
-  // The document's header and footer, numbered from the first authored slide.
+  const includeCover = shouldIncludeCoverSlide(doc, effectiveOptions) && !!doc.startBlock;
+  // A first slide holding only the cover's words is drawn as the cover,
+  // keeping its notes, rather than following it as the same words again.
+  const coverIsFirstSlide =
+    includeCover && coverRepeatsLeadingBlock(doc) && flatBlocks[0]?.id === doc.blocks[0]?.id;
+  // The document's header and footer, numbered from the first slide after the
+  // cover, whether the cover is a slide of its own or the first block's.
   const { header, footer } = readDocHeaderFooter(doc.frontmatter);
   const headerFooter =
-    header || footer ? { header, footer, now: effectiveOptions.now ?? new Date() } : null;
+    header || footer
+      ? {
+          header,
+          footer,
+          now: effectiveOptions.now ?? new Date(),
+          ...(coverIsFirstSlide ? { uncountedSlides: 1 } : {}),
+        }
+      : null;
   const expanded = expandDocBlocks(flatBlocks, {
     headerFooter,
     audioSegments,
@@ -398,8 +415,7 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
   });
 
   const slideBlocks: Block[] = [];
-  let separateCover = false;
-  if (shouldIncludeCoverSlide(doc, effectiveOptions) && doc.startBlock) {
+  if (includeCover && doc.startBlock) {
     const coverContext = createTemplateContext(
       theme,
       0,
@@ -407,12 +423,9 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
       VIEWPORT_PRESETS.landscape,
     );
     const coverLayers = expandCoverBlock(doc.startBlock, coverContext);
-    // A first slide holding only the cover's words is drawn as the cover,
-    // keeping its notes, rather than following it as the same words again.
-    if (coverRepeatsLeadingBlock(doc) && expanded[0] && expanded[0].id === doc.blocks[0]?.id) {
+    if (coverIsFirstSlide && expanded[0] && expanded[0].id === doc.blocks[0]?.id) {
       expanded[0] = { ...expanded[0], layers: coverLayers };
     } else {
-      separateCover = true;
       slideBlocks.push({
         id: 'cover-block',
         startTime: -1,
@@ -494,8 +507,8 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
         }),
       themeXml: buildDeckThemeXml(theme),
       // The cover is not numbered: PowerPoint's slide-number field then
-      // agrees with the player's (and the header/footer's) "slide 1".
-      firstSlideNumber: headerFooter && separateCover ? 0 : undefined,
+      // agrees with the header/footer's "slide 1" on the slide after it.
+      firstSlideNumber: headerFooter && includeCover ? 0 : undefined,
     },
     slideNotes,
   );
@@ -550,6 +563,8 @@ interface SlideStyle {
   bodyFont: string;
   codeFont: string;
   codeColor: string;
+  /** Each kind of alert's colour on this background, as CSS. */
+  alertColors: Readonly<Record<MarkdownAlertKind, string>>;
   hasTheme: boolean;
 }
 
@@ -568,6 +583,7 @@ function resolveSlideStyle(
       bodyFont: options.defaultFont ?? DEFAULT_FONT,
       codeFont: DEFAULT_CODE_FONT,
       codeColor: '333333',
+      alertColors: ALERT_COLORS_LIGHT,
       hasTheme: false,
     };
   }
@@ -593,6 +609,7 @@ function slideStyleFromTheme(theme: Theme, options: PptxExportOptions): SlideSty
     bodyFont: officeTypeface(theme.typography?.bodyFont, options.defaultFont || DEFAULT_FONT),
     codeFont: officeTypeface(theme.typography?.monoFont, DEFAULT_CODE_FONT),
     codeColor: toOoxmlHex(c.textMuted || c.text, '333333'),
+    alertColors: alertAccents(theme),
     hasTheme: true,
   };
 }
@@ -968,12 +985,13 @@ function buildLayerSlideXml(block: Block, ctx: SlideContext, plan: SlidePlan): s
           : textScale;
     shapes.push(
       ...(layer.type === 'text'
-        ? hasTableParagraphs(layer)
-          ? textLayerWithTablesXml(layer, {
+        ? hasBodyBlocks(layer)
+          ? bodyBlocksXml(layer, {
               textBottom,
               listIndentPx,
               textScale: layerScale,
               allocShapeId: () => ctx.allocShapeId(),
+              pathShapes: (path) => buildPathLayerShapes(path, ctx),
             })
           : [buildLayerTextShape(layer, ctx.allocShapeId(), textBottom, listIndentPx, layerScale)]
         : convertLayerToShapes(layer, ctx, textBottom)),
@@ -997,11 +1015,12 @@ function buildLayerSlideXml(block: Block, ctx: SlideContext, plan: SlidePlan): s
 function convertLayerToShapes(layer: Layer, ctx: SlideContext, textBottom?: number): string[] {
   switch (layer.type) {
     case 'text':
-      return hasTableParagraphs(layer)
-        ? textLayerWithTablesXml(layer, {
+      return hasBodyBlocks(layer)
+        ? bodyBlocksXml(layer, {
             textBottom,
             textScale: 1,
             allocShapeId: () => ctx.allocShapeId(),
+            pathShapes: (path) => buildPathLayerShapes(path, ctx),
           })
         : [buildLayerTextShape(layer, ctx.allocShapeId(), textBottom)];
     case 'shape':
@@ -1655,6 +1674,8 @@ function convertBodyBlocks(nodes: MarkdownBlockNode[], ctx: SlideContext): strin
 }
 
 function convertBlock(node: MarkdownBlockNode, ctx: SlideContext, listDepth: number): string {
+  const alert = readAlert(node);
+  if (alert) return convertAlert(alert, ctx);
   switch (node.type) {
     case 'heading':
       return convertHeading(node, ctx);
@@ -1728,11 +1749,27 @@ function convertParagraph(node: MarkdownParagraph, ctx: SlideContext): string {
   return `<a:p>${runs}</a:p>`;
 }
 
+/** An alert in the body placeholder: its title bold in its colour, its text set in. */
+function convertAlert(alert: MarkdownAlert, ctx: SlideContext): string {
+  const color = toOoxmlHex(ctx.style.alertColors[alert.kind], ctx.style.titleColor);
+  return (
+    `<a:p><a:pPr marL="457200"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buNone/></a:pPr>` +
+    `<a:r><a:rPr lang="en-US" b="1" dirty="0"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:rPr>` +
+    `<a:t>${escapeXml(alert.title)}</a:t></a:r></a:p>` +
+    convertInset(alert.children, ctx, false)
+  );
+}
+
 function convertBlockquote(node: MarkdownBlockquote, ctx: SlideContext): string {
+  return convertInset(node.children, ctx, true);
+}
+
+/** Blocks with their paragraphs set in from the margin, as a quote or an alert holds them. */
+function convertInset(nodes: MarkdownBlockNode[], ctx: SlideContext, italic: boolean): string {
   const parts: string[] = [];
-  for (const child of node.children) {
+  for (const child of nodes) {
     if (child.type === 'paragraph') {
-      const runs = convertInlines(child.children, ctx, { italic: true });
+      const runs = convertInlines(child.children, ctx, italic ? { italic: true } : {});
       parts.push(
         `<a:p>` +
           `<a:pPr marL="457200">` +

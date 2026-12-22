@@ -19,6 +19,7 @@ export default defineConfig({
     'container/index': 'src/container/index.ts',
     'registry/index': 'src/registry/index.ts',
     'infer/index': 'src/infer/index.ts',
+    'text/index': 'src/text/index.ts',
     'outside-in/index': 'src/outside-in/index.ts',
     'outside-in/layout': 'src/outside-in/layout.ts',
     'diagrams/index': 'src/diagrams/index.ts',

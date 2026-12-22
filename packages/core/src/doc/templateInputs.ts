@@ -42,8 +42,22 @@ import {
   type MediaCut,
   type MediaEdits,
 } from '../mediaEdit/recipe.js';
+import { readAlert } from '../markdown/alerts.js';
 import { taskMarker } from '../schemas/Doc.js';
-import { readMatrixItems, splitConceptItem } from './templates/conceptItems.js';
+import {
+  alertText,
+  bodyTemplateKeepsAll,
+  GROUPS_MAX,
+  isFlatList,
+  readAlertBody,
+  readBodyGroups,
+  readBodyPairs,
+  readInsight,
+  readKeyPoint,
+  readLedList,
+  readTablePairs,
+} from './bodyShape.js';
+import { joinConceptPoints, readMatrixItems, splitConceptItem } from './templates/conceptItems.js';
 import {
   detectAsciiDiagram,
   isEligibleAsciiFenceLang,
@@ -215,10 +229,10 @@ export function extractListItems(contents?: MarkdownBlockNode[]): string[] {
 }
 
 /**
- * List items as the ideas of a concept block. An item with sub-items reads as
- * `Label: detail`: its own words are the label and its sub-items the detail
- * ("Discover" over "Interview customers; Review existing data"), so a nested
- * list draws as labelled ideas instead of one run-on line.
+ * List items as the ideas of a concept block. An item with sub-items keeps
+ * them as its points, one per line under its own words (`joinConceptPoints`),
+ * so a nested list draws as labelled ideas with bullets of their own instead
+ * of one run-on line.
  */
 export function extractConceptItems(contents?: MarkdownBlockNode[]): string[] {
   const flat = (node: MarkdownNode): string => extractPlainText(node).replace(/\s+/g, ' ').trim();
@@ -236,13 +250,7 @@ export function extractConceptItems(contents?: MarkdownBlockNode[]): string[] {
         .flatMap((list) => list.children.map(flat))
         .filter(Boolean);
       if (!own && !nested.length) continue;
-      if (!nested.length) items.push(own);
-      else if (!own) items.push(nested.join('; '));
-      // An item that already has its own "Label: detail" keeps it; the sub-items extend the detail.
-      else
-        items.push(
-          `${own.replace(/[:;,.]$/, '')}${/:\s/.test(own) ? ';' : ':'} ${nested.join('; ')}`,
-        );
+      items.push(nested.length ? joinConceptPoints(own, nested) : own);
     }
   }
   return items;
@@ -427,6 +435,14 @@ export function renderMarkdownBlocksHtml(
   };
 
   const renderBlock = (node: MarkdownBlockNode): string => {
+    // The slide stylesheet draws the panel, icon and colour from the marks.
+    const alert = readAlert(node);
+    if (alert)
+      return (
+        `<div data-squisq-alert="${alert.kind}" role="note">` +
+        `<p data-squisq-alert-title>${escapeInlineHtml(alert.title)}</p>` +
+        `${renderBlocks(alert.children)}</div>`
+      );
     switch (node.type) {
       case 'paragraph':
         return `<p>${renderInlineHtml(node.children)}</p>`;
@@ -725,7 +741,8 @@ export function extractTableFromContents(contents?: MarkdownBlockNode[]): {
 
 /** The paragraphs of the first blockquote, one line each. */
 function blockquoteLines(contents?: MarkdownBlockNode[]): string[] {
-  const quote = (contents ?? []).find((node) => node.type === 'blockquote');
+  // An alert is a blockquote in Markdown only; nobody said it.
+  const quote = (contents ?? []).find((node) => node.type === 'blockquote' && !readAlert(node));
   if (!quote) return [];
   const children = (quote as { children?: MarkdownNode[] }).children ?? [];
   return children
@@ -914,7 +931,7 @@ const RICH_INLINE_TYPES = new Set([
   'inlineCode',
   'inlineMath',
   'htmlInline',
-  'icon',
+  'inlineIcon',
   'footnoteReference',
   'mention',
 ]);
@@ -943,6 +960,157 @@ function conceptListIsPlain(list: MarkdownList): boolean {
   };
   visit(list, 0);
   return plain;
+}
+
+/** The line that introduces the body's list, as an input. */
+function leadOf(contents: readonly MarkdownBlockNode[] | undefined): { lead?: string } {
+  const lead = readLedList(contents)?.lead;
+  return lead ? { lead } : {};
+}
+
+/** Titled lists for `compare` and `groups`: `null` when the body holds none. */
+function deriveGroupInputs(
+  templateName: 'compare' | 'groups',
+  headingText: string,
+  contents: MarkdownBlockNode[] | undefined,
+  placeholders: boolean,
+): Record<string, unknown> | null {
+  const title = headingText ? { title: headingText } : {};
+  const shape = readBodyGroups(contents);
+  if (shape)
+    return {
+      groups: shape.groups.map(({ title: name, points, ordered }) => ({
+        title: name,
+        items: points.map((point) => point.text),
+        ...(ordered ? { ordered } : {}),
+      })),
+      ...title,
+      ...(shape.lead ? { lead: shape.lead } : {}),
+      ...(shape.note ? { note: shape.note } : {}),
+    };
+  // An author who asked for groups over a plain list of `Label: detail`
+  // items (`Before: slow; Costly`) gets one group per item.
+  const items = extractConceptItems(contents).map(splitConceptItem);
+  if (items.length >= 2 && items.length <= GROUPS_MAX && items.every((item) => item.label))
+    return {
+      groups: items.map((item) => ({
+        title: item.label,
+        items: item.points?.length ? item.points : [item.detail].filter(Boolean),
+      })),
+      ...title,
+      ...leadOf(contents),
+    };
+  if (!placeholders || contents?.length) return null;
+  return {
+    groups:
+      templateName === 'compare'
+        ? [
+            { title: 'Pros', items: ['What speaks for it', 'What it makes easier'] },
+            { title: 'Cons', items: ['What it costs', 'What it puts at risk'] },
+          ]
+        : [
+            { title: 'People', items: ['Who does the work', 'Who it is for'] },
+            { title: 'Process', items: ['How it starts', 'How it is checked'] },
+            { title: 'Tools', items: ['What is in place', 'What is missing'] },
+          ],
+    ...title,
+  };
+}
+
+/** Rows for `pairs`: alternating lines, questions, or a two-column table. */
+function derivePairInputs(
+  headingText: string,
+  contents: MarkdownBlockNode[] | undefined,
+  placeholders: boolean,
+): Record<string, unknown> | null {
+  const title = headingText ? { title: headingText } : {};
+  const shape = readBodyPairs(contents) ?? readTablePairs(contents);
+  if (shape)
+    return {
+      pairs: shape.pairs,
+      ...(shape.leftLabel ? { leftLabel: shape.leftLabel } : {}),
+      ...(shape.rightLabel ? { rightLabel: shape.rightLabel } : {}),
+      ...title,
+      ...(shape.lead ? { lead: shape.lead } : {}),
+    };
+  // `Term: what it means` items each make a row.
+  const items = extractConceptItems(contents).map(splitConceptItem);
+  if (items.length >= 2 && items.every((item) => item.label && item.detail))
+    return {
+      pairs: items.map((item) => ({ left: item.label, right: item.detail })),
+      ...title,
+      ...leadOf(contents),
+    };
+  if (!placeholders || contents?.length) return null;
+  return {
+    leftLabel: 'Myth',
+    rightLabel: 'Fact',
+    pairs: [
+      { left: 'What people assume', right: 'What is so' },
+      { left: 'Another thing they say', right: 'What the evidence shows' },
+    ],
+    ...title,
+  };
+}
+
+/** A takeaway and its evidence: `null` when the body is not prose around one block. */
+function deriveInsightInputs(
+  headingText: string,
+  contents: MarkdownBlockNode[] | undefined,
+  placeholders: boolean,
+): Record<string, unknown> | null {
+  const title = headingText ? { title: headingText } : {};
+  // An author who asked for the layout gets it whatever the body's length;
+  // the template hands back a body its panel cannot hold.
+  const shape = readInsight(contents, { limit: false });
+  if (!shape) {
+    if (!placeholders || contents?.length) return null;
+    return {
+      ...title,
+      takeaway: 'What the numbers beside this say, in a sentence.',
+      evidence: 'table',
+      headers: ['Quarter', 'Sales'],
+      rows: [
+        ['Q1', '40'],
+        ['Q2', '55'],
+        ['Q3', '48'],
+        ['Q4', '62'],
+      ],
+    };
+  }
+  const prose = (nodes: readonly MarkdownBlockNode[]) =>
+    nodes.map((node) => extractPlainText(node).replace(/\s+/gu, ' ').trim()).join('\n');
+  const base = {
+    ...title,
+    takeaway: prose(shape.takeaway),
+    ...(shape.after.length ? { after: prose(shape.after) } : {}),
+    evidence: shape.kind,
+  };
+  const { evidence } = shape;
+  switch (evidence.type) {
+    case 'table':
+      return { ...base, ...extractTableFromContents([evidence]) };
+    case 'list':
+      return {
+        ...base,
+        items: extractListItems([evidence]),
+        ...(evidence.ordered ? { ordered: true } : {}),
+      };
+    case 'code':
+      return {
+        ...base,
+        code: evidence.value,
+        ...(evidence.lang ? { language: evidence.lang } : {}),
+      };
+    default: {
+      const quoted = extractBlockquote([evidence]);
+      return {
+        ...base,
+        quote: quoted.text,
+        ...(quoted.attribution ? { attribution: quoted.attribution } : {}),
+      };
+    }
+  }
 }
 
 /** Sample ideas an empty concept block shows while it is being authored. */
@@ -983,11 +1151,22 @@ export function autoTemplatePreservesContent(
 
   switch (templateName) {
     case 'quote':
-      return nodes.length === 1 && nodes[0]?.type === 'blockquote';
+      // `> [!NOTE]` is an alert, not somebody's words.
+      return nodes.length === 1 && nodes[0]?.type === 'blockquote' && !readAlert(nodes[0]);
+    case 'callout':
+    case 'compare':
+    case 'groups':
+    case 'pairs':
+    case 'insight':
+    case 'keyPoint':
+      return bodyTemplateKeepsAll(templateName, nodes);
     case 'dataTable':
       return nodes.length === 1 && nodes[0]?.type === 'table';
-    case 'list':
-      return nodes.length === 1 && nodes[0]?.type === 'list';
+    case 'list': {
+      if (nodes.length === 1) return nodes[0]?.type === 'list';
+      const led = readLedList(nodes);
+      return !!led && isFlatList(led.list);
+    }
     case 'cards':
     case 'process':
     case 'cycle':
@@ -997,15 +1176,14 @@ export function autoTemplatePreservesContent(
     case 'funnel':
     case 'hub':
     case 'venn':
-    case 'matrix':
+    case 'matrix': {
       // A concept block draws each item as plain words: two to six of them,
       // one level of sub-items, and nothing a drawing would drop (a link's
-      // target, a picture, code).
-      return (
-        nodes.length === 1 &&
-        nodes[0]?.type === 'list' &&
-        conceptListIsPlain(nodes[0] as MarkdownList)
-      );
+      // target, a picture, code). A short line before the list sits under
+      // the headline.
+      const led = readLedList(nodes);
+      return !!led && conceptListIsPlain(led.list);
+    }
     case 'diagram':
     case 'timeline':
       return nodes.length === 1 && nodes[0]?.type === 'code';
@@ -1167,6 +1345,7 @@ export function deriveTemplateInputs(
           // Bullets stay bullets: only a numbered source list renders `1.` markers.
           ordered: firstList?.ordered === true,
           ...(headingText ? { title: headingText } : {}),
+          ...leadOf(contents),
         };
       }
       // Sample items only under a bare heading, never beside a body.
@@ -1182,11 +1361,18 @@ export function deriveTemplateInputs(
     case 'hub':
     case 'venn':
     case 'matrix': {
-      // Each list item is an idea; without a list, each paragraph is one.
+      // Each list item is an idea; without a list, each paragraph is one,
+      // unless something beside them (an alert, a table, code) would be lost.
       const listed = extractConceptItems(contents);
+      const onlyProse = (contents ?? []).every(
+        (node) =>
+          node.type === 'paragraph' ||
+          isMaterializedMediaNode(node) ||
+          !extractPlainText(node).trim(),
+      );
       const items = listed.length
         ? listed
-        : (contents ?? [])
+        : (onlyProse ? (contents ?? []) : [])
             .filter((node) => node.type === 'paragraph' && !isPictureParagraph(node))
             .map((node) => extractPlainText(node).trim())
             .filter(Boolean);
@@ -1199,6 +1385,7 @@ export function deriveTemplateInputs(
           items,
           ...(matrix && !matrix.reordered ? { xAxis: matrix.xAxis, yAxis: matrix.yAxis } : {}),
           ...(headingText ? { title: headingText } : {}),
+          ...leadOf(contents),
         };
       }
       // Sample ideas only under a bare heading: a body that holds no ideas (a
@@ -1226,6 +1413,39 @@ export function deriveTemplateInputs(
                     ]),
           }
         : null;
+    }
+    case 'compare':
+    case 'groups':
+      return deriveGroupInputs(templateName, headingText, contents, placeholders);
+    case 'pairs':
+      return derivePairInputs(headingText, contents, placeholders);
+    case 'insight':
+      return deriveInsightInputs(headingText, contents, placeholders);
+    case 'keyPoint': {
+      const read = readKeyPoint(contents);
+      if (read)
+        return {
+          point: read.point,
+          support: read.support,
+          ...(headingText ? { title: headingText } : {}),
+        };
+      // One sentence is all point; a body that is not prose has none.
+      const prose = (contents ?? []).every((node) => node.type === 'paragraph') ? bodyText : '';
+      if (prose) return { point: prose, ...(headingText ? { title: headingText } : {}) };
+      return contents?.length || !headingText ? null : { point: headingText };
+    }
+    case 'callout': {
+      // The alert the body is, or else the body's words as a note; `kind=`
+      // on the annotation chooses another.
+      const alert = readAlertBody(contents);
+      const text = alert ? alertText(alert) : bodyText;
+      if (!text && !placeholders) return null;
+      return {
+        ...(alert ? { kind: alert.kind } : {}),
+        ...(alert?.customTitle ? { label: alert.title } : {}),
+        text: text || (contents?.length ? '' : 'What the reader should know before going on.'),
+        ...(headingText ? { title: headingText } : {}),
+      };
     }
     case 'definitionCard':
       return { term: headingText, definition: bodyText };

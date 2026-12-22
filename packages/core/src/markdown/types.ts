@@ -14,6 +14,8 @@
  * - Definition lists (type only — for programmatic construction)
  */
 
+import type { MarkdownAlertKind } from './alerts.js';
+
 // ============================================
 // Position Tracking
 // ============================================
@@ -223,10 +225,16 @@ export interface MarkdownParagraph extends MarkdownNodeBase {
 }
 
 /**
- * A blockquote (> ...).
+ * A blockquote (> ...). One that opens with `[!NOTE]` (or TIP, IMPORTANT,
+ * WARNING, CAUTION) is an alert: `alert` names its kind and the marker line is
+ * not among its children. Read it with `readAlert`.
  */
 export interface MarkdownBlockquote extends MarkdownNodeBase {
   type: 'blockquote';
+  /** The alert kind, when the quote is an alert. */
+  alert?: MarkdownAlertKind;
+  /** The title written beside the marker (`> [!TIP] Shortcut`), when there is one. */
+  alertTitle?: string;
   children: MarkdownBlockNode[];
 }
 

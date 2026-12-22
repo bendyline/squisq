@@ -1207,10 +1207,13 @@ function applyAutoTemplates(
           preserveSourceHeading: true,
         });
         // What the shape adds to the items: an order to draw them in, `versus`.
-        const inputs =
-          derived && drawn && picked !== 'list'
-            ? { ...derived, ...profile.listShape?.inputs }
-            : derived;
+        const shaped =
+          profile.bodyTemplate?.template === picked
+            ? profile.bodyTemplate?.inputs
+            : drawn && picked !== 'list'
+              ? profile.listShape?.inputs
+              : undefined;
+        const inputs = derived && { ...derived, ...shaped };
         if (inputs) {
           if (picked === 'leftFeature' || picked === 'rightFeature') state.featureIndex += 1;
           block.template = picked;
@@ -1448,9 +1451,11 @@ function buildStartBlock(
       ? markdownDoc.frontmatter.subtitle.trim()
       : undefined;
   const subtitleBlock = headingBlock ?? rootBlocks.find((block) => !isAccessoryBlock(block));
+  // A wrapped source line is one line of the subtitle: the cover breaks only
+  // where the author did (a hard break), not mid-sentence after "the new".
   const inferredSubtitle =
     subtitleBlock?.contents?.[0]?.type === 'paragraph'
-      ? extractPlainText(subtitleBlock.contents[0])
+      ? extractPlainText(subtitleBlock.contents[0], { softBreaks: 'space' })
       : undefined;
   const subtitle = frontmatterSubtitle || inferredSubtitle;
 

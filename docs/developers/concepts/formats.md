@@ -262,6 +262,30 @@ theme in `squisq-custom-themes` and `squisq-theme`, slide headings get tags for 
 templates their layouts match, and distinctive layouts become custom templates in
 `squisq-custom-templates`. Turn either off with `formatOptions: { pptx: { inferTheme: false, inferLayouts: false } }`.
 
+## All the text in a file
+
+An importer gives you the document a reader sees. A search index, a privacy check or a security
+review also needs what the reader does not see: comments, tracked deletions, hidden sheets, formulas,
+link addresses, document properties. `extractDocumentText(bytes, options?)` from
+`@bendyline/squisq-formats/text` reads every part of a DOCX, XLSX, PPTX, or PDF file and returns
+plain text, each piece labeled with where it came from:
+
+```ts
+import { extractDocumentText } from '@bendyline/squisq-formats/text';
+
+const { pieces, unread } = await extractDocumentText(deckBytes);
+pieces[0]; // { source: 'Slide 1', kind: 'text', part: 'ppt/slides/slide1.xml', text: '…' }
+unread[0]; // { source: 'ppt/media/image1.png', part: 'ppt/media/image1.png', reason: 'picture' }
+```
+
+`unread` lists every part that was not read in full, so you can tell "no text" from "not looked at".
+Words inside pictures are not read, so a scanned PDF page is listed there. From a PDF you also get
+text outside the page, notes, form fields, scripts, attached files, and what only an earlier saved
+version in the file has.
+
+pdf.js unpacks a PDF without a limit on size. Read files from strangers in a process that you can
+end when it takes too much memory or time.
+
 ## Browser and Node
 
 The registry and every built-in converter run in both. Differences to plan for:

@@ -42,10 +42,14 @@ import {
   type CodeFence,
 } from './markdownFence';
 import {
+  alertAttributes,
+  alertLines,
+  alertOfTag,
   isQuoteLine,
   quoteBodyToHtml,
   quoteBodyToMarkdown,
   quoteLineContent,
+  readQuoteAlert,
   type QuoteConverters,
 } from './markdownQuote';
 
@@ -670,7 +674,12 @@ export function markdownToTiptap(markdown: string): string {
         i++;
         quoteLines.push(quoteLineContent(lines[i]));
       }
-      pushBlock(`<blockquote>${quoteBodyToHtml(quoteLines, QUOTE_CONVERTERS)}</blockquote>`);
+      const alert = readQuoteAlert(quoteLines);
+      const attrs = Object.entries(alert ? alertAttributes(alert.kind, alert.title) : {})
+        .map(([name, value]) => ` ${name}="${value}"`)
+        .join('');
+      const body = quoteBodyToHtml(alert?.body ?? quoteLines, QUOTE_CONVERTERS) || '<p></p>';
+      pushBlock(`<blockquote${attrs}>${body}</blockquote>`);
       continue;
     }
 
@@ -904,13 +913,17 @@ export function tiptapToMarkdown(html: string): string {
       ? matchBalancedTag(remaining, 0, 'blockquote')
       : null;
     if (bqMatch) {
-      lines.push(...quoteBodyToMarkdown(bqMatch.inner, QUOTE_CONVERTERS));
+      const alert = alertOfTag(/^<blockquote\b[^>]*>/.exec(remaining)?.[0] ?? '');
+      const quoteLines = quoteBodyToMarkdown(bqMatch.inner, QUOTE_CONVERTERS);
+      lines.push(...(alert ? alertLines(alert.kind, alert.title, quoteLines) : quoteLines));
       const next = remaining.slice(bqMatch.end);
       // Older bridge output and direct Tiptap edits can still leave adjacent
       // blockquote nodes. Keep those nodes adjacent when serializing;
       // inserting the normal block separator here turns one quote into two
-      // paragraphs every time the document passes through WYSIWYG mode.
-      if (!/^\s*<blockquote>/.test(next)) lines.push('');
+      // paragraphs every time the document passes through WYSIWYG mode. An
+      // alert always ends with the separator: a quote right under it would
+      // become part of it, and so would the next alert's marker line.
+      if (alert || !/^\s*<blockquote>/.test(next)) lines.push('');
       remaining = next;
       continue;
     }

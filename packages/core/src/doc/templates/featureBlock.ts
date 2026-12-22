@@ -134,6 +134,82 @@ export function fitWrapWidth(
 }
 
 /**
+ * How wide a character of a proportional text face paints, in em: Arial's
+ * advances, which Georgia matches and the system faces run a little under.
+ */
+function glyphEm(char: string): number {
+  if (/[ijl'’|]/u.test(char)) return 0.22;
+  if (/[\sft.,:;!/]/u.test(char)) return 0.28;
+  if (/[r()[\]"“”-]/u.test(char)) return 0.34;
+  if (/[ckJsvxyz]/u.test(char)) return 0.5;
+  if (/[mMW@%—]/u.test(char)) return 0.86;
+  if (/[\p{Lu}w&]/u.test(char)) return 0.69;
+  return WIDE_GLYPH_RE.test(char) ? WIDE_CHAR_EM : 0.56;
+}
+
+/**
+ * Lines `text` takes when the BROWSER wraps it (a layer with `html`), from the
+ * widths of its letters. The plain renderer's half-em count runs about 15%
+ * long for prose, so room measured with it is left empty under such a layer.
+ */
+export function paintedLineCount(
+  text: string,
+  fontSize: number,
+  widthPx: number,
+  fontFamily: string,
+  bold = false,
+): number {
+  const mono = isMonoFamily(fontFamily);
+  const scale = fontSize * (/verdana/iu.test(fontFamily) ? 1.14 : 1) * (bold && !mono ? 1.16 : 1);
+  const widthOf = (run: string) => {
+    let em = 0;
+    for (const char of run)
+      em += mono ? Math.max(MONO_CHAR_EM, estimateLineEm(char, true)) : glyphEm(char);
+    return em * scale;
+  };
+  const space = widthOf(' ');
+  return text.split('\n').reduce((total, segment) => {
+    let lines = 1;
+    let used = 0;
+    for (const word of segment.split(/\s+/u).filter(Boolean)) {
+      const width = widthOf(word);
+      if (used && used + space + width > widthPx) {
+        lines += 1;
+        used = width;
+      } else used += (used ? space : 0) + width;
+      if (used > widthPx) {
+        // Text without spaces (Japanese, a long address) breaks where it must.
+        const extra = Math.ceil(used / widthPx) - 1;
+        lines += extra;
+        used -= extra * widthPx;
+      }
+    }
+    return total + lines;
+  }, 0);
+}
+
+/** A bold display face runs about this many em a letter ("High summer" in Georgia: 0.62). */
+const BOLD_CHAR_EM = 0.62;
+
+/**
+ * Bold `text` with line breaks where its own width asks for them in a column
+ * `columnWidthPx` wide, or as it is when the renderer's half-em estimate
+ * breaks it well. A line the renderer takes for full and that paints past the
+ * column is scaled down on its own, smaller than the titles beside it.
+ */
+export function breakBoldLines(text: string, fontSize: number, columnWidthPx: number): string {
+  const fits = (line: string) => line.length * BOLD_CHAR_EM * fontSize <= columnWidthPx;
+  if (simulateRendererLines(text, fontSize, columnWidthPx).every(fits)) return text;
+  const lines: string[] = [];
+  for (const word of text.split(/\s+/u)) {
+    const joined = lines.length ? `${lines[lines.length - 1]} ${word}` : word;
+    if (lines.length && fits(joined)) lines[lines.length - 1] = joined;
+    else lines.push(word);
+  }
+  return lines.join('\n');
+}
+
+/**
  * Build the layer list for either feature template. Layers are in
  * back-to-front order: background, image, then text.
  */

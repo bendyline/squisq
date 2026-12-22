@@ -9,38 +9,52 @@
  * immediate `contents` and subheadings become nested blocks.
  */
 
-import { parseMarkdown } from '@bendyline/squisq/markdown';
+import { extractPlainText, parseMarkdown } from '@bendyline/squisq/markdown';
 import type {
   MarkdownBlockNode,
   MarkdownDocument,
   MarkdownHeading,
 } from '@bendyline/squisq/markdown';
+import { profileBlockContents, recommendTemplatesForBlock } from '@bendyline/squisq/recommend';
 
-function slicePastHeading(
-  doc: MarkdownDocument,
-  headingNode: MarkdownHeading,
-): MarkdownBlockNode[] {
+/** A heading's words and the body directly under it. */
+export interface BlockSlice {
+  heading: string;
+  contents: MarkdownBlockNode[];
+}
+
+/**
+ * The block types to suggest for a section. The heading counts: it is what
+ * tells a cycle from a plain list, and core reads it when it picks a type by
+ * itself, so a suggestion made without it disagrees with the slide on screen.
+ */
+export function recommendTemplatesForSlice(
+  { heading, contents }: BlockSlice,
+  templateNames: readonly string[],
+): string[] {
+  return recommendTemplatesForBlock(profileBlockContents(contents, { heading }), templateNames)
+    .recommended;
+}
+
+function slicePastHeading(doc: MarkdownDocument, headingNode: MarkdownHeading): BlockSlice {
+  const heading = extractPlainText(headingNode).trim();
   const children = doc.children;
   const startIdx = children.indexOf(headingNode);
-  if (startIdx < 0) return [];
   const out: MarkdownBlockNode[] = [];
   for (let i = startIdx + 1; i < children.length; i++) {
     const node = children[i];
     if (node.type === 'heading') break;
     out.push(node);
   }
-  return out;
+  return { heading, contents: out };
 }
 
 /**
- * Parse `source` and return the body of the heading whose source range
+ * Parse `source` and return the section of the heading whose source range
  * covers `lineNumber` (1-indexed). Returns `null` if `lineNumber` isn't
  * on a heading line.
  */
-export function findBlockSliceAtLine(
-  source: string,
-  lineNumber: number,
-): MarkdownBlockNode[] | null {
+export function findBlockSliceAtLine(source: string, lineNumber: number): BlockSlice | null {
   return findBlockSliceAtLineInDoc(parseMarkdown(source), lineNumber);
 }
 
@@ -52,7 +66,7 @@ export function findBlockSliceAtLine(
 export function findBlockSliceAtLineInDoc(
   doc: MarkdownDocument,
   lineNumber: number,
-): MarkdownBlockNode[] | null {
+): BlockSlice | null {
   for (const node of doc.children) {
     if (node.type !== 'heading') continue;
     const pos = node.position;
@@ -65,14 +79,14 @@ export function findBlockSliceAtLineInDoc(
 }
 
 /**
- * Parse `source` and return the body of the Nth top-level heading
+ * Parse `source` and return the section of the Nth top-level heading
  * (0-indexed). Used by the WYSIWYG path, which knows the heading's
  * index in the Tiptap doc but not its source line.
  */
 export function findBlockSliceByHeadingIndex(
   source: string,
   headingIndex: number,
-): MarkdownBlockNode[] | null {
+): BlockSlice | null {
   return findBlockSliceByHeadingIndexInDoc(parseMarkdown(source), headingIndex);
 }
 
@@ -80,7 +94,7 @@ export function findBlockSliceByHeadingIndex(
 export function findBlockSliceByHeadingIndexInDoc(
   doc: MarkdownDocument,
   headingIndex: number,
-): MarkdownBlockNode[] | null {
+): BlockSlice | null {
   let seen = 0;
   for (const node of doc.children) {
     if (node.type !== 'heading') continue;

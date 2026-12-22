@@ -944,9 +944,9 @@ function spliceBlocks(root: LooseNode, replace: (node: LooseNode) => LooseNode[]
 // ── HTML post-processing ───────────────────────────────────────────
 
 /**
- * Give headings their ids and anchor links, turn `> [!NOTE]` quotes into
- * callouts, and highlight code. The exporter writes `<hN>` with no attributes,
- * in the document order {@link collectHeadings} walks.
+ * Give headings their ids and anchor links, and highlight code. The exporter
+ * writes `<hN>` with no attributes, in the document order
+ * {@link collectHeadings} walks.
  */
 function decorateBody(html: string, page: Page): string {
   const ids = collectHeadings(asLoose(page.doc)).map((heading) => heading.attributes?.id ?? '');
@@ -961,13 +961,6 @@ function decorateBody(html: string, page: Page): string {
           : `<a class="sq-anchor" href="#${escapeHtml(id)}" aria-label="Link to this section">#</a>`;
       return `<h${depth} id="${escapeHtml(id)}">${inner}${anchor}</h${depth}>`;
     })
-    .replace(
-      /<blockquote><p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/g,
-      (_match, kind: string) => {
-        const label = kind.charAt(0) + kind.slice(1).toLowerCase();
-        return `<blockquote class="sq-callout sq-callout--${kind.toLowerCase()}"><p class="sq-callout-title">${label}</p><p>`;
-      },
-    )
     .replace(
       /<pre class="squisq-code-block"><code(?: class="language-([\w+-]+)")?>([\s\S]*?)<\/code><\/pre>/g,
       (_match, lang: string | undefined, code: string) => {

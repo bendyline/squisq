@@ -60,6 +60,12 @@ export type GuidedTemplate =
   | 'photoGrid'
   | 'map'
   | 'sectionHeader'
+  | 'compare'
+  | 'groups'
+  | 'pairs'
+  | 'insight'
+  | 'keyPoint'
+  | 'callout'
   | 'cards'
   | 'process'
   | 'cycle'
@@ -162,6 +168,34 @@ export const TEMPLATE_GUIDES: Readonly<Record<GuidedTemplate, TemplateGuide>> = 
   sectionHeader: {
     fields: 'title = the section title, imageSrc, imageAlt, ambientMotion',
     use: 'opens a section on a photograph',
+  },
+  compare: {
+    fields:
+      'title, lead ≤ 120 chars optional, groups: [{ title ≤ 4 words, items: 2–5 short points }] exactly 2, mark: vs|arrow|none optional, note ≤ 120 chars optional',
+    use: 'two sides with several points each, such as pros and cons or before and after',
+  },
+  groups: {
+    fields:
+      'title, lead ≤ 120 chars optional, groups: [{ title ≤ 4 words, items: 2–4 short points }] 3–5 groups, note ≤ 120 chars optional',
+    use: 'several kinds or parts, each with points of its own; with one line each choose cards',
+  },
+  pairs: {
+    fields:
+      'title, leftLabel, rightLabel (both empty for questions and answers), pairs: [{ left ≤ 100 chars, right ≤ 140 chars }] 2–5 rows',
+    use: 'things that answer each other row by row, such as myth and fact, problem and solution, question and answer',
+  },
+  insight: {
+    fields:
+      'title, takeaway ≤ 220 chars, evidence: table|list|code|quote, and that evidence: headers and rows, items, code and language, or quote and attribution',
+    use: 'one claim beside what shows it; a table of comparable numbers draws as a chart',
+  },
+  keyPoint: {
+    fields: 'title, point ≤ 90 chars, support ≤ 240 chars',
+    use: 'the one sentence that must be remembered, set large; at most once or twice in a deck',
+  },
+  callout: {
+    fields: 'title, kind: note|tip|important|warning|caution, text ≤ 220 chars, label optional',
+    use: 'something the viewer must know before acting; choose the kind by its consequence',
   },
   cards: {
     fields: conceptFields('cards'),

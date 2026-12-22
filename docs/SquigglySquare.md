@@ -131,8 +131,8 @@ doc-wide persistent layers), and `imageTreatment` (`none` | `mono` | `duotone`
   - Usage: short fact + context
 
 - `twoColumn`
-  - Inputs: `left`, `right` _(required; each an object `{ label, sublabel? }`)_, `header`, `leftColor`, `rightColor`
-  - Usage: side-by-side text/content
+  - Inputs: `left`, `right` _(required; each an object `{ label, sublabel? }`)_, `header`, `leftColor`, `rightColor`, `mark` (`auto` | `arrow` | `vs` | `none`)
+  - Usage: side-by-side text/content. `mark` is what stands between the columns; `auto` draws an arrow for labels such as Before and After
   - Inline: `left`/`right` accept a `"label|sublabel"` string inline (`{[twoColumn left="Espresso|Bold" right="Filter|Smooth"]}`); the pipe splits label from sublabel. A data fence still works for values that carry a literal `|`.
 
 - `dateEvent`
@@ -178,8 +178,30 @@ doc-wide persistent layers), and `imageTreatment` (`none` | `mono` | `duotone`
 
 - `cards`, `process`, `cycle`, `layers`, `stats`, `pyramid`, `funnel`, `hub`, `venn`, `matrix`
   - Inputs: `items` _(required — usually the block's markdown list, two to six items)_, `title`, `colorScheme`; `cards` also takes `versus`, `hub` takes `center`, `matrix` takes `xAxis` / `yAxis`
-  - Items: each item is plain text, optionally `Label: detail` (or `Label — detail`); a sub-item becomes its item's detail. `stats` reads `Figure: what it measures`; a `venn`'s shared item is labelled `Both:`; a `matrix` takes exactly four items in reading order; a `process` whose items each open with a date draws as a timeline
+  - Items: each item is plain text, optionally `Label: detail` (or `Label — detail`); sub-items become the points beneath their item. A short sentence above the list is drawn under the headline (`lead`). `stats` reads `Figure: what it measures`; a `venn`'s shared item is labelled `Both:`; a `matrix` takes exactly four items in reading order; a `process` whose items each open with a date draws as a timeline
   - Usage: a handful of ideas drawn as how they relate — side by side, in order, in a loop, nested, as key numbers, as a hierarchy, narrowing, around one centre, overlapping, or on two axes. A block that cannot draw its picture draws cards; more than six items draw as the list they are
+
+- `compare`, `groups`
+  - Inputs: `groups` _(required — usually the block's titled lists, each `{ title, items, ordered? }`)_, `title`, `lead`, `note`, `colorScheme`; `compare` also takes `mark` (`auto` | `vs` | `arrow` | `none`)
+  - Body: a bold line, a line ending in a colon, or a few plain words above each list; or one list whose items each hold a list. Prose before and after becomes `lead` and `note`
+  - Usage: `compare` sets exactly two lists against each other (Pros and Cons get ticks and crosses); `groups` sets two to five side by side
+
+- `pairs`
+  - Inputs: `pairs` _(required — usually derived from the body, each `{ left, right }`)_, `leftLabel`, `rightLabel`, `title`, `lead`, `colorScheme`
+  - Body: lines whose labels take turns (`Myth:` / `Fact:`), questions each followed by an answer, or a two-column table
+  - Usage: two to six rows of things that answer each other
+
+- `insight`
+  - Inputs: `takeaway` _(required — usually the block's prose)_, `after`, `evidence` (`table` | `list` | `code` | `quote`, from the body), `chart` (`auto` | `none` | `bar` | `column` | `line`), `side` (`left` | `right`), `title`, `colorScheme`
+  - Usage: a takeaway beside the one thing that shows it; a table of comparable numbers draws as a chart
+
+- `keyPoint`
+  - Inputs: `point` _(required — the body's bold sentence, else its first)_, `support`, `title`, `colorScheme`
+  - Usage: one sentence set large, with everything that supports it beneath
+
+- `callout`
+  - Inputs: `text` _(required — usually the block's [alert](#alerts))_, `kind` (`note` | `tip` | `important` | `warning` | `caution`), `label`, `title`
+  - Usage: an alert with a slide to itself
 
 - `photoGrid`
   - Inputs: `images` _(required — the 2–4 images in the block body, each `{ src, alt, credit?, license? }`)_, `caption`, `ambientMotion`
@@ -763,6 +785,27 @@ Deploy with {[github]} or chat on {[fa-brands:discord]}.
   disambiguate names that ship in multiple families.
 - Unresolved tokens are left as literal text (so you _can_ write `{[sic]}` in
   prose), and `squisq validate` flags them so typos don't silently ship.
+
+## Alerts
+
+A blockquote whose first line is a marker is an alert — the GitHub syntax:
+
+```markdown
+> [!WARNING]
+> Export the shared folders first. A removed workspace cannot be restored.
+```
+
+- **Kinds:** `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`, in
+  any letter case. Any other word in the brackets leaves an ordinary quotation.
+- **Title:** the kind's own name, or your words after the marker:
+  `> [!TIP] Shortcut`. The text starts on the next line.
+- **Content:** paragraphs, lists, tables and code, like any blockquote.
+- **Block form:** `:::note` … `:::` means the same, and `:::note[Shortcut]` sets
+  the title. `info`, `hint` and `danger` are read as note, tip and caution.
+
+An alert is a body block: it needs no annotation and can sit anywhere text can.
+A section that holds one alert and nothing else takes the `callout` template. The
+colors come from the theme, and every export keeps the alert as an alert.
 
 ## Picture fences
 

@@ -371,15 +371,15 @@ describe('canonical template materialization', () => {
       }
     }
 
-    // The two-column header spans both panels, so it alone stays centred.
+    // The two-column header sits at the slide's margin, as every headline does.
     const tc = materializeTemplateForTest(cases[4].block, context).layers ?? [];
     const header = tc.find((l): l is TextLayer => l.type === 'text' && l.id === 'header');
-    expect(header?.content.style.textAlign).toBe('center');
+    expect(header?.content.style.textAlign).toBe('left');
   });
 
   // A monospace header paints ~0.6em a character against the renderer's
   // half-em wrap estimate, so in Tech Dark a long one ran off the frame.
-  it('keeps a long two-column header inside the band in a monospace theme', () => {
+  it('keeps a long two-column header inside its column in a monospace theme', () => {
     const header =
       'How the Harbor Waterfront Redesign Doubled Weekend Foot Traffic Without Slowing the Bypass or Cutting Evening Ferry Service';
     const block: TemplateBlock = {
@@ -398,15 +398,17 @@ describe('canonical template materialization', () => {
           createTemplateContext(resolveTheme(themeId), 0, 5, VIEWPORT_PRESETS.landscape),
         ).layers ?? []
       ).find((l): l is TextLayer => l.type === 'text' && l.id === 'header')!;
+    // Both start at the shared headline margin; only a proportional face
+    // wraps across the whole column.
+    const { width: W } = VIEWPORT_PRESETS.landscape;
+    const margin = Math.round(W * 0.07);
     const mono = headerOf('tech-dark');
-    const left = parseFloat(String(mono.position.x));
-    const width = parseFloat(String(mono.position.width));
-    expect(width).toBeLessThan(90);
-    expect(left + width / 2).toBeCloseTo(50, 2);
-    // A proportional face keeps the full band.
     const standard = headerOf('standard');
-    expect(standard.position.x).toBe('5%');
-    expect(standard.position.width).toBe('90%');
+    const leftEdge = ({ position }: TextLayer) => Number(position.x) - Number(position.width) / 2;
+    expect(leftEdge(mono)).toBeCloseTo(margin, 5);
+    expect(leftEdge(standard)).toBeCloseTo(margin, 5);
+    expect(standard.position.width).toBe(W - margin * 2);
+    expect(Number(mono.position.width)).toBeLessThan(W - margin * 2);
   });
 
   it('keeps the definition card separator on the text column left edge', () => {
@@ -1051,6 +1053,27 @@ describe('inline-param coercion → materializeBlockLayers', () => {
     // The sublabels from the "|" split render too.
     expect(texts).toContain('Bold');
     expect(texts).toContain('Smooth');
+  });
+
+  it('colors two columns by what their labels say, unless the author does', () => {
+    const rules = (tag: string) =>
+      ['left-rule', 'right-rule'].map((id) => {
+        const layer = materializeLayers(firstBlock(`# Coffee {[twoColumn ${tag}]}\n`), {}).find(
+          (candidate) => candidate.id === id,
+        );
+        return layer?.type === 'shape' ? layer.content.fill : undefined;
+      });
+    // Neither of two equals is the better one.
+    const [left, right] = rules('left="Espresso|Bold" right="Filter|Smooth"');
+    expect(left).toBeDefined();
+    expect(left).toBe(right);
+    // The state something changes from steps back; the other keeps the accent.
+    const [before, after] = rules('left="Before|By hand" right="After|By itself"');
+    expect(before).not.toBe(after);
+    expect(after).toBe(right);
+    const chosen = rules('left="Espresso" right="Filter" leftColor=orange rightColor=teal');
+    expect(chosen[0]).not.toBe(left);
+    expect(chosen[1]).not.toBe(right);
   });
 });
 

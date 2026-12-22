@@ -3,9 +3,46 @@
  * quote's body in both directions. A quote holds blocks, not just paragraphs
  * -- a list, task list, code block, table or nested quote must survive a save.
  *
+ * A quote that opens with `[!NOTE]` is an alert. It stays a `<blockquote>`,
+ * carrying its kind and title as attributes, so every command that works on a
+ * quote works on it; `alerts/AlertExtension.ts` draws it.
+ *
  * The bridge's converters are injected (`QuoteConverters`) because a quote's
  * nested blocks are converted by the bridge itself, which imports this module.
  */
+
+import {
+  alertMarkerLine,
+  markdownAlertKind,
+  parseMarkdown,
+  readAlert,
+  type MarkdownAlertKind,
+} from '@bendyline/squisq/markdown';
+
+/**
+ * The attributes an alert's `<blockquote>` carries. The title is URI-encoded:
+ * a DOM writes a `>` inside an attribute as it is, and the bridge's tag
+ * patterns would take it for the end of the tag.
+ */
+export const ALERT_KIND_ATTR = 'data-squisq-alert';
+export const ALERT_TITLE_ATTR = 'data-squisq-alert-title';
+
+export function alertAttributes(kind: MarkdownAlertKind, title = ''): Record<string, string> {
+  return {
+    [ALERT_KIND_ATTR]: kind,
+    ...(title ? { [ALERT_TITLE_ATTR]: encodeURIComponent(title) } : {}),
+  };
+}
+
+export function decodeAlertTitle(value: string | null | undefined): string {
+  if (!value) return '';
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Hand-written or foreign markup: keep the words as they are.
+    return value;
+  }
+}
 
 /** The bridge conversions a quote body delegates its nested blocks to. */
 export interface QuoteConverters {
@@ -23,6 +60,62 @@ export function isQuoteLine(line: string): boolean {
 
 export function quoteLineContent(line: string): string {
   return line.trimEnd() === '>' ? '' : line.slice(2);
+}
+
+/** The kind and title on a `<blockquote …>` tag, or null for an ordinary quote. */
+export function alertOfTag(tag: string): { kind: MarkdownAlertKind; title: string } | null {
+  const attribute = (name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+  const kind = markdownAlertKind(attribute(ALERT_KIND_ATTR));
+  return kind ? { kind, title: decodeAlertTitle(attribute(ALERT_TITLE_ATTR)) } : null;
+}
+
+/** An alert's opening, and the body lines that follow it. */
+export interface QuoteAlert {
+  kind: MarkdownAlertKind;
+  /** The author's title as written, or empty when the kind's name heads it. */
+  title: string;
+  body: string[];
+}
+
+const RE_ALERT_MARKER = /^\[!(\w+)\][^\S\n]*/;
+
+/**
+ * The alert a quote's body opens with, or null for an ordinary quote. Core's
+ * own reader decides whether words beside the marker are a title or the
+ * alert's text, so the Write view agrees with every other view.
+ */
+export function readQuoteAlert(body: string[]): QuoteAlert | null {
+  const marker = RE_ALERT_MARKER.exec(body[0] ?? '');
+  if (!marker || !markdownAlertKind(marker[1])) return null;
+  const [node] = parseMarkdown(body.map((line) => `> ${line}`).join('\n')).children;
+  const alert = node ? readAlert(node) : null;
+  if (!alert) return null;
+  const beside = body[0].slice(marker[0].length).trimEnd();
+  const rest = body.slice(1);
+  if (beside && !alert.customTitle) return { kind: alert.kind, title: '', body: [beside, ...rest] };
+  return {
+    kind: alert.kind,
+    // A hard break may end the title's line; it is not part of the title.
+    title: beside.replace(/\\$/, '').trimEnd(),
+    // A bare `>` under the marker only sets it off from the text.
+    body: rest[0] === '' ? rest.slice(1) : rest,
+  };
+}
+
+/** A first line that Markdown reads as its own block straight after the marker. */
+const RE_OPENS_UNDER_MARKER = /^> (?:[-*+]\s+\S|1[.)]\s+\S|```|~~~|#{1,6}\s|>)/;
+
+/** `lines` (a quote's `>` lines) as the alert of this kind and title. */
+export function alertLines(kind: MarkdownAlertKind, title: string, lines: string[]): string[] {
+  // A table, rule or late-numbered list needs a bare `>` before it: straight
+  // under the marker it would be read as part of the marker's paragraph.
+  const first = lines[0] ?? '>';
+  const apart = RE_QUOTE_BLOCK_START.test(quoteLineContent(first));
+  return [
+    `> ${alertMarkerLine(kind, title)}`,
+    ...(apart && !RE_OPENS_UNDER_MARKER.test(first) ? ['>'] : []),
+    ...lines,
+  ];
 }
 
 /**

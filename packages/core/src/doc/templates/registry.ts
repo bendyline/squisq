@@ -49,6 +49,8 @@ import {
   pieChart,
   scatterChart,
 } from './chartBlock.js';
+import { compareBlock, groupsBlock, pairsBlock } from './groupBlocks.js';
+import { calloutBlock, insightBlock, keyPointBlock } from './proseBlocks.js';
 import { diagramBlock } from './diagramBlock.js';
 import { treeBlock } from './treeBlock.js';
 import { timelineBlock } from './timelineBlock.js';
@@ -58,7 +60,8 @@ import { transcriptBlock } from './transcriptBlock.js';
 
 /**
  * Templates whose text is bound to drawn geometry — axis ticks, legend
- * entries, timeline callouts, diagram labels, comparison-bar values. Their
+ * entries, timeline callouts, diagram labels, comparison-bar values, ticks
+ * beside points. Their
  * layers are positioned in pixels against marks that do not scale, so the
  * slideshow's grow-text-to-fit pass (which enlarges every text layer in a
  * block until the tightest one meets its box) would detach the labels from
@@ -79,6 +82,8 @@ export const GEOMETRY_BOUND_TEMPLATES: ReadonlySet<string> = new Set([
   'tree',
   'map',
   'dataTable',
+  'insight',
+  'compare',
 ]);
 
 /** Whether a template's text must keep its authored size (see {@link GEOMETRY_BOUND_TEMPLATES}). */
@@ -93,6 +98,9 @@ export const templateRegistry: TemplateRegistry = {
   bigText,
   transcript: transcriptBlock,
   content: contentBlock,
+  insight: insightBlock,
+  keyPoint: keyPointBlock,
+  callout: calloutBlock,
   statHighlight,
   quote: quoteBlock,
   factCard,
@@ -117,6 +125,9 @@ export const templateRegistry: TemplateRegistry = {
   hub: hubBlock,
   venn: vennBlock,
   matrix: matrixBlock,
+  compare: compareBlock,
+  groups: groupsBlock,
+  pairs: pairsBlock,
   photoGrid,
   definitionCard,
   comparisonBar,

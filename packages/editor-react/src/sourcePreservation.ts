@@ -5,10 +5,9 @@
  * The Write view serializes the WHOLE Tiptap document on every change. The
  * bridge's Markdown is a normalized dialect: setext headings become ATX,
  * `__bold__` becomes `**bold**`, tables lose their padding, and constructs the
- * editor does not model at all (reference definitions, a `> [!NOTE]` alert
- * beside another quote, `1)` lists…) come back different. Saving that output
- * after a one-word edit rewrote the entire file, and damaged content the user
- * never touched.
+ * editor does not model at all (reference definitions, `1)` lists…) come back
+ * different. Saving that output after a one-word edit rewrote the entire file,
+ * and damaged content the user never touched.
  *
  * Instead, the normalized output is diffed against the normalized form of the
  * document as it was loaded, and every stretch the user did not change is

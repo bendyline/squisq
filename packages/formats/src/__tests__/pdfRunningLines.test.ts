@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { detectRunningHeaderFooter, type RunningLineCandidate } from '../pdf/runningLines';
 import { markdownDocToPdf } from '../pdf/export';
@@ -77,6 +78,40 @@ describe('detectRunningHeaderFooter', () => {
 });
 
 describe('PDF import of running headers and footers', () => {
+  async function importFourPagePdf(footer: (index: number) => string) {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    for (let index = 0; index < 4; index += 1) {
+      const page = pdf.addPage([WIDTH, HEIGHT]);
+      const text = footer(index);
+      page.drawText(`Body text for fixture page ${index + 1}.`, { x: 72, y: 400, font, size: 12 });
+      page.drawText(text, {
+        x: (WIDTH - font.widthOfTextAtSize(text, 12)) / 2,
+        y: 30,
+        font,
+        size: 12,
+      });
+    }
+    return pdfToMarkdownDoc(await pdf.save());
+  }
+
+  it.each(['Issue 4', 'Issue 04'])('preserves a literal %s footer', async (footer) => {
+    const imported = await importFourPagePdf(() => footer);
+    expect(imported.frontmatter?.['squisq-footer']).toBe(footer);
+  });
+
+  it('retains printed page numbers when they do not start at one', async () => {
+    const imported = await importFourPagePdf((index) => `Page ${index + 7}`);
+    expect(imported.frontmatter?.['squisq-footer']).toBeUndefined();
+    const body = JSON.stringify(imported.children);
+    for (let page = 7; page <= 10; page += 1) expect(body).toContain(`Page ${page}`);
+  });
+
+  it('still recognizes one-based Page X of Y footers', async () => {
+    const imported = await importFourPagePdf((index) => `Page ${index + 1} of 4`);
+    expect(imported.frontmatter?.['squisq-footer']).toBe('Page {[page]} of {[pages]}');
+  });
+
   it('reads back the header and footer a squisq PDF draws', async () => {
     const filler = Array.from({ length: 140 }, (_unused, i) => `Filler line ${i + 1}.`).join(
       '\n\n',

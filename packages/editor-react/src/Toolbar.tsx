@@ -50,8 +50,11 @@ import {
   readHeadingLineTemplate,
   setHeadingLineTemplate,
 } from './headingTemplateLine';
-import { profileBlockContents, recommendTemplatesForBlock } from '@bendyline/squisq/recommend';
-import { findBlockSliceAtLineInDoc, findBlockSliceByHeadingIndexInDoc } from './blockSlice';
+import {
+  findBlockSliceAtLineInDoc,
+  findBlockSliceByHeadingIndexInDoc,
+  recommendTemplatesForSlice,
+} from './blockSlice';
 import { LinkDialog } from './LinkDialog';
 import {
   selectedWikiLink,
@@ -148,9 +151,10 @@ export interface ToolbarProps {
   /**
    * Whether to render Squisq's built-in text, block, and contextual
    * formatting controls. The toolbar, Insert menu, view tabs, and host slots
-   * remain mounted when false. Defaults to true.
+   * remain mounted when false; `'inline'` offers inline formatting and inline
+   * inserts only (see `EditorShellProps.showFormattingControls`). Defaults to true.
    */
-  showFormattingControls?: boolean;
+  showFormattingControls?: boolean | 'inline';
   /**
    * Whether to render Squisq's built-in Insert button and menu independently
    * of the formatting controls. Defaults to true.
@@ -183,7 +187,15 @@ import {
 import { useToolbarCollapse } from './toolbar/useToolbarCollapse';
 import { DocumentActionButton, DocumentActionsGroup } from './toolbar/DocumentActions';
 import { UndoRedoButtons } from './toolbar/UndoRedoButtons';
-import { appendedSourceMarkdown, applySourceAction } from './toolbar/sourceActions';
+import {
+  alertMarkdown,
+  appendedSourceMarkdown,
+  applySourceAction,
+  insertSourceAlert,
+} from './toolbar/sourceActions';
+import { AlertMenu } from './toolbar/AlertMenu';
+import { activeAlertKind, applyAlert } from './alerts/alertCommands';
+import type { MarkdownAlertKind } from '@bendyline/squisq/markdown';
 
 import {
   blockConversionRange,
@@ -229,6 +241,22 @@ function isApplePlatform(): boolean {
 }
 
 /**
+ * The buttons text that is one line of inline Markdown can use: marks, links
+ * and emoji. Inline-level canvas textboxes (diagram and drawing labels) grey
+ * out the rest; a `showFormattingControls="inline"` toolbar shows nothing else.
+ */
+const INLINE_BUTTONS: ReadonlySet<string> = new Set([
+  'bold',
+  'italic',
+  'strikethrough',
+  'superscript',
+  'subscript',
+  'code',
+  'link',
+  'emoji',
+]);
+
+/**
  * Formatting toolbar.
  * - WYSIWYG: calls Tiptap chain commands (toggleBold, etc.)
  * - Raw: appends markdown syntax to the source
@@ -253,6 +281,8 @@ export function Toolbar({
   readOnly = false,
   findShortcut = false,
 }: ToolbarProps) {
+  // A one-line field (a header, a footer) shows only what it can hold.
+  const inlineFormattingOnly = showFormattingControls === 'inline';
   const {
     activeView,
     markdownSource,
@@ -387,6 +417,9 @@ export function Toolbar({
   const codeSnippetMenuRef = useRef<HTMLDivElement | null>(null);
   const mermaidTypeMenuRef = useRef<HTMLDivElement | null>(null);
   const chartTypeMenuRef = useRef<HTMLDivElement | null>(null);
+  const alertMenuRef = useRef<HTMLDivElement | null>(null);
+  /** The Insert menu's Alert entry while its list of kinds is open. */
+  const [alertMenuTrigger, setAlertMenuTrigger] = useState<HTMLElement | null>(null);
   const insertMenuTriggerRef = useRef<{ element: HTMLElement; rect: DOMRect } | null>(null);
   const [insertMenuAnchor, setInsertMenuAnchor] = useState<{
     top: number;
@@ -421,6 +454,7 @@ export function Toolbar({
     setCodeSnippetMenuAnchor(null);
     setMermaidTypeMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   const openCodeSnippetMenu = useCallback((trigger: HTMLElement) => {
@@ -438,6 +472,7 @@ export function Toolbar({
     setCodeSnippetMenuAnchor({ top, left });
     setMermaidTypeMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   const openMermaidTypeMenu = useCallback((trigger: HTMLElement) => {
@@ -455,6 +490,7 @@ export function Toolbar({
     setMermaidTypeMenuAnchor({ top, left });
     setCodeSnippetMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   const openChartTypeMenu = useCallback((trigger: HTMLElement) => {
@@ -472,6 +508,14 @@ export function Toolbar({
     setChartTypeMenuAnchor({ top, left });
     setCodeSnippetMenuAnchor(null);
     setMermaidTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
+  }, []);
+
+  const openAlertMenu = useCallback((trigger: HTMLElement) => {
+    setAlertMenuTrigger(trigger);
+    setCodeSnippetMenuAnchor(null);
+    setMermaidTypeMenuAnchor(null);
+    setChartTypeMenuAnchor(null);
   }, []);
 
   const closeInsertMenu = useCallback(() => {
@@ -480,6 +524,7 @@ export function Toolbar({
     setCodeSnippetMenuAnchor(null);
     setMermaidTypeMenuAnchor(null);
     setChartTypeMenuAnchor(null);
+    setAlertMenuTrigger(null);
   }, []);
 
   // ── Overflow menu ─────────────────────────────────────
@@ -552,7 +597,7 @@ export function Toolbar({
     activeView !== 'preview' &&
     !summarizing &&
     !isCodeMode &&
-    (showFormattingControls || showInsertControls);
+    (!!showFormattingControls || showInsertControls);
   const { actionsRef, collapsed, clippedContextual, documentActionsFolded } = useToolbarCollapse(
     activeView,
     actionsLaneShown,
@@ -595,6 +640,7 @@ export function Toolbar({
       if (codeSnippetMenuRef.current?.contains(e.target as Node)) return;
       if (mermaidTypeMenuRef.current?.contains(e.target as Node)) return;
       if (chartTypeMenuRef.current?.contains(e.target as Node)) return;
+      if (alertMenuRef.current?.contains(e.target as Node)) return;
       closeInsertMenu();
     };
     document.addEventListener('pointerdown', handlePress, true);
@@ -900,6 +946,17 @@ export function Toolbar({
       }
 
       setMarkdownSource(markdownSource + markdown);
+      closeInsertMenu();
+    },
+    [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
+  );
+
+  const handleAlertInsert = useCallback(
+    (kind: MarkdownAlertKind | null) => {
+      if (activeView === 'wysiwyg' && tiptapEditor) applyAlert(tiptapEditor, kind);
+      else if (!kind) return;
+      else if (monacoEditor) insertSourceAlert(monacoEditor, kind);
+      else setMarkdownSource(markdownSource + alertMarkdown(kind));
       closeInsertMenu();
     },
     [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
@@ -1274,20 +1331,10 @@ export function Toolbar({
   const formatActive = !!activeSceneText || isWysiwyg;
   // Inline-level textboxes (diagram/drawing labels) only support inline
   // marks — grey out block formatters so the toolbar reflects what applies.
-  const INLINE_SCENE_BUTTONS = new Set([
-    'bold',
-    'italic',
-    'strikethrough',
-    'superscript',
-    'subscript',
-    'code',
-    'link',
-    'emoji',
-  ]);
   // `block`-level textboxes (layout) add lists/blockquote/code block on top of
   // the inline marks — but NOT headings (their content is a sub-block body, so
   // a heading there would re-parse as a sibling sub-block).
-  const BLOCK_SCENE_BUTTONS = new Set([...INLINE_SCENE_BUTTONS, 'ul', 'ol', 'quote', 'codeblock']);
+  const BLOCK_SCENE_BUTTONS = new Set([...INLINE_BUTTONS, 'ul', 'ol', 'quote', 'codeblock']);
   // Focus inside a data-card grid: the grid owns the user's selection there,
   // while every toolbar command would still apply to the EDITOR's remembered
   // caret (clicking H1 retargets the sheet's owning heading). Per-cell/
@@ -1326,10 +1373,11 @@ export function Toolbar({
 
   const buttonAllowed = (id: string): boolean => {
     if (dataCardFocused) return false;
+    if (inlineFormattingOnly && !INLINE_BUTTONS.has(id)) return false;
     if (!sceneTextLevel) return true;
     if (sceneTextLevel === 'rich') return true;
     if (sceneTextLevel === 'block') return BLOCK_SCENE_BUTTONS.has(id);
-    return INLINE_SCENE_BUTTONS.has(id);
+    return INLINE_BUTTONS.has(id);
   };
   const showConvertActions =
     insertMenuAnchor !== null &&
@@ -1358,6 +1406,7 @@ export function Toolbar({
   // Show H(n+1) when the document already contains H(n), starting from H3.
   const visibleHeadingMax = Math.min(6, Math.max(3, maxHeadingLevelInDoc + 1));
   const isButtonVisible = (id: string): boolean => {
+    if (inlineFormattingOnly && !INLINE_BUTTONS.has(id)) return false;
     const m = /^h([1-6])$/.exec(id);
     if (!m) return true;
     return Number(m[1]) <= visibleHeadingMax;
@@ -1505,9 +1554,7 @@ export function Toolbar({
     } else if (isWysiwyg && wysiwygHeadingIndex !== null) {
       slice = findBlockSliceByHeadingIndexInDoc(markdownDoc, wysiwygHeadingIndex);
     }
-    if (slice === null) return undefined;
-    const profile = profileBlockContents(slice);
-    return recommendTemplatesForBlock(profile, TEMPLATE_NAMES).recommended;
+    return slice === null ? undefined : recommendTemplatesForSlice(slice, TEMPLATE_NAMES);
   }, [currentTemplate, isRawView, isWysiwyg, rawHeadingLine, wysiwygHeadingIndex, markdownDoc]);
 
   const templatePreviewBlock = useMemo(() => {
@@ -2452,10 +2499,13 @@ export function Toolbar({
               const label = stripped.charAt(0).toUpperCase() + stripped.slice(1);
               const hasMermaidTypeMenu = btn.id === 'complexdiagram';
               const hasChartTypeMenu = btn.id === 'chart';
-              const hasSubmenu = hasMermaidTypeMenu || hasChartTypeMenu;
+              const hasAlertMenu = btn.id === 'alert';
+              const hasSubmenu = hasMermaidTypeMenu || hasChartTypeMenu || hasAlertMenu;
               const submenuOpen = hasMermaidTypeMenu
                 ? mermaidTypeMenuAnchor !== null
-                : chartTypeMenuAnchor !== null;
+                : hasChartTypeMenu
+                  ? chartTypeMenuAnchor !== null
+                  : alertMenuTrigger !== null;
               return (
                 <button
                   key={btn.id}
@@ -2471,6 +2521,11 @@ export function Toolbar({
                     if (hasChartTypeMenu) {
                       if (chartTypeMenuAnchor) setChartTypeMenuAnchor(null);
                       else openChartTypeMenu(event.currentTarget);
+                      return;
+                    }
+                    if (hasAlertMenu) {
+                      if (alertMenuTrigger) setAlertMenuTrigger(null);
+                      else openAlertMenu(event.currentTarget);
                       return;
                     }
                     handleAction(btn.id);
@@ -2521,23 +2576,26 @@ export function Toolbar({
                 <span>Document narration</span>
               </button>
             )}
-            <button
-              className="squisq-toolbar-overflow-item"
-              onClick={(event) => {
-                if (codeSnippetMenuAnchor) setCodeSnippetMenuAnchor(null);
-                else openCodeSnippetMenu(event.currentTarget);
-              }}
-              role="menuitem"
-              aria-label="Insert Code Snippet"
-              aria-haspopup="menu"
-              aria-expanded={codeSnippetMenuAnchor !== null}
-            >
-              <span className="squisq-toolbar-overflow-icon">
-                <Icon icon="fa-solid fa-file-code" />
-              </span>
-              <span>Code Snippet</span>
-              <Icon icon="fa-solid fa-chevron-right" />
-            </button>
+            {/* A code snippet is a fenced block: not in a one-line field. */}
+            {!inlineFormattingOnly && (
+              <button
+                className="squisq-toolbar-overflow-item"
+                onClick={(event) => {
+                  if (codeSnippetMenuAnchor) setCodeSnippetMenuAnchor(null);
+                  else openCodeSnippetMenu(event.currentTarget);
+                }}
+                role="menuitem"
+                aria-label="Insert Code Snippet"
+                aria-haspopup="menu"
+                aria-expanded={codeSnippetMenuAnchor !== null}
+              >
+                <span className="squisq-toolbar-overflow-icon">
+                  <Icon icon="fa-solid fa-file-code" />
+                </span>
+                <span>Code Snippet</span>
+                <Icon icon="fa-solid fa-chevron-right" />
+              </button>
+            )}
           </div>,
           document.body,
         )}
@@ -2645,6 +2703,17 @@ export function Toolbar({
           </div>,
           document.body,
         )}
+
+      {alertMenuTrigger && (
+        <AlertMenu
+          trigger={alertMenuTrigger}
+          menuRef={alertMenuRef}
+          colorScheme={colorScheme}
+          current={isWysiwyg && tiptapEditor ? activeAlertKind(tiptapEditor) : undefined}
+          onSelect={handleAlertInsert}
+          onClose={() => setAlertMenuTrigger(null)}
+        />
+      )}
 
       {codeSnippetMenuAnchor &&
         createPortal(

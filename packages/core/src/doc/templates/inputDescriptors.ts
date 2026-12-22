@@ -283,6 +283,42 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     { key: 'ambientMotion', description: 'Slow zoom/pan effect', values: AMBIENT_MOTION_VALUES },
   ],
   content: [{ key: 'title', description: 'Heading shown above the complete body' }],
+  insight: [
+    { key: 'title', description: 'Headline above the takeaway (defaults to the heading)' },
+    { key: 'takeaway', description: 'The takeaway (defaults to the prose in the body)' },
+    {
+      key: 'chart',
+      description: 'How a table is drawn: a chart when its columns are comparable numbers',
+      values: ['auto', 'none', 'bar', 'column', 'line'],
+    },
+    { key: 'side', description: 'Which side the evidence sits on', values: ['left', 'right'] },
+    {
+      key: 'colorScheme',
+      description: 'Accent color (defaults to the theme highlight)',
+      valueHint: COLOR_SCHEME_HINT,
+    },
+  ],
+  keyPoint: [
+    { key: 'title', description: 'Small label above the point (defaults to the heading)' },
+    {
+      key: 'point',
+      description: 'The sentence set large (defaults to the bold sentence, or the first)',
+    },
+    {
+      key: 'colorScheme',
+      description: 'Accent color (defaults to the theme highlight)',
+      valueHint: COLOR_SCHEME_HINT,
+    },
+  ],
+  callout: [
+    { key: 'title', description: 'Headline above the alert (defaults to the heading)' },
+    {
+      key: 'kind',
+      description: 'Which alert it is; sets the icon and color',
+      values: ['note', 'tip', 'important', 'warning', 'caution'],
+    },
+    { key: 'label', description: 'The words beside the icon (defaults to the kind)' },
+  ],
   transcript: [
     { key: 'speaker', description: 'Speaker display name' },
     { key: 'speakerImage', description: 'Avatar image path (missing → initials medallion)' },
@@ -328,7 +364,13 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
       coerce: 'labeledPair',
       required: true,
     },
-    { key: 'header', description: 'Optional header above the columns' },
+    { key: 'header', description: 'Headline above the columns (defaults to the heading)' },
+    {
+      key: 'mark',
+      description:
+        'What stands between the columns (default: an arrow for Before and After, otherwise nothing)',
+      values: ['auto', 'arrow', 'vs', 'none'],
+    },
     { key: 'leftColor', description: 'Left column color scheme', valueHint: COLOR_SCHEME_HINT },
     { key: 'rightColor', description: 'Right column color scheme', valueHint: COLOR_SCHEME_HINT },
   ],
@@ -468,6 +510,25 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     { key: 'xAxis', description: 'What grows from left to right, named along the foot' },
     { key: 'yAxis', description: 'What grows from bottom to top, named up the side' },
   ]),
+  compare: GROUP_DESCRIPTORS([
+    {
+      key: 'mark',
+      description: 'What stands between the panels (default: read from the two labels)',
+      values: ['auto', 'vs', 'arrow', 'none'],
+    },
+  ]),
+  groups: GROUP_DESCRIPTORS(),
+  pairs: [
+    { key: 'title', description: 'Headline above the pairs (defaults to the heading)' },
+    { key: 'lead', description: 'A line under the headline' },
+    { key: 'leftLabel', description: 'What the left column holds, such as "Myth"' },
+    { key: 'rightLabel', description: 'What the right column holds, such as "Fact"' },
+    {
+      key: 'colorScheme',
+      description: 'Accent color (defaults to the theme highlight)',
+      valueHint: COLOR_SCHEME_HINT,
+    },
+  ],
   videoWithCaption: [
     { key: 'videoSrc', description: 'Path to the video file', required: true },
     { key: 'posterSrc', description: 'Poster frame path' },
@@ -492,11 +553,35 @@ function CONCEPT_DESCRIPTORS(
   return [
     { key: 'title', description: 'Headline above the ideas (defaults to the heading)' },
     {
+      key: 'lead',
+      description: 'A line under the headline (defaults to the paragraph above the list)',
+    },
+    {
       key: 'colorScheme',
       description: 'Accent color (defaults to the theme highlight)',
       valueHint: COLOR_SCHEME_HINT,
     },
     ...extra,
+  ];
+}
+
+/** Shared descriptors for `compare` and `groups`, which read their lists from the body. */
+function GROUP_DESCRIPTORS(
+  extra: readonly TemplateInputDescriptor[] = [],
+): readonly TemplateInputDescriptor[] {
+  return [
+    { key: 'title', description: 'Headline above the lists (defaults to the heading)' },
+    {
+      key: 'lead',
+      description: 'A line under the headline (defaults to the prose above the lists)',
+    },
+    { key: 'note', description: 'A closing line (defaults to the prose below the lists)' },
+    ...extra,
+    {
+      key: 'colorScheme',
+      description: 'Accent color (defaults to the theme highlight)',
+      valueHint: COLOR_SCHEME_HINT,
+    },
   ];
 }
 

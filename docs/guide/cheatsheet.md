@@ -56,6 +56,12 @@ Full rules: [Parameter values](tags.md#parameter-values).
 | [Fact Card](../blocks/factCard.md)                  | `## The breakwater is 1.2 km long {[factCard]}`                                                 | The explanation             |
 | [Definition Card](../blocks/definitionCard.md)      | `## Breakwater {[definitionCard]}`                                                              | The definition              |
 | [Two Column](../blocks/twoColumn.md)                | `## Then and now {[twoColumn left="2016\|5.1 m deep" right="2026\|4.2 m deep"]}`                | —                           |
+| [Compare](../blocks/compare.md)                     | `## Remote or office? {[compare]}`                                                              | Two titled lists            |
+| [Groups](../blocks/groups.md)                       | `## Three plans {[groups]}`                                                                     | Three to five titled lists  |
+| [Pairs](../blocks/pairs.md)                         | `## Common questions {[pairs]}`                                                                 | Questions and answers       |
+| [Insight](../blocks/insight.md)                     | `## Revenue doubled {[insight]}`                                                                | A passage and a table       |
+| [Key Point](../blocks/keyPoint.md)                  | `## The point {[keyPoint]}`                                                                     | **One bold sentence**, more |
+| [Callout](../blocks/callout.md)                     | `## Before you upgrade {[callout]}`                                                             | `> [!WARNING]` and its text |
 | [Date Event](../blocks/dateEvent.md)                | `## Opening day {[dateEvent date="June 14, 2026" description="The east quay opens"]}`           | —                           |
 | [Comparison Bar](../blocks/comparisonBar.md)        | `## Depth {[comparisonBar leftLabel=2016 leftValue=5.1 rightLabel=2026 rightValue=4.2 unit=m]}` | —                           |
 | [Image with Caption](../blocks/imageWithCaption.md) | `## At dawn {[imageWithCaption caption="The breakwater at first light"]}`                       | One image                   |
@@ -67,8 +73,8 @@ Full rules: [Parameter values](tags.md#parameter-values).
 | [Map](../blocks/map.md)                             | `## Where we work {[map center="60.39,5.32" zoom=12]}`                                          | —                           |
 | [Video with Caption](../blocks/videoWithCaption.md) | `## Launch day {[videoWithCaption]}`                                                            | A YouTube or Vimeo link     |
 
-Leave the tag off and a section that's only a table, list, quote, image, or stat-like line gets a
-matching design anyway — see [automatic templates](markup.md#automatic-templates).
+Leave the tag off and a section that's only a table, list, quote, alert, image, or stat-like line, or
+a clear pair or group of lists, gets a matching design anyway — see [automatic templates](markup.md#automatic-templates).
 
 ```squisq-docs
 template-list

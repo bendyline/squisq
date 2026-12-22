@@ -46,6 +46,7 @@ import type {
 
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { buildContainer } from '../shared/container.js';
+import { loadPdfjs } from './pdfjs.js';
 import { detectRunningHeaderFooter } from './runningLines.js';
 import { upngEncoder } from './upng.js';
 
@@ -564,34 +565,10 @@ function joinTextItems(items: TextItem[]): string {
 // PDF Text Extraction (pdfjs-dist)
 // ============================================
 
-/**
- * Configure the pdfjs-dist PDF worker source URL.
- *
- * pdfjs-dist requires a worker for PDF parsing. In the **browser**, bundlers
- * (Vite, webpack) typically handle this automatically, or you can point to a
- * CDN-hosted worker script. In **Node.js / SSR / test** environments, call
- * this with a `file://` URL to the worker module **before** any import call.
- *
- * @example
- * ```ts
- * // Browser — CDN
- * configurePdfWorker('https://cdn.jsdelivr.net/npm/pdfjs-dist@4/legacy/build/pdf.worker.min.mjs');
- *
- * // Node / vitest — file URL
- * import { pathToFileURL } from 'url';
- * configurePdfWorker(pathToFileURL(require.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href);
- * ```
- */
-export function configurePdfWorker(workerSrc: string): void {
-  _workerSrc = workerSrc;
-}
-
-/** Module-level storage for the worker source URL. */
-let _workerSrc: string | undefined;
+export { configurePdfWorker } from './pdfjs.js';
 
 /** Minimal typed surface of the pdfjs-dist library used by the import path. */
 interface PdfjsLib {
-  GlobalWorkerOptions?: { workerSrc?: string };
   getDocument(params: { data: Uint8Array; isEvalSupported?: boolean; useSystemFonts?: boolean }): {
     promise: Promise<PdfjsDocument>;
   };
@@ -623,34 +600,9 @@ interface PdfjsPage {
   }>;
 }
 
-async function applyWorkerConfig(pdfjsLib: PdfjsLib): Promise<void> {
-  if (!pdfjsLib.GlobalWorkerOptions) return;
-  if (pdfjsLib.GlobalWorkerOptions.workerSrc) return;
-
-  if (_workerSrc) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = _workerSrc;
-  }
-  // If no workerSrc is set, pdfjs-dist's legacy build will attempt its
-  // built-in fake-worker fallback. In browsers this usually works; in
-  // Node.js the caller must have called configurePdfWorker() first.
-}
-
 async function loadPdfDocument(data: Uint8Array, signal?: AbortSignal): Promise<LoadedPdf> {
   signal?.throwIfAborted();
-  // Dynamic import — the legacy build bundles a fake-worker fallback
-  // that avoids a real Web Worker in environments that don't support it.
-  let pdfjsLib: PdfjsLib & { OPS?: Record<string, number> };
-  try {
-    pdfjsLib = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfjsLib & {
-      OPS?: Record<string, number>;
-    };
-  } catch {
-    pdfjsLib = (await import('pdfjs-dist')) as unknown as PdfjsLib & {
-      OPS?: Record<string, number>;
-    };
-  }
-
-  await applyWorkerConfig(pdfjsLib);
+  const pdfjsLib = (await loadPdfjs()) as unknown as LoadedPdf['pdfjsLib'];
 
   const loadingTask = pdfjsLib.getDocument({
     // A copy: pdf.js TRANSFERS the typed array it is given to its worker,
