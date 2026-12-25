@@ -1,3 +1,14 @@
+## @bendyline/squisq-formats [2.9.2](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.9.1...@bendyline/squisq-formats@2.9.2) (2026-12-25)
+
+### Bug Fixes
+
+* Formatting fixes ([#149](https://github.com/bendyline/squisq/issues/149)) ([5219197](https://github.com/bendyline/squisq/commit/5219197a6c7e5b8f94418a86823517e72827384c))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.2
+
 ## @bendyline/squisq-formats [2.9.1](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.9.0...@bendyline/squisq-formats@2.9.1) (2026-12-22)
 
 ### Bug Fixes

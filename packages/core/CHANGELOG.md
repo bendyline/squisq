@@ -1,3 +1,9 @@
+## @bendyline/squisq [2.15.2](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.15.1...@bendyline/squisq@2.15.2) (2026-12-25)
+
+### Bug Fixes
+
+* Formatting fixes ([#149](https://github.com/bendyline/squisq/issues/149)) ([5219197](https://github.com/bendyline/squisq/commit/5219197a6c7e5b8f94418a86823517e72827384c))
+
 ## @bendyline/squisq [2.15.1](https://github.com/bendyline/squisq/compare/@bendyline/squisq@2.15.0...@bendyline/squisq@2.15.1) (2026-12-22)
 
 ### Bug Fixes
