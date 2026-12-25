@@ -309,6 +309,7 @@ describe('MarkdownRenderer', () => {
     expect(checkboxes.length).toBe(2);
     expect((checkboxes[0] as HTMLInputElement).checked).toBe(true);
     expect((checkboxes[1] as HTMLInputElement).checked).toBe(false);
+    expect(checkboxes[0].getAttribute('aria-label')).toBe('Done');
   });
 
   it('renders a code block', () => {

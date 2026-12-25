@@ -16,7 +16,9 @@ core/                   # @bendyline/squisq
                         #   MediaProvider, ImageEditDoc, PageStyle (Theme.pageStyle art
                         #   direction: design family + page tokens + per-kind/template
                         #   overrides) + pageStyleDefaults (defaultPageStyle derivation) +
-                        #   Annotations (badges/pins/arrows/rings drawn over a picture)
+                        #   Annotations (badges/pins/arrows/rings drawn over a picture) +
+                        #   taskListStyle (the check box on a `- [ ]` item, shared by the
+                        #   Markdown renderer, Page view and plain HTML export)
     doc/
       annotations.ts    # placeAnnotations: points on a cover-filled picture, fades, tracks,
                         #   CSS keyframes; annotationsForOrientation (videoWithCaption sources)

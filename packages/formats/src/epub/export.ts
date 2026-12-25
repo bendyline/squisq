@@ -23,7 +23,13 @@
 
 import JSZip from 'jszip';
 import type { Doc, AudioSegment, Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
-import { ALERT_CSS, contrastRatio, isHex, resolveFontFamily } from '@bendyline/squisq/schemas';
+import {
+  ALERT_CSS,
+  contrastRatio,
+  isHex,
+  resolveFontFamily,
+  taskMarker,
+} from '@bendyline/squisq/schemas';
 import { resolveThemeForDoc } from '@bendyline/squisq/doc';
 import type {
   MarkdownDocument,
@@ -650,13 +656,21 @@ function blockToXhtml(node: MarkdownBlockNode, ctx: EpubRenderCtx, nextId?: () =
 }
 
 function listItemToXhtml(item: MarkdownListItem, ctx: EpubRenderCtx): string {
-  const content = item.children.map((c) => blockToXhtml(c, ctx)).join('\n');
+  const [first, ...rest] = item.children;
+  // A task's box is a character, as in the Word export: reading systems differ
+  // on whether they draw form controls at all.
+  const box =
+    typeof item.checked === 'boolean'
+      ? `<span class="task-box">${taskMarker(item.checked)}</span> `
+      : '';
+  const open = box ? '<li class="task">' : '<li>';
+  if (first?.type !== 'paragraph') {
+    return `${open}${box}${item.children.map((c) => blockToXhtml(c, ctx)).join('\n')}</li>`;
+  }
+  const lead = `${box}${inlinesToXhtml((first as MarkdownParagraph).children, ctx)}`;
   // Unwrap single <p> inside <li> for cleaner output
-  const unwrapped =
-    item.children.length === 1 && item.children[0].type === 'paragraph'
-      ? inlinesToXhtml((item.children[0] as MarkdownParagraph).children, ctx)
-      : content;
-  return `<li>${unwrapped}</li>`;
+  if (rest.length === 0) return `${open}${lead}</li>`;
+  return `${open}<p>${lead}</p>\n${rest.map((c) => blockToXhtml(c, ctx)).join('\n')}</li>`;
 }
 
 function tableToXhtml(table: MarkdownTable, ctx: EpubRenderCtx, idAttr = ''): string {
@@ -1172,6 +1186,10 @@ pre {
 code {
   font-family: 'Courier New', Courier, monospace;
   font-size: 0.9em;
+}
+
+li.task {
+  list-style: none;
 }
 
 p > code, li > code {

@@ -28,6 +28,7 @@
 
 import type { Theme } from '../schemas/Theme.js';
 import { ALERT_CSS } from '../schemas/alertStyle.js';
+import { TASK_LIST_CSS } from '../schemas/taskListStyle.js';
 import type { ThemePageStyle } from '../schemas/PageStyle.js';
 import { resolveFontFamily } from '../schemas/fontStacks.js';
 import { DEFAULT_THEME } from '../schemas/themeLibrary.js';
@@ -510,6 +511,9 @@ export const PAGE_BASE_CSS = `
 .squisq-page-item-body :is(ul, ol) { margin: 0; padding-left: 1.3em; }
 .squisq-page-item-body li + li { margin-top: 0.3em; }
 .squisq-page-item-body li > p { margin: 0; }
+.squisq-page-items > li[data-task] { grid-template-columns: 2em 1fr; }
+.squisq-page-items > li[data-task]::before { content: none; }
+.squisq-page-item-box { box-sizing: border-box; width: 1em; height: 1em; margin: 0; font: inherit; align-self: start; margin-top: calc((1lh - 1em) / 2); }
 .squisq-page[data-numerals='mono'] .squisq-page-items > li::before { font-family: var(--squisq-page-mono-font); }
 .squisq-page-items-title { font-size: 1.9rem; }
 
@@ -622,7 +626,7 @@ ${ALERT_CSS}.squisq-page .squisq-md-alert { margin-block: 0; border-radius: min(
 .squisq-page .squisq-md-alert-title { font-family: var(--squisq-page-title-font); }
 .squisq-page-prose ul, .squisq-page-prose ol { padding-left: 1.5em; margin: 0; }
 .squisq-page-prose li + li { margin-top: 0.4em; }
-.squisq-page-prose hr { border: none; border-top: 1px solid var(--squisq-page-divider-color); }
+${TASK_LIST_CSS}.squisq-page-prose hr { border: none; border-top: 1px solid var(--squisq-page-divider-color); }
 .squisq-page-prose table { width: 100%; border-collapse: collapse; }
 .squisq-page-prose th { font-family: var(--squisq-page-title-font); text-align: left; padding: 0.6em 0.8em; border-bottom: 2px solid var(--squisq-page-divider-color); }
 .squisq-page-prose td { padding: 0.55em 0.8em; border-bottom: 1px solid var(--squisq-page-divider-color); }

@@ -277,6 +277,22 @@ describe('markdownDocToEpub', () => {
     });
   });
 
+  describe('checklists', () => {
+    it('lead each task with its box, inside the first paragraph', async () => {
+      const zip = await exportAndUnzip(
+        parseMarkdown('# Trip\n\n- [ ] Tent\n- [x] Map\n\n  Paper copy\n- Rope\n'),
+      );
+      const chapters = Object.keys(zip.files).filter((name) => /chapter.*\.xhtml$/.test(name));
+      const xhtml = (
+        await Promise.all(chapters.map((name) => zip.file(name)!.async('string')))
+      ).join('');
+      expect(xhtml.match(/<li class="task">/g)).toHaveLength(2);
+      expect(xhtml).toMatch(/<span class="task-box">\u2610<\/span> (?:<p[^>]*>)?Tent/);
+      expect(xhtml).toContain('<span class="task-box">\u2611</span> Map');
+      expect(xhtml).toContain('Rope');
+    });
+  });
+
   describe('images', () => {
     it('embeds provided images in the ZIP', async () => {
       const imgData = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;

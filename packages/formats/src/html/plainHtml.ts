@@ -40,6 +40,8 @@ import { withoutAccessorySections } from '@bendyline/squisq/markdown';
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import {
   ALERT_CSS,
+  TASK_BOX_LABEL,
+  TASK_LIST_CSS,
   alertAccents,
   buildGoogleFontsUrl,
   resolveFontFamily,
@@ -193,6 +195,8 @@ interface RenderCtx {
   usesMediaPlayers?: boolean;
   /** Set once an alert is drawn, so its CSS ships. */
   usesAlerts?: boolean;
+  /** Set when the body holds a task-list item, so its style is emitted. */
+  usesTasks?: boolean;
 }
 
 // ── Public API ─────────────────────────────────────────────────────
@@ -380,6 +384,7 @@ function renderPlainHtml(
   const alertCss = ctx.usesAlerts
     ? `\n${ALERT_CSS}${theme ? alertColorCss(alertAccents(theme)) : ''}`
     : '';
+  const taskCss = ctx.usesTasks ? `\n${TASK_LIST_CSS}` : '';
   const runningCss =
     headerHtml || footerHtml
       ? `
@@ -393,7 +398,7 @@ ${RUNNING_CSS}`
     fontsLink,
     iconsLink,
     themedCss,
-    featureCss: `${FEATURE_CSS}${videoCss}${svgCss}${mediaCss}${iconCss}${alertCss}${runningCss}`,
+    featureCss: `${FEATURE_CSS}${videoCss}${svgCss}${mediaCss}${iconCss}${alertCss}${taskCss}${runningCss}`,
   };
 }
 
@@ -1013,8 +1018,12 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
           : '';
       return `<${tag}${start}>${childrenToHtml(node, ctx)}</${tag}>`;
     }
-    case 'listItem':
-      return `<li>${childrenToHtml(node, ctx)}</li>`;
+    case 'listItem': {
+      if (typeof node.checked !== 'boolean') return `<li>${childrenToHtml(node, ctx)}</li>`;
+      if (ctx) ctx.usesTasks = true;
+      const box = `<input type="checkbox" class="squisq-md-checkbox" aria-label="${TASK_BOX_LABEL}" disabled${node.checked ? ' checked' : ''}>`;
+      return `<li class="squisq-md-task">${box}${childrenToHtml(node, ctx)}</li>`;
+    }
     case 'link': {
       const original = node.url ?? '';
       const rewritten = ctx?.links?.get(original) ?? original;

@@ -365,6 +365,8 @@ export function markdownToTiptap(markdown: string): string {
   const listStack: ListLevel[] = [];
   let inTable = false;
   let tableLines: string[] = [];
+  /** The buffered table belongs to the open list item, not to the document. */
+  let tableInItem = false;
   let pendingBlankLines = 0;
   /**
    * Whether the most recently emitted TOP-LEVEL block was a list. Only the
@@ -490,6 +492,22 @@ export function markdownToTiptap(markdown: string): string {
     top.openContent = content;
   };
 
+  /**
+   * Whether the line at `index` opens a table inside the open list item: a
+   * header row indented to the item's text, over a separator row. Anything
+   * else ends the list, as a table at the left margin does.
+   */
+  const startsItemTable = (index: number): boolean => {
+    const line = lines[index];
+    return (
+      listStack.length > 0 &&
+      line !== undefined &&
+      isTableRow(line) &&
+      isTableSeparator(lines[index + 1]) &&
+      indentWidth(/^[ \t]*/.exec(line)![0]) >= itemContentIndent(listStack[0])
+    );
+  };
+
   const flushTable = () => {
     if (!inTable || tableLines.length === 0) {
       inTable = false;
@@ -497,12 +515,7 @@ export function markdownToTiptap(markdown: string): string {
       return;
     }
 
-    // Validate: need at least 2 lines and second must be a separator
-    const separatorCells = tableLines.length >= 2 ? parseTableCells(tableLines[1]) : [];
-    const isSeparator =
-      separatorCells.length > 0 && separatorCells.every((cell) => /^:?-+:?$/.test(cell.trim()));
-
-    if (tableLines.length < 2 || !isSeparator) {
+    if (!isTableSeparator(tableLines[1])) {
       // Not a valid table — render accumulated lines as paragraphs
       for (const tl of tableLines) {
         pushBlock(`<p>${inlineToHtml(tl)}</p>`);
@@ -540,7 +553,10 @@ export function markdownToTiptap(markdown: string): string {
       })
       .join('');
 
-    pushBlock(`<table><thead><tr>${thHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`);
+    const tableHtml = `<table><thead><tr>${thHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`;
+    const host = tableInItem ? listStack[listStack.length - 1] : undefined;
+    if (host) host.openContent += tableHtml;
+    else pushBlock(tableHtml);
 
     inTable = false;
     tableLines = [];
@@ -565,15 +581,16 @@ export function markdownToTiptap(markdown: string): string {
     // An indented fence inside an open list belongs to the list item, which
     // the list handling below owns; at the left margin it ends the list.
     if (fenceOpen && (fenceOpen.indent === 0 || listStack.length === 0)) {
-      flushList();
       // A fence is the ONE block start reached before the generic
       // "line is not a table row → flushTable()" guard below (that guard
       // runs after the in-code-block early-continue, which a fence must
       // precede). Without this call the buffered table rows stayed queued
       // and were flushed by the fence's own `pushBlock`, emitting the
       // <pre> BEFORE the <table>: a table immediately followed by a fence
-      // came back with its blocks in the opposite ORDER.
+      // came back with its blocks in the opposite ORDER. The table goes before
+      // the list, because it may belong to the list's open item.
       flushTable();
+      flushList();
       flushPendingBlankParagraphs();
       codeFence = fenceOpen;
       codeBlockLines = [];
@@ -581,12 +598,18 @@ export function markdownToTiptap(markdown: string): string {
     }
 
     // If in table and current line is not a table row, flush
-    if (inTable && !/^\|.*\|$/.test(line.trim())) {
+    if (inTable && !isTableRow(line)) {
       flushTable();
     }
 
-    // Blank line flushes list
+    // Blank line flushes list, unless the item goes on with a table
     if (line.trim() === '') {
+      let next = i + 1;
+      while (next < lines.length && lines[next].trim() === '') next++;
+      if (startsItemTable(next)) {
+        i = next - 1;
+        continue;
+      }
       flushList();
       pendingBlankLines++;
       continue;
@@ -699,30 +722,40 @@ export function markdownToTiptap(markdown: string): string {
       continue;
     }
 
-    // Unordered list item
-    const ulMatch = line.match(/^([ \t]*)[-*+]\s+(.+)$/);
-    if (ulMatch) {
-      addListItem(indentWidth(ulMatch[1]), 'ul', '', `<p>${inlineToHtml(ulMatch[2])}</p>`);
+    // Unordered list item. An item with no text yet is still an item, so a
+    // bullet the author left empty does not come back as a "-" paragraph. It
+    // may not interrupt a paragraph, and a lone number ("1984.") only counts
+    // inside a list that is already open.
+    const ulMatch = line.match(/^([ \t]*)[-*+](?:\s+(.*))?$/);
+    if (ulMatch && (ulMatch[2] || listStack.length > 0 || precededByBlank)) {
+      addListItem(indentWidth(ulMatch[1]), 'ul', '', `<p>${inlineToHtml(ulMatch[2] ?? '')}</p>`);
       continue;
     }
 
     // Ordered list item
-    const olMatch = line.match(/^([ \t]*)(\d+)\.\s+(.+)$/);
-    if (olMatch) {
+    const olMatch = line.match(/^([ \t]*)(\d+)\.(?:\s+(.*))?$/);
+    if (olMatch && (olMatch[3] || listStack.length > 0)) {
       addListItem(
         indentWidth(olMatch[1]),
         'ol',
         '',
-        `<p>${inlineToHtml(olMatch[3])}</p>`,
+        `<p>${inlineToHtml(olMatch[3] ?? '')}</p>`,
         parseInt(olMatch[2], 10),
       );
       continue;
     }
 
     // Table row
-    if (/^\|.*\|$/.test(line.trim())) {
+    if (isTableRow(line)) {
       if (!inTable) {
-        flushList();
+        tableInItem = startsItemTable(i);
+        if (tableInItem) {
+          // Close the deeper lists the table is not indented far enough for.
+          const indent = indentWidth(/^[ \t]*/.exec(line)![0]);
+          while (indent < itemContentIndent(listStack[listStack.length - 1])) popListLevel();
+        } else {
+          flushList();
+        }
         inTable = true;
         tableLines = [];
       }
@@ -831,8 +864,8 @@ export function markdownToTiptap(markdown: string): string {
   if (codeFence) {
     pushBlock(fencedCodeToHtml(codeFence, codeBlockLines));
   }
-  flushList();
   flushTable();
+  flushList();
   flushPendingBlankParagraphs();
 
   return outputBlocks.join('') || '<p></p>';
@@ -947,59 +980,8 @@ export function tiptapToMarkdown(html: string): string {
         /^<div[^>]*class="[^"]*tableWrapper[^"]*"[^>]*><table[^>]*>(.*?)<\/table>\s*<\/div>/s,
       ) || remaining.match(/^<table[^>]*>(.*?)<\/table>/s);
     if (tableMatch) {
-      const tableContent = tableMatch[1];
-
-      // Extract all rows with their cells
-      const rows: { content: string; align: string | null }[][] = [];
-      const rowRegex = /<tr[^>]*>(.*?)<\/tr>/gs;
-      let rowExec;
-      while ((rowExec = rowRegex.exec(tableContent)) !== null) {
-        const rowHtml = rowExec[1];
-        const cells: { content: string; align: string | null }[] = [];
-        const cellRegex = /<(th|td)([^>]*)>(.*?)<\/\1>/gs;
-        let cellExec;
-        while ((cellExec = cellRegex.exec(rowHtml)) !== null) {
-          const attrs = cellExec[2];
-          const content = htmlToTableCell(cellExec[3]);
-          const alignExec = attrs.match(/text-align:\s*(left|center|right)/);
-          cells.push({
-            content,
-            align: alignExec ? alignExec[1] : null,
-          });
-        }
-        if (cells.length > 0) {
-          rows.push(cells);
-        }
-      }
-
-      if (rows.length > 0) {
-        // Markdown's header is always the first row, so the editor's first
-        // row is the header. Promoting "the first row with th cells" instead
-        // reordered tables: a header row moved down keeps its th cells (there
-        // is no move-row command), so every save wrote it back on top.
-        const [headerRow, ...dataRows] = rows;
-
-        const aligns = headerRow.map((c) => c.align);
-        lines.push('| ' + headerRow.map((c) => c.content || ' ').join(' | ') + ' |');
-        lines.push(
-          '| ' +
-            aligns
-              .map((a) => {
-                if (a === 'center') return ':---:';
-                if (a === 'right') return '---:';
-                // `parseAlignments` reads `:---` as explicit left and `---` as
-                // none; write them back the same way.
-                if (a === 'left') return ':---';
-                return '---';
-              })
-              .join(' | ') +
-            ' |',
-        );
-        for (const row of dataRows) {
-          lines.push('| ' + row.map((c) => c.content || ' ').join(' | ') + ' |');
-        }
-        lines.push('');
-      }
+      const tableLines = tableToMarkdown(tableMatch[1]);
+      if (tableLines.length > 0) lines.push(...tableLines, '');
 
       remaining = remaining.slice(tableMatch[0].length);
       continue;
@@ -1104,6 +1086,67 @@ export function tiptapToMarkdown(html: string): string {
   return lines.join('\n');
 }
 
+/** A line shaped like a table row: it starts and ends with a pipe. */
+function isTableRow(line: string): boolean {
+  return /^\|.*\|$/.test(line.trim());
+}
+
+/** The `| --- | :---: |` row that makes the row above it a table header. */
+function isTableSeparator(line: string | undefined): boolean {
+  if (line === undefined || !isTableRow(line)) return false;
+  const cells = parseTableCells(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()));
+}
+
+/** Column where a list item's own text starts, just past its marker. */
+function itemContentIndent(level: { indent: number; type: string; start: number | null }): number {
+  return level.indent + (level.type === 'ol' ? String(level.start ?? 1).length + 2 : 2);
+}
+
+/** Render a `<table>`'s inner HTML as GFM table lines, or none when it has no rows. */
+function tableToMarkdown(tableContent: string): string[] {
+  // Extract all rows with their cells
+  const rows: { content: string; align: string | null }[][] = [];
+  const rowRegex = /<tr[^>]*>(.*?)<\/tr>/gs;
+  let rowExec;
+  while ((rowExec = rowRegex.exec(tableContent)) !== null) {
+    const rowHtml = rowExec[1];
+    const cells: { content: string; align: string | null }[] = [];
+    const cellRegex = /<(th|td)([^>]*)>(.*?)<\/\1>/gs;
+    let cellExec;
+    while ((cellExec = cellRegex.exec(rowHtml)) !== null) {
+      const attrs = cellExec[2];
+      const content = htmlToTableCell(cellExec[3]);
+      const alignExec = attrs.match(/text-align:\s*(left|center|right)/);
+      cells.push({
+        content,
+        align: alignExec ? alignExec[1] : null,
+      });
+    }
+    if (cells.length > 0) {
+      rows.push(cells);
+    }
+  }
+  if (rows.length === 0) return [];
+
+  // Markdown's header is always the first row, so the editor's first
+  // row is the header. Promoting "the first row with th cells" instead
+  // reordered tables: a header row moved down keeps its th cells (there
+  // is no move-row command), so every save wrote it back on top.
+  const [headerRow, ...dataRows] = rows;
+  const separators = headerRow.map(({ align }) => {
+    if (align === 'center') return ':---:';
+    if (align === 'right') return '---:';
+    // `parseAlignments` reads `:---` as explicit left and `---` as
+    // none; write them back the same way.
+    if (align === 'left') return ':---';
+    return '---';
+  });
+  const toRow = (cells: { content: string }[]) =>
+    '| ' + cells.map((cell) => cell.content || ' ').join(' | ') + ' |';
+  return [toRow(headerRow), `| ${separators.join(' | ')} |`, ...dataRows.map(toRow)];
+}
+
 /**
  * Find the tag opened at `start` and return its inner HTML plus the index
  * just past its matching close tag, counting nested opens of the same tag.
@@ -1179,34 +1222,60 @@ function readListStart(attrs: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 1;
 }
 
+/** One stretch of a list item: its own text, a list inside it, or a table. */
+type ItemPart =
+  | { kind: 'content'; html: string }
+  | { kind: 'list'; list: NestedList }
+  | { kind: 'table'; inner: string };
+
 /**
- * Separate an `<li>`'s own content from the lists nested inside it. Tiptap
- * nests a sublist as a CHILD of the `<li>`, as a sibling of the item's
- * `<p>` — so the nested markup must be lifted out before the item's text is
- * rendered, or it would be flattened into that text.
+ * Split an `<li>` into its own content and the lists and tables nested in it,
+ * in the order the author sees them. Tiptap nests both as CHILDREN of the
+ * `<li>`, siblings of the item's `<p>`, so they must be lifted out before the
+ * item's text is rendered, or they would be flattened into that text.
  */
-function splitItemContent(itemHtml: string): { content: string; nested: NestedList[] } {
-  const nested: NestedList[] = [];
-  let content = '';
+function splitItemContent(itemHtml: string): ItemPart[] {
+  const parts: ItemPart[] = [];
   let cursor = 0;
-  const re = /<(ul|ol)\b([^>]*)>/gi;
+  const pushContent = (end: number) => {
+    const html = itemHtml.slice(cursor, end);
+    if (html.trim()) parts.push({ kind: 'content', html });
+  };
+  const re = /<(ul|ol|table)\b([^>]*)>|<div\b[^>]*\btableWrapper\b[^>]*>/gi;
   let match: RegExpExecArray | null;
   while ((match = re.exec(itemHtml)) !== null) {
-    const tag = match[1].toLowerCase();
+    const tag = match[1]?.toLowerCase() ?? 'div';
     const matched = matchBalancedTag(itemHtml, match.index, tag);
     if (!matched) break;
-    content += itemHtml.slice(cursor, match.index);
-    nested.push({
-      ordered: tag === 'ol',
-      task: /data-type="taskList"/i.test(match[2] ?? ''),
-      inner: matched.inner,
-      start: readListStart(match[2]),
-    });
+    pushContent(match.index);
+    if (tag === 'ul' || tag === 'ol') {
+      parts.push({
+        kind: 'list',
+        list: {
+          ordered: tag === 'ol',
+          task: /data-type="taskList"/i.test(match[2] ?? ''),
+          inner: matched.inner,
+          start: readListStart(match[2]),
+        },
+      });
+    } else {
+      parts.push({ kind: 'table', inner: matched.inner });
+    }
     cursor = matched.end;
-    // Skip past the whole nested list so only TOP-level lists are collected.
+    // Skip past the whole nested block so only TOP-level ones are collected.
     re.lastIndex = matched.end;
   }
-  return { content: content + itemHtml.slice(cursor), nested };
+  pushContent(itemHtml.length);
+  return parts;
+}
+
+/**
+ * A task item's own content. Tiptap draws the checkbox as a `<label>` and puts
+ * the text in the `<div>` after it; neither belongs in the Markdown.
+ */
+function taskItemBody(itemHtml: string): string {
+  const body = itemHtml.replace(/<label\b[^>]*>.*?<\/label>/s, '').trim();
+  return /^<div\b[^>]*>(.*)<\/div>$/s.exec(body)?.[1] ?? body;
 }
 
 /**
@@ -1230,25 +1299,42 @@ function renderList(
   const items = splitTopLevelListItems(inner);
 
   items.forEach((item, idx) => {
-    const { content, nested } = splitItemContent(item.inner);
+    const parts = splitItemContent(task ? taskItemBody(item.inner) : item.inner);
+    // Read checked state from the attribute value only — a bare
+    // includes('checked') matches the substring in data-checked="false".
+    const checkbox = /data-checked="true"/.test(item.attrs) ? '[x] ' : '[ ] ';
     const marker = ordered ? `${start + idx}. ` : '- ';
+    const childIndent = indent + ' '.repeat(marker.length);
 
-    if (task) {
-      // Read checked state from the attribute value only — a bare
-      // includes('checked') matches the substring in data-checked="false".
-      const checked = /data-checked="true"/.test(item.attrs);
-      // Drop the checkbox chrome (<label>…</label>) before reading text;
-      // Tiptap puts the task text in the trailing content node, not the label.
-      const body = content.replace(/<label\b[^>]*>.*?<\/label>/s, '');
-      const text = htmlToInline(body.replace(/<[^>]+>/g, '').trim());
-      lines.push(`${indent}- [${checked ? 'x' : ' '}] ${text}`.trimEnd());
-    } else {
-      lines.push(...renderListItem(marker, content, indent));
-    }
+    const lead = parts[0]?.kind === 'content' ? parts.shift() : undefined;
+    const leadLines = renderListItem(
+      task ? marker + checkbox : marker,
+      lead?.kind === 'content' ? lead.html : '',
+      indent,
+      marker.length,
+    );
+    // A task with no text yet is written without a trailing space.
+    if (task && leadLines.length === 1) leadLines[0] = leadLines[0].trimEnd();
+    lines.push(...leadLines);
 
-    const childIndent = indent + ' '.repeat(task ? 2 : marker.length);
-    for (const child of nested) {
-      lines.push(...renderList(child.inner, child.ordered, child.task, childIndent, child.start));
+    let previous: ItemPart['kind'] = 'content';
+    for (const part of parts) {
+      if (part.kind === 'list') {
+        const { inner: listInner, ordered: isOrdered, task: isTask, start: listStart } = part.list;
+        lines.push(...renderList(listInner, isOrdered, isTask, childIndent, listStart));
+      } else if (part.kind === 'table') {
+        const tableLines = tableToMarkdown(part.inner);
+        if (tableLines.length === 0) continue;
+        // Directly under a nested list the first row would join that list's
+        // last item, and directly under a table it would join the table.
+        if (previous !== 'content') lines.push('');
+        lines.push(...tableLines.map((line) => childIndent + line));
+      } else {
+        const textLines = renderListItem('', part.html, childIndent);
+        if (!textLines.some((line) => line.trim())) continue;
+        lines.push('', ...textLines);
+      }
+      previous = part.kind;
     }
   });
 
@@ -1261,8 +1347,14 @@ function renderList(
  * (two trailing spaces). Continuation lines are indented to keep them
  * inside the list item.
  */
-function renderListItem(prefix: string, html: string, outerIndent = ''): string[] {
-  const indent = outerIndent + ' '.repeat(prefix.length);
+function renderListItem(
+  prefix: string,
+  html: string,
+  outerIndent = '',
+  /** How far continuation lines go in. A task's checkbox is text, not marker. */
+  contentWidth = prefix.length,
+): string[] {
+  const indent = outerIndent + ' '.repeat(contentWidth);
 
   // Pull out any block-level media nested in the item (e.g. a recording
   // dropped onto a list bullet, or a clip dragged into one). The inline

@@ -249,6 +249,34 @@ function dropContentlessElements(nodes: HtmlNode[]): HtmlNode[] {
 // sanitizer removes (`style`, `hidden`, non-web schemes), so these passes run
 // on the tree as written.
 
+/** Carries a task's checked state through the sanitizer, which drops `<input>`. */
+const TASK_STATE_ATTR = 'data-squisq-task';
+
+/** The checked state of a `<li>` that opens with a check box, else undefined. */
+function taskState(item: HtmlElement): boolean | undefined {
+  const first = item.children.find((child) => isElement(child) || textContent(child).trim());
+  if (!first || !isElement(first)) return undefined;
+  const tag = first.tagName.toLowerCase();
+  if (tag === 'p' || tag === 'label') return taskState(first);
+  if (tag !== 'input' || first.attributes.type?.toLowerCase() !== 'checkbox') return undefined;
+  return first.attributes.checked !== undefined;
+}
+
+/** Note each checklist item's state on its `<li>`. */
+function markTaskItems(nodes: HtmlNode[]): HtmlNode[] {
+  return nodes.map((node): HtmlNode => {
+    if (!isElement(node)) return node;
+    const checked = node.tagName.toLowerCase() === 'li' ? taskState(node) : undefined;
+    return {
+      ...node,
+      ...(checked !== undefined
+        ? { attributes: { ...node.attributes, [TASK_STATE_ATTR]: String(checked) } }
+        : {}),
+      children: markTaskItems(node.children),
+    };
+  });
+}
+
 /**
  * Carries an image's index in the resolver's decisions through the sanitizer,
  * which keeps `data-*` attributes. Every `<img>` gets its own value when a
@@ -752,7 +780,12 @@ function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext):
   for (const child of node.children) {
     if (isElement(child) && child.tagName.toLowerCase() === 'li') {
       const blocks = blocksFromNodes(child.children, ctx);
-      items.push({ type: 'listItem', children: blocks });
+      const checked = child.attributes[TASK_STATE_ATTR];
+      items.push({
+        type: 'listItem',
+        ...(checked !== undefined ? { checked: checked === 'true' } : {}),
+        children: blocks,
+      });
     }
   }
   const startAttr = node.attributes.start;
@@ -963,10 +996,11 @@ export function htmlToMarkdownDocSync(
     resolveImage,
     decisions: [],
   };
+  const written = markTaskItems(dropContentlessElements(contentNodes));
   const prepared =
     prepare.dropHidden || prepare.dropTrackingPixels || prepare.baseUrl || resolveImage
-      ? prepareNodes(dropContentlessElements(contentNodes), prepare)
-      : dropContentlessElements(contentNodes);
+      ? prepareNodes(written, prepare)
+      : written;
   const { nodes: bodyNodes, bodies, identifiers } = extractFootnoteSection(prepared);
   const clean = (input: HtmlNode[]): HtmlNode[] =>
     options.sanitize === false ? input : sanitizeHtmlNodes(input);

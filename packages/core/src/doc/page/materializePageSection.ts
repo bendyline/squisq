@@ -36,7 +36,7 @@ import { extractBodyPlainText, isPictureFence } from '../templateInputs.js';
 import { isContainerTemplate } from '../templates/templateNames.js';
 import { isTemplatedPageBlock, resolvePageBlock } from './resolvePageBlock.js';
 import { withoutAccessoryBlocks } from '../accessoryBlocks.js';
-import { repeatsCoverSubtitle } from '../coverLeadingBlock.js';
+import { repeatsCoverSubtitle, sameWords } from '../coverLeadingBlock.js';
 import { sectionExtractors, type PageSectionDraft } from './sectionExtractors.js';
 import type {
   PageSection,
@@ -193,6 +193,17 @@ const PANEL_KINDS: ReadonlySet<PageSectionKind> = new Set([
   'stat-band',
   'item-list',
   'timeline-rail',
+  'table-section',
+]);
+
+/**
+ * Kinds that set a heading above content of their own, so the heading can go
+ * when the cover already carries it (see the cover dedupe below).
+ */
+const COVERED_HEADING_KINDS: ReadonlySet<PageSectionKind> = new Set([
+  'card-grid',
+  'item-list',
+  'stat-band',
   'table-section',
 ]);
 
@@ -706,6 +717,19 @@ export function materializePageSections(
       } else {
         seeds.splice(1, 1);
       }
+    } else if (
+      COVERED_HEADING_KINDS.has(first.draft.kind) &&
+      first.draft.slots.title === cover.title
+    ) {
+      // The opening section is a list, cards, figures or a table under the
+      // same heading and lead the cover shows. Its content stays; the words
+      // the reader has just read go.
+      const { title: _title, subtitle, ...slots } = first.draft.slots;
+      const repeatsLead = !!subtitle && sameWords(subtitle, cover.subtitle ?? '');
+      first.draft = {
+        ...first.draft,
+        slots: subtitle && !repeatsLead ? { ...slots, subtitle } : slots,
+      };
     }
   }
 

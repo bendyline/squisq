@@ -166,7 +166,11 @@ export interface ToolbarProps {
    * keyboard-switch targets. Defaults to `'document'`.
    */
   hostMode?: EditorHostMode;
-  /** The document cannot be edited: Find offers no Replace. */
+  /**
+   * The document cannot be edited: Find offers no Replace, and Document
+   * settings, Header and footer, Custom layouts and the Source transforms,
+   * which all rewrite it, are left out.
+   */
   readOnly?: boolean;
   /** Bind Ctrl/Cmd+F and Ctrl+H / Cmd+Option+F while focus is inside this editor. */
   findShortcut?: boolean;
@@ -210,6 +214,7 @@ import { ListLevelButtons, ListLevelOverflowItems } from './toolbar/ListLevelCon
 import {
   insertAsciiDiagramBlock,
   insertChartBlock,
+  insertEmptyTable,
   insertFenceBlock,
   insertLayoutBlock,
   insertMermaidDiagramBlock,
@@ -320,6 +325,8 @@ export function Toolbar({
   const sceneTextLevel = activeSceneText?.level ?? null;
   const isCodeMode = editorMode === 'code';
   const showDocumentChrome = !isCodeMode && hostMode !== 'chat';
+  /** Commands that rewrite the document's source: no use in a read-only one. */
+  const showDocumentEditing = showDocumentChrome && !readOnly;
   const views = viewChoices({ editorMode, hostMode, showPlayTab, showViewTabs });
   const [scannedFileCount, setScannedFileCount] = useState(0);
   const resolvedFileCount = fileCount ?? scannedFileCount;
@@ -815,7 +822,7 @@ export function Toolbar({
           break;
         }
         case 'table':
-          tiptapEditor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+          insertEmptyTable(tiptapEditor);
           break;
         case 'tasklist':
           insertTaskList(tiptapEditor);
@@ -1424,7 +1431,7 @@ export function Toolbar({
   // the document actions fold into a menu of their own.
   const attachmentsCollapsed = Boolean(onToggleFiles) && collapsed.has('files');
   const hasDocumentActions =
-    showDocumentChrome || (Boolean(versioning) && !isCodeMode) || Boolean(slotDocumentActions);
+    showDocumentEditing || (Boolean(versioning) && !isCodeMode) || Boolean(slotDocumentActions);
   // Formatting groups with at least one inline button; each one after the
   // first opens with a separator.
   const shownFormatGroups: readonly string[] = showFormattingControls
@@ -2337,7 +2344,7 @@ export function Toolbar({
           narrow it gets. */}
       {/* Dictation renders only with a `speechInput` capability, in Write/Source. */}
       {!isCodeMode && <DictationButton />}
-      {showDocumentChrome && activeView === 'raw' && <TransformMenu />}
+      {showDocumentEditing && activeView === 'raw' && <TransformMenu />}
       {/* With no views to switch to, the View menu (panes only) is an icon button. */}
       {showDocumentChrome && !views.button && (
         <ViewMenu variant="button" navigation={viewMenuNavigation} />
@@ -2346,8 +2353,8 @@ export function Toolbar({
       {/* Attachments toggle — visible when callback is provided. Named
           "Attachments", not "Files", because a host shell usually has a Files
           pane of its own (the workspace), and these are the files attached to
-          this one document. */}
-      {onToggleFiles && (
+          this one document. A read-only document with none has nothing to show. */}
+      {onToggleFiles && (showFiles || !readOnly || resolvedFileCount > 0) && (
         <button
           className={`squisq-toolbar-button squisq-toolbar-files-toggle${showFiles ? ' squisq-toolbar-button--active' : ''}${collapsed.has('files') ? ' squisq-toolbar-button--overflowed' : ''}`}
           data-toolbar-item="files"
@@ -2370,7 +2377,7 @@ export function Toolbar({
           (toolbar/DocumentActions.tsx). */}
       {hasDocumentActions && (
         <DocumentActionsGroup folded={documentActionsFolded} colorScheme={colorScheme}>
-          {showDocumentChrome && (
+          {showDocumentEditing && (
             <DocumentActionButton
               id="docSettings"
               label="Document settings"
@@ -2378,7 +2385,7 @@ export function Toolbar({
               onSelect={() => setShowDocSettings(true)}
             />
           )}
-          {showDocumentChrome && (
+          {showDocumentEditing && (
             <DocumentActionButton
               id="headerFooter"
               label="Header and footer"
@@ -2386,7 +2393,7 @@ export function Toolbar({
               onSelect={openHeaderFooter}
             />
           )}
-          {showDocumentChrome && (
+          {showDocumentEditing && (
             <DocumentActionButton
               id="layouts"
               label="Custom layouts"

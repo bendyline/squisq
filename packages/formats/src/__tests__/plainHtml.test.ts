@@ -41,6 +41,24 @@ describe('markdownDocToPlainHtml', () => {
     );
   });
 
+  it('draws a box for each task, ticked when done, with no bullet', () => {
+    const html = render('- [ ] Book the **venue**\n- [x] Pay the deposit\n');
+    const boxes = html.match(/<input\b[^>]*>/g) ?? [];
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).not.toContain(' checked');
+    expect(boxes[1]).toContain(' checked');
+    // A reader cannot tick a saved page, and a screen reader needs a name.
+    for (const box of boxes) {
+      expect(box).toContain('type="checkbox"');
+      expect(box).toContain('disabled');
+      expect(box).toContain('aria-label="Done"');
+    }
+    expect(html).toContain('Book the <strong>venue</strong>');
+    expect(html).toMatch(/\.squisq-md-task \{[^}]*list-style: none/);
+    // A page without tasks does not carry their styles.
+    expect(render('- Plain\n')).not.toContain('squisq-md-task');
+  });
+
   it('uses the title option and escapes it', () => {
     const html = render('# x', { title: 'A <script> & more' });
     expect(html).toContain('<title>A &lt;script&gt; &amp; more</title>');
