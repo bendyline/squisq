@@ -548,6 +548,35 @@ describe('<EditorShell> instance boundaries', () => {
     expect(screen.getByTestId('markdown-source').textContent).toBe('# original');
   });
 
+  it('leaves out the commands that rewrite the document in readOnly mode', async () => {
+    const shell = (readOnly: boolean, files: number) => (
+      <EditorShell
+        key={`${readOnly}-${files}`}
+        initialMarkdown="# original"
+        initialView="raw"
+        readOnly={readOnly}
+        mediaProvider={mediaProviderWith(files)}
+      />
+    );
+    const editing = [
+      'Document settings',
+      'Header and footer',
+      'Custom layouts',
+      'Transform document',
+    ];
+    const { rerender } = render(shell(false, 0));
+    for (const name of [...editing, 'Attachments']) {
+      expect(screen.queryAllByLabelText(name).length, name).toBeGreaterThan(0);
+    }
+    rerender(shell(true, 0));
+    for (const name of [...editing, 'Attachments']) {
+      expect(screen.queryAllByLabelText(name), name).toHaveLength(0);
+    }
+    // Files that came with the document can still be opened.
+    rerender(shell(true, 2));
+    expect(await screen.findByLabelText('Attachments, 2 files')).toBeTruthy();
+  });
+
   it('attaches a dropped file of no known kind as a link instead of discarding it', async () => {
     const { container } = render(
       <EditorShell

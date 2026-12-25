@@ -21,7 +21,13 @@
 
 import { Component, Fragment, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { ALERT_ICONS, ALERT_ICON_SIZE, alertAccent, type Theme } from '@bendyline/squisq/schemas';
+import {
+  ALERT_ICONS,
+  ALERT_ICON_SIZE,
+  TASK_BOX_LABEL,
+  alertAccent,
+  type Theme,
+} from '@bendyline/squisq/schemas';
 import type { FenceRendererMap } from '@bendyline/squisq/fence';
 import { mayBeAnimatedImage } from '@bendyline/squisq/imageEdit';
 import {
@@ -699,7 +705,13 @@ function renderListItem(
   return (
     <li key={key} className={`squisq-md-li${isTask ? ' squisq-md-task' : ''}`}>
       {isTask && (
-        <input type="checkbox" checked={!!item.checked} readOnly className="squisq-md-checkbox" />
+        <input
+          type="checkbox"
+          checked={!!item.checked}
+          readOnly
+          aria-label={TASK_BOX_LABEL}
+          className="squisq-md-checkbox"
+        />
       )}
       {renderBlocks(item.children, key, nestedCtx(ctx))}
     </li>

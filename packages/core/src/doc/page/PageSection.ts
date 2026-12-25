@@ -78,6 +78,8 @@ export interface PageSectionItem {
   body?: string;
   /** Original rich body nodes when this item came from authored Markdown. */
   markdown?: MarkdownBlockNode[];
+  /** Whether a task-list item is done. Absent when the item is not a task. */
+  checked?: boolean;
   /** Large numeral / value for stat and comparison items. */
   value?: string | number;
   media?: PageMedia;

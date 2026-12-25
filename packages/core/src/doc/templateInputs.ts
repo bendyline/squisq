@@ -286,6 +286,8 @@ interface TwoColumnSide {
 /** One authored Markdown list item with both plain and rich projections. */
 export interface RichListItem {
   text: string;
+  /** Whether a task-list item is done. Absent when the item is not a task. */
+  checked?: boolean;
   markdown: MarkdownBlockNode[];
   html?: string;
 }
@@ -536,6 +538,7 @@ export function extractRichListItems(contents?: MarkdownBlockNode[]): RichListIt
       items.push({
         text,
         markdown: item.children,
+        ...(typeof item.checked === 'boolean' ? { checked: item.checked } : {}),
         ...(html && html !== plainHtml ? { html } : {}),
       });
     }

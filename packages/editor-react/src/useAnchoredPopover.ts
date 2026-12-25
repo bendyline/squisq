@@ -39,7 +39,12 @@ export function useAnchoredPopover(
         // Pinned by the edges beside the trigger, so content that arrives
         // later grows the box away from it (leftwards, and down or up), and
         // capped by the room there, not by the first content's size.
-        const right = Math.max(8, window.innerWidth - rect.right);
+        // A trigger near the left edge has less room than the menu's least
+        // width: move the box right until it fits.
+        const right = Math.max(
+          8,
+          window.innerWidth - Math.max(rect.right, popover.offsetWidth + 8),
+        );
         setStyle({
           position: 'fixed',
           visibility: 'visible',

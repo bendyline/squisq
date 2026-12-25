@@ -9,6 +9,7 @@ import { CODE_SNIPPET_FOCUS_INSERTED_META } from '../codeSnippet/codeSnippetFocu
 import { tiptapBlockInsertion } from '../blockInsertion';
 import { headingDepthForInsertion } from '../sourceEdits';
 import { createTrailingParagraph } from '../trailingParagraph';
+import { tableContent } from './tiptapToolbar';
 
 // ─── Scene-block inserts (diagram / drawing / layout) ───
 
@@ -153,6 +154,65 @@ function emptyLineBefore(state: EditorState, insertPos: number): { from: number 
   if (line.type.name !== 'paragraph' || line.content.size > 0) return null;
   const from = $from.before(1);
   return from + line.nodeSize === insertPos ? { from } : null;
+}
+
+/** Blocks a table would land inside of, rather than next to, at the caret. */
+const TABLE_HOSTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader']);
+
+/** Whether the caret is in a list item or a table cell, at any depth. */
+function caretInTableHost(state: EditorState): boolean {
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    if (TABLE_HOSTS.has($from.node(depth).type.name)) return true;
+  }
+  return false;
+}
+
+/**
+ * The empty last item of a top-level list holding the caret: the bullet that
+ * pressing Enter leaves behind before the author reaches for Insert. The whole
+ * list, when that item is all it has.
+ */
+function emptyLastItem(state: EditorState): { from: number; to: number } | null {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.depth !== 3) return null;
+  const list = $from.node(1);
+  const item = $from.node(2);
+  const isItem = item.type.name === 'listItem' || item.type.name === 'taskItem';
+  if (!isItem || item.textContent || item.childCount !== 1) return null;
+  if ($from.index(1) !== list.childCount - 1) return null;
+  const depth = list.childCount === 1 ? 1 : 2;
+  return { from: $from.before(depth), to: $from.after(depth) };
+}
+
+/**
+ * Insert an empty 3×3 table with a header row, caret in its first cell. At the
+ * caret, except in a list item or a table cell: there it goes after the whole
+ * list or table, where every other Insert command puts its block. Nested in a
+ * cell it could not be written as Markdown at all.
+ */
+export function insertEmptyTable(editor: TiptapEditor): void {
+  if (!caretInTableHost(editor.state)) {
+    editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+    return;
+  }
+  editor
+    .chain()
+    .focus()
+    .command(({ tr, state, dispatch }) => {
+      const table = state.schema.nodeFromJSON(tableContent(Array(3).fill(['', '', ''])));
+      const { pos } = tiptapBlockInsertion(state, 'afterBlock');
+      const unused = emptyLastItem(state);
+      if (dispatch) {
+        tr.insert(pos, table);
+        if (unused) tr.delete(unused.from, unused.to);
+        // Past the table, its first row and that row's first cell.
+        const firstCell = tr.mapping.map(pos, -1) + 3;
+        tr.setSelection(TextSelection.near(tr.doc.resolve(firstCell))).scrollIntoView();
+      }
+      return true;
+    })
+    .run();
 }
 
 /**

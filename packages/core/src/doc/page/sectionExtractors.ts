@@ -387,10 +387,15 @@ const list: SectionExtractor = (input) => {
     slots: {
       title: l.title,
       ...leadSlot(l.lead),
-      items: (l.items ?? []).map((item, index) => ({
-        body: item,
-        ...(richItems[index]?.text === item ? { markdown: richItems[index].markdown } : {}),
-      })),
+      items: (l.items ?? []).map((item, index) => {
+        const rich = richItems[index];
+        if (rich?.text !== item) return { body: item };
+        return {
+          body: item,
+          markdown: rich.markdown,
+          ...(rich.checked !== undefined ? { checked: rich.checked } : {}),
+        };
+      }),
       media: accentImageMedia(l.accentImage),
     },
     colorScheme: l.colorScheme,

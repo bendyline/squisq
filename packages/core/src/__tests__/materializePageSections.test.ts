@@ -36,6 +36,33 @@ function docOf(blocks: Block[], extra: Partial<Doc> = {}): Doc {
   return { blocks, duration: 10, ...extra } as Doc;
 }
 
+describe('what the page cover already says', () => {
+  const page = (markdown: string) =>
+    materializePageSections(markdownToDoc(parseMarkdown(markdown))).map(({ section }) => section);
+
+  it('does not repeat the title above a first section that has a list', () => {
+    const sections = page('# Garden Club flowers\n\n- Tulips\n- Daffodils\n\n## Pickup\n\nNoon.\n');
+    const titles = sections.map((section) => section.slots.title);
+    expect(titles.filter((title) => title === 'Garden Club flowers')).toHaveLength(1);
+    expect(JSON.stringify(sections)).toContain('Daffodils');
+  });
+
+  it('keeps the first section title when the cover is about something else', () => {
+    const sections = page('---\ntitle: Report\n---\n\n# Summary\n\n- One\n- Two\n');
+    expect(sections.map((section) => section.slots.title)).toContain('Summary');
+  });
+});
+
+describe('checklists on the page', () => {
+  it('say which items are done', () => {
+    const sections = materializePageSections(
+      markdownToDoc(parseMarkdown('# Trip\n\nPack.\n\n## List\n\n- [ ] Tent\n- [x] Map\n- Rope\n')),
+    );
+    const items = sections.flatMap(({ section }) => section.slots.items ?? []);
+    expect(items.map((item) => item.checked)).toEqual([false, true, undefined]);
+  });
+});
+
 describe('section extractor coverage', () => {
   it('covers every registered template id', () => {
     for (const id of Object.keys(templateRegistry)) {

@@ -660,7 +660,8 @@ export interface EditorShellProps {
   /**
    * When true, both editing surfaces become non-editable: Monaco runs in
    * `readOnly` mode and Tiptap is set to `editable: false`. The toolbar
-   * still renders — hide it from the host side if you want a pure preview.
+   * still renders, without the commands that rewrite the document's source —
+   * hide it from the host side if you want a pure preview.
    * Useful for reference panels that show file content without inviting
    * accidental edits.
    */

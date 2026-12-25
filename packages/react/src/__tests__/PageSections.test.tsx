@@ -44,6 +44,25 @@ describe('page section rendering', () => {
     expect(page.getAttribute('data-eyebrow')).toBe('kicker');
   });
 
+  it('shows a checklist with its boxes instead of numbers', () => {
+    const doc = markdownToDoc(
+      parseMarkdown('# Trip\n\nPack.\n\n## List\n\n- [ ] Tent\n- [x] Map\n'),
+    );
+    const { container } = render(<LinearDocView doc={doc} />);
+    const boxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
+    expect(boxes.map((box) => box.checked)).toEqual([false, true]);
+    expect(boxes.map((box) => box.getAttribute('aria-label'))).toEqual(['Done', 'Done']);
+    expect(boxes[0]?.closest('ol')).toBeNull();
+    expect(container.textContent).toContain('Tent');
+  });
+
+  it('says the title once when the first section is a list', () => {
+    const doc = markdownToDoc(parseMarkdown('# Garden Club\n\n- Tulips\n- Daffodils\n'));
+    const { container } = render(<LinearDocView doc={doc} />);
+    expect(container.textContent?.match(/Garden Club/g)).toHaveLength(1);
+    expect(container.textContent).toContain('Daffodils');
+  });
+
   it('two themes produce different token attributes and CSS vars', () => {
     const doc = mkDoc([tmpl('quote', 'q1', { quote: 'hello' })]);
     const a = render(<LinearDocView doc={doc} theme={THEMES['tech-dark']} />).container;

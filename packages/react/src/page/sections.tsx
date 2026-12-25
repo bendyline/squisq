@@ -7,7 +7,7 @@
  */
 
 import type { CSSProperties, ReactNode } from 'react';
-import type { Block } from '@bendyline/squisq/schemas';
+import { TASK_BOX_LABEL, type Block } from '@bendyline/squisq/schemas';
 import type { PageMedia, PageSection } from '@bendyline/squisq/doc';
 import { parseVideoEmbedUrl, sanitizeUrl } from '@bendyline/squisq/markdown';
 import { MarkdownRenderer } from '../MarkdownRenderer';
@@ -414,12 +414,23 @@ export function ItemListSection({ section }: SectionProps) {
   const { theme, showCodeCopyButton, onCopyCode, fenceRenderers, htmlPolicy, linkSchemes } =
     usePageView();
   const items = section.slots.items ?? [];
+  // A checklist is not a sequence: its boxes take the place of the numbers.
+  const List = items.every((item) => item.checked !== undefined) ? 'ul' : 'ol';
   return (
     <>
       <SectionTitle section={section} className="squisq-page-items-title" />
-      <ol className="squisq-page-items">
+      <List className="squisq-page-items">
         {items.map((item, i) => (
-          <li key={i}>
+          <li key={i} data-task={item.checked === undefined ? undefined : ''}>
+            {item.checked !== undefined && (
+              <input
+                type="checkbox"
+                checked={item.checked}
+                readOnly
+                aria-label={TASK_BOX_LABEL}
+                className="squisq-page-item-box"
+              />
+            )}
             <div className="squisq-page-item-body">
               {item.title && <div className="squisq-page-item-title">{item.title}</div>}
               {item.title && item.markdown && item.body && <div>{item.body}</div>}
@@ -441,7 +452,7 @@ export function ItemListSection({ section }: SectionProps) {
             </div>
           </li>
         ))}
-      </ol>
+      </List>
     </>
   );
 }

@@ -26,6 +26,18 @@ describe('htmlToMarkdown', () => {
     expect(md).toMatch(/1\.\s+one/);
   });
 
+  it('reads a checklist back, including one from our own export', () => {
+    expect(
+      htmlToMarkdown(
+        '<ul><li><input type="checkbox"> Tent</li><li><input type="checkbox" checked> Map</li></ul>',
+      ),
+    ).toMatch(/[-*] \[ \] Tent\n+[-*] \[x\] Map/);
+    const exported = markdownDocToPlainHtml(parseMarkdown('- [ ] Tent\n- [x] **Map**\n- Rope\n'));
+    expect(htmlToMarkdown(exported)).toMatch(
+      /[-*] \[ \] Tent\n+[-*] \[x\] \*\*Map\*\*\n+[-*] Rope/,
+    );
+  });
+
   it('converts blockquotes and tables', () => {
     const md = htmlToMarkdown(
       '<blockquote><p>quoted</p></blockquote>' +

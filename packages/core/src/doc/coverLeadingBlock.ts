@@ -48,6 +48,11 @@ export function coverRepeatsLeadingBlock(doc: Doc): boolean {
  * doc saved before it did keeps the newline.
  */
 export function repeatsCoverSubtitle(paragraph: MarkdownNode, subtitle: string): boolean {
+  return sameWords(extractPlainText(paragraph), subtitle);
+}
+
+/** Whether two texts say the same thing, however either breaks its lines. */
+export function sameWords(a: string, b: string): boolean {
   const words = (text: string) => text.replace(/\s+/g, ' ').trim();
-  return words(extractPlainText(paragraph)) === words(subtitle);
+  return words(a) === words(b);
 }
