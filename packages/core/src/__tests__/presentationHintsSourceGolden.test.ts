@@ -9,8 +9,8 @@
 import { describe, expect, it } from 'vitest';
 import { createPresentationPlan } from '../transform/presentationPlanner';
 import {
-  presentationPassageKey,
   presentationSections,
+  presentationSlideKey,
   type PresentationHints,
 } from '../transform/presentationHints';
 import { readPresentationHints } from '../transform/presentationHintsDoc';
@@ -26,10 +26,6 @@ function designFor(md: string): PresentationHints {
   const doc = convert(md);
   const plan = createPresentationPlan(doc);
   const sections = presentationSections(doc);
-  const keyOf = (index: number) =>
-    presentationPassageKey(
-      plan.sourceText.slice(plan.beats[index]!.sourceStart, plan.beats[index]!.sourceEnd),
-    );
   const sectionOf = (index: number) =>
     sections.find(
       (section) =>
@@ -51,7 +47,7 @@ function designFor(md: string): PresentationHints {
   plan.beats.forEach((_beat, index) => {
     const blockId = sectionOf(index);
     if (!blockId) return;
-    const passage = keyOf(index);
+    const passage = presentationSlideKey(plan, index);
     entry(blockId).slides!.push(
       index % 3 === 2
         ? { passage, hidden: true, label: `Hidden ${index}` }

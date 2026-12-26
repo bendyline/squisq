@@ -9,16 +9,14 @@
  * - 3 images: one large left (60%) + two stacked right
  * - 4 images: 2x2 grid
  *
- * Portrait (9:16): images stack horizontally (top/bottom) instead of
- * side-by-side, giving each image full width on narrow screens.
- *
- * This is shared code used by both site and efb-app doc renderers.
+ * Portrait (9:16): 2 or 3 images stack vertically at full width instead of
+ * side-by-side; 4 keep the 2x2 grid.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
 import type { PhotoGridInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import {
-  themedFontSize,
+  captionFontSize,
   themedImageTreatment,
   getMotionProfile,
   motionEntrance,
@@ -32,7 +30,6 @@ const GAP = 1.2;
 export function photoGrid(input: PhotoGridInput, context: TemplateContext): Layer[] {
   const { images, caption: rawCaption, ambientMotion } = input;
 
-  // Guard: images array is required
   if (!images || images.length === 0) return [];
 
   const caption = rawCaption ? cleanCaption(rawCaption) : rawCaption;
@@ -54,24 +51,12 @@ export function photoGrid(input: PhotoGridInput, context: TemplateContext): Laye
     },
   ];
 
-  const gridHeight = 100;
-
-  // Generate image positions based on count; stack vertically in portrait
-  const positions = getGridPositions(images.length, gridHeight, layout.stackColumns);
+  const positions = getGridPositions(images.length, layout.stackColumns);
 
   for (let i = 0; i < Math.min(images.length, 4); i++) {
     const img = images[i];
     const pos = positions[i];
 
-    // Placeholder behind image (visible if image fails to load)
-    layers.push({
-      type: 'shape',
-      id: `grid-placeholder-${i}`,
-      content: { shape: 'rect', fill: theme.colors.background },
-      position: { x: `${pos.x}%`, y: `${pos.y}%`, width: `${pos.w}%`, height: `${pos.h}%` },
-    });
-
-    // Image layer (covers placeholder when loaded)
     layers.push({
       type: 'image',
       id: `grid-img-${i}`,
@@ -114,7 +99,7 @@ export function photoGrid(input: PhotoGridInput, context: TemplateContext): Laye
         position: 'bottom',
         centerYPct: layout.stackColumns ? 78 : 74,
         // Kept at this size on a plate, so a step up from the old band's base.
-        fontSize: themedFontSize(layout.stackColumns ? 30 : 32, context, false),
+        fontSize: captionFontSize(layout.stackColumns ? 30 : 32, context),
         maxLines: layout.stackColumns ? 2 : 1,
         animation: motionEntrance(context, { type: 'fadeIn', duration: 1, delay: 0.5 }),
       }),
@@ -131,53 +116,52 @@ interface GridPos {
   h: number;
 }
 
-function getGridPositions(count: number, gridHeight: number, stacked: boolean): GridPos[] {
-  const halfW = 50 - GAP / 2;
-  const halfH = gridHeight / 2 - GAP / 2;
+function getGridPositions(count: number, stacked: boolean): GridPos[] {
+  const half = 50 - GAP / 2;
 
   switch (count) {
     case 1:
       // A lone image fills the frame. Without this it fell through to the 2x2
       // default and rendered in the top-left quadrant beside three empty ones.
-      return [{ x: 0, y: 0, w: 100, h: gridHeight }];
+      return [{ x: 0, y: 0, w: 100, h: 100 }];
     case 2:
       if (stacked) {
         // Portrait: stack top/bottom
         return [
-          { x: 0, y: 0, w: 100, h: halfH },
-          { x: 0, y: gridHeight / 2 + GAP / 2, w: 100, h: halfH },
+          { x: 0, y: 0, w: 100, h: half },
+          { x: 0, y: 50 + GAP / 2, w: 100, h: half },
         ];
       }
       return [
-        { x: 0, y: 0, w: halfW, h: gridHeight },
-        { x: 50 + GAP / 2, y: 0, w: halfW, h: gridHeight },
+        { x: 0, y: 0, w: half, h: 100 },
+        { x: 50 + GAP / 2, y: 0, w: half, h: 100 },
       ];
     case 3: {
       if (stacked) {
         // Portrait: stack all three vertically
-        const thirdH = gridHeight / 3 - (GAP * 2) / 3;
+        const thirdH = 100 / 3 - (GAP * 2) / 3;
         return [
           { x: 0, y: 0, w: 100, h: thirdH },
-          { x: 0, y: gridHeight / 3 + GAP / 3, w: 100, h: thirdH },
-          { x: 0, y: (gridHeight * 2) / 3 + (GAP * 2) / 3, w: 100, h: thirdH },
+          { x: 0, y: 100 / 3 + GAP / 3, w: 100, h: thirdH },
+          { x: 0, y: 200 / 3 + (GAP * 2) / 3, w: 100, h: thirdH },
         ];
       }
       const leftW = 60 - GAP / 2;
       const rightW = 40 - GAP / 2;
       return [
-        { x: 0, y: 0, w: leftW, h: gridHeight },
-        { x: 60 + GAP / 2, y: 0, w: rightW, h: halfH },
-        { x: 60 + GAP / 2, y: gridHeight / 2 + GAP / 2, w: rightW, h: halfH },
+        { x: 0, y: 0, w: leftW, h: 100 },
+        { x: 60 + GAP / 2, y: 0, w: rightW, h: half },
+        { x: 60 + GAP / 2, y: 50 + GAP / 2, w: rightW, h: half },
       ];
     }
     case 4:
     default:
       // 2x2 grid works well in both orientations
       return [
-        { x: 0, y: 0, w: halfW, h: halfH },
-        { x: 50 + GAP / 2, y: 0, w: halfW, h: halfH },
-        { x: 0, y: gridHeight / 2 + GAP / 2, w: halfW, h: halfH },
-        { x: 50 + GAP / 2, y: gridHeight / 2 + GAP / 2, w: halfW, h: halfH },
+        { x: 0, y: 0, w: half, h: half },
+        { x: 50 + GAP / 2, y: 0, w: half, h: half },
+        { x: 0, y: 50 + GAP / 2, w: half, h: half },
+        { x: 50 + GAP / 2, y: 50 + GAP / 2, w: half, h: half },
       ];
   }
 }

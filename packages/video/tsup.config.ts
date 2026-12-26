@@ -10,5 +10,4 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
-  external: ['@bendyline/squisq', '@ffmpeg/ffmpeg', '@ffmpeg/util'],
 });

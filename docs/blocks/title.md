@@ -41,7 +41,8 @@ Give each chapter of a long deck its own Title card. A heading-only Title is fin
 
 ### Tinted glow
 
-`backgroundColor` tints the soft glow behind the title. Any CSS color works.
+`backgroundColor` tints the slide's backdrop: a soft glow behind the title on a dark theme, a pale
+wash toward the edges on a light one. Any CSS color works.
 
 ```markdown preview
 ## Spring Volunteer Summit {[title subtitle="Saturday, April 18 · Ballard Community Hall" backgroundColor="#e8590c"]}
@@ -72,9 +73,9 @@ On a tall stage the title wraps and centers itself.
 template-params
 ```
 
-`backgroundColor` colors the radial glow behind the title, not a solid fill — the slide's surface
-always comes from the theme, so text stays readable. Without it the glow uses the theme's primary
-color. `title=` replaces the heading text on the slide.
+`backgroundColor` colors the glow or wash, not a solid fill — the slide's surface always comes from
+the theme, so text stays readable. Without it the theme's own colors are used. `title=` replaces the
+heading text on the slide.
 
 ## Tips
 

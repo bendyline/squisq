@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { waitForAppReady } from './appReady';
-import { chooseSummaryStyle, selectWriteMode } from './view-tabs';
+import { chooseSummaryStyle, selectWriteMode, toggleViewPane } from './view-tabs';
 
 /**
  * Slide summaries are accessory blocks: `{[summary]}` headings saved in the
@@ -63,8 +63,9 @@ test.describe('Slide summaries in the document', () => {
     await expect(editor.locator('.inline-folded').first()).toBeVisible();
 
     // The block previews show the document's sections, not its summaries.
-    const previews = page.locator('.squisq-inline-preview-label, .squisq-block-preview-label');
-    if ((await previews.count()) > 0)
-      await expect(previews.filter({ hasText: 'Plain text, designed' })).toHaveCount(0);
+    await toggleViewPane(page, 'Block previews');
+    const previews = page.locator('.squisq-inline-preview-card');
+    await expect(previews.first()).toBeVisible();
+    await expect(previews.filter({ hasText: 'Plain text, designed' })).toHaveCount(0);
   });
 });

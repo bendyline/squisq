@@ -5,7 +5,6 @@
  * a document leave such placeholders out; one the author has made theirs is
  * printed as before.
  */
-import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
@@ -13,6 +12,7 @@ import { markdownDocToDocx, docToDocx } from '../docx/export';
 import { markdownDocToEpub } from '../epub/export';
 import { markdownDocToPdf } from '../pdf/export';
 import { markdownDocToPlainHtml } from '../html/plainHtml';
+import { zipPart, zipText } from './zipFixtures';
 
 /** What Insert → Drawing and Insert → Layout leave, untouched. */
 const DRAWING = '## Drawing {[drawing]}\n\n';
@@ -26,16 +26,8 @@ const plain = (sections = '') =>
 
 /** The words of a Word file's body. */
 async function wordText(bytes: ArrayBuffer): Promise<string[]> {
-  const xml = await (await JSZip.loadAsync(bytes)).file('word/document.xml')!.async('string');
+  const xml = await zipPart(bytes, 'word/document.xml');
   return [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((match) => match[1]);
-}
-
-async function epubText(bytes: ArrayBuffer): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const names = Object.keys(zip.files)
-    .filter((name) => name.endsWith('.xhtml'))
-    .sort();
-  return (await Promise.all(names.map((name) => zip.file(name)!.async('string')))).join('\n');
 }
 
 describe('untouched scene placeholders in page formats', () => {
@@ -68,7 +60,7 @@ describe('untouched scene placeholders in page formats', () => {
   });
 
   it('are not in EPUB or on an HTML page', async () => {
-    const xhtml = await epubText(await markdownDocToEpub(parseMarkdown(WITH)));
+    const xhtml = await zipText(await markdownDocToEpub(parseMarkdown(WITH)), /\.xhtml$/);
     expect(xhtml).not.toMatch(/>\s*(Layout|Drawing)\s*</);
     expect(xhtml).toContain('See you there.');
     expect(markdownDocToPlainHtml(parseMarkdown(WITH))).toBe(

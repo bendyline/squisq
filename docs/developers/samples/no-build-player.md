@@ -45,9 +45,9 @@ The page itself needs nothing from npm. The `package.json` is for the scripts th
     "bundle": "node bundle.mjs talk.md"
   },
   "dependencies": {
-    "@bendyline/squisq": "2.13.6",
-    "@bendyline/squisq-formats": "2.8.7",
-    "@bendyline/squisq-react": "2.12.18",
+    "@bendyline/squisq": "2.15.2",
+    "@bendyline/squisq-formats": "2.9.2",
+    "@bendyline/squisq-react": "2.13.2",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   }
@@ -149,9 +149,9 @@ console.log(`Wrote ${output} (${slides.blocks.length} slides)`);
     <!-- Icon fonts for inline icons. The player injects its own animation CSS. -->
     <link
       rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@bendyline/squisq-react@2.12.18/dist/styles/index.css"
+      href="https://cdn.jsdelivr.net/npm/@bendyline/squisq-react@2.13.2/dist/styles/index.css"
     />
-    <script src="https://cdn.jsdelivr.net/npm/@bendyline/squisq-react@2.12.18/dist/squisq-player.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@bendyline/squisq-react@2.13.2/dist/squisq-player.global.js"></script>
     <style>
       body {
         margin: 0;
@@ -332,20 +332,20 @@ Relative image paths resolve against the page, so `images/harbor.svg` in the Mar
 
 ### The CDN tags
 
-The `<script>` tag loads the player, about 1.6 MB minified. Pin an exact version in the URL, as the page does, so an update can't change your page under you. The stylesheet supplies the icon fonts for inline icons such as `{[fa-solid:anchor]}`; the player injects its own animation styles.
+The `<script>` tag loads the player, about 1.8 MB minified. Pin an exact version in the URL, as the page does, so an update can't change your page under you. The stylesheet supplies the icon fonts for inline icons such as `{[fa-solid:anchor]}`; the player injects its own animation styles.
 
 The default bundle leaves out the Mermaid diagram renderer to stay small. If your talks use Mermaid diagrams, load `dist/squisq-player.full.global.js` instead, about 5 MB.
 
 ## One self-contained file
 
-`bundle.mjs` writes `talk.html`: the player, the slides, and the images as data URIs, all in one file of about 1.9 MB (mostly the player). It needs no server and no network, so you can open it from disk, email it, or attach it to a calendar invite.
+`bundle.mjs` writes `talk.html`: the player, the slides, and the images as data URIs, all in one file of about 2.2 MB (mostly the player). It needs no server and no network, so you can open it from disk, email it, or attach it to a calendar invite.
 
 ```bash
 node bundle.mjs talk.md
 ```
 
 ```text
-Wrote talk.html (1.9 MB)
+Wrote talk.html (2.2 MB)
 ```
 
 `docToHtml` serializes the document you give it and does not project it, so the script runs the same preparation as `prepare-doc.mjs`: `buildPreviewDoc`, then removing the empty audio segment. `collectImagePaths(slides)` lists the relative images the slides use, and the script reads each from disk into the `images` map. Pass `mode: 'static'` instead of `'slideshow'` (and the unprojected `doc`) for a scrolling page, or `mode: 'video'` for timed playback.

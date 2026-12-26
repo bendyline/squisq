@@ -60,6 +60,9 @@ export interface DashboardViewProps {
   className?: string;
 }
 
+/** Longest wait for the two animation frames after which a dashboard counts as painted. */
+const PAINT_FALLBACK_MS = 200;
+
 /** Wait until every image inside `root` is decoded (or failed). */
 async function waitForDashboardAssets(root: HTMLElement): Promise<void> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
@@ -81,13 +84,11 @@ async function waitForDashboardAssets(root: HTMLElement): Promise<void> {
     }),
   );
   await decodeSvgImages(root);
-  // Two frames so the committed paint includes the decoded images.
+  // Two frames so the committed paint includes the decoded images. A hidden tab
+  // gets no frames, so a timer ends the wait there.
   await new Promise<void>((resolve) => {
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    } else {
-      setTimeout(resolve, 0);
-    }
+    setTimeout(resolve, document.visibilityState === 'visible' ? PAINT_FALLBACK_MS : 0);
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
   });
 }
 
@@ -272,6 +273,7 @@ export function DashboardView({
             <BlockRenderer
               block={{ ...cell.block, layers: cell.layers } as Block}
               blockTime={0}
+              countUps="final"
               basePath={basePath}
               viewport={{ width: cell.viewport.width, height: cell.viewport.height }}
               isPlaying={false}

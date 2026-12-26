@@ -113,7 +113,19 @@ function wordLines(text: string, size: number, width: number, font: string, bold
     : paintedLineCount(text, size, width, font, bold);
 }
 
-/** Height of a list of points set at `size` across `width`; `Infinity` when a word would break. */
+/** Height of a list of points set at `size` across `width`. */
+function pointsHeight(
+  points: readonly Point[],
+  marker: PointMarker,
+  size: number,
+  width: number,
+  font: string,
+): number {
+  const lines = pointLines(points, marker, size, width, font) * DETAIL_LINE_HEIGHT;
+  return (lines + Math.max(0, points.length - 1) * POINT_GAP_EM) * size;
+}
+
+/** `pointsHeight`, or `Infinity` when a word would break. */
 export function measurePoints(
   points: readonly Point[],
   marker: PointMarker,
@@ -121,17 +133,12 @@ export function measurePoints(
   width: number,
   font: string,
 ): number {
-  const own = pointWidth(marker, size, width);
   const longest = Math.max(
     0,
     ...points.flatMap(({ text }) => text.split(/\s+/u).map((word) => word.length)),
   );
-  if (longest * size * 0.56 > own) return Infinity;
-  const lines = points.reduce(
-    (sum, { text }) => sum + wordLines(text, size, own, font) * DETAIL_LINE_HEIGHT,
-    0,
-  );
-  return (lines + Math.max(0, points.length - 1) * POINT_GAP_EM) * size;
+  if (longest * size * 0.56 > pointWidth(marker, size, width)) return Infinity;
+  return pointsHeight(points, marker, size, width, font);
 }
 
 /** A list of points from `top`, each with its marker, as parts of one build step. */
@@ -443,7 +450,7 @@ export function compareBlock(input: CompareBlockInput, context: TemplateContext)
     polar ? (index === against ? 'cross' : 'check') : column.ordered ? 'number' : 'bullet',
   );
   const font = getThemeFont(context, 'body');
-  const layout = (scale: number) => {
+  const layout = (scale: number, measure = measurePoints) => {
     const sizes = pointRamp(context, scale);
     const titleH = Math.max(...columns.map(({ title }) => titleHeight(title, sizes, inner)));
     const titleGap = titleH ? sizes.detail * 0.55 : 0;
@@ -451,7 +458,7 @@ export function compareBlock(input: CompareBlockInput, context: TemplateContext)
     const heads = pad + ruleH + ruleGap + titleH + titleGap;
     const heights = columns.map(
       (column, index) =>
-        heads + measurePoints(column.points, markers[index]!, sizes.detail, inner, font) + pad,
+        heads + measure(column.points, markers[index]!, sizes.detail, inner, font) + pad,
     );
     // Side by side the panels match; stacked, each is as tall as its words.
     const panels = stacked ? heights : heights.map(() => Math.max(...heights));
@@ -465,7 +472,7 @@ export function compareBlock(input: CompareBlockInput, context: TemplateContext)
   };
   const plain = layout(1);
   const fits = pointScales()
-    .map(layout)
+    .map((scale) => layout(scale))
     .find((option) => option.height <= roomAt(option.scale, H) && growsWell(option, plain));
   if (!fits && overflows(context)) return [];
   const {
@@ -475,7 +482,7 @@ export function compareBlock(input: CompareBlockInput, context: TemplateContext)
     heads,
     panels,
     height: natural,
-  } = fits ?? layout(SCALES[SCALES.length - 1]!);
+  } = fits ?? layout(SCALES[SCALES.length - 1]!, pointsHeight);
   // Panels breathe a little past their words, so two short lists do not sit
   // as a thin band under the headline.
   const blockH = Math.min(H, Math.max(natural, H * (stacked ? 0.7 : 0.6)));
@@ -588,7 +595,7 @@ export function groupsBlock(input: GroupsBlockInput, context: TemplateContext): 
   const markerOf = (column: Column): PointMarker => (column.ordered ? 'number' : 'bullet');
 
   const font = getThemeFont(context, 'body');
-  const layout = (perRow: number, scale: number) => {
+  const layout = (perRow: number, scale: number, measure = measurePoints) => {
     const columnW = (W - gapX * (perRow - 1)) / perRow;
     const sizes = pointRamp(context, scale);
     const rows: { titleH: number; height: number }[] = [];
@@ -597,7 +604,7 @@ export function groupsBlock(input: GroupsBlockInput, context: TemplateContext): 
       const titleH = Math.max(...row.map(({ title }) => titleHeight(title, sizes, columnW)));
       const points = Math.max(
         ...row.map((column) =>
-          measurePoints(column.points, markerOf(column), sizes.detail, columnW, font),
+          measure(column.points, markerOf(column), sizes.detail, columnW, font),
         ),
       );
       rows.push({
@@ -625,7 +632,8 @@ export function groupsBlock(input: GroupsBlockInput, context: TemplateContext): 
     (option) => option.holds && growsWell(option, plain.get(option.perRow)!),
   );
   if (!chosen && overflows(context)) return [];
-  const { perRow, sizes, columnW, rows, height } = chosen ?? options[options.length - 1]!;
+  const { perRow, sizes, columnW, rows, height } =
+    chosen ?? layout(choices[choices.length - 1]!, SCALES[SCALES.length - 1]!, pointsHeight);
   const layers = [...area.layers];
   let top = area.top + Math.max(0, (H - height) * 0.25);
   rows.forEach((row, rowIndex) => {

@@ -304,8 +304,7 @@ export function createMp4Muxer(options: Mp4MuxerOptions): Mp4MuxerHandle {
       width: options.width,
       height: options.height,
     },
-    // Only declare the audio track when requested so the video-only
-    // configuration stays byte-identical to the historical output.
+    // Declare the audio track only when requested.
     ...(options.audio
       ? {
           audio: {

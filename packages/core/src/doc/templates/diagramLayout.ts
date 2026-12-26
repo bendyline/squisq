@@ -1,6 +1,6 @@
 /**
  * Diagram layout — shared between the read-only SVG render path
- * (`diagramBlock` template) and the interactive editor (React Flow in
+ * (`diagramBlock` template) and the interactive editor (the scene canvas in
  * `@bendyline/squisq-editor-react`). Same children + same options always
  * produce the same node positions and edge list, so previews and the
  * editor stay visually consistent.
@@ -110,7 +110,7 @@ export function computeDiagramLayout(
 
   // Second pass: auto-place unpositioned children below the pinned ones.
   if (unpositionedIdx.length > 0) {
-    // Find the bottom-right of the pinned bounding box so the placement sits below it.
+    // Start at the bottom-left of the pinned bounding box so the placement sits below it.
     let baseX = opts.gridOriginX;
     let baseY = opts.gridOriginY;
     const pinned = entries.filter((e) => e.pinned);

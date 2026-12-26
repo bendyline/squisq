@@ -174,10 +174,9 @@ export function TeleprompterSurface({
     if (!surface || !column) return;
     const win = surface.ownerDocument.defaultView ?? window;
 
-    let lines: TokenLineMap | null = null;
+    let lines: TokenLineMap = { tokenTops: [], tokenHeights: [] };
     let spans: HTMLElement[] = [];
     let activeIdx = -1;
-    let offset = 0;
     let lastTime = performance.now();
     let raf = 0;
 
@@ -206,6 +205,8 @@ export function TeleprompterSurface({
       spans = Array.from(column.querySelectorAll<HTMLElement>('[data-token-idx]'));
     };
     remeasure();
+    // Start at the active word: a new text size must not scroll there from the top.
+    let offset = targetOffsetFor(wordPosRef.current, lines, surface.clientHeight);
 
     const applyHighlight = (nextIdx: number) => {
       if (nextIdx === activeIdx) return;
@@ -231,11 +232,9 @@ export function TeleprompterSurface({
           ? spokenAt[clampedIdx]
           : clampedIdx;
       if (spans.length > 0) applyHighlight(highlightIdx);
-      if (lines) {
-        const target = targetOffsetFor(pos, lines, surface.clientHeight);
-        offset = stepScroll(offset, target, dtMs);
-        column.style.transform = `translateY(${-offset}px)`;
-      }
+      const target = targetOffsetFor(pos, lines, surface.clientHeight);
+      offset = stepScroll(offset, target, dtMs);
+      column.style.transform = `translateY(${-offset}px)`;
       raf = win.requestAnimationFrame(loop);
     };
     raf = win.requestAnimationFrame(loop);
@@ -245,6 +244,8 @@ export function TeleprompterSurface({
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(remeasure) : null;
     resizeObserver?.observe(surface);
+    // A late theme font wraps the script again without resizing the surface.
+    resizeObserver?.observe(column);
 
     return () => {
       win.cancelAnimationFrame(raf);

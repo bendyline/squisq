@@ -123,6 +123,27 @@ describe('createMediaEditRenderer', () => {
     expect(worker.posted).toHaveLength(1);
   });
 
+  it('starts another worker for a job sent after it was disposed, not the page', async () => {
+    const workers: FakeWorker[] = [];
+    const renderer = createMediaEditRenderer({
+      createWorker: () => {
+        workers.push(new FakeWorker());
+        return workers[workers.length - 1] as unknown as Worker;
+      },
+    });
+    const first = renderer.render(request);
+    renderer.dispose();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    const second = renderer.render(request);
+    expect(workers).toHaveLength(2);
+    // A late error of the stopped worker is not the new one's.
+    workers[0].fail();
+    expect(workers[1].terminated).toBe(false);
+    renderer.dispose();
+    await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+    expect(workers[1].terminated).toBe(true);
+  });
+
   it('runs inline when no worker can be created', async () => {
     const renderer = createMediaEditRenderer({ createWorker: () => null });
     await expect(renderer.render(request)).resolves.toEqual({ inline: true });

@@ -7,14 +7,16 @@
  * Adapts font sizes and positioning for different viewports.
  *
  * Map tiles are fetched from free/open-source providers.
- * See docs/MAP_TILES.md for available styles and attribution requirements.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
 import type { MapBlockInput, TemplateContext } from '../../schemas/BlockTemplates.js';
-import { getThemeFont, shouldUseShadow, themedFontSize } from '../utils/themeUtils.js';
+import {
+  captionFontSize,
+  getThemeFont,
+  shouldUseShadow,
+  themedFontSize,
+} from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { mapAmbientMotion } from './accentImage.js';
 
@@ -31,15 +33,12 @@ export function mapBlock(input: MapBlockInput, context: TemplateContext): Layer[
   } = input;
   const { theme, layout } = context;
 
-  // Scale font sizes for viewport
   const titleFontSize = themedFontSize(64, context, true);
-  const captionFontSize = themedFontSize(32, context, false);
+  const captionSize = captionFontSize(32, context);
 
-  // Determine animation based on ambientMotion setting
   const mapAnimation = mapAmbientMotion(ambientMotion);
 
   const layers: Layer[] = [
-    // Map background
     {
       type: 'map',
       id: 'map-bg',
@@ -61,7 +60,6 @@ export function mapBlock(input: MapBlockInput, context: TemplateContext): Layer[
   // fade out toward the map so the band doesn't read as a hard seam.
   const bg = theme.colors.background;
 
-  // Add title overlay if provided
   if (title) {
     layers.push({
       type: 'shape',
@@ -73,7 +71,6 @@ export function mapBlock(input: MapBlockInput, context: TemplateContext): Layer[
       position: { x: 0, y: 0, width: '100%', height: '20%' },
     });
 
-    // Title text - positioned at top of slide
     layers.push({
       type: 'text',
       id: 'title',
@@ -98,7 +95,6 @@ export function mapBlock(input: MapBlockInput, context: TemplateContext): Layer[
     });
   }
 
-  // Add caption if provided
   if (caption) {
     layers.push({
       type: 'shape',
@@ -110,14 +106,13 @@ export function mapBlock(input: MapBlockInput, context: TemplateContext): Layer[
       position: { x: 0, y: '80%', width: '100%', height: '20%' },
     });
 
-    // Caption text
     layers.push({
       type: 'text',
       id: 'caption',
       content: {
         text: caption,
         style: {
-          fontSize: captionFontSize,
+          fontSize: captionSize,
           fontFamily: getThemeFont(context, 'body'),
           color: theme.colors.text,
           textAlign: 'center',

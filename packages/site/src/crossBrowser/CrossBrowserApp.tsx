@@ -41,6 +41,7 @@ import '@bendyline/squisq-editor-react/styles';
 import { EditorProvider, PlainHtmlPreview, WysiwygEditor } from '@bendyline/squisq-editor-react';
 import { SAMPLES } from '../samples';
 import { TEMPLATE_SCREENSHOT_FIXTURES } from '../templateScreenshots/templateSamples';
+import { waitForImages, waitForMermaid } from '../reviewWaits';
 import { measureFrame, type SwatchMetrics } from '../swatches/measure';
 
 export interface CrossBrowserCell {
@@ -71,26 +72,6 @@ function publish(state: CrossBrowserState): void {
 const twoFrames = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
-
-/** Wait for Mermaid layers to draw (or fail) so both engines capture them settled. */
-async function waitForMermaid(deadlineMs: number): Promise<void> {
-  const started = performance.now();
-  while (performance.now() - started < deadlineMs) {
-    const frames = Array.from(document.querySelectorAll('.block-layer--mermaid'));
-    if (frames.every((f) => f.querySelector('svg') || f.querySelector('[data-error]'))) return;
-    await sleep(100);
-  }
-}
-
-/** Wait for every image on the page to load or fail. */
-async function waitForImages(deadlineMs: number): Promise<void> {
-  const started = performance.now();
-  while (performance.now() - started < deadlineMs) {
-    const pending = Array.from(document.images).filter((img) => !img.complete);
-    if (pending.length === 0) return;
-    await sleep(100);
-  }
-}
 
 async function loadMarkdown(source: string): Promise<string> {
   const [kind, name] = source.split(':', 2) as [string, string | undefined];
@@ -157,7 +138,7 @@ async function build(
   if (source === 'templates') {
     const theme = resolveTheme(themeId ?? 'standard');
     const slides = Object.entries(TEMPLATE_SCREENSHOT_FIXTURES).flatMap(([id, fixture]) => {
-      const [block] = expandDocBlocks([fixture.block], { theme, viewport });
+      const [block] = expandDocBlocks([fixture], { theme, viewport });
       return block ? [{ id: `template-${id}`, label: id, template: id, block }] : [];
     });
     return { theme, slides: only(slides) };
@@ -199,8 +180,8 @@ export function CrossBrowserApp() {
     let cancelled = false;
     void (async () => {
       await Promise.race([document.fonts.ready, sleep(5000)]);
-      await waitForMermaid(8000);
-      await waitForImages(5000);
+      await waitForMermaid(document, 8000);
+      await waitForImages(document, 5000);
       await twoFrames();
       // Page views lay out lazily (diagrams, data cards); give them a beat.
       await sleep(mode === 'slides' ? 250 : 1200);

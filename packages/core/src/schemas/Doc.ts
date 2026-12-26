@@ -107,9 +107,13 @@ export interface DocDiagnostic {
 export interface Doc {
   /** Canonical pre-projection script used to validate build timing anchors. */
   buildSourceText?: string;
-  /** Projection-only source/timing metadata from the document narration take. */
+  /**
+   * Projection-only source/timing metadata from the document narration take, or
+   * from recordings that play as clips of their own sections.
+   */
   presentationNarration?: {
     sourceText: string;
+    /** The take. Empty when each section has its own recording. */
     src: string;
     startTime: number;
     duration: number;
@@ -159,7 +163,7 @@ export interface Doc {
 
   /**
    * Optional theme identifier. Resolved at render time via `resolveTheme()`.
-   * When omitted, the renderer uses the default theme ('documentary').
+   * When omitted, the renderer uses the default theme (`DEFAULT_THEME_ID`).
    */
   themeId?: string;
 
@@ -234,26 +238,6 @@ export interface Doc {
 }
 
 /**
- * A single block in the doc.
- *
- * Blocks can be flat (audio-synced timeline) or nested (markdown-driven hierarchy).
- * When derived from markdown, a block corresponds to a heading section:
- * - `sourceHeading` references the original MarkdownHeading node
- * - `contents` holds the body markdown between this heading and the next
- * - `children` holds sub-heading blocks (e.g., H2s under an H1)
- *
- * Four adjacent fields carry template information — do not confuse them:
- * - `template` — the *resolved* template id this block renders with.
- * - `templateOverrides` — raw `{[…]}` inline params (always strings).
- * - `templateData` — structured inputs from a data fence / GFM table
- *   (parsed types, not strings).
- * - `sourceAnnotation.template` — the raw *requested* template name for a
- *   standalone-annotation block (before alias resolution).
- * Merge order at render time: template defaults → `templateData` →
- * `templateOverrides`.
- */
-
-/**
  * Provenance for a template tag that an author (usually an LLM) placed in a
  * block's BODY instead of on its heading, and which `markdownToDoc` promoted to
  * the block's template. Ephemeral — like `autoTemplate` — but round-tripped
@@ -286,6 +270,25 @@ export interface AccessoryBlockInfo {
   within?: string;
 }
 
+/**
+ * A single block in the doc.
+ *
+ * Blocks can be flat (audio-synced timeline) or nested (markdown-driven hierarchy).
+ * When derived from markdown, a block corresponds to a heading section:
+ * - `sourceHeading` references the original MarkdownHeading node
+ * - `contents` holds the body markdown between this heading and the next
+ * - `children` holds sub-heading blocks (e.g., H2s under an H1)
+ *
+ * Four adjacent fields carry template information — do not confuse them:
+ * - `template` — the *resolved* template id this block renders with.
+ * - `templateOverrides` — raw `{[…]}` inline params (always strings).
+ * - `templateData` — structured inputs from a data fence / GFM table
+ *   (parsed types, not strings).
+ * - `sourceAnnotation.template` — the raw *requested* template name for a
+ *   standalone-annotation block (before alias resolution).
+ * Merge order at render time: template defaults → `templateData` →
+ * `templateOverrides`.
+ */
 export interface Block {
   /** Optional progressive content reveal. */
   build?: BuildSpec;
@@ -505,7 +508,7 @@ export interface Block {
 
   /**
    * Free-form metadata for heading attribute keys outside the typed registry
-   * (anything that isn't `x` / `y` / `connectsTo` / `startTime` / `duration`).
+   * (`KNOWN_BLOCK_META_KEYS`).
    * Values are raw strings exactly as authored.
    */
   metadata?: Record<string, string>;
@@ -760,7 +763,7 @@ export interface TextFlow {
  * backgrounds. When present it overrides the solid `fill` color.
  *
  * `angle` is in degrees: 0 = top→bottom, 90 = left→right, increasing
- * clockwise. Defaults to 0. Rendered as an SVG `<linearGradient>` in
+ * counter-clockwise. Defaults to 0. Rendered as an SVG `<linearGradient>` in
  * objectBoundingBox units so it scales with the layer's box.
  */
 export interface LinearGradient {
@@ -772,9 +775,6 @@ export interface LinearGradient {
 /** Border line style, mapped to an SVG stroke-dasharray by the renderer. */
 export type BorderStyle = 'solid' | 'dashed' | 'dotted';
 
-/**
- * Shape layer - simple geometric shapes for visual accents.
- */
 /**
  * Repeating SVG pattern fill for a shape (dots, grid, diagonal lines).
  * Rendered as a native `<pattern>` def — fully vector and export-safe.
@@ -802,6 +802,9 @@ export interface ShapeFilter {
   opacity?: number;
 }
 
+/**
+ * Shape layer - simple geometric shapes for visual accents.
+ */
 export interface ShapeLayer extends BaseLayer {
   type: 'shape';
   content: {
@@ -926,7 +929,7 @@ export interface MapLayer extends BaseLayer {
 }
 
 /**
- * Video layer - displays a short video clip, always muted (narration provides audio).
+ * Video layer - displays a short video clip with its own sound, unless the host mutes it.
  *
  * Rendered via an HTML5 <video> element inside <foreignObject>, similar to how
  * ImageLayer uses <img> for Ken Burns effects. clipStart/clipEnd define the window
@@ -972,6 +975,8 @@ export interface VideoLayer extends BaseLayer {
      * playback scheduler re-homes it to the player level). Default false.
      */
     spillover?: boolean;
+    /** Play the picture without its sound (a clip behind a quote). Default false. */
+    muted?: boolean;
     /** Video credit / artist name */
     credit?: string;
     /** License identifier (e.g., 'CC BY-SA 4.0') */
@@ -1351,12 +1356,9 @@ export interface CountUpSpec {
 }
 
 /**
- * Available animation types.
- *
- * The first group is the original vocabulary. The second group arrived with
- * motion profiles (`schemas/Motion.ts`); every one of them is a CSS keyframe
- * animation the offline renderer can seek, except `countUp`, which the text
- * layer derives from the block clock.
+ * Available animation types. Each is a CSS keyframe animation the offline
+ * renderer can seek, except `countUp`, which the text layer derives from the
+ * block clock.
  */
 export type AnimationType =
   | 'none'
@@ -1557,7 +1559,8 @@ export function getSegmentAtTime(audio: AudioTrack, time: number): number {
 const BLOCK_START_TOLERANCE = 0.001;
 
 /**
- * Find which block should be visible at a given time.
+ * Find which block should be visible at a given time. In a gap and after the
+ * end, the block that began last stays on screen.
  */
 export function getBlockAtTime(blocks: Block[], time: number): Block | null {
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -1569,7 +1572,11 @@ export function getBlockAtTime(blocks: Block[], time: number): Block | null {
       return block;
     }
   }
-  return blocks[0] || null;
+  let latest: Block | null = null;
+  for (const block of blocks) {
+    if (block.startTime <= time && (!latest || block.startTime >= latest.startTime)) latest = block;
+  }
+  return latest ?? blocks[0] ?? null;
 }
 
 /**

@@ -22,7 +22,6 @@ import type { ContentBuildPlan } from './builds.js';
 import type {
   HtmlElement,
   MarkdownBlockNode,
-  MarkdownCodeBlock,
   MarkdownInlineNode,
   MarkdownList,
   MarkdownNode,
@@ -36,6 +35,7 @@ import { isSvgIslandLang } from '../markdown/svgIsland.js';
 import { findBlockVideoEmbed } from '../markdown/videoEmbed.js';
 import { matchNumberHighlight } from '../recommend/numberHighlight.js';
 import { isStandaloneHtmlVideo } from './mediaAnnotations.js';
+import { findArtFence } from './artFence.js';
 import {
   mediaEditValuesFromAttributes,
   parseMediaEdits,
@@ -96,8 +96,6 @@ export interface EmbeddedVideo {
   /** The clip's whole edit recipe (`data-squisq-video-*`), when it has one. */
   edits?: MediaEdits;
 }
-
-const VIDEO_FILE_RE = /\.(?:webm|mp4|mov|m4v|ogv)(?:[?#].*)?$/i;
 
 /** An inline `<video>`/`<audio>` tag (or its `<source>`/`<track>`/closing tag). */
 const INLINE_MEDIA_TAG_RE = /^<\/?(?:video|audio|source|track)\b/i;
@@ -198,7 +196,7 @@ export function isPictureParagraph(node: MarkdownBlockNode): boolean {
   let pictures = 0;
   for (const child of node.children) {
     if (child.type === 'image') {
-      if (!VIDEO_FILE_RE.test(child.url) && mediaKindForUrl(child.url)) return false;
+      if (mediaKindForUrl(child.url) === 'audio') return false;
       pictures += 1;
     } else if (child.type === 'htmlInline') {
       const elements = child.htmlChildren.filter(
@@ -239,7 +237,7 @@ export function extractConceptItems(contents?: MarkdownBlockNode[]): string[] {
   const items: string[] = [];
   for (const node of contents ?? []) {
     if (node.type !== 'list') continue;
-    for (const item of (node as MarkdownList).children) {
+    for (const item of node.children) {
       const own = item.children
         .filter((child) => child.type !== 'list')
         .map(flat)
@@ -337,8 +335,7 @@ export function renderInlineHtml(nodes: MarkdownInlineNode[]): string {
         case 'inlineMath':
           return escapeInlineHtml(`$${node.value}$`);
         // A slide shows no footnote marker: the footnote goes to the speaker
-        // notes (PPTX export), and `[^note]` printed as text told the
-        // audience nothing.
+        // notes (PPTX export).
         case 'footnoteReference':
           return '';
         case 'linkReference':
@@ -483,8 +480,7 @@ export function renderMarkdownBlocksHtml(
         return `<pre><code>${escapeInlineHtml(node.value)}</code></pre>`;
       case 'definition':
         return '';
-      // Footnotes belong in the presenter's notes, not on the slide, as in
-      // the PPTX export; drawn here, the definition read as stray body text.
+      // Footnotes belong in the presenter's notes, not on the slide.
       case 'footnoteDefinition':
         return '';
       default: {
@@ -530,7 +526,7 @@ export function extractRichListItems(contents?: MarkdownBlockNode[]): RichListIt
   const items: RichListItem[] = [];
   for (const node of contents) {
     if (node.type !== 'list') continue;
-    for (const item of (node as MarkdownList).children) {
+    for (const item of node.children) {
       const text = extractPlainText(item).trim();
       if (!text) continue;
       const html = renderListItemHtml(item.children);
@@ -632,7 +628,8 @@ export function extractFirstImage(contents: MarkdownBlockNode[] | undefined): Fi
  * Recorder output is raw HTML (`<video src="...">`), sometimes with a
  * nested `<source>`. Direct markdown links/images to video files are also
  * accepted. Hosted watch-page/iframe URLs are deliberately excluded: an
- * HTML5 VideoLayer cannot play those URLs directly.
+ * HTML5 VideoLayer cannot play those URLs directly. A file named twice counts
+ * once, unless each tag plays another part of it.
  */
 export function extractEmbeddedVideos(
   contents: MarkdownBlockNode[] | undefined,
@@ -643,8 +640,10 @@ export function extractEmbeddedVideos(
   const seen = new Set<string>();
 
   const add = (video: EmbeddedVideo): void => {
-    if (!video.src || found.length >= limit || seen.has(video.src)) return;
-    seen.add(video.src);
+    const { src, clipStart, clipEnd, cuts } = video;
+    const part = JSON.stringify([src, clipStart ?? 0, clipEnd, cuts]);
+    if (!src || found.length >= limit || seen.has(part)) return;
+    seen.add(part);
     found.push(video);
   };
 
@@ -663,13 +662,24 @@ export function extractEmbeddedVideos(
     return undefined;
   }
 
-  function walk(node: unknown): void {
+  /** On one line, `<video><source></video>` parses as three sibling tags. */
+  function followingSource(following: readonly unknown[]): string | undefined {
+    for (const node of following) {
+      const { rawHtml, htmlChildren } = (node ?? {}) as Record<string, unknown>;
+      if (typeof rawHtml === 'string' && /^<\/video\b/i.test(rawHtml)) return undefined;
+      const src = nestedSource(htmlChildren);
+      if (src) return src;
+    }
+    return undefined;
+  }
+
+  function walk(node: unknown, following: readonly unknown[]): void {
     if (found.length >= limit || !node || typeof node !== 'object') return;
     const n = node as Record<string, unknown>;
 
     if (n.type === 'htmlElement' && n.tagName === 'video') {
       const attrs = n.attributes as Record<string, string> | undefined;
-      const src = attrs?.src || nestedSource(n.children);
+      const src = attrs?.src || nestedSource(n.children) || followingSource(following);
       if (src) {
         const startAt = attrs?.['data-squisq-video-start-at']
           ? parseTimeSeconds(attrs['data-squisq-video-start-at'])
@@ -696,7 +706,7 @@ export function extractEmbeddedVideos(
     } else if (
       (n.type === 'link' || n.type === 'image') &&
       typeof n.url === 'string' &&
-      VIDEO_FILE_RE.test(n.url)
+      mediaKindForUrl(n.url) === 'video'
     ) {
       add({
         src: n.url,
@@ -707,11 +717,12 @@ export function extractEmbeddedVideos(
       });
     }
 
-    if (Array.isArray(n.children)) n.children.forEach(walk);
-    if (Array.isArray(n.htmlChildren)) n.htmlChildren.forEach(walk);
+    const { children, htmlChildren } = n;
+    if (Array.isArray(children)) children.forEach((child, i) => walk(child, children.slice(i + 1)));
+    if (Array.isArray(htmlChildren)) htmlChildren.forEach((child) => walk(child, following));
   }
 
-  contents.forEach(walk);
+  for (const node of contents) walk(node, []);
   return found;
 }
 
@@ -720,6 +731,25 @@ export function extractFirstEmbeddedVideo(
   contents: MarkdownBlockNode[] | undefined,
 ): EmbeddedVideo | null {
   return extractEmbeddedVideos(contents, 1)[0] ?? null;
+}
+
+/** Whether a body holds a clip or recording: one in image syntax, or a media tag. */
+function playsMedia(nodes: readonly unknown[], kinds: readonly ('audio' | 'video')[]): boolean {
+  return nodes.some((node) => {
+    const { type, url, tagName, children, htmlChildren } = node as {
+      type?: string;
+      url?: string;
+      tagName?: string;
+      children?: unknown[];
+      htmlChildren?: unknown[];
+    };
+    const kind = type === 'image' ? mediaKindForUrl(url ?? '') : tagName;
+    return (
+      kinds.some((wanted) => wanted === kind) ||
+      playsMedia(children ?? [], kinds) ||
+      playsMedia(htmlChildren ?? [], kinds)
+    );
+  });
 }
 
 /** Extract table data (headers, rows, alignment) from block contents. */
@@ -754,10 +784,7 @@ function blockquoteLines(contents?: MarkdownBlockNode[]): string[] {
     .filter(Boolean);
 }
 
-/**
- * First blockquote's plain text, or ''. Its paragraphs are joined by a
- * space: read straight off the tree they ran together ("…moved on.— Ada").
- */
+/** First blockquote's plain text, or ''. Its paragraphs are joined by a space. */
 export function extractBlockquoteText(contents?: MarkdownBlockNode[]): string {
   return blockquoteLines(contents).join(' ');
 }
@@ -770,9 +797,7 @@ const ATTRIBUTION_TAIL = /^(.*[.!?…]["”’')\]]?)\s+(?:[—–―]|-{2,})\s*
 /**
  * The first blockquote as what was said and who said it. Markdown has no
  * syntax for an attribution, so authors write the convention: a last line (or
- * the end of the last line) that opens with a dash. Read as part of the
- * quote, it was set in the quote's own type and then repeated beneath it by
- * a template's `attribution`.
+ * the end of the last line) that opens with a dash.
  */
 export function extractBlockquote(contents?: MarkdownBlockNode[]): {
   text: string;
@@ -792,7 +817,9 @@ function firstParagraph(
   contents: MarkdownBlockNode[] | undefined,
 ): { node: Extract<MarkdownBlockNode, { type: 'paragraph' }>; index: number } | null {
   if (!contents) return null;
-  const index = contents.findIndex((node) => node.type === 'paragraph');
+  const index = contents.findIndex(
+    (node) => node.type === 'paragraph' && !isMaterializedMediaNode(node),
+  );
   if (index < 0) return null;
   return {
     node: contents[index] as Extract<MarkdownBlockNode, { type: 'paragraph' }>,
@@ -840,7 +867,9 @@ function bodyWithoutParagraphStat(
     .map((node, index) =>
       index === paragraphIndex
         ? removeStatPhrase(paragraphText, start, end)
-        : extractPlainText(node).trim(),
+        : isMaterializedMediaNode(node)
+          ? ''
+          : extractPlainText(node).trim(),
     )
     .filter(Boolean)
     .join('\n')
@@ -1195,21 +1224,16 @@ export function autoTemplatePreservesContent(
     case 'photoGrid': {
       const images = extractImages(nodes);
       if (images.length < 2 || images.length > 4) return false;
-      const bodyText = normalizeCoverageText(extractBodyPlainText(nodes));
-      const representedText = normalizeCoverageText(
-        images
-          .map((image) => image.alt)
-          .filter(Boolean)
-          .join(' '),
-      );
-      return bodyText === '' || bodyText === representedText;
+      if (playsMedia(nodes, ['audio', 'video'])) return false;
+      return normalizeCoverageText(extractBodyPlainText(nodes)) === '';
     }
     case 'videoWithCaption': {
-      // Exactly one video — a clip or a hosted player — and no other prose.
+      // Exactly one video — a clip or a hosted player — and no other media or prose.
       // A hosted video paragraph is never body text, so a section that is
       // only that link has an empty body.
       const videos = extractEmbeddedVideos(nodes);
       if (videos.length + extractHostedVideos(nodes).length !== 1) return false;
+      if (extractImages(nodes, 1).length > 0 || playsMedia(nodes, ['audio'])) return false;
       const bodyText = normalizeCoverageText(extractBodyPlainText(nodes));
       return bodyText === normalizeCoverageText(videos[0]?.alt ?? '');
     }
@@ -1259,8 +1283,7 @@ export function deriveTemplateInputs(
       // The heading names the speaker and the body is the message — the
       // natural authoring form (`## Ada Lovelace {[transcript]}` + a
       // paragraph). An explicit `speaker=` / `text=` param still wins because
-      // coerced overrides are merged after derived inputs. Without this the
-      // template rendered an empty bubble for every Markdown-authored beat.
+      // coerced overrides are merged after derived inputs.
       const text = extractBlockquoteText(contents) || bodyText;
       if (!text && !headingText) {
         return placeholders ? { speaker: 'Speaker', text: 'Message' } : null;
@@ -1285,7 +1308,7 @@ export function deriveTemplateInputs(
       return { quote: headingText };
     }
     case 'fullBleedQuote': {
-      // These templates take `text` (not `quote`).
+      // This template takes `text` (not `quote`).
       const text = extractBlockquoteText(contents) || bodyText || headingText;
       return { text };
     }
@@ -1327,8 +1350,7 @@ export function deriveTemplateInputs(
       return { fact: headingText, explanation: bodyText };
     case 'twoColumn': {
       // The columns come from `left=`/`right=` params, or from a body list of
-      // exactly two items; the heading is the header band above them (it was
-      // silently dropped before).
+      // exactly two items; the heading is the header band above them.
       const columns = twoColumnsFromList(contents);
       if (!headingText && !columns) return placeholders ? {} : null;
       return { ...(headingText ? { header: headingText } : {}), ...columns };
@@ -1376,7 +1398,12 @@ export function deriveTemplateInputs(
       const items = listed.length
         ? listed
         : (onlyProse ? (contents ?? []) : [])
-            .filter((node) => node.type === 'paragraph' && !isPictureParagraph(node))
+            .filter(
+              (node) =>
+                node.type === 'paragraph' &&
+                !isPictureParagraph(node) &&
+                !isMaterializedMediaNode(node),
+            )
             .map((node) => extractPlainText(node).trim())
             .filter(Boolean);
       if (items.length > 0) {
@@ -1533,6 +1560,8 @@ export function deriveTemplateInputs(
         videoSrc: video.src,
         posterSrc: video.posterSrc,
         videoAlt: video.alt || headingText,
+        ...(video.clipStart != null ? { clipStart: video.clipStart } : {}),
+        ...(video.clipEnd != null ? { clipEnd: video.clipEnd } : {}),
         caption: headingText,
       };
     }
@@ -1552,12 +1581,11 @@ export function deriveTemplateInputs(
     case 'diagram': {
       // Nodes/edges from an ASCII-art fence in the body (the fence itself
       // stays in `contents`, untouched, so round-trips are lossless).
-      const fences = (contents ?? []).filter((n): n is MarkdownCodeBlock => n.type === 'code');
-      const fence =
-        fences.length === 1 && isEligibleAsciiFenceLang(fences[0].lang) ? fences[0] : undefined;
-      const detection = fence
-        ? detectAsciiDiagram(fence.value, { explicit: isExplicitDiagramLang(fence.lang) })
-        : undefined;
+      const fence = findArtFence(contents);
+      const detection =
+        fence && isEligibleAsciiFenceLang(fence.lang)
+          ? detectAsciiDiagram(fence.value, { explicit: isExplicitDiagramLang(fence.lang) })
+          : undefined;
       if (!detection?.isDiagram || !detection.diagram) return placeholders ? {} : null;
       const { nodes, edges } = asciiDiagramToTemplateData(detection.diagram);
       return { nodes, edges, ...(headingText ? { title: headingText } : {}) };
@@ -1566,12 +1594,11 @@ export function deriveTemplateInputs(
       // Tracks/events from a spatial ASCII timeline fence. Calling this case
       // already implies author/template intent, so accept the detector's
       // explicit one-event form even when the fence itself is untagged.
-      const fences = (contents ?? []).filter((n): n is MarkdownCodeBlock => n.type === 'code');
-      const fence =
-        fences.length === 1 && isEligibleAsciiTimelineFenceLang(fences[0].lang)
-          ? fences[0]
+      const fence = findArtFence(contents);
+      const detection =
+        fence && isEligibleAsciiTimelineFenceLang(fence.lang)
+          ? detectAsciiTimeline(fence.value, { explicit: true })
           : undefined;
-      const detection = fence ? detectAsciiTimeline(fence.value, { explicit: true }) : undefined;
       if (!detection?.isTimeline || !detection.timeline) return placeholders ? {} : null;
       const { tracks, links } = asciiTimelineToTemplateData(detection.timeline);
       return { tracks, links, ...(headingText ? { title: headingText } : {}) };
@@ -1579,18 +1606,19 @@ export function deriveTemplateInputs(
     case 'tree': {
       // Items from an ASCII tree fence, or a nested markdown bullet list when
       // the author explicitly annotates a listed body. The fence/list stays
-      // in `contents`, so round-trips are lossless.
-      const fences = (contents ?? []).filter((n): n is MarkdownCodeBlock => n.type === 'code');
-      const fence =
-        fences.length === 1 && isEligibleTreeFenceLang(fences[0].lang) ? fences[0] : undefined;
-      if (fence) {
-        const detection = detectTree(fence.value, { explicit: isExplicitTreeLang(fence.lang) });
+      // in `contents`, so round-trips are lossless. Plain indentation is the
+      // tree too, unless a list could be it.
+      const fence = findArtFence(contents);
+      const list = findFirstList(contents);
+      if (fence && isEligibleTreeFenceLang(fence.lang)) {
+        const detection = detectTree(fence.value, {
+          explicit: !list || isExplicitTreeLang(fence.lang),
+        });
         if (detection.isTree && detection.tree) {
           const { items } = treeToTemplateData(detection.tree);
           return { items, ...(headingText ? { title: headingText } : {}) };
         }
       }
-      const list = findFirstList(contents);
       if (list) {
         const { items } = treeToTemplateData(treeFromMarkdownList(list));
         if (items.length > 0) return { items, ...(headingText ? { title: headingText } : {}) };

@@ -82,11 +82,4 @@ describe('createWorkerCalcEngine (local transport)', () => {
     worker.dispose();
     local.dispose();
   });
-
-  it('propagates worker-side failures as rejections', async () => {
-    const engine = await workerEngine();
-    // loadWorkbook not called → mutations are ignored, requests error.
-    await expect(engine.getCells([{ sheet: 'S', row: 0, col: 0 }])).resolves.toBeTruthy();
-    engine.dispose();
-  });
 });

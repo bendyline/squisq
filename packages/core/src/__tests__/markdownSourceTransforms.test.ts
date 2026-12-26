@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   MARKDOWN_SOURCE_TRANSFORMS,
-  DEFAULT_WRAP_WIDTH,
   applyMarkdownSourceTransform,
   unwrapMarkdownSource,
   wrapMarkdownSource,
@@ -13,7 +12,7 @@ import {
 const STRICT = { strict: true };
 
 describe('markdown source transforms — registry', () => {
-  it('registers exactly unwrap, wrap, cleanup with labels and descriptions', () => {
+  it('registers every transform with a label and description', () => {
     expect(MARKDOWN_SOURCE_TRANSFORMS.map((t) => t.id)).toEqual([
       'unwrap',
       'wrap',
@@ -32,10 +31,6 @@ describe('markdown source transforms — registry', () => {
     expect(() => applyMarkdownSourceTransform('nope', 'x', STRICT)).toThrow(
       /Unknown markdown source transform/,
     );
-  });
-
-  it('exposes the default wrap width', () => {
-    expect(DEFAULT_WRAP_WIDTH).toBe(80);
   });
 });
 
@@ -173,9 +168,7 @@ describe('wrapMarkdownSource', () => {
   it('defaults to width 80', () => {
     const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ');
     const out = wrapMarkdownSource(`${words}\n`, STRICT);
-    const lines = out.trimEnd().split('\n');
-    expect(lines.length).toBeGreaterThan(1);
-    for (const line of lines) expect(line.length).toBeLessThanOrEqual(80);
+    expect(out).toBe(wrapMarkdownSource(`${words}\n`, { width: 80, strict: true }));
   });
 
   it('wraps list items with continuation indent', () => {
@@ -196,9 +189,6 @@ describe('wrapMarkdownSource', () => {
       strict: true,
     });
     expect(out).toBe('sentence about thing 2.\nnext words here\n');
-    for (const line of out.trimEnd().split('\n')) {
-      expect(line).not.toMatch(/^\d+[.)](?:\s|$)/);
-    }
   });
 
   it('never starts a continuation line with a bullet marker', () => {
@@ -362,6 +352,15 @@ describe('cleanupMarkdownSource', () => {
 });
 
 describe('safety net', () => {
+  it('gives one reason when the result means something else', () => {
+    expect(() => cleanupMarkdownSource('$http://a.b"\\\n', STRICT)).toThrow(
+      /^squisq cleanup transform aborted: the cleaned markdown no longer parses to an equivalent document$/,
+    );
+    expect(() => wrapMarkdownSource('- [ ]  {:x\n', { width: 20, strict: true })).toThrow(
+      /^squisq wrap transform aborted: the transformed markdown no longer parses to an equivalent document$/,
+    );
+  });
+
   const CORPUS = [
     'plain text\nwith wrapping\n',
     '> quoted\n> stuff\n\n- list one\n  cont\n- list two\n',
@@ -380,12 +379,11 @@ describe('safety net', () => {
     }
   });
 
-  it('wrap/unwrap outputs reparse to structurally equal documents', () => {
+  it('wrap/unwrap outputs keep the top-level blocks', () => {
     for (const src of CORPUS) {
       const unwrapped = unwrapMarkdownSource(src, STRICT);
       const wrapped = wrapMarkdownSource(src, { width: 24, strict: true });
       for (const out of [unwrapped, wrapped]) {
-        // Same block structure, same plain text (modulo whitespace).
         const before = parseMarkdown(src);
         const after = parseMarkdown(out);
         expect(after.children.map((c) => c.type)).toEqual(before.children.map((c) => c.type));

@@ -21,14 +21,12 @@ someone said.
 
 - **Heading** — the display text, set in capitals and sized as large as the frame allows, less a
   small margin. The title wraps only between words, never inside one.
-- **`imageSrc=`** — an optional full-bleed photo. A soft bloom tinted from the theme's background
-  sits behind the words so they stay legible over any picture.
-- **Body** — never drawn. Big Text shows the heading alone; anything you write below it feeds the
-  slide's timing and the [Narrate](../guide/display-modes.md#narrate) teleprompter, and stays in
+- **The first image** in the body — an optional full-bleed photo; `imageSrc=` names one in the tag
+  instead. A soft bloom tinted from the theme's background sits behind the words so they stay
+  legible over any picture.
+- **Body text** — never drawn. Big Text shows the heading alone; anything you write below it feeds
+  the slide's timing and the [Narrate](../guide/display-modes.md#narrate) teleprompter, and stays in
   Word, PDF, and EPUB exports.
-
-Set the photo with `imageSrc=`. In a slideshow, an image in the body is not used as the
-background — it appears in a framed box below the shrunken title instead.
 
 ## Examples
 
@@ -72,16 +70,9 @@ Big Text takes its face and colors from the theme, so the same words change char
 template-params
 ```
 
-Two more values shape the layout. They aren't in the parameter catalog yet, so
-`squisq validate` reports them as unknown inputs, but the block reads them:
-
-| Parameter   | What it does                                                                                               | Values                     |
-| ----------- | ---------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `placement` | Where the title sits: the whole frame (default), or the top or bottom half                                 | `center`, `upper`, `lower` |
-| `backdrop`  | What keeps the title legible over the photo: the tinted bloom (default) or a frosted plate. Needs an image | `bloom`, `frosted`         |
-
-`ambientMotion` defaults to a slow zoom in whenever there's an image. `imageTreatment` (`none`,
-`mono`, `duotone`, `warm`, `cool`) regrades the photo for this block.
+`backdrop` needs an image or a video. `ambientMotion` defaults to a slow zoom in whenever there's
+an image. `imageTreatment` (`none`, `mono`, `duotone`, `warm`, `cool`) regrades the photo for this
+block.
 
 ## Tips
 

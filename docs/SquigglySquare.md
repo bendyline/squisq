@@ -30,9 +30,9 @@ Where `{[…]}` is recognized
 | A standalone body paragraph that is _exactly_ `{[templateName …]}` (not a media name) | Heading-less template block (see **Standalone annotations**) |
 | A body paragraph that is _exactly_ `{[audio …]}`, `{[video …]}`, or `{[media …]}`     | Timed media clip (see below)                                 |
 | Trailing on a child heading of a `{[drawing]}` / `{[layout]}` block                   | Shape / layer primitive (see **Drawings**)                   |
-| Anywhere in text, when the token resolves to a known FontAwesome icon                 | Inline icon (see **Inline icons**)                           |
+| Anywhere else in text, when the token resolves to a known FontAwesome icon            | Inline icon (see **Inline icons**)                           |
 
-Anywhere else, `{[…]}` is left as literal text — and `squisq validate` flags it with an `unparsed-annotation` diagnostic so the mistake is visible. A **top-level** paragraph that is exactly `{[templateName …]}` is now recognized as a standalone template block (see [Standalone annotations](#standalone-annotations)); a `{[…]}` paragraph **nested inside a list item, blockquote, or table cell is still not** — those keep warning, so author slides as headings or top-level standalone paragraphs.
+Anywhere else, `{[…]}` is left as literal text — and `squisq validate` flags it with an `unparsed-annotation` diagnostic so the mistake is visible. A **top-level** paragraph that is exactly `{[templateName …]}` is a standalone template block (see [Standalone annotations](#standalone-annotations)); a `{[…]}` paragraph **nested inside a list item, blockquote, or table cell is still not** — those keep warning, so author slides as headings or top-level standalone paragraphs.
 
 Examples
 
@@ -53,7 +53,7 @@ Examples
 ![Sunset](c.jpg)
 ```
 
-- A body-level media clip (the only `{[…]}` form recognized outside a heading):
+- A body-level media clip:
 
 ```markdown
 ## Narrated section
@@ -72,20 +72,22 @@ The same value grammar applies to both annotation forms — `{[templateName key=
 - To include a double quote inside a value, wrap the value in single quotes (or vice versa): `caption='She said "hello"'`. Backslash escaping (`caption="She said \"hello\""`) is also accepted, but values containing both quote characters are best avoided in markdown source.
 - Headings are still markdown text, so markdown-significant characters inside values (`*`, `_`, `` ` ``, `~`) must be backslash-escaped when authoring by hand: `text="a \*starred\* word"`. The serializer emits these escapes automatically; they resolve back to bare characters on parse.
 - On save, values are canonicalized: double quotes preferred, single quotes used when the value itself contains a double quote, quotes omitted when not needed.
+- A word without an `=` sets nothing: `{[imageWithCaption isTitle]}` leaves the option off, so write `isTitle=true`. The word is kept on save, and `squisq validate` reports it as `ignored-word`.
+- A Pandoc-style block holds only `#id`, `.class` and `key=value` entries. Any other text in braces at the end of a heading, as in `## GET /users/{id}`, is heading text.
 - An accidental doubled closer (`…]}]}` or a stray trailing `]`) is tolerated by the parser; the canonical form has exactly one `]}`.
 
 How the annotation is handled
 
-- The Markdown parser emits a `TemplateAnnotationNode` on the heading (`heading.templateAnnotation`) with `template` and `attributes: Record<string,string>`.
-- When converting to a `Doc` (`markdownToDoc`), every heading becomes a `Block`; the annotation's template name is resolved (through legacy aliases) onto `block.template`, and the raw params land on `block.templateOverrides`. At render time the effective template input is merged as: block fields → structured body data (`block.templateData`) → `{[…]}` params. The `{[…]}` params are **coerced to their typed shape** on the way in (see [Inline attribute coercion](#inline-attribute-coercion)) — e.g. `center="47.6,-122.3"` becomes `{ lat, lng }` — while `block.templateOverrides` itself stays raw strings for lossless round-tripping. Template functions receive the merged, coerced input and render `Layer[]`.
-- Params whose keys are known **block-meta keys** (`duration`, `startTime`, `x`, `y`, `connectsTo`, `transition`, `transitionDuration`, `transitionDirection`) are _also_ coerced onto the block's typed fields — so `{[quote duration=8]}` works. When the same key appears in both the squiggly annotation and the Pandoc `{…}` block, the Pandoc value wins.
+- The Markdown parser puts the annotation on the heading (`heading.templateAnnotation`) with `template` and `params: Record<string,string>`.
+- When converting to a `Doc` (`markdownToDoc`), every heading becomes a `Block`; the annotation's template name is resolved (through its aliases) onto `block.template`, and the raw params land on `block.templateOverrides`. At render time the effective template input is merged as: block fields → structured body data (`block.templateData`) → `{[…]}` params. The `{[…]}` params are **coerced to their typed shape** on the way in (see [Inline attribute coercion](#inline-attribute-coercion)) — e.g. `center="47.6,-122.3"` becomes `{ lat, lng }` — while `block.templateOverrides` itself stays raw strings for lossless round-tripping. Template functions receive the merged, coerced input and render `Layer[]`.
+- Params whose keys are known **block-meta keys** (`duration`, `startTime`, `x`, `y`, `connectsTo`, `transition`, `transitionDuration`, `transitionDirection`, `build`, `buildEffect`, `buildDuration`, `buildPrevious`, `slideLayout`, `supportingSlides`, `slideCount`) are _also_ coerced onto the block's typed fields — so `{[quote duration=8]}` works. When the same key appears in both the squiggly annotation and the Pandoc `{…}` block, the Pandoc value wins.
 - Pandoc attributes map to the block too: `{#id}` pins the block id (generated ids are slugified heading text, deduped with `-2`, `-3`, …; pinned ids are reserved so later slugs don't collide), `.class` tokens land on `block.classes`, and unrecognized `key=value` pairs land on `block.metadata`.
-- Content before the first heading becomes a heading-less "preamble" block. The first H1 also seeds an auto-generated cover (`doc.startBlock`) with the H1 text as title, the following paragraph as subtitle, and the document's first image as hero (disable via `markdownToDoc(…, { generateCoverBlock: false })`).
+- Content before the first heading becomes a heading-less "preamble" block. The document also gets an auto-generated cover (`doc.startBlock`): the frontmatter `title`, else the first of the shallowest headings, else the file name, as title; the frontmatter `subtitle`, else the paragraph after that heading, as subtitle; and the document's first image as hero (disable via `markdownToDoc(…, { generateCoverBlock: false })`).
 - The editor extension `HeadingWithTemplate` preserves annotations inside headings and round-trips them between Tiptap and Markdown.
 
 Registering custom templates
 
-- Custom templates travel **with the document**, not through a global registry. Author them in the editor (Template picker → create custom template); they are stored in the `squisq-custom-templates` frontmatter key (a compact single-line JSON object keyed by template name) and surfaced as `Doc.customTemplates`. The expansion pipeline merges them via `buildRegistry(doc.customTemplates)` before walking blocks, so a heading annotated `{[myTemplate]}` resolves against a doc-defined template named `myTemplate`. There is no global `registerTemplate()` function.
+- Custom templates travel **with the document**, not through a global registry. Author them in the editor (Template picker → create custom template); they are stored in the `squisq-custom-templates` frontmatter key (a compact single-line JSON object keyed by template name) and surfaced as `Doc.customTemplates`. The expansion pipeline merges them via `buildRegistry(doc.customTemplates)` before walking blocks, so a heading annotated `{[my-template]}` resolves against a doc-defined template named `my-template`. There is no global `registerTemplate()` function.
 - A custom template's `name` must be a slug (lowercase alphanumerics and hyphens). Built-in names always win on collision — a custom definition cannot shadow `title` or `diagram`.
 - A custom template's content is a `Layer[]` whose text/image fields may carry placeholder tokens resolved against the block at render time (grammar v2):
   - **Block tokens** — `{title}`, `{content}`, `{children}` (comma-joined child titles), `{image:N}` (the Nth body image — URL in `ImageLayer.content.src`, alt text in text content), and `{attr:key}` (reads the block's `{[…]}` annotation attribute `key`, falling back to structured data then metadata).
@@ -95,7 +97,8 @@ Registering custom templates
 
 Built-in template types
 
-Below is a concise reference of built-in templates (names match the `template`
+Below is a concise reference of most built-in templates; the
+[block gallery](blocks/index.md) has a page for each one (names match the `template`
 property used in annotations, and the attribute keys map 1:1 to the template's
 input fields — there is no attribute renaming at render time). Fields marked
 _(required)_ must be supplied by the annotation, a data fence, or (where noted)
@@ -246,8 +249,7 @@ doc-wide persistent layers), and `imageTreatment` (`none` | `mono` | `duotone`
   - Inputs: `text`, `backgroundVideo` _(required; `backgroundVideo` is `{ src, posterSrc?, alt, clipStart, clipEnd }` — supply via a data fence)_, `attribution`
   - Usage: combination of video + pull-quote
 
-Legacy aliases — documents written before the "Block" suffix was dropped keep
-parsing: `titleBlock` → `title`, `quoteBlock` → `quote`, `mapBlock` → `map`,
+Accepted aliases: `titleBlock` → `title`, `quoteBlock` → `quote`, `mapBlock` → `map`,
 `listBlock` → `list`, `diagramBlock` / `diagramNode` → `diagram`. Aliases are
 resolved everywhere a template name is looked up; the canonical short id is
 what serializers write.
@@ -256,7 +258,9 @@ what serializers write.
 
 A template annotation doesn't always need a heading to ride on. A **standalone
 annotation** — a top-level paragraph whose entire trimmed text is exactly
-`{[templateName key=value …]}` — becomes a **heading-less template block**. The
+`{[templateName key=value …]}` — becomes a **heading-less template block**, unless
+it is the only annotation in the body of an unannotated heading and nothing follows
+it: then it annotates that heading. The
 body nodes that follow it, up to the next heading _or_ the next standalone
 annotation, become that block's contents. This is the body-level analog of the
 trailing heading annotation: same grammar, same quoting/escaping, same
@@ -287,7 +291,7 @@ center:
 Here the paragraph is the whole block; the `yaml data` fence right after it
 feeds the same block's `map` template (fences attach to standalone blocks
 exactly as they do to heading blocks). The nested `center` mapping is the
-[one-level YAML nesting](#structured-data-fences) shipped this release.
+[one-level YAML nesting](#structured-data-fences).
 
 Notes and caveats:
 
@@ -307,8 +311,8 @@ Notes and caveats:
 
 ## Inline attribute coercion
 
-`{[…]}` params always arrive as strings, but the built-in templates now
-**coerce typed inputs inline**, so simple scalar/tuple values no longer need a
+`{[…]}` params always arrive as strings, but the built-in templates
+**coerce typed inputs inline**, so simple scalar/tuple values need no
 data fence. `{[map center="47.6,-122.3" zoom=9]}` renders a real map;
 `{[twoColumn left="Espresso|Bold" right="Filter|Smooth"]}` renders two
 labelled columns. Coercion is driven by a per-template descriptor table
@@ -317,17 +321,17 @@ keys always pass through untouched, and a value that fails to coerce keeps its
 raw string (and surfaces an `invalid-input-value` diagnostic) — coercion is
 never lossy.
 
-| Coercion kind | Inline form                   | Becomes                     | Used by (examples)                                                                 |
-| ------------- | ----------------------------- | --------------------------- | ---------------------------------------------------------------------------------- |
-| `string`      | `caption="Beach at sunset"`   | the string                  | most text inputs                                                                   |
-| `number`      | `zoom=9`, `leftValue=42`      | a number                    | `map.zoom`, `comparisonBar.left/rightValue`, `leftFeature.imageWidth`, video clips |
-| `boolean`     | `isTitle=true`, `useTopLayer` | a boolean (bare key → true) | `imageWithCaption.isTitle`, `useTopLayer`/`useBottomLayer`                         |
-| `latLng`      | `center="47.6,-122.3"`        | `{ lat, lng }`              | `map.center`                                                                       |
-| `labeledPair` | `left="Espresso\|Bold"`       | `{ label, sublabel? }`      | `twoColumn.left`, `twoColumn.right`                                                |
-| `stringList`  | `images="a.jpg,b.jpg"`        | `string[]`                  | `photoGrid.images`, `dataTable.headers`                                            |
+| Coercion kind | Inline form                 | Becomes                | Used by (examples)                                                                 |
+| ------------- | --------------------------- | ---------------------- | ---------------------------------------------------------------------------------- |
+| `string`      | `caption="Beach at sunset"` | the string             | most text inputs                                                                   |
+| `number`      | `zoom=9`, `leftValue=42`    | a number               | `map.zoom`, `comparisonBar.left/rightValue`, `leftFeature.imageWidth`, video clips |
+| `boolean`     | `isTitle=true`              | a boolean              | `imageWithCaption.isTitle`, `useTopLayer`/`useBottomLayer`                         |
+| `latLng`      | `center="47.6,-122.3"`      | `{ lat, lng }`         | `map.center`                                                                       |
+| `labeledPair` | `left="Espresso\|Bold"`     | `{ label, sublabel? }` | `twoColumn.left`, `twoColumn.right`                                                |
+| `stringList`  | `images="a.jpg,b.jpg"`      | `string[]`             | `photoGrid.images`, `dataTable.headers`                                            |
 
-Closed-enum inputs (`captionPosition`, `ambientMotion`, `mapStyle`,
-`dateEvent.mood`, `imageTreatment`) are validated against their allowed values
+Closed-enum inputs (such as `captionPosition`, `ambientMotion`, `mapStyle`,
+`dateEvent.mood` and `imageTreatment`) are validated against their allowed values
 inline — an out-of-set value is flagged `invalid-input-value`.
 
 **Caveat — `photoGrid images`.** `images="a.jpg,b.jpg"` coerces to a string
@@ -343,23 +347,12 @@ in a data fence.
 Unannotated headings don't always stay on the structural default
 (`sectionHeader`). By default, `markdownToDoc` inspects each unannotated
 heading's body for one strong content signal and applies the matching
-template, deriving its inputs from that body:
+template, deriving its inputs from that body. The guide's
+[automatic templates](guide/markup.md#automatic-templates) table lists the
+signals and the template each one picks.
 
-| Body signal (checked in this order)                    | Auto-picked template                         |
-| ------------------------------------------------------ | -------------------------------------------- |
-| One ASCII box-diagram fence                            | `diagram`                                    |
-| One ASCII timeline fence                               | `timeline`                                   |
-| One ASCII tree fence                                   | `tree`                                       |
-| GFM table                                              | `dataTable`                                  |
-| One video (a video file or a hosted video link), alone | `videoWithCaption`                           |
-| 2–4 images and no other text                           | `photoGrid`                                  |
-| Paragraphs that include an image                       | `leftFeature` / `rightFeature` (alternating) |
-| Blockquote                                             | `quote`                                      |
-| A short, stat-looking line (`89%`, `$2.3M`, `1,234`)   | `statHighlight`                              |
-| List                                                   | `list`, or the drawing its shape makes clear |
-
-The body must be _only_ that one structure: a table with an introductory
-paragraph, or a list followed by a closing sentence, keeps the default.
+The body must be _only_ what the table describes, and short enough to draw
+without leaving anything out; otherwise the block keeps the default.
 Derivation is strict: if the essential input can't be built from the body
 (e.g. a feature with no image source), the block keeps the structural
 default. Auto-picked blocks are marked `block.autoTemplate = true`, which is
@@ -431,19 +424,19 @@ Values are case-insensitive; anything else is ignored. Default when omitted: `sl
 
 Sets the visual theme for rendered blocks (colors, typography, style).
 
-| Value           | Theme                                                       |
-| --------------- | ----------------------------------------------------------- |
-| `standard`      | Standard (default) — safe system fonts, motion-conservative |
-| `standard-dark` | Standard Dark — the standard palette on a dark surface      |
-| `documentary`   | Documentary — classic dark palette                          |
-| `minimalist`    | Minimalist — clean, reduced contrast                        |
-| `bold`          | Bold — high-contrast, vibrant                               |
-| `morning-light` | Morning Light — warm, light tones                           |
-| `tech-dark`     | Tech Dark — deep blue-black, neon accents                   |
-| `magazine`      | Magazine — editorial, sophisticated                         |
-| `cinematic`     | Cinematic — moody, filmic palette                           |
-| `warm-earth`    | Warm Earth — natural, earthy tones                          |
-| `gezellig`      | Gezellig — cozy, warm-hued                                  |
+| Value           | Theme                                                             |
+| --------------- | ----------------------------------------------------------------- |
+| `standard`      | Standard Light (default) — safe system fonts, motion-conservative |
+| `standard-dark` | Standard Dark — the standard palette on a dark surface            |
+| `documentary`   | Documentary — classic dark palette                                |
+| `minimalist`    | Minimalist — clean, reduced contrast                              |
+| `bold`          | Bold — high-contrast, vibrant                                     |
+| `morning-light` | Morning Light — warm, light tones                                 |
+| `tech-dark`     | Tech Dark — deep blue-black, neon accents                         |
+| `magazine`      | Magazine — editorial, sophisticated                               |
+| `cinematic`     | Cinematic — moody, filmic palette                                 |
+| `warm-earth`    | Warm Earth — natural, earthy tones                                |
+| `gezellig`      | Gezellig — cozy, warm-hued                                        |
 
 Ids are the hyphenated form (`morning-light`). The editor's preview also
 accepts a spaced spelling (`morning light`) and normalizes it; core resolution
@@ -456,27 +449,27 @@ The canonical key the editor writes is `squisq-theme`; `theme` and `themeId` are
 
 These are read by core and every export path (not just the editor preview):
 
-| Key                       | Purpose                                                                                                                                                    |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `squisq-theme`            | Canonical theme selector (see [`theme`](#theme) above). Resolves against the doc's own custom themes first, then built-ins.                                |
-| `squisq-custom-themes`    | Inline custom `Theme[]` payload (compact single-line JSON keyed by theme id) → `Doc.customThemes`. One is activated via `squisq-theme`.                    |
-| `squisq-custom-templates` | Inline custom template definitions (compact single-line JSON keyed by name) → `Doc.customTemplates`. A `{[myTemplate]}` annotation resolves against these. |
-| `squisq-auto-templates`   | Kill-switch for content-aware auto-templating in `markdownToDoc`. Disabled when the value is `false`/`off`/`no`/`0`; `structural` keeps lists as `list`.   |
-| `title`                   | Document title. Preferred over the first heading by `inferDocumentTitle()`.                                                                                |
+| Key                       | Purpose                                                                                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `squisq-theme`            | Canonical theme selector (see [`theme`](#theme) above). Resolves against the doc's own custom themes first, then built-ins.                                 |
+| `squisq-custom-themes`    | Inline custom `Theme[]` payload (compact single-line JSON keyed by theme id) → `Doc.customThemes`. One is activated via `squisq-theme`.                     |
+| `squisq-custom-templates` | Inline custom template definitions (compact single-line JSON keyed by name) → `Doc.customTemplates`. A `{[my-template]}` annotation resolves against these. |
+| `squisq-auto-templates`   | Kill-switch for content-aware auto-templating in `markdownToDoc`. Disabled when the value is `false`/`off`/`no`/`0`; `structural` keeps lists as `list`.    |
+| `title`                   | Document title. Preferred over the first heading by `inferDocumentTitle()`.                                                                                 |
 
 These are managed by the editor's Preview controls and consumed by the player/export paths:
 
-| Key                                               | Purpose                                                                                                                  |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `squisq-transform` (legacy `transform-style`)     | Slideshow transform style id applied in preview. Omitted for the default of no transform.                                |
-| `squisq-captions` (legacy `caption-style`)        | Caption mode — `off`, `standard`, or `social` (`instagram`/`tiktok`/`reels` → social). Default: `standard`.              |
-| `squisq-cover-slide` (legacy `cover-slide`)       | Whether to show the generated cover slide. Default: `true`.                                                              |
-| `squisq-cover-template` (legacy `cover-template`) | Cover appearance: `cover`, `title`, `sectionHeader`, `imageWithCaption`, `bigText`, or `bigTextImage`. Default: `cover`. |
-| `squisq-cover-duration` (legacy `cover-duration`) | Seconds the cover remains visible in Video/export (0-60). Default: `2`.                                                  |
-| `squisq-cover-playback` (legacy `cover-playback`) | `preroll` delays the story; `overlay` advances video/audio beneath the cover. Default: `preroll`.                        |
-| `squisq-video-loop` (legacy `video-loop`)         | Whether Video mode restarts automatically after playback ends. Default: `false`.                                         |
+| Key                                           | Purpose                                                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `squisq-transform` (legacy `transform-style`) | Slideshow transform style id applied in preview. Omitted for the default of no transform.                                |
+| `squisq-captions` (legacy `caption-style`)    | Caption mode — `off`, `standard`, or `social` (`instagram`/`tiktok`/`reels` → social). Default: `standard`.              |
+| `squisq-cover-slide` (or `cover-slide`)       | Whether to show the generated cover slide. Default: `true`.                                                              |
+| `squisq-cover-template` (or `cover-template`) | Cover appearance: `cover`, `title`, `sectionHeader`, `imageWithCaption`, `bigText`, or `bigTextImage`. Default: `cover`. |
+| `squisq-cover-duration` (or `cover-duration`) | Seconds the cover remains visible in Video/export (0-60). Default: `2`.                                                  |
+| `squisq-cover-playback` (or `cover-playback`) | In a video export, `preroll` delays the story; `overlay` advances it beneath the cover. Default: `preroll`.              |
+| `squisq-video-loop` (or `video-loop`)         | Whether Video mode restarts automatically after playback ends. Default: `false`.                                         |
 
-When the editor writes these settings, values matching their runtime defaults are omitted rather than persisted. The same applies to the default `standard` theme. Choosing a default also removes any legacy alias; non-default values use the canonical `squisq-*` key.
+When the editor writes these settings, values matching their runtime defaults are omitted rather than persisted. The same applies to the default `standard` theme. Choosing a default also removes the key's other name; non-default values use the canonical `squisq-*` key.
 
 ### Dashboard
 
@@ -487,12 +480,12 @@ are not rendered (an overflow diagnostic is reported, never a console error).
 There is no clock: video layers show as paused poster frames and scheduled
 audio/video media does not play.
 
-| Key                                                   | Purpose                                                                                                                                                                                                                           |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `squisq-dashboard-layout` (legacy `dashboard-layout`) | Preferred layout id, or `auto` (default) to pick the smallest layout that fits the block count. Built-ins: `focus-1`, `split-2`, `hero-left`, `grid-2x2`, `hero-top`, `mosaic-5`, `grid-3x2`, `grid-3x3`, `grid-4x3`, `grid-4x4`. |
-| `squisq-dashboard-title` (legacy `dashboard-title`)   | Whether the document-title band renders (default `true`; the band only appears when a title actually resolves, and a leading block that merely restates the title dedupes into it).                                               |
-| `squisq-dashboard-layouts`                            | Inline custom layout definitions (compact single-line JSON keyed by layout name, same convention as `squisq-custom-templates`). Customs win name collisions with built-ins and join auto-pick.                                    |
-| `squisq-dashboard-zoom` (legacy `dashboard-zoom`)     | Cell zoom behavior: `auto` (default) boosts short text-led blocks to 1.5×/2× type so they fill their slot, quantized to at most ONE boost level per dashboard (cells stay consistently sized); `off` renders everything at 1×.    |
+| Key                                               | Purpose                                                                                                                                                                                                                           |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `squisq-dashboard-layout` (or `dashboard-layout`) | Preferred layout id, or `auto` (default) to pick the smallest layout that fits the block count. Built-ins: `focus-1`, `split-2`, `hero-left`, `grid-2x2`, `hero-top`, `mosaic-5`, `grid-3x2`, `grid-3x3`, `grid-4x3`, `grid-4x4`. |
+| `squisq-dashboard-title` (or `dashboard-title`)   | Whether the document-title band renders (default `true`; the band only appears when a title actually resolves, and a leading block that merely restates the title dedupes into it).                                               |
+| `squisq-dashboard-layouts`                        | Inline custom layout definitions (compact single-line JSON keyed by layout name, same convention as `squisq-custom-templates`). Customs win name collisions with built-ins and join auto-pick.                                    |
+| `squisq-dashboard-zoom` (or `dashboard-zoom`)     | Cell zoom behavior: `auto` (default) boosts short text-led blocks to 1.5×/2× type so they fill their slot, quantized to at most ONE boost level per dashboard (cells stay consistently sized); `off` renders everything at 1×.    |
 
 A custom layout defines `%`-rect cells relative to the content area (the
 canvas minus the title band), per orientation (`ls` landscape required;
@@ -528,7 +521,7 @@ authored across multiple lines.
 
 ### Multi-line frontmatter
 
-Frontmatter now understands YAML **literal block scalars** (`key: |` and
+Frontmatter understands YAML **literal block scalars** (`key: |` and
 `key: |-`): the more-indented lines that follow are dedented by their common
 leading whitespace and joined with `\n` into the key's string value. This lets
 the JSON-bearing keys — `squisq-custom-templates` and `squisq-custom-themes` —
@@ -538,7 +531,7 @@ Compact single-line JSON still parses (fully backward compatible):
 
 ```yaml
 ---
-squisq-custom-templates: {"myCard":{"lb":"My Card","ly":[]}}
+squisq-custom-templates: {"my-card":{"lb":"My Card","ly":[]}}
 ---
 ```
 
@@ -548,7 +541,7 @@ The same payload as a block scalar:
 ---
 squisq-custom-templates: |-
   {
-    "myCard": {
+    "my-card": {
       "lb": "My Card",
       "ly": []
     }
@@ -559,7 +552,7 @@ squisq-custom-templates: |-
 Both parse to the identical `Doc.customTemplates`. The map keyed by template name uses the
 compact property names the serializer writes (`lb` label, `ds` description, `vp` viewport, `ly`
 layers); full property names (`name`, `label`, `viewport`, `layers`) are read only in the array
-form, `[{"name": "myCard", "label": "My Card", "layers": []}]`. The serializer emits a
+form, `[{"name": "my-card", "label": "My Card", "layers": []}]`. The serializer emits a
 block scalar (`|-`) automatically for any multi-line frontmatter value and a
 verbatim single line for compact JSON, so hand-authored multi-line payloads
 round-trip. (Only `|` / `|-` are modelled; folded scalars `>` / `>-` and the
@@ -568,7 +561,7 @@ round-trip. (Only `|` / `|-` are modelled; folded scalars `>` / `>-` and the
 Notes on arrays and complex attributes
 
 - The built-in array-valued templates source their arrays from the section **body**, not from attribute strings: `list` reads the block's markdown list, `photoGrid` reads the block's images, and `dataTable` reads the first GFM table. A custom template may still choose to parse a comma-separated attribute string itself.
-- Simple scalar and tuple inputs now coerce inline — numbers (`zoom=9`), booleans (`isTitle=true`), a `map` `center="lat,lng"`, a `twoColumn` `left="label|sublabel"` (see [Inline attribute coercion](#inline-attribute-coercion)). For object **arrays** (map `markers`, `videoPullQuote.backgroundVideo`, explicit `dataTable` rows), a structured data fence (below) is still the right channel — those can't be expressed as a single inline string.
+- Simple scalar and tuple inputs coerce inline — numbers (`zoom=9`), booleans (`isTitle=true`), a `map` `center="lat,lng"`, a `twoColumn` `left="label|sublabel"` (see [Inline attribute coercion](#inline-attribute-coercion)). For object **arrays** (map `markers`, `videoPullQuote.backgroundVideo`, explicit `dataTable` rows), a structured data fence (below) is still the right channel — those can't be expressed as a single inline string.
 
 ## Structured data fences
 
@@ -588,7 +581,7 @@ Tabular or nested template inputs don't pack well into a single attribute line. 
 ```
 ````
 
-A nested example — a `map` with markers (scalar `center`/`zoom` can go inline now, but an array of marker objects is the fence's job):
+A nested example — a `map` with markers (scalar `center`/`zoom` can go inline, but an array of marker objects is the fence's job):
 
 ````markdown
 ## Where it happened {[map]}
@@ -611,7 +604,7 @@ Rules:
 - Multiple data fences in one section merge in order (later keys override earlier ones).
 - An unparseable fence never breaks the document: the block renders without that data and the problem is recorded as a diagnostic (see Validation).
 
-YAML fences support a deliberate subset (squisq carries no YAML dependency): top-level `key: scalar`, inline arrays (`headers: [Name, Age]`), block sequences of scalars or inline arrays, and **one level of nested mapping** (a `key:` line followed by indented `subkey: scalar` lines):
+YAML fences support a deliberate subset (squisq carries no YAML dependency): top-level `key: scalar`, inline arrays (`headers: [Name, Age]`), inline maps (`center: {lat: 47.6, lng: -122.3}`), block sequences of scalars, inline arrays or inline maps, and **one level of nested mapping** (a `key:` line followed by indented `subkey: scalar` lines):
 
 ````markdown
 ```yaml data
@@ -635,7 +628,17 @@ center:
 ```
 ````
 
-Nesting **deeper than one level**, and mixing `- list` items with `subkey:` mapping lines under the same key, are rejected with a clear, line-anchored error — reach for a `json data` fence for those (e.g. an array of marker objects).
+Inline arrays and maps may hold each other, so a list of markers is one map per item:
+
+````markdown
+```yaml data
+markers:
+  - { lat: 47.6205, lng: -122.3493, label: Space Needle }
+  - { lat: 47.6097, lng: -122.3425, label: Pike Place }
+```
+````
+
+Indentation **deeper than one level**, mixing `- list` items with `subkey:` mapping lines under the same key, and an inline array or map that is not closed on its line are rejected with a clear, line-anchored error — reach for a `json data` fence for those. A list item written as `- key: value`, without braces, is text.
 
 ## Timeline & timed media
 
@@ -663,8 +666,8 @@ key appears in both):
 
 Time values accept seconds (`5`, `5.5`), `mm:ss` (`01:30`), `mm:ss.ms`
 (`01:30.500`), or `1500ms`. Seconds in `mm:ss` must be below 60. Malformed
-values are dropped (the raw string is preserved for round-tripping) and
-reported as an `invalid-attribute` diagnostic.
+values are dropped (the raw string is preserved for round-tripping); in a
+Pandoc `{…}` block they are also reported as an `invalid-attribute` diagnostic.
 
 When not pinned, `duration` defaults to the block's reading time (min 3s;
 blocks with no body text get 5s), or the played length of the longest video
@@ -760,20 +763,32 @@ narration files stored in the document's `ContentContainer` to blocks:
 
 - **Explicit**: a heading annotated `{[audio=narration.mp3]}` (an
   attributes-only annotation — the key rides in `templateOverrides`) maps that
-  block to the named file.
+  block to the named file; its sub-headings are shown while that recording plays.
+  A name that matches no file is reported as `missing-asset`, and no other
+  recording is guessed for the document.
 - **Automatic**: when no annotations exist, audio files are matched to blocks
   by comparing each file's `.timing.json` sidecar `sourceText` against block
   text (word overlap), falling back to slugified-filename ↔ title matching.
 
-Files with `.mp3`/`.wav`/`.ogg`/`.m4a` extensions anywhere in the container
-participate; `.webm`/`.mp4` files participate only when they live under the
-`audio/` directory (where the browser recorder writes), since those container
-formats are otherwise video.
+Files with `.mp3`/`.m4a`/`.aac`/`.wav`/`.ogg`/`.oga`/`.opus`/`.flac` extensions
+anywhere in the container participate; `.webm`/`.mp4` files participate only when
+they live under the `audio/` directory (where the browser recorder writes), since
+those container formats are otherwise video.
+
+When the recordings cover every section, a section starts with its recording and
+lasts as long, whatever `startTime` or `duration` its heading has. Sections that
+share a recording split its length: each gets a share by its reading time, or by
+its `duration` if it has one.
+
+When only some sections have a recording, the others keep their reading time in
+silence, unless the recording before them is long enough to have read them too.
 
 ## Inline icons
 
 Anywhere in text — headings, paragraphs, list items — a `{[token]}` whose
-token resolves to a FontAwesome Free icon renders as an inline icon glyph:
+token resolves to a FontAwesome Free icon renders as an inline icon glyph. The
+one exception is the end of a heading, where a tag is always read as a template
+annotation: `# {[github]} Source` shows the icon, `# Source {[github]}` does not.
 
 ```markdown
 Deploy with {[github]} or chat on {[fa-brands:discord]}.
@@ -935,7 +950,7 @@ Notes:
 
 `squisq validate <input>` (from `@bendyline/squisq-cli`) checks a `.md` file, `.dbk`/`.zip` container, or folder and reports structural problems with line numbers:
 
-Diagnostics carry one of three severities: **error**, **warning**, or **info** (the last is an advisory nudge, new in this release, that never affects the exit code).
+Diagnostics carry one of three severities: **error**, **warning**, or **info** (the last is an advisory nudge that never affects the exit code). These are the common codes; diagrams, data references, summaries and slide layouts add their own, each with a message that says what is wrong.
 
 - `unknown-template` — annotation names no built-in, alias, or doc-defined template (includes a did-you-mean suggestion) — _warning_
 - `unknown-shape` — a `{[drawing]}` child's annotation names no known shape (includes a did-you-mean among the shape primitives) — _warning_
@@ -943,16 +958,18 @@ Diagnostics carry one of three severities: **error**, **warning**, or **info** (
 - `unknown-layer` — a `{[layout]}` child whose annotation is not a layer (`text`, `image`, or a shape primitive); the child is skipped (includes a did-you-mean) — _warning_
 - `layout-image-missing-src` — a `{[layout]}` image layer with no `src=`; the layer is skipped — _warning_
 - `unparsed-annotation` — literal `{[…]}` text that wasn't recognized (broken quoting, or a `{[…]}` paragraph nested inside a list item / blockquote — those aren't lifted, or an unknown inline icon) — _warning_
-- `invalid-attribute` — malformed heading-attribute values (`x=abc`, bad `startTime`/`duration`) or non-numeric drawing-shape or layout-layer geometry — _warning_
+- `invalid-attribute` — malformed values in a Pandoc `{…}` block or a `{[…]}` tag (`x=abc`, bad `startTime`/`duration`) or non-numeric drawing-shape or layout-layer geometry — _warning_
 - `unknown-input` — a `{[…]}` param key that isn't a known input for the template (includes a did-you-mean among the template's inputs + block-meta keys) — _warning_
+- `ignored-word` — a word in a `{[…]}` tag that has no `=` and so sets nothing (`isTitle` instead of `isTitle=true`) — _warning_
 - `invalid-input-value` — a `{[…]}` value outside a closed enum, or one that fails its coercion (bad `zoom`, malformed `center`) — _warning_
+- `data-view-unknown-column` — a chart's `labelColumn=` or `valueColumns=` names a column its table does not have (includes a did-you-mean among the headers) — _warning_
 - `missing-input` — a required template input is absent from the annotation and can't be derived from the block's fields, a data fence, or the body — _warning_
 - `duplicate-id` — two blocks share an id (pinned `{#id}` clashes; reported as an error) — _error_
 - `unresolved-connection` — a `connectsTo` target, or a drawing connector's `from`/`to`, that matches no block/shape id — _warning_
 - `data-fence-parse` — a `json data` / `yaml data` fence that failed to parse (reported as an error) — _error_
 - `possible-data-fence` — a plain ` ```json ` / ` ```yaml ` fence inside a **templated** block whose content parses as an object — likely a forgotten `data` marker; add `data` to the fence to feed it to the template — _info_
 - `conflicting-annotation-key` — the same block-meta key (`duration`, `startTime`, …) is pinned in both the `{[…]}` annotation and the Pandoc `{…}` block with different values; the `{…}` value wins — _info_
-- `missing-asset` — a relative image/video reference not found in the bundle (or next to the `.md` file) — _warning_
+- `missing-asset` — a relative image, video, audio or poster reference not found in the bundle (or next to the `.md` file) — _warning_
 
 `--json` emits the diagnostics as machine-readable JSON; `--strict` makes warnings fail the exit code. Agents should run validate after writing a document and iterate until the diagnostics list is empty.
 

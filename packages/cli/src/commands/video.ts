@@ -12,7 +12,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import type { MotionProfileName } from '@bendyline/squisq/schemas';
-import { dirname, basename, extname, resolve } from 'node:path';
+import { dirname, extname, resolve } from 'node:path';
 import type { Command } from 'commander';
 import type { Doc } from '@bendyline/squisq/schemas';
 import {
@@ -22,7 +22,10 @@ import {
   formatChaptersFfmetadata,
   formatChaptersText,
 } from '@bendyline/squisq/timing';
-import { readInput } from '../util/readInput.js';
+import { resolveCoverTiming } from '../util/coverPreRoll.js';
+import { fileWarnings } from '../util/inputDiagnostics.js';
+import { cancelOnInterrupt, INTERRUPTED } from '../util/interrupt.js';
+import { docForRender, inputBaseName, readInput } from '../util/readInput.js';
 import {
   applyTransformToDoc,
   assertValidThemeId,
@@ -30,6 +33,9 @@ import {
 } from '../util/applyTransformPipeline.js';
 import { renderDocToGif, renderDocToMp4 } from '../api.js';
 import { assertOutputsWritable } from '../util/outputGuard.js';
+import { clearProgress, writeProgress } from '../util/progressBar.js';
+import { blocksOnRecordingClock } from '../util/recordingClock.js';
+import { toSlideshowDoc } from '../util/slideshowDoc.js';
 
 import type { GifDither, VideoQuality, VideoOrientation } from '@bendyline/squisq-video';
 import { validateVideoExportOptions } from '@bendyline/squisq-video';
@@ -114,8 +120,7 @@ export function registerVideoCommand(program: Command): void {
     )
     .option(
       '--cover-preroll <seconds>',
-      'Seconds of cover-slide pre-roll before the story starts (default: 2)',
-      '2',
+      "Seconds of cover-slide pre-roll before the story starts (default: the document's cover settings, else 2)",
     )
     .option('--width <pixels>', 'Override video width (must be even for MP4)')
     .option('--height <pixels>', 'Override video height (must be even for MP4)')
@@ -163,7 +168,7 @@ export function registerVideoCommand(program: Command): void {
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`Error: ${message}`);
-        process.exitCode = 1;
+        process.exitCode = err === INTERRUPTED ? 130 : 1;
       }
     });
 }
@@ -214,14 +219,8 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     );
   }
 
-  // Parse and validate dimension overrides BEFORE reading the document or
-  // launching a browser. `--width 851` used to capture every frame — minutes of
-  // work — and only then die inside libx264 with "width not divisible by 2",
-  // surfaced as an opaque "ffmpeg failed: …".
-  // One rule for both formats, matching browser export: dimensions must be even
-  // and are rejected, never rounded. (Native GIF could technically take odd
-  // sizes, but browser GIF export muxes an H.264 intermediate and cannot — a
-  // dimension rule that depends on format and runtime is worse than one rule.)
+  // Check dimensions before reading the document or launching a browser: ffmpeg
+  // would reject an odd size only after the whole capture.
   const width = opts.width === undefined ? undefined : Number(opts.width);
   const height = opts.height === undefined ? undefined : Number(opts.height);
   validateVideoExportOptions({ width, height, orientation });
@@ -235,8 +234,8 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     throw new Error(`Invalid motion "${motion}". Valid: ${VALID_MOTION.join(', ')}`);
   }
 
-  const coverPreRoll = Number(opts.coverPreroll ?? '2');
-  if (!Number.isFinite(coverPreRoll) || coverPreRoll < 0) {
+  const coverSeconds = opts.coverPreroll === undefined ? undefined : Number(opts.coverPreroll);
+  if (coverSeconds !== undefined && (!Number.isFinite(coverSeconds) || coverSeconds < 0)) {
     throw new Error('Cover pre-roll must be a number of seconds >= 0');
   }
 
@@ -291,17 +290,11 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     throw new Error('GIF Bayer scale must be an integer between 0 and 5');
   }
 
-  // Validate the transform ID up front. The theme id is validated after the
-  // doc is read (below), so a custom theme inlined in the doc is admitted
-  // rather than rejected as "unknown".
   if (opts.transform) {
     await assertValidTransformStyle(opts.transform);
   }
 
-  // Determine output path
-  const inputBasename = basename(resolvedInput);
-  const inputExt = extname(inputBasename);
-  const baseName = inputExt ? inputBasename.slice(0, -inputExt.length) : inputBasename;
+  const baseName = await inputBaseName(resolvedInput);
   const outputPath = opts.output
     ? resolve(opts.output)
     : resolve(dirname(resolvedInput), `${baseName}.${outputFormat}`);
@@ -314,13 +307,14 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     opts.overwrite,
   );
 
-  // Ensure output directory exists
   await mkdir(dirname(outputPath), { recursive: true });
 
-  // ── Step 1: Read input ──────────────────────────────────────────
   console.error(`Reading: ${resolvedInput}`);
   const result = await readInput(resolvedInput);
   const { container } = result;
+  for (const warning of await fileWarnings(result, { data: true })) {
+    console.error(`  ⚠ ${warning}`);
+  }
 
   // Validate the theme id now that we have the doc: accept built-ins AND any
   // custom themes declared by the document itself.
@@ -329,28 +323,8 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
   }
 
   // ── Step 2: Get or parse Doc ────────────────────────────────────
-  // readInput already resolved a Doc (markdown-shaped inputs use the default
-  // auto-templating). Only re-derive when the author explicitly opted out via
-  // --no-auto-templates and a markdown source is available.
-  let doc: Doc = result.doc;
-  if (result.markdownDoc) {
-    if (opts.autoTemplates === false) {
-      const { markdownToDoc, resolveAudioMapping, resolveDataReferences } =
-        await import('@bendyline/squisq/doc');
-      // Re-deriving from markdown discards readInput's audio and data
-      // resolution (narration timing + segment mapping + sidecar previews)
-      // — re-run both.
-      const { defaultDataReaders } = await import('@bendyline/squisq-formats/data');
-      const audioDoc = await resolveAudioMapping(
-        markdownToDoc(result.markdownDoc, { autoTemplates: false }),
-        container,
-      );
-      doc = (await resolveDataReferences(audioDoc, container, { readers: defaultDataReaders() }))
-        .doc;
-    }
-  } else {
-    console.error('Using pre-built Doc JSON');
-  }
+  let doc: Doc = await docForRender(result, opts);
+  if (!result.markdownDoc) console.error('Using pre-built Doc JSON');
 
   // Apply transform / theme before rendering, mirroring how convert threads
   // them to its exporters.
@@ -361,6 +335,8 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
   if (opts.theme) {
     doc = { ...doc, themeId: opts.theme };
   }
+  // The chapter and caption files below name times on the rendered slides.
+  doc = await toSlideshowDoc(doc, container);
 
   const motionLabel = animationsEnabled
     ? `animations on${motion ? ` (${motion})` : ''}`
@@ -371,7 +347,6 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     `Rendering ${outputFormat.toUpperCase()}: ${fps} fps${qualityLabel}, orientation: ${orientation}, captions: ${captions}, ${motionLabel}`,
   );
 
-  // ── Step 3: Render via programmatic API ─────────────────────────
   const sharedRenderOptions = {
     outputPath,
     fps,
@@ -380,49 +355,49 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     height,
     captionStyle: captions,
     motion,
-    coverPreRoll,
+    ...resolveCoverTiming(doc, coverSeconds),
     animationsEnabled,
     onProgress: (phase: string, percent: number) => writeProgress(phase, percent, 100),
   };
-  const result2 =
+  const result2 = await cancelOnInterrupt((signal) =>
     outputFormat === 'gif'
-      ? await renderDocToGif(doc, container, {
+      ? renderDocToGif(doc, container, {
           ...sharedRenderOptions,
+          signal,
           loop,
           maxColors,
           dither,
           bayerScale,
         })
-      : await renderDocToMp4(doc, container, {
+      : renderDocToMp4(doc, container, {
           ...sharedRenderOptions,
+          signal,
           quality: quality as VideoQuality,
           frameTransport,
           captureFormat,
           framesDir: opts.framesDir ? resolve(opts.framesDir) : undefined,
           resume: opts.resume,
-        });
+        }),
+  ).finally(clearProgress);
 
-  clearProgress();
-  const warnings = 'warnings' in result2 && Array.isArray(result2.warnings) ? result2.warnings : [];
-  for (const warning of warnings) {
+  for (const warning of result2.warnings) {
     console.error(`  ⚠ ${warning}`);
   }
-  const reused =
-    'reusedFrameCount' in result2 && result2.reusedFrameCount
-      ? `, ${result2.reusedFrameCount} reused from ${opts.framesDir}`
-      : '';
+  const reused = result2.reusedFrameCount
+    ? `, ${result2.reusedFrameCount} reused from ${opts.framesDir}`
+    : '';
   console.error(
     `  ✓ ${outputPath} (${result2.duration.toFixed(1)}s, ${result2.frameCount} frames${reused})`,
   );
 
-  // ── Step 4: Sidecar files ───────────────────────────────────────
-  // The video starts with the cover, so every time shifts by its pre-roll.
+  // A video that opens with the cover shifts every time of the story.
+  const offset = result2.coverPreRoll;
   if (captionsPath) {
     const format =
       extname(captionsPath).toLowerCase() === '.vtt' ? formatCaptionsVtt : formatCaptionsSrt;
     const phrases = doc.captions?.phrases.length ?? 0;
     await mkdir(dirname(captionsPath), { recursive: true });
-    await writeFile(captionsPath, format(doc.captions, { offset: coverPreRoll }), 'utf8');
+    await writeFile(captionsPath, format(doc.captions, { offset }), 'utf8');
     console.error(
       phrases
         ? `  ✓ ${captionsPath} (${phrases} captions)`
@@ -430,7 +405,7 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     );
   }
   if (chaptersPath) {
-    const chapters = docChapters(doc, { offset: coverPreRoll });
+    const chapters = docChapters(blocksOnRecordingClock(doc), { offset });
     await mkdir(dirname(chaptersPath), { recursive: true });
     await writeFile(
       chaptersPath,
@@ -442,20 +417,4 @@ async function runVideo(inputPath: string, opts: VideoCommandOptions): Promise<v
     console.error(`  ✓ ${chaptersPath} (${chapters.length} chapters)`);
   }
   console.error('Done.');
-}
-
-// ── Progress helpers ──────────────────────────────────────────────
-
-const BAR_WIDTH = 30;
-
-function writeProgress(label: string, current: number, total: number, detail?: string): void {
-  const pct = Math.min(100, Math.round((current / total) * 100));
-  const filled = Math.round((pct / 100) * BAR_WIDTH);
-  const bar = '█'.repeat(filled) + '░'.repeat(BAR_WIDTH - filled);
-  const suffix = detail ? ` (${detail})` : '';
-  process.stderr.write(`\r  ${label}: ${bar} ${pct}%${suffix}  `);
-}
-
-function clearProgress(): void {
-  process.stderr.write('\r' + ' '.repeat(80) + '\r');
 }

@@ -27,19 +27,26 @@ const REQUEST: ReviewRequest = {
 function controllableProvider(
   id: string,
   debounceMs: number,
-): ReviewProvider & { release: (findings: ReviewFinding[]) => void; passes: number } {
+): ReviewProvider & {
+  release: (findings: ReviewFinding[]) => void;
+  passes: number;
+  /** The latest pass's signal. */
+  signal: AbortSignal | null;
+} {
   let resolve: ((findings: ReviewFinding[]) => void) | null = null;
   const provider = {
     id,
     label: id,
     debounceMs,
     passes: 0,
+    signal: null as AbortSignal | null,
     release(findings: ReviewFinding[]) {
       resolve?.(findings);
       resolve = null;
     },
     async *review(_request: ReviewRequest, signal: AbortSignal): AsyncIterable<ReviewEvent> {
       provider.passes += 1;
+      provider.signal = signal;
       const findings = await new Promise<ReviewFinding[]>((r) => {
         resolve = r;
       });
@@ -116,6 +123,11 @@ describe('ReviewRunner scheduling', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(provider.passes).toBe(2);
 
+    // Nothing changed during the second pass, so no third one follows it.
+    provider.release([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(provider.passes).toBe(2);
+
     runner.dispose();
     vi.useRealTimers();
   });
@@ -150,7 +162,7 @@ describe('ReviewRunner scheduling', () => {
     provider.release([finding('f1', 'p')]);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(runner.snapshot().findings.map((f) => f.id)).toEqual(['f1']);
+    expect(runner.snapshot().findings.map((f) => f.id)).toEqual(['p:f1']);
     expect(runner.snapshot().running).toBe(false);
 
     runner.dispose();
@@ -177,7 +189,7 @@ describe('ReviewRunner scheduling', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     const snapshot = runner.snapshot();
-    expect(snapshot.findings.map((f) => f.id)).toEqual(['f1']);
+    expect(snapshot.findings.map((f) => f.id)).toEqual(['good:f1']);
     expect(snapshot.providers.find((p) => p.id === 'bad')).toMatchObject({
       phase: 'error',
       error: 'engine exploded',
@@ -232,7 +244,9 @@ describe('ReviewRunner scheduling', () => {
     runner.schedule();
     await vi.advanceTimersByTimeAsync(500);
     const before = snapshots.length;
+    expect(provider.signal?.aborted).toBe(false);
     runner.dispose();
+    expect(provider.signal?.aborted).toBe(true);
     provider.release([finding('late', 'p')]);
     await vi.advanceTimersByTimeAsync(0);
 
@@ -253,9 +267,145 @@ describe('ReviewRunner scheduling', () => {
     provider.release([finding('f1', 'p'), finding('f2', 'p')]);
     await vi.advanceTimersByTimeAsync(0);
 
-    runner.removeFinding('f1');
-    expect(runner.snapshot().findings.map((f) => f.id)).toEqual(['f2']);
+    runner.removeFinding('p:f1');
+    expect(runner.snapshot().findings.map((f) => f.id)).toEqual(['p:f2']);
     expect(provider.passes).toBe(1);
+
+    runner.dispose();
+    vi.useRealTimers();
+  });
+
+  it('stops a pass when the document changes, and counts the delay from the change', async () => {
+    vi.useFakeTimers();
+    const provider = controllableProvider('p', 450);
+    const { runner, revision } = harness([provider]);
+    runner.schedule();
+    await vi.advanceTimersByTimeAsync(450);
+
+    revision.value = 1;
+    runner.schedule();
+    expect(provider.signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(300);
+    provider.release([]);
+    await vi.advanceTimersByTimeAsync(0);
+    // Nothing runs until the delay is over, so the panel must not say so.
+    expect(runner.snapshot().running).toBe(false);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(provider.passes).toBe(2);
+
+    // One that is still stopping when the next pass is due: it follows at once.
+    revision.value = 2;
+    runner.schedule();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(provider.passes).toBe(2);
+    provider.release([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(provider.passes).toBe(3);
+
+    runner.dispose();
+    vi.useRealTimers();
+  });
+
+  it('shows findings as they arrive, and keeps them when the provider then fails', async () => {
+    vi.useFakeTimers();
+    let passes = 0;
+    const provider: ReviewProvider = {
+      id: 'p',
+      label: 'p',
+      debounceMs: 0,
+      async *review() {
+        passes += 1;
+        yield { type: 'findings', findings: [finding(`a${passes}`, 'p')] };
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        yield { type: 'findings', findings: [finding(`b${passes}`, 'p')] };
+        if (passes === 2) yield { type: 'error', message: 'out of tokens' };
+      },
+    };
+    const { runner } = harness([provider]);
+    const ids = () => runner.snapshot().findings.map((f) => f.id);
+    runner.runNow();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(ids()).toEqual(['p:a1']);
+    expect(runner.snapshot().running).toBe(true);
+    // One dismissed while the pass runs does not come back with its next batch.
+    runner.removeFinding('p:a1');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ids()).toEqual(['p:b1']);
+
+    runner.runNow();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(ids()).toEqual(['p:a2', 'p:b2']);
+    expect(runner.snapshot().providers[0]).toMatchObject({
+      phase: 'error',
+      error: 'out of tokens',
+    });
+
+    runner.dispose();
+    vi.useRealTimers();
+  });
+
+  it('tells each provider what changed since its own last completed pass', async () => {
+    vi.useFakeTimers();
+    const revision = { value: 0 };
+    let texts = ['one', 'two'];
+    const seen: Record<string, unknown[]> = { fast: [], slow: [] };
+    const recording = (id: string, debounceMs: number): ReviewProvider => ({
+      id,
+      label: id,
+      debounceMs,
+      // eslint-disable-next-line require-yield
+      async *review(request) {
+        seen[id].push(request.changedBlockKeys);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      },
+    });
+    const runner = new ReviewRunner({
+      providers: [recording('fast', 10), recording('slow', 1_000)],
+      buildRequest: () => ({
+        ...REQUEST,
+        blocks: texts.map((text, key) => ({ ...REQUEST.blocks[0], key, text })),
+      }),
+      revision: () => revision.value,
+      onChange: () => undefined,
+    });
+    const edit = (next: string[]) => {
+      texts = next;
+      revision.value += 1;
+      runner.schedule();
+    };
+    runner.schedule();
+    await vi.advanceTimersByTimeAsync(2_000);
+    edit(['one', 'TWO']);
+    // The slow pass starts at 1,000 and is stopped by the next edit, so that
+    // pass's change is still owed to it.
+    await vi.advanceTimersByTimeAsync(1_050);
+    edit(['ONE', 'TWO']);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(seen).toEqual({ fast: [undefined, [1], [0]], slow: [undefined, [1], [0, 1]] });
+
+    runner.dispose();
+    vi.useRealTimers();
+  });
+
+  it('dismisses the finding that was asked for, and has its provider remember it', async () => {
+    vi.useFakeTimers();
+    const dismissFinding = vi.fn(async () => undefined);
+    const reporting = (id: string, extra: Partial<ReviewProvider> = {}): ReviewProvider => ({
+      id,
+      label: id,
+      debounceMs: 0,
+      async *review() {
+        yield { type: 'findings', findings: [finding('1:0', id)] };
+      },
+      ...extra,
+    });
+    const { runner } = harness([reporting('one'), reporting('two', { dismissFinding })]);
+    runner.runNow();
+    await vi.advanceTimersByTimeAsync(0);
+    runner.removeFinding('two:1:0');
+    expect(runner.snapshot().findings.map((f) => f.source)).toEqual(['one']);
+    expect(dismissFinding).toHaveBeenCalledExactlyOnceWith('1:0');
+    expect(runner.snapshot().providers.map((p) => p.canDismiss)).toEqual([false, true]);
 
     runner.dispose();
     vi.useRealTimers();

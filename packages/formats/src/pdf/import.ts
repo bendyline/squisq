@@ -26,7 +26,6 @@ import { stringifyMarkdown } from '@bendyline/squisq/markdown';
 import type {
   MarkdownDocument,
   MarkdownBlockNode,
-  MarkdownInlineNode,
   MarkdownHeading,
   MarkdownParagraph,
   MarkdownBlockquote,
@@ -34,20 +33,29 @@ import type {
   MarkdownListItem,
   MarkdownCodeBlock,
   MarkdownTable,
-  MarkdownTableRow,
-  MarkdownTableCell,
-  MarkdownText,
-  MarkdownEmphasis,
-  MarkdownStrong,
-  MarkdownInlineCode,
-  MarkdownLink,
   MarkdownImage,
 } from '@bendyline/squisq/markdown';
 
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { buildContainer } from '../shared/container.js';
-import { loadPdfjs } from './pdfjs.js';
+import {
+  isBoldFont,
+  isItalicFont,
+  isMonospaceFont,
+  readFontNames,
+  type FontNames,
+  type PdfjsFontPage,
+} from './fontLooks.js';
+import { loadPdfjs, type PdfjsModule } from './pdfjs.js';
 import { detectRunningHeaderFooter } from './runningLines.js';
+import {
+  SPACE,
+  inlineNodes,
+  withoutCommonLook,
+  withoutStart,
+  type StyledRun,
+  type TextLook,
+} from './styledText.js';
 import { upngEncoder } from './upng.js';
 
 import {
@@ -56,10 +64,10 @@ import {
   IMPORT_HEADING_SIZE_RANGES,
   IMPORT_PARAGRAPH_GAP,
   IMPORT_BULLET_CHARS,
+  IMPORT_DASH_BULLET,
   IMPORT_ORDERED_PREFIX,
   IMPORT_COLUMN_TOLERANCE,
   IMPORT_TABLE_MIN_ROWS,
-  IMPORT_URL_PATTERN,
 } from './styles.js';
 
 // ============================================
@@ -80,7 +88,7 @@ export interface PdfImportOptions {
   maxImagePixels?: number;
   /**
    * Hint for the body font size used in the PDF (in points).
-   * Text items larger than this are considered headings.
+   * Text of at least 13pt and more than 1pt over it is considered a heading.
    * If not provided, the importer detects the most common font size.
    */
   bodyFontSize?: number;
@@ -119,10 +127,11 @@ export async function pdfToMarkdownDoc(
         ? new Uint8Array(data)
         : data;
 
-  const loaded = await loadPdfDocument(bytes, options.signal);
+  // Nothing here shows a picture, so pdf.js need not decode any.
+  const loaded = await loadPdfDocument(bytes, options.signal, { maxImageSize: 0 });
   try {
     const running = detectRunningHeaderFooter(
-      await extractTextLines(loaded.pdf, options),
+      await extractTextLines(loaded, options),
       loaded.pdf.numPages,
     );
     const textLines = running.body;
@@ -161,8 +170,8 @@ export async function pdfToDoc(
  * - The primary markdown document (index.md)
  * - Any embedded images under images/ (e.g., images/image1.png)
  *
- * Image extraction uses pdfjs-dist's operator list API and requires a browser
- * environment (canvas is used to encode pixel data to PNG).
+ * Image extraction uses pdfjs-dist's operator list API and encodes the pixels
+ * to PNG itself, so it works in a browser and in Node alike.
  *
  * @param data - The raw PDF file as ArrayBuffer, Uint8Array, or Blob
  * @param options - Import options
@@ -186,7 +195,7 @@ export async function pdfToContainer(
   const pageCount = loaded.pdf.numPages;
   try {
     [textLines, images] = await Promise.all([
-      extractTextLines(loaded.pdf, options),
+      extractTextLines(loaded, options),
       extractImages(loaded, options),
     ]);
   } finally {
@@ -231,12 +240,7 @@ function runningFrontmatter(running: { header?: string; footer?: string }): {
 }
 
 /**
- * Extracted image with position info for placement.
- *
- * `page` is captured reliably from the operator-list walk. `y` is currently
- * always 0 — recovering a real y within the page would require tracking the
- * current transformation matrix (CTM) during the paint operator, which is out
- * of scope here (see the placement note in `insertImageBlocks`).
+ * An extracted image and the page that draws it.
  *
  * Exported for direct unit testing of `insertImageBlocks`.
  */
@@ -244,7 +248,6 @@ export interface ExtractedImage {
   path: string;
   data: ArrayBuffer;
   page: number;
-  y: number;
 }
 
 /**
@@ -255,13 +258,14 @@ async function extractImages(
   loaded: LoadedPdf,
   options: PdfImportOptions,
 ): Promise<ExtractedImage[]> {
-  // Canvas is required for PNG encoding — skip in non-browser environments
   const { pdfjsLib, pdf } = loaded;
 
   const OPS_paintImageXObject = pdfjsLib.OPS?.paintImageXObject ?? 85;
   const OPS_paintInlineImageXObject = pdfjsLib.OPS?.paintInlineImageXObject ?? 86;
 
   const images: ExtractedImage[] = [];
+  /** Images pdf.js shares between pages, by the id it gives them: one file each. */
+  const shared = new Map<string, ExtractedImage>();
   let counter = 0;
   let totalPixels = 0;
   const maxPages = safetyLimit('maxPages', options.maxPages ?? 5_000);
@@ -287,9 +291,18 @@ async function extractImages(
       if (operation === OPS_paintImageXObject) {
         if (!operand || typeof operand !== 'string' || seen.has(operand)) continue;
         seen.add(operand);
+        const repeated = shared.get(operand);
+        if (repeated) {
+          images.push({ ...repeated, page: pageNum - 1 });
+          continue;
+        }
         try {
-          imgData = await getPdfImageObject(page.objs, operand, options.signal);
+          // Asking the wrong store waits forever: pdf.js answers only from the
+          // one that holds the image.
+          const store = isSharedImageId(operand) ? page.commonObjs : page.objs;
+          imgData = await getPdfImageObject(store, operand, options.signal);
         } catch {
+          options.signal?.throwIfAborted();
           continue;
         }
       } else if (operand && typeof operand === 'object') {
@@ -309,12 +322,13 @@ async function extractImages(
         if (!pngData) continue;
 
         counter++;
-        images.push({
+        const image: ExtractedImage = {
           path: `images/image${counter}.png`,
           data: pngData,
           page: pageNum - 1,
-          y: 0,
-        });
+        };
+        images.push(image);
+        if (typeof operand === 'string' && isSharedImageId(operand)) shared.set(operand, image);
       } catch (error) {
         if (error instanceof RangeError) throw error;
         // Skip images that fail to extract
@@ -333,17 +347,26 @@ interface PdfjsImageData {
   kind?: number;
 }
 
+interface PdfjsObjects {
+  get(name: string, callback?: (value: unknown) => void): unknown;
+  has?(name: string): boolean;
+}
+
 /** Extended PdfjsPage with operator list and objs access. */
 interface PdfjsPageFull extends PdfjsPage {
   getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[][] }>;
-  objs?: {
-    get(name: string, callback?: (value: unknown) => void): unknown;
-    has?(name: string): boolean;
-  };
+  objs?: PdfjsObjects;
+  /** What the pages of the document share: fonts, and images drawn on several pages. */
+  commonObjs?: PdfjsObjects;
+}
+
+/** pdf.js marks what it keeps in `commonObjs` with this prefix. */
+function isSharedImageId(id: string): boolean {
+  return id.startsWith('g_');
 }
 
 function getPdfImageObject(
-  objects: PdfjsPageFull['objs'],
+  objects: PdfjsObjects | undefined,
   name: string,
   signal?: AbortSignal,
 ): Promise<PdfjsImageData | null> {
@@ -379,9 +402,19 @@ function getPdfImageObject(
 /** Encode pdfjs image data to PNG without DOM or native-canvas dependencies. */
 function imageDataToPng(img: PdfjsImageData): ArrayBuffer | null {
   try {
-    // pdfjs kind=1 is GRAYSCALE, kind=2 is RGB, kind=3 is RGBA
+    // pdfjs kind=1 is one bit per pixel, kind=2 is RGB, kind=3 is RGBA
     let rgba: Uint8ClampedArray;
-    if (img.kind === 3 || img.data.length === img.width * img.height * 4) {
+    if (img.kind === 1) {
+      // Black and white: 1 is white, and each row fills whole bytes.
+      const rowBytes = (img.width + 7) >> 3;
+      rgba = new Uint8ClampedArray(img.width * img.height * 4).fill(255);
+      for (let y = 0, k = 0; y < img.height; y++) {
+        for (let x = 0; x < img.width; x++, k += 4) {
+          const byte = img.data[y * rowBytes + (x >> 3)] ?? 255;
+          if (((byte >> (7 - (x & 7))) & 1) === 0) rgba.fill(0, k, k + 3);
+        }
+      }
+    } else if (img.kind === 3 || img.data.length === img.width * img.height * 4) {
       // RGBA — use directly
       rgba = new Uint8ClampedArray(img.data);
     } else if (img.kind === 2 || img.data.length === img.width * img.height * 3) {
@@ -393,8 +426,8 @@ function imageDataToPng(img: PdfjsImageData): ArrayBuffer | null {
         rgba[k + 2] = img.data[j + 2];
         rgba[k + 3] = 255;
       }
-    } else if (img.kind === 1 || img.data.length === img.width * img.height) {
-      // Grayscale — expand to RGBA
+    } else if (img.data.length === img.width * img.height) {
+      // Grayscale, a byte per pixel — expand to RGBA
       rgba = new Uint8ClampedArray(img.width * img.height * 4);
       for (let j = 0, k = 0; j < img.data.length; j++, k += 4) {
         rgba[k] = img.data[j];
@@ -434,10 +467,9 @@ function imageParagraph(img: ExtractedImage): MarkdownParagraph {
  * fall back to the last block of the nearest preceding page that did; if no
  * such page exists, they are appended at the document end.
  *
- * Placement is intentionally page-level only. Ordering *within* a page follows
- * the extraction order of the images (roughly the paint-operator order) — real
- * vertical (y) ordering within a page is future work, since `ExtractedImage.y`
- * is not yet populated (it needs CTM tracking during the paint operator).
+ * Placement is intentionally page-level only: images on one page keep their
+ * extraction order (roughly the paint-operator order). Their real order down
+ * the page would need CTM tracking during the paint operator.
  *
  * @param blocks - The classified content blocks, in document order.
  * @param blockPages - Parallel array: `blockPages[i]` is the 0-based page that
@@ -504,16 +536,13 @@ export function insertImageBlocks(
 // ============================================
 
 /** A single text item extracted from pdfjs. */
-interface TextItem {
+interface TextItem extends TextLook {
   str: string;
+  /** From the left and bottom edges of the page. */
   x: number;
   y: number;
   width: number;
   height: number;
-  /** Internal font ID from pdfjs (e.g. "g_d0_f1") */
-  fontName: string;
-  /** Resolved font family from pdfjs styles (e.g. "sans-serif", "monospace") */
-  fontFamily: string;
 }
 
 /** A logical line: text items at roughly the same y-coordinate. */
@@ -524,10 +553,8 @@ interface TextLine {
   page: number;
   /** The predominant font size on this line. */
   fontSize: number;
-  /** The predominant font family on this line. */
-  fontFamily: string;
-  /** The predominant font ID on this line (may contain bold/italic hints for embedded fonts). */
-  fontName: string;
+  /** Whether the line is mostly set in a monospace font. */
+  mono: boolean;
   /** The minimum x position (left edge). */
   minX: number;
   /** Full concatenated text. */
@@ -567,13 +594,6 @@ function joinTextItems(items: TextItem[]): string {
 
 export { configurePdfWorker } from './pdfjs.js';
 
-/** Minimal typed surface of the pdfjs-dist library used by the import path. */
-interface PdfjsLib {
-  getDocument(params: { data: Uint8Array; isEvalSupported?: boolean; useSystemFonts?: boolean }): {
-    promise: Promise<PdfjsDocument>;
-  };
-}
-
 interface PdfjsDocument {
   numPages: number;
   getPage(pageNum: number): Promise<PdfjsPage>;
@@ -581,11 +601,11 @@ interface PdfjsDocument {
 }
 
 interface LoadedPdf {
-  pdfjsLib: PdfjsLib & { OPS?: Record<string, number> };
+  pdfjsLib: PdfjsModule;
   pdf: PdfjsDocument;
 }
 
-interface PdfjsPage {
+interface PdfjsPage extends PdfjsFontPage {
   /** The page's box, `[x1, y1, x2, y2]` in points. */
   view?: number[];
   getTextContent(): Promise<{
@@ -600,9 +620,13 @@ interface PdfjsPage {
   }>;
 }
 
-async function loadPdfDocument(data: Uint8Array, signal?: AbortSignal): Promise<LoadedPdf> {
+async function loadPdfDocument(
+  data: Uint8Array,
+  signal?: AbortSignal,
+  params: Record<string, unknown> = {},
+): Promise<LoadedPdf> {
   signal?.throwIfAborted();
-  const pdfjsLib = (await loadPdfjs()) as unknown as LoadedPdf['pdfjsLib'];
+  const pdfjsLib = await loadPdfjs();
 
   const loadingTask = pdfjsLib.getDocument({
     // A copy: pdf.js TRANSFERS the typed array it is given to its worker,
@@ -611,21 +635,27 @@ async function loadPdfDocument(data: Uint8Array, signal?: AbortSignal): Promise<
     // converting it wrote nothing.
     data: data.slice(),
     isEvalSupported: false,
+    // Left to itself in a browser, pdf.js hands images over as bitmaps with no
+    // pixel data, which is what the PNG encoder reads.
+    isOffscreenCanvasSupported: false,
+    isImageDecoderSupported: false,
     useSystemFonts: true,
+    ...params,
   });
 
-  const pdf = await loadingTask.promise;
+  const pdf = (await loadingTask.promise) as PdfjsDocument;
   signal?.throwIfAborted();
   return { pdfjsLib, pdf };
 }
 
 async function extractTextLines(
-  pdf: PdfjsDocument,
+  { pdf, pdfjsLib }: LoadedPdf,
   options: PdfImportOptions,
 ): Promise<TextLine[]> {
   const allLines: TextLine[] = [];
   const maxPages = safetyLimit('maxPages', options.maxPages ?? 5_000);
   const maxTextItems = safetyLimit('maxTextItems', options.maxTextItems ?? 1_000_000);
+  const fontNames: FontNames = new Map();
   let textItemCount = 0;
   if (pdf.numPages > maxPages)
     throw new RangeError(`PDF exceeds the ${maxPages}-page safety limit`);
@@ -634,16 +664,17 @@ async function extractTextLines(
     options.signal?.throwIfAborted();
     const page = await pdf.getPage(pageNum);
     const content = await page.getTextContent();
-    const view = page.view;
+    const [left = 0, bottom = 0, right, top] = page.view ?? [];
     const pageSize =
-      view && view.length === 4
-        ? { pageWidth: Math.abs(view[2] - view[0]), pageHeight: Math.abs(view[3] - view[1]) }
+      right !== undefined && top !== undefined
+        ? { pageWidth: Math.abs(right - left), pageHeight: Math.abs(top - bottom) }
         : {};
 
-    // Build a fontName → fontFamily lookup from pdfjs styles
+    // pdf.js gives each font an id of its own, and a generic family.
     const styleMap = content.styles || {};
+    const fontIds = content.items.map((item) => item.fontName ?? '');
+    await readFontNames(page, fontIds, fontNames, pdfjsLib.OPS?.setFont ?? 37);
 
-    // Group text items into lines by y-coordinate
     const items: TextItem[] = [];
     for (const item of content.items) {
       if (++textItemCount > maxTextItems) {
@@ -651,13 +682,23 @@ async function extractTextLines(
       }
       if (!item.str || item.str.trim().length === 0) continue;
       const transform = item.transform || [1, 0, 0, 1, 0, 0];
-      const x = transform[4];
-      const y = transform[5];
+      const x = transform[4] - left;
+      const y = transform[5] - bottom;
       const height = Math.abs(transform[3]) || item.height || 12;
       const width = item.width || 0;
-      const fontName = item.fontName || '';
-      const fontFamily = styleMap[fontName]?.fontFamily || '';
-      items.push({ str: item.str, x, y, width, height, fontName, fontFamily });
+      const fontId = item.fontName || '';
+      const fontName = fontNames.get(fontId) ?? '';
+      const family = styleMap[fontId]?.fontFamily ?? '';
+      items.push({
+        str: item.str,
+        x,
+        y,
+        width,
+        height,
+        bold: isBoldFont(fontName),
+        italic: isItalicFont(fontName),
+        mono: /monospace/i.test(family) || isMonospaceFont(fontName),
+      });
     }
 
     // Group into lines (items within 2pt of same y are same line)
@@ -685,11 +726,7 @@ async function extractTextLines(
 
       const fontSizes = lineItems.map((i) => i.height);
       const fontSize = mode(fontSizes) || 12;
-      const fontFamilies = lineItems.map((i) => i.fontFamily);
-      const fontFamily = modeStr(fontFamilies) || '';
-      const fontNames = lineItems.map((i) => i.fontName);
-      const fontName = modeStr(fontNames) || '';
-      const minX = Math.min(...lineItems.map((i) => i.x));
+      const minX = lineItems[0]!.x;
       const text = joinTextItems(lineItems);
 
       allLines.push({
@@ -697,8 +734,7 @@ async function extractTextLines(
         y: key,
         page: pageNum - 1,
         fontSize,
-        fontFamily,
-        fontName,
+        mono: mode(lineItems.map((i) => i.mono)) ?? false,
         minX,
         text,
         ...pageSize,
@@ -725,25 +761,11 @@ function detectBodyFontSize(lines: TextLine[]): number {
   return mode(sizes) || DEFAULT_FONT_SIZE;
 }
 
-function mode(arr: number[]): number {
-  const freq = new Map<number, number>();
+function mode<T>(arr: T[]): T | undefined {
+  const freq = new Map<T, number>();
   for (const v of arr) freq.set(v, (freq.get(v) || 0) + 1);
   let maxCount = 0;
-  let maxVal = 0;
-  for (const [v, c] of freq) {
-    if (c > maxCount) {
-      maxCount = c;
-      maxVal = v;
-    }
-  }
-  return maxVal;
-}
-
-function modeStr(arr: string[]): string {
-  const freq = new Map<string, number>();
-  for (const v of arr) freq.set(v, (freq.get(v) || 0) + 1);
-  let maxCount = 0;
-  let maxVal = '';
+  let maxVal: T | undefined;
   for (const [v, c] of freq) {
     if (c > maxCount) {
       maxCount = c;
@@ -775,14 +797,18 @@ function classifyLines(
     blocks.push(block);
     if (blockPages) blockPages.push(page);
   };
+  const links = options.detectLinks !== false;
   const detectTables = options.detectTables !== false;
   const detectCodeBlocks = options.detectCodeBlocks !== false;
   const detectBlockquotes = options.detectBlockquotes !== false;
-  const _detectLinks = options.detectLinks !== false;
 
   // Determine typical left margin (most common minX)
   const leftMargins = lines.map((l) => Math.round(l.minX));
   const typicalLeftMargin = mode(leftMargins) || 72;
+  const usual = usualLook(lines, bodySize);
+  /** Indented body text. */
+  const isQuoteLine = (line: TextLine): boolean =>
+    line.minX > typicalLeftMargin + 20 && !line.mono && line.fontSize <= bodySize + 1;
 
   let i = 0;
   while (i < lines.length) {
@@ -795,7 +821,10 @@ function classifyLines(
         {
           type: 'heading',
           depth,
-          children: buildInlineNodes(line, options),
+          children: inlineNodes(
+            withoutCommonLook(styledRuns(line.items, usual), ['bold', 'italic']),
+            { links },
+          ),
         } as MarkdownHeading,
         line.page,
       );
@@ -804,9 +833,9 @@ function classifyLines(
     }
 
     // --- Code block detection (monospace font runs) ---
-    if (detectCodeBlocks && isMonospaceLine(line)) {
+    if (detectCodeBlocks && line.mono) {
       const codeLines: string[] = [];
-      while (i < lines.length && isMonospaceLine(lines[i])) {
+      while (i < lines.length && lines[i].mono) {
         codeLines.push(lines[i].text);
         i++;
       }
@@ -822,46 +851,41 @@ function classifyLines(
 
     // --- Table detection (column-aligned consecutive lines) ---
     if (detectTables && i + 1 < lines.length) {
-      const tableLines = tryDetectTable(lines, i, typicalLeftMargin);
-      if (tableLines > 0) {
-        const table = buildTable(lines.slice(i, i + tableLines), options);
-        if (table) {
-          pushBlock(table, line.page);
-          i += tableLines;
-          continue;
-        }
+      const table = tryDetectTable(lines, i, usual);
+      if (table) {
+        pushBlock(table, line.page);
+        i += table.children.length;
+        continue;
       }
     }
 
     // --- List detection ---
-    const bulletMatch = tryMatchBullet(line.text);
-    const orderedMatch = line.text.match(IMPORT_ORDERED_PREFIX);
-    if (bulletMatch || orderedMatch) {
-      const listResult = consumeList(lines, i, typicalLeftMargin, bodySize, options);
+    const listItem = listItemAt(lines, i);
+    if (listItem) {
+      const listResult = consumeList(lines, i, listItem, usual, links);
       pushBlock(listResult.list, line.page);
       i = listResult.nextIndex;
       continue;
     }
 
     // --- Blockquote detection (indented text) ---
-    if (detectBlockquotes && line.minX > typicalLeftMargin + 20) {
+    if (detectBlockquotes && isQuoteLine(line)) {
       const quoteLines: TextLine[] = [];
-      while (
-        i < lines.length &&
-        lines[i].minX > typicalLeftMargin + 20 &&
-        !isMonospaceLine(lines[i]) &&
-        lines[i].fontSize <= bodySize + 1
-      ) {
+      while (i < lines.length && isQuoteLine(lines[i])) {
         quoteLines.push(lines[i]);
         i++;
       }
-      const quoteBlocks: MarkdownBlockNode[] = quoteLines.map(
-        (ql) =>
-          ({
-            type: 'paragraph',
-            children: buildInlineNodes(ql, options),
-          }) as MarkdownParagraph,
-      );
+      // A quote set in italics as a whole emphasizes nothing.
+      const italic = withoutCommonLook(
+        quoteLines.flatMap((ql) => styledRuns(ql.items, usual)),
+        ['italic'],
+      ).every((run) => !run.italic);
+      const quoteBlocks: MarkdownBlockNode[] = quoteLines.map((ql) => ({
+        type: 'paragraph',
+        children: inlineNodes(styledRuns(ql.items, { ...usual, italic: usual.italic || italic }), {
+          links,
+        }),
+      }));
       pushBlock(
         {
           type: 'blockquote',
@@ -882,10 +906,9 @@ function classifyLines(
       if (
         next.page === line.page &&
         Math.abs(next.fontSize - bodySize) <= 1 &&
-        !isMonospaceLine(next) &&
+        !next.mono &&
         next.minX <= typicalLeftMargin + 15 &&
-        !tryMatchBullet(next.text) &&
-        !next.text.match(IMPORT_ORDERED_PREFIX)
+        !listItemAt(lines, i, true)
       ) {
         // Check y-gap: lines are sorted top-to-bottom so y decreases
         const yGap = paraLines[paraLines.length - 1].y - next.y;
@@ -901,24 +924,11 @@ function classifyLines(
       }
     }
 
-    // Build paragraph from merged lines
-    const allInlines: MarkdownInlineNode[] = [];
-    for (let j = 0; j < paraLines.length; j++) {
-      if (j > 0) {
-        allInlines.push({ type: 'text', value: ' ' } as MarkdownText);
-      }
-      allInlines.push(...buildInlineNodes(paraLines[j], options));
-    }
-
-    if (allInlines.length > 0) {
-      pushBlock(
-        {
-          type: 'paragraph',
-          children: mergeAdjacentText(allInlines),
-        } as MarkdownParagraph,
-        line.page,
-      );
-    }
+    const runs = paraLines.flatMap((next, j) => [
+      ...(j > 0 ? [SPACE] : []),
+      ...styledRuns(next.items, usual),
+    ]);
+    pushBlock({ type: 'paragraph', children: inlineNodes(runs, { links }) }, line.page);
   }
 
   return blocks;
@@ -936,155 +946,145 @@ function sizeToHeadingDepth(fontSize: number): 1 | 2 | 3 | 4 | 5 | 6 {
 }
 
 // ============================================
-// Font Heuristics
+// Bold, Italic and Code
 // ============================================
 
-/**
- * Check if a line is predominantly monospace.
- * Uses the resolved fontFamily from pdfjs styles first,
- * falls back to fontName pattern matching for embedded fonts.
- */
-function isMonospaceLine(line: TextLine): boolean {
-  return isMonospaceFamily(line.fontFamily) || isMonospaceName(line.fontName);
+/** The look most of the text has, which marks nothing. */
+type UsualLook = Pick<TextLook, 'bold' | 'italic'>;
+
+/** More of the body text than this in bold (or italics) is simply how it is set. */
+const USUAL_SHARE = 0.8;
+
+function usualLook(lines: TextLine[], bodySize: number): UsualLook {
+  const body = lines
+    .filter((line) => !line.mono && Math.abs(line.fontSize - bodySize) <= 1)
+    .flatMap((line) => line.items);
+  const lengthOf = (items: TextItem[]) => items.reduce((sum, { str }) => sum + str.length, 0);
+  const most = (look: 'bold' | 'italic') =>
+    lengthOf(body.filter((item) => item[look])) > lengthOf(body) * USUAL_SHARE;
+  return { bold: most('bold'), italic: most('italic') };
 }
 
-/**
- * Check if a text item is monospace.
- */
-function isMonospaceItem(item: TextItem): boolean {
-  return isMonospaceFamily(item.fontFamily) || isMonospaceName(item.fontName);
-}
-
-function isMonospaceFamily(fontFamily: string): boolean {
-  const lower = fontFamily.toLowerCase();
-  return lower === 'monospace' || lower.includes('monospace');
-}
-
-function isMonospaceName(fontName: string): boolean {
-  const lower = fontName.toLowerCase();
-  return (
-    lower.includes('courier') ||
-    lower.includes('mono') ||
-    lower.includes('consolas') ||
-    lower.includes('menlo') ||
-    lower.includes('inconsolata') ||
-    lower.includes('firacode') ||
-    lower.includes('source code') ||
-    lower.includes('dejavu sans mono')
-  );
-}
-
-function isBoldFont(fontName: string): boolean {
-  const lower = fontName.toLowerCase();
-  return lower.includes('bold') || lower.includes('black') || lower.includes('heavy');
-}
-
-function isItalicFont(fontName: string): boolean {
-  const lower = fontName.toLowerCase();
-  return lower.includes('italic') || lower.includes('oblique') || lower.includes('slanted');
-}
-
-// ============================================
-// Inline Node Construction
-// ============================================
-
-function buildInlineNodes(line: TextLine, options: PdfImportOptions): MarkdownInlineNode[] {
-  const nodes: MarkdownInlineNode[] = [];
-  const detectLinksOpt = options.detectLinks !== false;
-
-  for (let itemIndex = 0; itemIndex < line.items.length; itemIndex++) {
-    const item = line.items[itemIndex]!;
-    const text = item.str;
-    if (!text || text.trim().length === 0) continue;
-
-    if (hasInterItemSpace(line.items[itemIndex - 1], item)) {
-      nodes.push({ type: 'text', value: ' ' } as MarkdownText);
-    }
-
-    const bold = isBoldFont(item.fontName);
-    const italic = isItalicFont(item.fontName);
-    const mono = isMonospaceItem(item);
-
-    let inlineNodes: MarkdownInlineNode[];
-
-    if (mono) {
-      inlineNodes = [{ type: 'inlineCode', value: text } as MarkdownInlineCode];
-    } else if (detectLinksOpt) {
-      inlineNodes = splitTextWithLinks(text);
-    } else {
-      inlineNodes = [{ type: 'text', value: text } as MarkdownText];
-    }
-
-    // Wrap in formatting
-    for (const node of inlineNodes) {
-      let wrapped: MarkdownInlineNode = node;
-      if (italic) {
-        wrapped = { type: 'emphasis', children: [wrapped] } as MarkdownEmphasis;
-      }
-      if (bold) {
-        wrapped = { type: 'strong', children: [wrapped] } as MarkdownStrong;
-      }
-      nodes.push(wrapped);
-    }
-  }
-
-  return nodes;
-}
-
-/**
- * Split a text string into text nodes and link nodes wherever
- * URL patterns are found.
- */
-function splitTextWithLinks(text: string): MarkdownInlineNode[] {
-  const nodes: MarkdownInlineNode[] = [];
-  let lastIndex = 0;
-
-  // Reset regex state
-  IMPORT_URL_PATTERN.lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = IMPORT_URL_PATTERN.exec(text)) !== null) {
-    // Text before URL
-    if (match.index > lastIndex) {
-      nodes.push({ type: 'text', value: text.slice(lastIndex, match.index) } as MarkdownText);
-    }
-    // URL as link
-    const url = match[0];
-    nodes.push({
-      type: 'link',
-      url,
-      children: [{ type: 'text', value: url } as MarkdownText],
-    } as MarkdownLink);
-    lastIndex = match.index + url.length;
-  }
-
-  // Remaining text
-  if (lastIndex < text.length) {
-    nodes.push({ type: 'text', value: text.slice(lastIndex) } as MarkdownText);
-  }
-
-  return nodes.length > 0 ? nodes : [{ type: 'text', value: text } as MarkdownText];
+/** The text of `items` as {@link joinTextItems} joins it, with the look of each part. */
+function styledRuns(items: TextItem[], usual: UsualLook): StyledRun[] {
+  return items.flatMap((item, index) => [
+    ...(hasInterItemSpace(items[index - 1], item) ? [SPACE] : []),
+    {
+      text: item.str,
+      bold: item.bold && !usual.bold,
+      italic: item.italic && !usual.italic,
+      mono: item.mono,
+    },
+  ]);
 }
 
 // ============================================
 // List Detection
 // ============================================
 
-function tryMatchBullet(text: string): boolean {
-  if (text.length === 0) return false;
-  return IMPORT_BULLET_CHARS.has(text[0]) || IMPORT_BULLET_CHARS.has(text.trimStart()[0]);
+/** A line read as a list item. */
+interface ListItemReading {
+  kind: 'bullet' | 'dash' | 'number' | 'letter';
+  /** What the markers of one list have in common. */
+  style: string;
+  /** The item's place in its list; absent for a bullet or a dash. */
+  number?: number;
+  /** The item's text, without its marker. */
+  text: string;
 }
 
-function stripBullet(text: string): string {
-  const trimmed = text.trimStart();
-  if (IMPORT_BULLET_CHARS.has(trimmed[0])) {
-    return trimmed.slice(1).trimStart();
+/** The value of a Roman numeral made of i, v and x. */
+function romanNumber(numeral: string): number {
+  const values = Array.from(numeral.toLowerCase(), (ch) => ({ i: 1, v: 5, x: 10 })[ch] ?? 0);
+  return values.reduce((sum, value, i) => sum + (value < (values[i + 1] ?? 0) ? -value : value), 0);
+}
+
+/**
+ * The ways to read a line as a list item. Several when its letter is also a
+ * numeral ("i."), none when it starts like ordinary text.
+ */
+function listItemReadings(line: string): ListItemReading[] {
+  const trimmed = line.trimStart();
+  const mark = trimmed[0] ?? '';
+  const isBullet = IMPORT_BULLET_CHARS.has(mark);
+  if (isBullet || IMPORT_DASH_BULLET.test(trimmed)) {
+    const text = trimmed.slice(1).trimStart();
+    return [{ kind: isBullet ? 'bullet' : 'dash', style: mark, text }];
   }
-  return text;
+  const match = IMPORT_ORDERED_PREFIX.exec(trimmed);
+  if (!match) return [];
+  const [prefix, digits, letter, roman, delimiter] = match;
+  const text = trimmed.slice(prefix.length);
+  if (digits) return [{ kind: 'number', style: `1${delimiter}`, number: Number(digits), text }];
+  const word = letter ?? roman ?? '';
+  const upper = word === word.toUpperCase();
+  const readings: ListItemReading[] = [];
+  if (letter) {
+    const number = letter.toLowerCase().charCodeAt(0) - 96;
+    readings.push({ kind: 'letter', style: `${upper ? 'A' : 'a'}${delimiter}`, number, text });
+  }
+  if (/^[ivx]+$/i.test(word)) {
+    const number = romanNumber(word);
+    readings.push({ kind: 'letter', style: `${upper ? 'I' : 'i'}${delimiter}`, number, text });
+  }
+  return readings;
 }
 
-function stripOrderedPrefix(text: string): string {
-  return text.replace(IMPORT_ORDERED_PREFIX, '');
+/** How many lines away the next item of a list may be: its items can wrap. */
+const LIST_REACH = 12;
+
+/** The nearest item with `item`'s kind of marker at the same indent, up or down the lines. */
+function nearestItem(
+  lines: TextLine[],
+  index: number,
+  item: ListItemReading,
+  step: 1 | -1,
+): { index: number; item: ListItemReading } | null {
+  const { minX, fontSize } = lines[index]!;
+  for (let distance = 1; distance <= LIST_REACH; distance++) {
+    const at = index + distance * step;
+    const line = lines[at];
+    if (!line) return null;
+    if (Math.abs(line.minX - minX) > IMPORT_COLUMN_TOLERANCE) continue;
+    if (Math.abs(line.fontSize - fontSize) > 1) continue;
+    const found = listItemReadings(line.text).find((reading) => reading.style === item.style);
+    if (found) return { index: at, item: found };
+  }
+  return null;
+}
+
+/** Whether the lines around it show `item` to be one of a list. */
+function isInList(lines: TextLine[], index: number, item: ListItemReading): boolean {
+  const previous = nearestItem(lines, index, item, -1);
+  const next = nearestItem(lines, index, item, 1);
+  if (item.number === undefined) return previous !== null || next !== null;
+  const followsPrevious = previous?.item.number === item.number - 1;
+  const precedesNext = next?.item.number === item.number + 1;
+  if (item.kind === 'number') return followsPrevious || precedesNext;
+  // Initials start lines too ("J. Smith", "K. Jones"): letters count from the first.
+  return item.number === 1
+    ? precedesNext
+    : previous !== null && followsPrevious && isInList(lines, previous.index, previous.item);
+}
+
+/**
+ * The list item that `lines[index]` starts, or null when it is text. The
+ * marker is left out of the item, so taking a word of the text for one loses
+ * it: a mark that prose can also start a line with (a dash, "C.", "12.") needs
+ * the lines around it to agree. `interrupts` is for a line that would run on
+ * from the paragraph above if it is not an item.
+ */
+function listItemAt(lines: TextLine[], index: number, interrupts = false): ListItemReading | null {
+  const readings = listItemReadings(lines[index]!.text);
+  const [first] = readings;
+  if (!first || first.kind === 'bullet') return first ?? null;
+  const listed = readings.find((reading) => isInList(lines, index, reading));
+  if (listed) return listed;
+  const startsList =
+    first.kind === 'number'
+      ? !interrupts || first.number === 1
+      : !interrupts && (first.style === '-' || first.style === '*');
+  return startsList ? first : null;
 }
 
 interface ListResult {
@@ -1095,43 +1095,36 @@ interface ListResult {
 function consumeList(
   lines: TextLine[],
   startIdx: number,
-  _typicalLeftMargin: number,
-  _bodySize: number,
-  _options: PdfImportOptions,
+  first: ListItemReading,
+  usual: UsualLook,
+  links: boolean,
 ): ListResult {
-  const firstLine = lines[startIdx];
-  const isOrdered = !!firstLine.text.match(IMPORT_ORDERED_PREFIX);
   const items: MarkdownListItem[] = [];
   let i = startIdx;
 
-  while (i < lines.length) {
-    const line = lines[i];
-    const isBullet = tryMatchBullet(line.text);
-    const isOrd = !!line.text.match(IMPORT_ORDERED_PREFIX);
-
-    if (!isBullet && !isOrd) break;
-    // All items in one list should be same type
-    if (isOrdered && !isOrd) break;
-    if (!isOrdered && !isBullet) break;
-
-    const cleanText = isOrdered ? stripOrderedPrefix(line.text) : stripBullet(line.text);
-    const para: MarkdownParagraph = {
-      type: 'paragraph',
-      children: splitTextWithLinks(cleanText),
-    };
-    items.push({
-      type: 'listItem',
-      children: [para],
-    } as MarkdownListItem);
+  let item: ListItemReading | null = first;
+  while (item) {
+    // The item's text is the end of its line, after the marker.
+    const { items: textItems, text } = lines[i]!;
+    const runs = withoutStart(styledRuns(textItems, usual), text.length - item.text.length);
+    const para: MarkdownParagraph = { type: 'paragraph', children: inlineNodes(runs, { links }) };
+    items.push({ type: 'listItem', children: [para] });
     i++;
+    const next: ListItemReading | null = i < lines.length ? listItemAt(lines, i) : null;
+    const continues: boolean =
+      item.number === undefined
+        ? next?.number === undefined
+        : next?.style === item.style && next.number === item.number + 1;
+    item = continues ? next : null;
   }
 
   return {
     list: {
       type: 'list',
-      ordered: isOrdered,
+      ordered: first.number !== undefined,
+      ...(first.number !== undefined && first.number !== 1 ? { start: first.number } : {}),
       children: items,
-    } as MarkdownList,
+    },
     nextIndex: i,
   };
 }
@@ -1140,122 +1133,91 @@ function consumeList(
 // Table Detection
 // ============================================
 
-/**
- * Look ahead from index `start` and return the number of consecutive
- * lines that form an aligned table, or 0 if no table detected.
- */
-function tryDetectTable(lines: TextLine[], start: number, _typicalLeftMargin: number): number {
-  // A table needs multiple items per line (columns) on consecutive lines
-  // with roughly the same x-alignment pattern.
-
-  const firstLine = lines[start];
-  if (firstLine.items.length < 2) return 0;
-
-  const cols = getColumnPositions(firstLine);
-  if (cols.length < 2) return 0;
-
-  let count = 1;
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.items.length < 2) break;
-
-    // Check if this line's columns align with the first line's
-    const lineCols = getColumnPositions(line);
-    if (lineCols.length !== cols.length) break;
-
-    let aligned = true;
-    for (let c = 0; c < cols.length; c++) {
-      if (Math.abs(lineCols[c] - cols[c]) > IMPORT_COLUMN_TOLERANCE) {
-        aligned = false;
-        break;
-      }
-    }
-    if (!aligned) break;
-    count++;
-  }
-
-  return count >= IMPORT_TABLE_MIN_ROWS ? count : 0;
+/** One line's text in one column. */
+interface CellReading {
+  left: number;
+  right: number;
+  items: TextItem[];
 }
 
-function getColumnPositions(line: TextLine): number[] {
-  // Cluster item x-positions
-  const positions: number[] = [];
+/** Where the cells of a column meet, for each way it can be aligned. */
+const CELL_EDGES = {
+  left: (cell: CellReading) => cell.left,
+  right: (cell: CellReading) => cell.right,
+  center: (cell: CellReading) => (cell.left + cell.right) / 2,
+};
+type ColumnAlign = keyof typeof CELL_EDGES;
+
+/** A line as table cells: items that start close together share one. */
+function lineCells(line: TextLine): CellReading[] {
+  const columns: TextItem[][] = [];
   for (const item of line.items) {
-    const x = Math.round(item.x);
-    // Check if this x is close to an existing column
-    let found = false;
-    for (const p of positions) {
-      if (Math.abs(p - x) < IMPORT_COLUMN_TOLERANCE) {
-        found = true;
-        break;
-      }
+    const column = columns[columns.length - 1];
+    if (column && Math.round(item.x) - Math.round(column[0]!.x) < IMPORT_COLUMN_TOLERANCE) {
+      column.push(item);
+    } else {
+      columns.push([item]);
     }
-    if (!found) positions.push(x);
   }
-  return positions.sort((a, b) => a - b);
+  return columns.map((items) => ({
+    left: items[0]!.x,
+    right: Math.max(...items.map((item) => item.x + item.width)),
+    items,
+  }));
 }
 
-function buildTable(lines: TextLine[], _options: PdfImportOptions): MarkdownTable | null {
-  if (lines.length === 0) return null;
+/**
+ * The table that starts at line `start`: consecutive lines with the same
+ * number of cells, each lined up with the first line's at one edge or in the
+ * middle. A column lines up at its left edge unless wide gaps set its cells
+ * apart from both neighbors: two lines of prose whose font changes at about
+ * the same place have edges that meet there too.
+ */
+function tryDetectTable(lines: TextLine[], start: number, usual: UsualLook): MarkdownTable | null {
+  const first = lineCells(lines[start]!);
+  if (first.length < 2) return null;
 
-  // Use the first line's column positions as anchors
-  const cols = getColumnPositions(lines[0]);
-  if (cols.length < 2) return null;
+  const fits = (row: CellReading[], column: number, align: ColumnAlign): boolean => {
+    const cell = row[column]!;
+    const gapBefore = cell.left - (row[column - 1]?.right ?? -Infinity);
+    const gapAfter = (row[column + 1]?.left ?? Infinity) - cell.right;
+    if (align !== 'left' && Math.min(gapBefore, gapAfter) <= IMPORT_COLUMN_TOLERANCE) return false;
+    const edge = CELL_EDGES[align];
+    return Math.abs(edge(cell) - edge(first[column]!)) <= IMPORT_COLUMN_TOLERANCE;
+  };
 
-  const rows: MarkdownTableRow[] = [];
-
-  for (let ri = 0; ri < lines.length; ri++) {
-    const line = lines[ri];
-    const cells: MarkdownTableCell[] = [];
-
-    for (let ci = 0; ci < cols.length; ci++) {
-      const colLeft = cols[ci] - IMPORT_COLUMN_TOLERANCE;
-      const colRight = ci + 1 < cols.length ? cols[ci + 1] - IMPORT_COLUMN_TOLERANCE : Infinity;
-
-      // Collect items in this column
-      const cellItems = line.items.filter((item) => item.x >= colLeft && item.x < colRight);
-      const text = cellItems
-        .map((i) => i.str)
-        .join(' ')
-        .trim();
-
-      cells.push({
-        type: 'tableCell',
-        isHeader: ri === 0,
-        children: text.length > 0 ? [{ type: 'text', value: text } as MarkdownText] : [],
-      } as MarkdownTableCell);
-    }
-
-    rows.push({
-      type: 'tableRow',
-      children: cells,
-    } as MarkdownTableRow);
+  const rows = [first];
+  let aligns = first.map((_cell, column) =>
+    (['left', 'right', 'center'] as const).filter((align) => fits(first, column, align)),
+  );
+  for (let i = start + 1; i < lines.length; i++) {
+    const row = lineCells(lines[i]!);
+    if (row.length !== first.length) break;
+    const left = aligns.map((options, column) =>
+      options.filter((align) => fits(row, column, align)),
+    );
+    if (left.some((options) => options.length === 0)) break;
+    aligns = left;
+    rows.push(row);
   }
+  if (rows.length < IMPORT_TABLE_MIN_ROWS) return null;
 
+  // A header row is bold as it is.
+  const header = rows[0]!.flatMap((cell) => styledRuns(cell.items, usual));
+  const boldHeader = withoutCommonLook(header, ['bold']).every((run) => !run.bold);
   return {
     type: 'table',
-    children: rows,
-  } as MarkdownTable;
-}
-
-// ============================================
-// Text Merging
-// ============================================
-
-/**
- * Merge adjacent text nodes to reduce fragmentation.
- */
-function mergeAdjacentText(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
-  if (nodes.length <= 1) return nodes;
-
-  const result: MarkdownInlineNode[] = [];
-  for (const node of nodes) {
-    const prev = result[result.length - 1];
-    if (prev && prev.type === 'text' && node.type === 'text') {
-      (prev as MarkdownText).value += (node as MarkdownText).value;
-    } else {
-      result.push(node);
-    }
-  }
-  return result;
+    align: aligns.map(([align]) => (align === 'left' ? null : align!)),
+    children: rows.map((row, index) => ({
+      type: 'tableRow',
+      children: row.map(({ items }) => ({
+        type: 'tableCell',
+        isHeader: index === 0,
+        children: inlineNodes(
+          styledRuns(items, { ...usual, bold: usual.bold || (index === 0 && boldHeader) }),
+          { links: false },
+        ),
+      })),
+    })),
+  };
 }

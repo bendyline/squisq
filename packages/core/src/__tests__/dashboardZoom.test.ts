@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DASHBOARD_ZOOM_LEVELS,
   desiredCellZoom,
   normalizeDashboardZoom,
   resolveDashboardZooms,
@@ -24,7 +23,6 @@ describe('normalizeDashboardZoom', () => {
     expect(normalizeDashboardZoom(0)).toBeUndefined();
     expect(normalizeDashboardZoom('huge')).toBeUndefined();
     expect(normalizeDashboardZoom(undefined)).toBeUndefined();
-    expect(DASHBOARD_ZOOM_LEVELS).toEqual([1, 1.5, 2]);
   });
 });
 
@@ -110,15 +108,27 @@ describe('resolveDashboardZooms', () => {
     expect(zooms).toEqual([1.5, 1.5, 1]);
   });
 
-  it('never changes an explicit pin, even against the majority', () => {
+  it('rallies autos to an explicit pin, even when more of them want another level', () => {
     const zooms = resolveDashboardZooms(
       [
         { template: 'content', textLength: 40, explicit: 2 },
-        { template: 'content', textLength: 200 }, // wants 1.5 → snaps to 2 (pin outweighs)
+        { template: 'content', textLength: 200 }, // three cells that want 1.5
+        { template: 'content', textLength: 200 },
+        { template: 'content', textLength: 200 },
       ],
       'auto',
     );
-    expect(zooms).toEqual([2, 2]);
+    expect(zooms).toEqual([2, 2, 2, 2]);
+  });
+
+  it('rallies autos to the level most pins share when pins differ', () => {
+    const pin = (explicit: 1 | 1.5 | 2) => ({ template: 'content', textLength: 40, explicit });
+    const auto = { template: 'content', textLength: 40 }; // wants 2
+    expect(resolveDashboardZooms([pin(1.5), pin(2), pin(1.5), auto], 'auto')).toEqual([
+      1.5, 2, 1.5, 1.5,
+    ]);
+    // A pin at the base size asks for no enlarged size.
+    expect(resolveDashboardZooms([pin(1), auto], 'auto')).toEqual([1, 2]);
   });
 
   it("mode 'off' pins every non-explicit cell to 1×", () => {

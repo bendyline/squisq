@@ -1,26 +1,7 @@
-/**
- * @vitest-environment jsdom
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
 import { MediaBin } from '../MediaBin.js';
-
-function createProvider(entry: MediaEntry) {
-  const resolveUrl = vi.fn(async () => `blob:${entry.name}`);
-  const provider: MediaProvider = {
-    resolveUrl,
-    async listMedia() {
-      return [entry];
-    },
-    async addMedia(name) {
-      return name;
-    },
-    async removeMedia() {},
-    dispose() {},
-  };
-  return { provider, resolveUrl };
-}
+import { fakeMediaBinProvider } from './fakeMediaBinProvider';
 
 afterEach(() => {
   cleanup();
@@ -29,11 +10,9 @@ afterEach(() => {
 
 describe('MediaBin binary downloads', () => {
   it('downloads an entry through its MediaProvider URL by default', async () => {
-    const { provider, resolveUrl } = createProvider({
-      name: 'attachments/archive/data.bin',
-      mimeType: 'application/octet-stream',
-      size: 2048,
-    });
+    const { provider, resolveUrl } = fakeMediaBinProvider([
+      { name: 'attachments/archive/data.bin', mimeType: 'application/octet-stream', size: 2048 },
+    ]);
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => undefined);
@@ -50,11 +29,9 @@ describe('MediaBin binary downloads', () => {
   });
 
   it('removes the download affordance when the host disables it', async () => {
-    const { provider, resolveUrl } = createProvider({
-      name: 'recordings/take.webm',
-      mimeType: 'video/webm',
-      size: 4096,
-    });
+    const { provider, resolveUrl } = fakeMediaBinProvider([
+      { name: 'recordings/take.webm', mimeType: 'video/webm', size: 4096 },
+    ]);
 
     render(<MediaBin mediaProvider={provider} isDark allowBinaryDownloads={false} />);
 

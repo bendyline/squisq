@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { flushSync } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import {
   asciiTimelineToTemplateData,
@@ -493,13 +494,6 @@ export function TimelineEditorWidget({ editor, blockId }: TimelineEditorWidgetPr
                             Math.abs(pointerEvent.clientX - dragged.startClientX) >= 3;
                           pointerEvent.preventDefault();
                           pointerEvent.stopPropagation();
-                          if (
-                            pointerEvent.currentTarget.hasPointerCapture?.(pointerEvent.pointerId)
-                          ) {
-                            pointerEvent.currentTarget.releasePointerCapture(
-                              pointerEvent.pointerId,
-                            );
-                          }
                           setDragged(null);
                           if (!moved) {
                             selectEvent(event, trackLabel);
@@ -527,13 +521,6 @@ export function TimelineEditorWidget({ editor, blockId }: TimelineEditorWidgetPr
                         onPointerCancel={(pointerEvent) => {
                           if (!draggedPoint || dragged.pointerId !== pointerEvent.pointerId) {
                             return;
-                          }
-                          if (
-                            pointerEvent.currentTarget.hasPointerCapture?.(pointerEvent.pointerId)
-                          ) {
-                            pointerEvent.currentTarget.releasePointerCapture(
-                              pointerEvent.pointerId,
-                            );
                           }
                           setDragged(null);
                           setAnnouncement('Timeline point move cancelled.');
@@ -734,10 +721,10 @@ function EventInspector({
           onKeyDown={(event_) => {
             if (event_.key === 'Enter') {
               event_.preventDefault();
-              commitLabel();
               event_.currentTarget.blur();
             } else if (event_.key === 'Escape') {
-              setLabel(event.label);
+              // The blur commits what is typed, so that has to be gone first.
+              flushSync(() => setLabel(event.label));
               event_.currentTarget.blur();
             }
           }}
@@ -753,10 +740,9 @@ function EventInspector({
           onKeyDown={(event_) => {
             if ((event_.ctrlKey || event_.metaKey) && event_.key === 'Enter') {
               event_.preventDefault();
-              commitDescription();
               event_.currentTarget.blur();
             } else if (event_.key === 'Escape') {
-              setDescription(event.description ?? '');
+              flushSync(() => setDescription(event.description ?? ''));
               event_.currentTarget.blur();
             }
           }}
@@ -855,5 +841,3 @@ function navigateTrackPoints(event: KeyboardEvent<HTMLButtonElement>): void {
           : buttons[Math.min(buttons.length - 1, current + 1)];
   target?.focus();
 }
-
-export default TimelineEditorWidget;

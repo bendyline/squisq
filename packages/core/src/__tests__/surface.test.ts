@@ -7,18 +7,6 @@ import {
   type SurfaceScheme,
 } from '../schemas/index.js';
 
-describe('SurfaceScheme', () => {
-  it('LIGHT_SURFACE and DARK_SURFACE expose the full field set', () => {
-    for (const s of [LIGHT_SURFACE, DARK_SURFACE]) {
-      expect(typeof s.id).toBe('string');
-      expect(typeof s.background).toBe('string');
-      expect(typeof s.backgroundLight).toBe('string');
-      expect(typeof s.text).toBe('string');
-      expect(typeof s.textMuted).toBe('string');
-    }
-  });
-});
-
 describe('applySurface', () => {
   it('overlays surface fields onto a theme', () => {
     const out = applySurface(DEFAULT_THEME, LIGHT_SURFACE);

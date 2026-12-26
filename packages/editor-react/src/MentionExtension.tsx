@@ -18,6 +18,7 @@ import { PluginKey } from '@tiptap/pm/state';
 import type { Editor, Range } from '@tiptap/core';
 import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion';
 import type { MentionCandidate, MentionProvider } from './EditorContext';
+import { inheritChromeTheme } from './utils/inheritChromeTheme';
 
 type MentionSelection = Pick<MentionCandidate, 'id' | 'label'> & { kind: string };
 type MentionSuggestionProps = SuggestionProps<MentionCandidate, MentionSelection>;
@@ -29,6 +30,15 @@ type MentionSuggestionProps = SuggestionProps<MentionCandidate, MentionSelection
  * `scheme`, so this only surfaces for malformed/legacy content.
  */
 const FALLBACK_KIND = 'mention';
+
+/** The suggestion popover of each editor that has one, by the editor's root element. */
+const popovers = new WeakMap<Element, HTMLElement>();
+
+/** Whether the editor's mention list shows a candidate that Enter would insert. */
+export function mentionCandidatesShown(editorDom: Element): boolean {
+  const popover = popovers.get(editorDom);
+  return !!popover?.isConnected && popover.style.display !== 'none';
+}
 
 type SuggestionState = {
   items: MentionCandidate[];
@@ -50,18 +60,7 @@ export function buildMentionExtension(getProvider: () => MentionProvider | null)
     renderHTML({ options, node }) {
       const label =
         (node.attrs.label as string | undefined) ?? (node.attrs.id as string | undefined) ?? '';
-      const id = (node.attrs.id as string | undefined) ?? '';
-      const kind = (node.attrs.kind as string | undefined) ?? FALLBACK_KIND;
-      return [
-        'span',
-        {
-          ...options.HTMLAttributes,
-          'data-kind': kind,
-          'data-id': id,
-          'data-label': label,
-        },
-        `@${label}`,
-      ];
+      return ['span', { ...options.HTMLAttributes, 'data-label': label }, `@${label}`];
     },
     renderText({ node }) {
       const label =
@@ -71,6 +70,10 @@ export function buildMentionExtension(getProvider: () => MentionProvider | null)
       return `@[${label}](${kind}:${id})`;
     },
   }).extend({
+    // The bridge's own markup carries `data-mention`, not Tiptap's `data-type`.
+    parseHTML() {
+      return [{ tag: 'span[data-mention]' }, ...(this.parent?.() ?? [])];
+    },
     addAttributes() {
       return {
         id: {
@@ -164,8 +167,6 @@ function renderSuggestionFactory() {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'squisq-mention-item' + (i === state.selected ? ' is-selected' : '');
-        btn.dataset.index = String(i);
-        btn.innerHTML = '';
         const label = document.createElement('span');
         label.className = 'squisq-mention-label';
         label.textContent = item.label;
@@ -201,7 +202,9 @@ function renderSuggestionFactory() {
           container.className = 'squisq-mention-popover';
           container.style.position = 'absolute';
           container.style.zIndex = '10000';
+          inheritChromeTheme(container, props.editor.view.dom);
           document.body.appendChild(container);
+          popovers.set(props.editor.view.dom, container);
         }
         update();
       },

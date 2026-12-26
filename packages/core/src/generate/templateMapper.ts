@@ -83,13 +83,7 @@ export function mapElementToBlock(element: ExtractedElement, options: MapOptions
 
 // ── Per-type mappers ───────────────────────────────────────────────
 
-type Base = {
-  id: string;
-  duration: number;
-  audioSegment: number;
-  sourceStartTime?: number;
-  sourceDuration?: number;
-};
+type Base = Omit<MapOptions, 'colorScheme' | 'accentImage'>;
 
 function mapStat(data: StatData, base: Base, opts: MapOptions): StatHighlightInput {
   return {

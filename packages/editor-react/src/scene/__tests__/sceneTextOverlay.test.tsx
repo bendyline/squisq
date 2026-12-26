@@ -1,8 +1,9 @@
-/** @vitest-environment jsdom */
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Layer } from '@bendyline/squisq/schemas';
+import { markdownToTiptap, tiptapToMarkdown } from '../../tiptapBridge';
 import { SceneTextOverlay } from '../text/SceneTextOverlay';
+import { createSceneTextChannel } from '../text/sceneTextChannel';
 import type { SceneTextEditConfig } from '../text/sceneTextConfig';
 import { TOUCH_MIN_EDIT_FONT_PX, sceneTextFrame } from '../text/sceneTextFrame';
 
@@ -85,6 +86,23 @@ describe('sceneTextFrame', () => {
     fontSize: 22,
     container: { width: 360, height: 400 },
   };
+
+  it('keeps an icon when the text of a layout text box changes', () => {
+    const channel = createSceneTextChannel();
+    const commit = vi.fn();
+    const root = overlay(
+      TEXTBOX,
+      config({
+        level: 'block',
+        channel,
+        commit,
+        getHtml: () => markdownToTiptap('Code on {[github]}'),
+      }),
+    );
+    channel.get()!.editor.commands.insertContent(' now');
+    fireEvent.blur(root);
+    expect(tiptapToMarkdown(commit.mock.calls[0]![1].html).trim()).toBe('Code on {[github]} now');
+  });
 
   it('covers the layer exactly when its text is already large enough', () => {
     expect(sceneTextFrame({ ...base, zoom: 1, minFontPx: TOUCH_MIN_EDIT_FONT_PX })).toEqual({

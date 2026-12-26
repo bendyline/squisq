@@ -17,20 +17,10 @@ export interface RenderTreeOptions {
 }
 
 /**
- * Render-time text normalization — the ONLY normalization applied to authored
- * text, and applied so that `parseTree(renderTree(t))` returns `t`.
- *
- * Whitespace runs collapse to one space, then trim. A node's text occupies a
- * single line, so a newline/tab has no meaning in the art; more importantly
- * the parser reads a GAP (≥2 spaces) before `#`/`<--`/`//` as the comment
- * delimiter, so a label carrying a gap of its own would re-parse as a
- * comment. Collapsing makes that impossible: after normalization the only
- * gap on a line is the one this renderer emits.
- *
- * Comment MARKERS inside a label (`release # notes`) are deliberately NOT
- * stripped or escaped — with the gap rule they are unambiguous, so such
- * labels survive verbatim, matching how the diagram codec keeps `stdin | out`
- * intact by disambiguating structure from text instead of escaping it.
+ * Collapse whitespace, so that `parseTree(renderTree(t))` returns `t`: a label
+ * must stay on one line and never contain the gap (≥2 spaces) `parseTree`
+ * reads as the comment delimiter. Comment markers inside a label
+ * (`release # notes`) are kept verbatim.
  */
 function normalizeText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim();

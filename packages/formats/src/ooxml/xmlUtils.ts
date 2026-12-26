@@ -14,7 +14,21 @@ export function xmlDeclaration(): string {
 }
 
 /**
+ * Text as an XML 1.0 part can hold it. Office reports a part with any other
+ * character as damaged. A vertical tab (a soft line break pasted from Office)
+ * and a form feed become line breaks; other control characters and unpaired
+ * surrogates are removed.
+ */
+export function xmlSafeText(text: string): string {
+  return text
+    .replace(/[\v\f]/g, '\n')
+    .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '');
+}
+
+/**
  * Escape a string for safe inclusion in XML text content or attribute values.
+ *
+ * Characters XML cannot hold are handled by {@link xmlSafeText}.
  *
  * Handles the five predefined XML entities:
  * - & → &amp;
@@ -24,7 +38,7 @@ export function xmlDeclaration(): string {
  * - ' → &apos;
  */
 export function escapeXml(text: string): string {
-  return text
+  return xmlSafeText(text)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

@@ -77,6 +77,10 @@ export function SidePanelDrawer({ children }: SidePanelDrawerProps) {
           if (!body || body.getBoundingClientRect().width > SIDE_PANEL_DRAWER_MAX_BODY_WIDTH) {
             return;
           }
+          // An open menu closes first, by its own listener.
+          if (event.currentTarget.querySelector('[aria-haspopup="menu"][aria-expanded="true"]')) {
+            return;
+          }
           // Put the drawer away rather than letting the modal around the
           // editor close on the same key.
           event.preventDefault();

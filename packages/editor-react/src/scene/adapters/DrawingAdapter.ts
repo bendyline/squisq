@@ -8,8 +8,7 @@
  *
  * This is the drawing counterpart to `DiagramAdapter` — same seam
  * (`LayoutAdapterResult`), richer shape vocabulary, resizable shapes, and
- * connector create / select / delete / re-target. Unlike the old behaviour,
- * nothing is persisted as a base64 `layers=` blob; every shape is a heading.
+ * connector create / select / delete / re-target.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, createElement } from 'react';
@@ -34,13 +33,12 @@ import {
 } from '../layers/shapeLayers';
 import { DiagramEdges } from '../layers/DiagramEdges';
 import { edgeEndpoints } from '../layers/edgeGeometry';
+import { placeShape } from '../paths/placeShape';
 import {
   addShape,
-  moveShape,
-  resizeShape,
-  setShapeParam,
+  setShapeParams,
   setConnectorStyle,
-  removeShape,
+  removeShapes,
   renameShape,
   addConnector,
   removeConnector,
@@ -48,15 +46,7 @@ import {
   listDrawingChildren,
 } from '../commands/drawingCommands';
 import type { LayoutAdapterResult } from './LayoutAdapter';
-import type { SceneEdge as SceneEdgeType } from '../commands/SceneCommand';
 import { nodeAtOrNull } from '../nodeAtOrNull';
-
-export interface DrawingAdapterOptions {
-  /** Default stroke color for new shapes/paths. */
-  stroke?: string;
-  /** Default fill color for new shapes. */
-  fill?: string;
-}
 
 /** Connector styling fields the properties panel can set. */
 export interface ConnectorStyleInput {
@@ -77,21 +67,21 @@ export interface DrawingAdapterResult extends LayoutAdapterResult {
   /** The currently-selected connector id, if any. */
   selectedEdgeId: string | null;
   /** The currently-selected connector, if any. */
-  selectedEdge: SceneEdgeType | null;
+  selectedEdge: SceneEdge | null;
+  /** Deselect the connector: a drawing has one selection, shapes or a connector. */
+  clearSelectedEdge: () => void;
   /** Update a connector's end/line/routing styles. */
   setConnectorStyle: (id: string, style: ConnectorStyleInput) => void;
   /** Update a shape's style param (fill/stroke/etc.); empty value clears it. */
   setShapeParam: (id: string, key: string, value: string) => void;
 }
 
-/** Hit radius (viewport units) for grabbing a selected connector's endpoint. */
+/** Hit radius (screen pixels) for grabbing a selected connector's endpoint. */
 const ENDPOINT_HIT_RADIUS = 18;
+/** A new text shape: big enough to type a few words in. */
+const TEXT_SIZE = { width: 160, height: 34 };
 
-export function useDrawingAdapter(
-  editor: Editor,
-  headingPos: number,
-  options: DrawingAdapterOptions = {},
-): DrawingAdapterResult {
+export function useDrawingAdapter(editor: Editor, headingPos: number): DrawingAdapterResult {
   const [, setVersion] = useState(0);
   useEffect(() => {
     const onUpdate = () => setVersion((v) => v + 1);
@@ -109,6 +99,9 @@ export function useDrawingAdapter(
     startTime: 0,
     duration: 0,
     audioSegment: 0,
+    x: c.meta.x,
+    y: c.meta.y,
+    connectsTo: c.meta.connectsTo,
     ...(c.kind ? { template: c.kind } : {}),
     ...(Object.keys(c.params).length > 0 ? { templateOverrides: c.params } : {}),
     ...(c.text ? { title: c.text } : {}),
@@ -149,34 +142,27 @@ export function useDrawingAdapter(
     }
   }, [edges, selectedEdgeId]);
 
-  // Delete/Backspace removes the selected connector (when focus isn't in a field).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-      if (isEditableTarget(e.target)) return;
-      const { edges: liveEdges, selectedEdgeId: sel, headingPos: pos } = dataRef.current;
-      if (!sel) return;
-      const edge = liveEdges.find((ed) => ed.id === sel);
-      if (!edge) return;
-      e.preventDefault();
-      removeConnector(editor, pos, edge.source, edge.target);
-      setSelectedEdgeId(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+  const clearSelectedEdge = useCallback(() => setSelectedEdgeId(null), []);
+
+  const removeSelectedEdge = useCallback((): boolean => {
+    const { selectedEdgeId: sel, headingPos: pos } = dataRef.current;
+    if (!sel || !removeConnector(editor, pos, sel)) return false;
+    setSelectedEdgeId(null);
+    return true;
   }, [editor]);
 
   // ── Connect tool: create new edges + re-target a selected edge ──
-  const endpointAt = useCallback((point: { x: number; y: number }) => {
+  const endpointAt = useCallback((point: { x: number; y: number }, scale: number) => {
     const { edges: liveEdges, boxes: liveBoxes, selectedEdgeId: sel } = dataRef.current;
     if (!sel) return null;
     const edge = liveEdges.find((ed) => ed.id === sel);
     if (!edge) return null;
     const ep = edgeEndpoints(liveBoxes, edge.source, edge.target);
     if (!ep) return null;
-    if (within(ep.start, point))
+    const reach = ENDPOINT_HIT_RADIUS / scale;
+    if (within(ep.start, point, reach))
       return { connectorId: edge.id, end: 'from' as const, fixedShapeId: edge.target };
-    if (within(ep.end, point))
+    if (within(ep.end, point, reach))
       return { connectorId: edge.id, end: 'to' as const, fixedShapeId: edge.source };
     return null;
   }, []);
@@ -202,49 +188,65 @@ export function useDrawingAdapter(
     [editor],
   );
 
+  const placeText = useCallback(
+    (at: { x: number; y: number }) => {
+      const pos = dataRef.current.headingPos;
+      const id = nextShapeId(editor, pos, 'text');
+      const params = posParams({ ...at, ...TEXT_SIZE });
+      addShape(editor, pos, id, 'text', params, 'Text');
+      return `dshape-${id}`;
+    },
+    [editor],
+  );
+
   // Tools: Select, the kind-driven draw tool (the ShapePalette switches its
   // kind; defaults to rectangle), freehand Pen, Text, and Connect. Specific
   // rect/circle/line buttons are folded into the palette + draw tool.
+  // Every one of them deletes the selected connector: which tool is active
+  // does not change what is selected.
   const tools: SceneTool[] = useMemo(
-    () => [
-      SelectTool,
-      createDrawShapeTool({ getKind: () => pendingKindRef.current, onDraw: onDrawShape }),
-      createPathTool({ stroke: options.stroke }),
-      createTextTool({ color: options.stroke }),
-      createDrawingConnectTool({ endpointAt, onRetarget }),
-    ],
-    [options.stroke, endpointAt, onRetarget, onDrawShape],
+    () =>
+      [
+        SelectTool,
+        createDrawShapeTool({ getKind: () => pendingKindRef.current, onDraw: onDrawShape }),
+        createPathTool(),
+        createTextTool({ place: placeText }),
+        createDrawingConnectTool({ endpointAt, onRetarget }),
+      ].map((tool) => ({
+        ...tool,
+        onKeyDown(e: KeyboardEvent, ctx: SceneToolContext) {
+          const isDelete = e.key === 'Delete' || e.key === 'Backspace';
+          if (isDelete && ctx.selection.size === 0 && removeSelectedEdge()) e.preventDefault();
+          else tool.onKeyDown?.(e, ctx);
+        },
+      })),
+    [endpointAt, onRetarget, onDrawShape, placeText, removeSelectedEdge],
   );
 
-  const renderExtras = useCallback((_ctx: SceneToolContext): ReactNode => {
+  const renderExtras = useCallback((ctx: SceneToolContext): ReactNode => {
     const { edges: liveEdges, boxes: liveBoxes, selectedEdgeId: sel } = dataRef.current;
     return createElement(DiagramEdges, {
       nodes: liveBoxes,
       edges: liveEdges,
       variant: 'straight',
       selectedId: sel,
-      onEdgeClick: (edge: SceneEdge) => setSelectedEdgeId(edge.id),
+      scale: ctx.transform.scale,
+      onEdgeClick: (edge: SceneEdge) => {
+        ctx.setSelection([]);
+        setSelectedEdgeId(edge.id);
+      },
     });
   }, []);
 
   // ── Write: SceneCommand → drawing heading commands ─────────────
   const dispatch = (cmd: SceneCommand) => {
     switch (cmd.kind) {
-      case 'moveLayer': {
+      case 'moveLayer':
+      case 'resizeLayer': {
         if (!isPrimaryShapeLayer(cmd.id)) return; // label moves duplicate the shape move
         const id = shapeIdFromLayerId(cmd.id);
-        if (id) moveShape(editor, headingPos, id, cmd.x, cmd.y);
-        return;
-      }
-      case 'resizeLayer': {
-        if (!isPrimaryShapeLayer(cmd.id)) return;
-        const id = shapeIdFromLayerId(cmd.id);
-        if (id) {
-          if (cmd.x !== undefined && cmd.y !== undefined) {
-            moveShape(editor, headingPos, id, cmd.x, cmd.y);
-          }
-          resizeShape(editor, headingPos, id, cmd.width, cmd.height);
-        }
+        const shape = layout.shapes.find((s) => s.id === id);
+        if (id && shape) setShapeParams(editor, headingPos, id, placeShape(shape, cmd, shape.d));
         return;
       }
       case 'addLayer': {
@@ -255,7 +257,7 @@ export function useDrawingAdapter(
       }
       case 'removeLayer': {
         const id = shapeIdFromLayerId(cmd.id);
-        if (id) removeShape(editor, headingPos, id);
+        if (id) removeShapes(editor, headingPos, [id]);
         return;
       }
       case 'renameLayer': {
@@ -270,23 +272,30 @@ export function useDrawingAdapter(
         if (id) renameShape(editor, headingPos, id, cmd.text);
         return;
       }
-      case 'setLayerAttr': {
-        const id = shapeIdFromLayerId(cmd.id);
-        if (!id) return;
-        const mapped = paramForLayerPath(cmd.path);
-        if (mapped === '__text__') {
-          renameShape(editor, headingPos, id, String(cmd.value ?? ''));
-        } else if (mapped) {
-          setShapeParam(editor, headingPos, id, mapped, String(cmd.value ?? ''));
-        }
+      case 'setLayerAttr':
+        // Shape styles go through `setShapeParam`.
+        return;
+      case 'addEdge': {
+        const id = nextShapeId(editor, headingPos, 'edge');
+        addConnector(editor, headingPos, id, cmd.source, cmd.target);
         return;
       }
-      case 'addEdge':
-        addConnector(editor, headingPos, nextEdgeId(editor, headingPos), cmd.source, cmd.target);
+      case 'removeEdge': {
+        const id =
+          cmd.id ?? edges.find((e) => e.source === cmd.source && e.target === cmd.target)?.id;
+        if (id) removeConnector(editor, headingPos, id);
         return;
-      case 'removeEdge':
-        removeConnector(editor, headingPos, cmd.source, cmd.target);
+      }
+      case 'batch': {
+        const removed: string[] = [];
+        for (const c of cmd.commands) {
+          const id = c.kind === 'removeLayer' ? shapeIdFromLayerId(c.id) : null;
+          if (id) removed.push(id);
+          else dispatch(c);
+        }
+        removeShapes(editor, headingPos, removed);
         return;
+      }
     }
     const _exhaustive: never = cmd;
     void _exhaustive;
@@ -294,7 +303,6 @@ export function useDrawingAdapter(
 
   return {
     layers,
-    edges,
     tools,
     dispatch,
     layerFollows: drawingLayerFollows,
@@ -302,11 +310,12 @@ export function useDrawingAdapter(
     setPendingKind,
     selectedEdgeId,
     selectedEdge: edges.find((e) => e.id === selectedEdgeId) ?? null,
+    clearSelectedEdge,
     setConnectorStyle: (id, style) => {
       setConnectorStyle(editor, headingPos, id, style);
     },
     setShapeParam: (id, key, value) => {
-      setShapeParam(editor, headingPos, id, key, value);
+      setShapeParams(editor, headingPos, id, { [key]: value });
     },
   };
 }
@@ -324,15 +333,6 @@ interface ShapeWrite {
 /** Map a tool-produced Layer to a `{[shape …]}` heading's kind + params + label. */
 function layerToShape(layer: Layer): ShapeWrite {
   const params = posParams(layer.position);
-  if (layer.type === 'shape') {
-    const c = layer.content;
-    const kind = c.shape === 'rect' ? 'rectangle' : c.shape; // circle / line keep their name
-    if (c.fill) params.fill = c.fill;
-    if (c.stroke) params.stroke = c.stroke;
-    if (c.strokeWidth != null) params.strokeWidth = String(c.strokeWidth);
-    if (c.borderRadius != null) params.borderRadius = String(c.borderRadius);
-    return { kind, params, label: '' };
-  }
   if (layer.type === 'path') {
     const c = layer.content;
     params.d = c.d;
@@ -358,64 +358,17 @@ function posParams(pos: Layer['position']): Record<string, string> {
   return out;
 }
 
-/** Map a `setLayerAttr` dotted path to a shape param name (or '__text__' for the label). */
-function paramForLayerPath(path: string): string | null {
-  switch (path) {
-    case 'content.fill':
-      return 'fill';
-    case 'content.stroke':
-    case 'content.style.color':
-      return 'stroke';
-    case 'content.strokeWidth':
-      return 'strokeWidth';
-    case 'content.borderRadius':
-      return 'borderRadius';
-    case 'content.dasharray':
-      return 'dasharray';
-    case 'content.d':
-      return 'd';
-    case 'content.text':
-      return '__text__';
-    default:
-      return null;
-  }
-}
-
-const KIND_PREFIX: Record<string, string> = {
-  rectangle: 'rect',
-  rect: 'rect',
-  circle: 'circle',
-  line: 'line',
-  arrow: 'arrow',
-  path: 'path',
-  text: 'text',
-};
-
-/** A fresh, unique heading id for a new shape, e.g. `rect-1`, `star-2`. */
+/** A fresh, unique heading id for a new shape or connector, e.g. `rect-1`, `edge-2`. */
 function nextShapeId(editor: Editor, parentPos: number, kind: string): string {
   const used = new Set(listDrawingChildren(editor, parentPos).map((c) => c.id));
-  const prefix = KIND_PREFIX[kind] ?? (kind.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'shape');
+  const prefix =
+    kind === 'rectangle' ? 'rect' : kind.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'shape';
   let i = 1;
   let id = `${prefix}-${i}`;
   while (used.has(id)) id = `${prefix}-${++i}`;
   return id;
 }
 
-/** A fresh, unique heading id for a new connector, e.g. `edge-1`. */
-function nextEdgeId(editor: Editor, parentPos: number): string {
-  const used = new Set(listDrawingChildren(editor, parentPos).map((c) => c.id));
-  let i = 1;
-  let id = `edge-${i}`;
-  while (used.has(id)) id = `edge-${++i}`;
-  return id;
-}
-
-function within(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
-  return Math.hypot(a.x - b.x, a.y - b.y) <= ENDPOINT_HIT_RADIUS;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+function within(a: { x: number; y: number }, b: { x: number; y: number }, reach: number): boolean {
+  return Math.hypot(a.x - b.x, a.y - b.y) <= reach;
 }

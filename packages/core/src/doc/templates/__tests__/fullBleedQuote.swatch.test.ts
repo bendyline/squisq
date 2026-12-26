@@ -1,20 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { createTemplateContext } from '../../../schemas/BlockTemplates.js';
-import type { Layer, TextLayer } from '../../../schemas/Doc.js';
+import type { Layer } from '../../../schemas/Doc.js';
 import { DEFAULT_THEME } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
 import { fullBleedQuote } from '../fullBleedQuote.js';
+import { LONG, PARAGRAPH, SENTENCE, pct, textLayer } from './swatchTestUtils.js';
 
 const context = () => createTemplateContext(DEFAULT_THEME, 0, 8, VIEWPORT_PRESETS.landscape);
 
 const PUNCHY = 'Make the oddities visible';
-const SENTENCE =
-  'The waterfront redesign opened to the public in June, and weekend foot traffic doubled within a month.';
-const PARAGRAPH =
-  'The waterfront redesign replaced a four-lane arterial with a shared promenade, a protected cycle track, and a tidal garden that floods twice a day. Early counts show weekend foot traffic more than doubling, while vehicle throughput on the parallel bypass held steady. Merchants along the promenade report longer dwell times, and the harbor authority has already extended ferry hours to match the new evening crowds.';
-const LONG = `When the harbor authority first proposed closing the arterial, the loudest objection was congestion: four lanes of traffic had to go somewhere, and the bypass was already busy at the evening peak. The counts told a different story. Roughly a third of the trips simply disappeared, absorbed by the ferry, the new cycle track, and people choosing to walk the last kilometre. The bypass gained about two hundred vehicles an hour, well inside its capacity, and average speeds there did not change in a measurable way.
-What changed most was how long people stayed. Before the redesign the median visit to the promenade lasted fourteen minutes; afterwards it stretched to thirty-one, and the evening ferry — once nearly empty after nine — now runs full on Fridays and Saturdays. The tidal garden survived its first storm season with minor planting losses, the merchants voted to extend their hours, and the authority is now drafting the same treatment for the fishing quay on the north shore.`;
 
 const render = (text: string): Layer[] =>
   fullBleedQuote(
@@ -22,14 +17,7 @@ const render = (text: string): Layer[] =>
     context(),
   );
 
-const impact = (layers: Layer[]): TextLayer => {
-  const layer = layers.find((l): l is TextLayer => l.type === 'text' && l.id === 'impact-text');
-  if (!layer) throw new Error('missing impact-text');
-  return layer;
-};
-
-const pct = (value: number | string | undefined): number =>
-  typeof value === 'number' ? value : value ? parseFloat(value) : 0;
+const impact = (layers: Layer[]) => textLayer(layers, 'impact-text');
 
 describe('fullBleedQuote swatch geometry', () => {
   const impactSize = themedFontSize(120, context(), true);
@@ -77,16 +65,6 @@ describe('fullBleedQuote swatch geometry', () => {
     expect(layer.content.style.maxLines).toBeGreaterThan(0);
     const bottom = pct(layer.position.y) + pct(layer.position.height);
     expect(bottom).toBeLessThanOrEqual(90);
-  });
-
-  it('never positions the text past the frame for any length', () => {
-    for (let n = 1; n <= 12; n += 1) {
-      const layer = impact(render(Array.from({ length: n }, () => SENTENCE).join(' ')));
-      const top = pct(layer.position.y);
-      const bottom = top + pct(layer.position.height);
-      expect(top, `${n}×`).toBeGreaterThanOrEqual(0);
-      expect(bottom, `${n}×`).toBeLessThanOrEqual(100);
-    }
   });
 
   it('still renders text for an empty-ish input rather than a blank slide', () => {

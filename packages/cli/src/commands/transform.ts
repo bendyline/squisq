@@ -71,13 +71,37 @@ export function registerTransformCommand(program: Command): void {
     });
 }
 
+const BOM = '\uFEFF';
+
+/**
+ * A Markdown file's text, exactly. The result may replace the file, so bytes
+ * that are not UTF-8 text are an error instead of replacement characters.
+ */
+function decodeMarkdownBytes(bytes: Uint8Array): string {
+  let text: string | undefined;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    // Another encoding, or a binary file.
+  }
+  if (text === undefined || text.includes('\0')) {
+    throw new Error(
+      'the file is not UTF-8 text. Save it as UTF-8 first; to turn a Word, PowerPoint or PDF ' +
+        'file into Markdown, use `squisq convert <input> -f md`.',
+    );
+  }
+  return text;
+}
+
 /** Exit codes: 0 success, 1 transform/output failure, 2 unreadable input. */
 export async function runTransform(inputPath: string, opts: TransformOpts): Promise<number> {
   const resolvedInput = resolve(inputPath);
 
+  let input: Uint8Array;
   let source: string;
   try {
-    source = await readFile(resolvedInput, { encoding: 'utf-8' });
+    input = await readFile(resolvedInput);
+    source = decodeMarkdownBytes(input);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`Error: could not read input: ${message}`);
@@ -99,31 +123,30 @@ export async function runTransform(inputPath: string, opts: TransformOpts): Prom
     }
   }
 
-  if (!/^\d+$/.test(opts.width)) {
-    console.error(`Error: --width must be an integer between 20 and 500 (got "${opts.width}")`);
-    return 1;
-  }
   const width = Number(opts.width);
-  if (!Number.isSafeInteger(width) || width < 20 || width > 500) {
+  if (!/^\d+$/.test(opts.width) || width < 20 || width > 500) {
     console.error(`Error: --width must be an integer between 20 and 500 (got "${opts.width}")`);
     return 1;
   }
 
   // Strict mode: a transform that cannot prove structural equivalence throws
   // (caught by the action wrapper → exit 1) rather than emitting anything.
-  let result = source;
+  // A byte-order mark is not part of the document's first line.
+  const mark = source.startsWith(BOM) ? BOM : '';
+  let result = source.slice(mark.length);
   const applied: string[] = [];
   for (const id of ids) {
     const step = applyMarkdownSourceTransform(id, result, { width, strict: true });
     result = step.output;
     applied.push(step.changed ? id : `${id} (no changes)`);
   }
+  result = mark + result;
   const summary = applied.join(', ');
   const bytes = Buffer.from(result, 'utf-8');
 
   if (opts.inPlace) {
     // In-place implies overwriting the input; that is the point of the flag.
-    await writeFileGuarded(resolvedInput, bytes, true);
+    if (!bytes.equals(input)) await writeFileGuarded(resolvedInput, bytes, true);
     console.error(`✓ ${summary} → ${resolvedInput}`);
   } else if (opts.output) {
     const resolvedOutput = resolve(opts.output);

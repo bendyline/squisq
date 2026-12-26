@@ -163,6 +163,7 @@
       if (!loading) {
         loading = fetch(new URL('search-index.json', themeUrl))
           .then(function (response) {
+            if (!response.ok) throw new Error('The search index could not be fetched.');
             return response.json();
           })
           .then(function (entries) {
@@ -179,7 +180,7 @@
             });
           })
           .catch(function () {
-            index = [];
+            loading = null;
           });
       }
       return loading;
@@ -218,12 +219,22 @@
       if (at < 0) return '';
       var start = Math.max(0, at - 60);
       var piece = (start > 0 ? '…' : '') + text.slice(start, at + 110) + '…';
-      var html = escapeHtml(piece);
-      terms.forEach(function (term) {
-        var pattern = new RegExp('(' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
-        html = html.replace(pattern, '<mark>$1</mark>');
-      });
-      return html;
+      // One pattern for all terms, longest first, run on the text itself: a pass per
+      // term would also match inside the tags of the pass before.
+      var words = terms
+        .slice()
+        .sort(function (a, b) {
+          return b.length - a.length;
+        })
+        .map(function (term) {
+          return term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        });
+      return piece
+        .split(new RegExp('(' + words.join('|') + ')', 'i'))
+        .map(function (part, i) {
+          return i % 2 ? '<mark>' + escapeHtml(part) + '</mark>' : escapeHtml(part);
+        })
+        .join('');
     }
 
     function render() {
@@ -233,9 +244,15 @@
         results.hidden = true;
         return;
       }
+      if (!index) {
+        results.innerHTML =
+          '<div class="sq-search-empty">Search could not be loaded. Type again to retry.</div>';
+        results.hidden = false;
+        return;
+      }
       var terms = query.split(/\s+/).filter(Boolean);
       var hits = [];
-      (index || []).forEach(function (item) {
+      index.forEach(function (item) {
         var result = score(item, terms);
         if (result) hits.push({ item: item, score: result.score, heading: result.heading });
       });
@@ -277,6 +294,7 @@
     function move(delta) {
       var options = results.querySelectorAll('a');
       if (!options.length) return;
+      if (selected < 0 && delta < 0) selected = 0;
       selected = (selected + delta + options.length) % options.length;
       options.forEach(function (option, i) {
         option.setAttribute('aria-selected', i === selected ? 'true' : 'false');
@@ -379,7 +397,6 @@
           animationsEnabled:
             !isThumb || !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         });
-        stage.setAttribute('data-state', 'ready');
         mounted.push({ stage: stage, preview: preview, thumb: isThumb });
       });
     }

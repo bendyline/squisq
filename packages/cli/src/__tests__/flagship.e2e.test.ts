@@ -1,11 +1,9 @@
 /**
  * Flagship pptx → mp4 end-to-end test.
  *
- * This is the one place the full CLI video pipeline is exercised for real:
- * a tiny PPTX (built in-memory from markdown + a 1×1 PNG) is imported into a
- * ContentContainer, then converted to MP4 through the programmatic
- * `convert(..., 'mp4')` surface — which drives the standalone player under
- * headless Chromium and encodes frames + audio with native ffmpeg.
+ * The only e2e test that goes from PPTX bytes through `convert(..., 'mp4')`:
+ * a tiny deck (built in-memory from markdown + a 1×1 PNG) is imported, drawn by
+ * the standalone player under headless Chromium, and encoded with native ffmpeg.
  *
  * Local development may skip when native tools are absent. CI/release set
  * SQUISQ_REQUIRE_NATIVE_E2E=1, which turns a missing dependency into a failure.
@@ -15,7 +13,7 @@ import { after, before, describe, it } from 'mocha';
 import { expect } from 'chai';
 import { detectFfmpegDetailed } from '../util/detectFfmpeg.js';
 
-// 1×1 transparent PNG (68 bytes). Enough for the pptx image-extraction path.
+// A 1×1 PNG, one half-transparent red pixel.
 const PNG_1x1_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -96,7 +94,7 @@ describe('flagship pptx → mp4 e2e', function () {
     // ── Round-trip the pptx into a container; the image must survive ──
     const container = await pptxToContainer(pptxBytes);
     const extracted = await container.readFile('images/image1.png');
-    expect(extracted, 'pptxToContainer should extract images/image1.png').to.not.equal(undefined);
+    expect(extracted, 'pptxToContainer should extract images/image1.png').to.not.equal(null);
 
     // ── Convert the pptx bytes straight to MP4 via the CLI api ────────
     const result = await convert({ kind: 'bytes', data: pptxBytes, filename: 'deck.pptx' }, 'mp4');

@@ -1,6 +1,5 @@
 /**
- * Insert → Online Video, as one hook the toolbar mounts (the toolbar is at its
- * size budget, so the whole flow lives here).
+ * Insert → Online Video, as one hook the toolbar mounts.
  *
  * `open()` reads the caret: on an existing video paragraph — in the Write
  * view, or a standalone video line in the Source view — the dialog opens in
@@ -86,45 +85,42 @@ export function useVideoEmbedDialog(): { open: () => void; element: ReactNode } 
     );
   }, [activeView, tiptapEditor, monacoEditor]);
 
-  const confirm = useCallback(
-    (embed: VideoEmbed, title: string) => {
-      const target = state?.target ?? null;
-      setState(null);
-      if (target?.view === 'wysiwyg' && tiptapEditor) {
-        tiptapEditor
-          .chain()
-          .focus()
-          .insertContentAt(
-            { from: target.from, to: target.to },
-            videoEmbedParagraphJson(embed.watchUrl, title),
-          )
-          .run();
-        return;
-      }
-      const model = monacoEditor?.getModel();
-      if (target?.view === 'raw' && monacoEditor && model) {
-        monacoEditor.executeEdits('video-embed', [
-          {
-            range: {
-              startLineNumber: target.line,
-              startColumn: 1,
-              endLineNumber: target.line,
-              endColumn: model.getLineMaxColumn(target.line),
-            },
-            text: videoEmbedMarkdown(embed.watchUrl, title),
+  const confirm = (embed: VideoEmbed, title: string) => {
+    const target = state?.target ?? null;
+    setState(null);
+    if (target?.view === 'wysiwyg' && tiptapEditor) {
+      tiptapEditor
+        .chain()
+        .focus()
+        .insertContentAt(
+          { from: target.from, to: target.to },
+          videoEmbedParagraphJson(embed.watchUrl, title),
+        )
+        .run();
+      return;
+    }
+    const model = monacoEditor?.getModel();
+    if (target?.view === 'raw' && monacoEditor && model) {
+      monacoEditor.executeEdits('video-embed', [
+        {
+          range: {
+            startLineNumber: target.line,
+            startColumn: 1,
+            endLineNumber: target.line,
+            endColumn: model.getLineMaxColumn(target.line),
           },
-        ]);
-        monacoEditor.focus();
-        return;
-      }
-      insertVideoEmbedReference(
-        { activeView, tiptapEditor, monacoEditor, appendMarkdown: insertAtCursor },
-        embed.watchUrl,
-        title,
-      );
-    },
-    [state, activeView, tiptapEditor, monacoEditor, insertAtCursor],
-  );
+          text: videoEmbedMarkdown(embed.watchUrl, title),
+        },
+      ]);
+      monacoEditor.focus();
+      return;
+    }
+    insertVideoEmbedReference(
+      { activeView, tiptapEditor, monacoEditor, appendMarkdown: insertAtCursor },
+      embed.watchUrl,
+      title,
+    );
+  };
 
   const close = useCallback(() => setState(null), []);
 

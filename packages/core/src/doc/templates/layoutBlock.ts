@@ -17,6 +17,7 @@ import { scaledFontSize } from '../../schemas/BlockTemplates.js';
 import { getThemeFont } from '../utils/themeUtils.js';
 import { computeLayoutLayers } from './layoutLayout.js';
 import { createBackgroundLayer } from './captionUtils.js';
+import { PADDING } from './diagramBlock.js';
 
 export function layoutBlock(input: TemplateBlock, context: TemplateContext): Layer[] {
   const { theme, viewport, children = [] } = context;
@@ -40,8 +41,16 @@ function emptyHint(input: TemplateBlock, context: TemplateContext): TextLayer {
         fontFamily: getThemeFont(context, 'title'),
         color: context.theme.colors.textMuted,
         textAlign: 'center',
+        maxLines: 3,
+        shrinkToFit: true,
       },
     },
-    position: { x: '50%', y: '50%', anchor: 'center' },
+    // Wrapped within the frame so a long heading cannot run off the slide.
+    position: {
+      x: '50%',
+      y: '50%',
+      anchor: 'center',
+      width: context.viewport.width - PADDING * 2,
+    },
   };
 }

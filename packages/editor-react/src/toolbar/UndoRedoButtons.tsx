@@ -10,9 +10,6 @@
  * Like the formatting buttons they act on the editor that has the text: a
  * canvas textbox (a diagram label) while one is being edited, otherwise the
  * document.
- *
- * Its own module because Toolbar.tsx is at its line budget; it reads what it
- * needs from the editor context, as DictationButton does.
  */
 
 import { useCallback, useSyncExternalStore } from 'react';

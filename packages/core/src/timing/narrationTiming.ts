@@ -43,8 +43,10 @@ function estimateNumberWordCount(cleaned: string, num: number): number {
     return estimateNumberWordCount(whole, wholeNum) + 1 + decimal.length;
   }
 
-  const absNum = Math.abs(num);
-  let words = num < 0 ? 1 : 0; // "negative" / "minus"
+  if (num < 0) return 1 + estimateNumberWordCount(cleaned, -num); // "minus"
+
+  const absNum = num;
+  let words = 0;
 
   if (absNum === 0) return 1; // "zero"
 

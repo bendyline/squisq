@@ -17,7 +17,7 @@
  */
 
 import type { MarkdownAlertKind } from '../markdown/alerts.js';
-import { contrastRatio, hexToOklch, isHex, oklchToHex, relativeLuminance } from './colorUtils.js';
+import { contrastRatio, hexToOklch, isHex, oklchToHex } from './colorUtils.js';
 import type { Theme } from './Theme.js';
 
 /** Alert colours for a light page with no theme (plain HTML, Word, PDF). */
@@ -66,17 +66,23 @@ function hueDistance(a: number, b: number): number {
   return Math.min(turn, 360 - turn);
 }
 
+/** Whether dark text reads better than light text on `background`. */
+function takesDarkText(background: string): boolean {
+  return contrastRatio('#000000', background) > contrastRatio('#ffffff', background);
+}
+
 /** `color` moved lighter or darker, keeping its hue, until it reads on `background`. */
 function readableOn(color: string, background: string): string {
   const lch = hexToOklch(color);
   if (!lch || contrastRatio(color, background) >= MIN_CONTRAST) return color;
-  const step = relativeLuminance(background) > 0.35 ? -0.03 : 0.03;
-  let result = color;
+  const dark = takesDarkText(background);
+  const step = dark ? -0.03 : 0.03;
   for (let L = lch.L + step; L > 0.1 && L < 0.98; L += step) {
-    result = oklchToHex(L, lch.C, lch.h);
-    if (contrastRatio(result, background) >= MIN_CONTRAST) break;
+    const result = oklchToHex(L, lch.C, lch.h);
+    if (contrastRatio(result, background) >= MIN_CONTRAST) return result;
   }
-  return result;
+  // One of the two reads on any page.
+  return dark ? '#000000' : '#ffffff';
 }
 
 /** The colour of an alert's rule, icon and title in `theme`. */
@@ -98,7 +104,7 @@ export function alertAccent(
     .filter(({ distance }) => distance <= HUE_TOLERANCE)
     .sort((a, b) => a.distance - b.distance)[0]?.color;
   const surface = isHex(background) ? background : '#ffffff';
-  const standard = relativeLuminance(surface) > 0.35 ? ALERT_COLORS_LIGHT : ALERT_COLORS_DARK;
+  const standard = takesDarkText(surface) ? ALERT_COLORS_LIGHT : ALERT_COLORS_DARK;
   return readableOn(named ?? nearest ?? standard[kind], surface);
 }
 

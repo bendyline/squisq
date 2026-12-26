@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import {
   EditorInsertMenuItems,
@@ -29,7 +29,6 @@ function Harness({
     </EditorInsertMenuProvider>
   );
 }
-afterEach(cleanup);
 describe('host Insert actions', () => {
   it('opens a host action and closes the Insert menu', () => {
     const select = vi.fn();

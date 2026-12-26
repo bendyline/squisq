@@ -46,6 +46,21 @@ describe('validateTheme', () => {
     expect(result.errors.some((e) => e.path === 'typography.bodyFont')).toBe(true);
   });
 
+  it.each(['titleCaption', 'cornerBranding'])('flags a %s layer with no position', (template) => {
+    const layer = (position?: string) => ({
+      ...clone(THEMES.standard),
+      persistentLayers: {
+        topLayers: [{ template, config: { type: template, title: 'Hi', content: 'Hi', position } }],
+      },
+    });
+    const result = validateTheme(layer());
+    expect(result.valid).toBe(false);
+    expect(result.errors.map((error) => error.path)).toEqual([
+      'persistentLayers.topLayers[0].config.position',
+    ]);
+    expect(validateTheme(layer('top-left')).valid).toBe(true);
+  });
+
   it('flags raw CSS gradient strings in persistentLayers', () => {
     const bad = clone(DEFAULT_THEME) as Theme;
     bad.persistentLayers = {

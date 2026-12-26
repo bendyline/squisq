@@ -22,7 +22,6 @@ const common = {
     return `export default ${css};`;
   },
   esbuildOptions(options) {
-    options.jsx = 'automatic';
     options.alias = {
       react: 'preact/compat',
       'react-dom': 'preact/compat',

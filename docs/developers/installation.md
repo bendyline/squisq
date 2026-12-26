@@ -210,9 +210,9 @@ error that explains how to configure one. The host guides cover each feature in 
 [media edits](../media-edits.md), and [narration and audio export](../narration-and-audio-export.md).
 
 The demo site also serves every page with `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: credentialless` for its ffmpeg.wasm export paths;
-`credentialless` rather than `require-corp` so the `blob:` iframes used for frame capture still
-load.
+`Cross-Origin-Embedder-Policy: credentialless`, which a multithreaded ffmpeg.wasm core would need;
+`credentialless` rather than `require-corp` so cross-origin images served without a
+`Cross-Origin-Resource-Policy` header still load.
 
 ## Content-Security-Policy
 
@@ -242,11 +242,10 @@ What each permission is for:
 | Directive and source                        | Why                                                                                                                            |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `script-src 'wasm-unsafe-eval'`             | Compiling WebAssembly: harper.js, RNNoise, ffmpeg.wasm, IronCalc                                                               |
-| `worker-src blob:`                          | harper.js and the data grid's column store run in workers created from `blob:` URLs                                            |
+| `worker-src blob:`                          | harper.js, the data grid's column store and screen-region recording run workers created from `blob:` URLs                      |
 | `img-src blob: data:` and `media-src blob:` | `createMediaProviderFromContainer` serves stored images, audio, and video as `blob:` URLs; SVG pictures render as `data:` URLs |
 | `img-src https://i.ytimg.com`               | YouTube poster thumbnails for [hosted videos](../guide/media.md#hosted-videos)                                                 |
 | `frame-src` provider hosts                  | Hosted-video players: YouTube (privacy-enhanced host), Vimeo, Loom, Wistia                                                     |
-| `frame-src blob:`                           | Browser video and image export capture frames from a `blob:` iframe                                                            |
 | `connect-src blob:`                         | Media edits `fetch` sources the provider resolved to `blob:` URLs                                                              |
 
 Remove the entries for features you don't use. A viewer with no hosted videos, no recording, and no

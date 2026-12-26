@@ -27,6 +27,8 @@ interface DiagramEdgesProps {
   variant?: 'curved' | 'straight';
   /** Id of the currently-selected edge (drawn highlighted, with handles). */
   selectedId?: string | null;
+  /** The canvas's zoom; the handles keep their size on screen. */
+  scale?: number;
   /** Click handler for select-to-edit / delete on an edge. */
   onEdgeClick?: (edge: SceneEdge) => void;
 }
@@ -43,11 +45,11 @@ export function DiagramEdges({
   edges,
   variant = 'curved',
   selectedId,
+  scale = 1,
   onEdgeClick,
 }: DiagramEdgesProps) {
   const boxById = boxesOf(nodes);
   const markerPrefix = useId().replace(/:/g, '');
-  const defaultRouting = variant === 'straight' ? 'straight' : 'curved';
 
   return (
     <g className="squisq-scene-edges">
@@ -92,7 +94,7 @@ export function DiagramEdges({
         );
         if (!snapped) return null;
         const { start, end } = snapped;
-        const d = connectorPath(edge.routing ?? defaultRouting, start, end);
+        const d = connectorPath(edge.routing ?? variant, start, end);
         const startMarker = edge.startMarker ?? 'none';
         const endMarker = edge.endMarker ?? 'arrow';
         const selected = selectedId === edge.id;
@@ -130,8 +132,15 @@ export function DiagramEdges({
             ) : null}
             {selected ? (
               <>
-                <circle cx={start.x} cy={start.y} r={6} className="squisq-scene-edge-handle" />
-                <circle cx={end.x} cy={end.y} r={6} className="squisq-scene-edge-handle" />
+                {[start, end].map(({ x, y }, index) => (
+                  <circle
+                    key={index}
+                    cx={x}
+                    cy={y}
+                    r={6 / scale}
+                    className="squisq-scene-edge-handle"
+                  />
+                ))}
               </>
             ) : null}
           </g>

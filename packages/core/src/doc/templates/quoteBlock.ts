@@ -14,8 +14,6 @@
  * Adapts font sizes and positioning for different viewports.
  *
  * Supports optional accent images that appear as tasteful side/bottom strips.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer, TextLayer } from '../../schemas/Doc.js';
@@ -29,12 +27,7 @@ import {
   themedImageTreatment,
 } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
-import {
-  accentForViewport,
-  createAccentLayers,
-  getAccentLayout,
-  DEFAULT_LAYOUT,
-} from './accentImage.js';
+import { accentForViewport, createAccentLayers, textColumn } from './accentImage.js';
 import { createBackgroundLayer, fitProse } from './captionUtils.js';
 
 /** Top of the optional title, as a fraction of the viewport height. */
@@ -66,7 +59,7 @@ export function quoteBlock(input: QuoteBlockInput, context: TemplateContext): La
   const pct = (px: number): string => `${Number(((px / H) * 100).toFixed(3))}%`;
 
   // Get layout adjustments if accent image is present
-  const accentLayout = accentImage ? getAccentLayout(accentImage.position) : DEFAULT_LAYOUT;
+  const accentLayout = textColumn(accentImage, context);
   // A bottom strip shifts the whole content region up; fold that into the band.
   const yShiftPx = accentLayout.adjustY ? (accentLayout.textYAdjust / 100) * H : 0;
 
@@ -146,10 +139,9 @@ export function quoteBlock(input: QuoteBlockInput, context: TemplateContext): La
     });
   }
 
-  // Attribution reservation (measured before the quote so the body only
-  // takes the height that is really left).
-  // Plus a quarter line of slack: wide display faces (Oswald, JetBrains Mono)
-  // wrap a touch taller than the estimate and used to graze the attribution.
+  // The attribution is measured before the quote, so the body only takes the
+  // height that is left. The 0.3em is slack for wide display faces (Oswald,
+  // JetBrains Mono), which wrap a touch taller than the estimate.
   const attrGapPx = attribution ? 0.035 * H + 0.3 * quoteFontSize : 0;
   const attrFit = attribution
     ? fitProse({

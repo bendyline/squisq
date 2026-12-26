@@ -21,8 +21,6 @@ export interface TokenToolOptions {
   id: string;
   /** Label shown in the toolbar / palette button. */
   label: string;
-  /** Optional keyboard shortcut. */
-  shortcut?: string;
   /**
    * The placeholder string to substitute at render time, e.g.
    * `'{title}'` or `'{image:0}'`. The designer drops this literal
@@ -35,14 +33,6 @@ export interface TokenToolOptions {
    * `content.src = token`.
    */
   kind: TokenKind;
-  /** Default font size for text tokens. Default 36. */
-  fontSize?: number;
-  /** Default text color for text tokens. Default '#0f172a'. */
-  color?: string;
-  /** Default width (pixels) for the placed layer. Default 480. */
-  width?: number;
-  /** Default height (pixels) for the placed layer. Default for text: 72; for image: 320. */
-  height?: number;
 }
 
 /**
@@ -55,26 +45,28 @@ export function buildTokenLayer(
   options: TokenToolOptions,
   point: { x: number; y: number },
 ): TextLayer | ImageLayer {
-  const width = options.width ?? 480;
-  const height = options.height ?? (options.kind === 'image' ? 320 : 72);
-  const fontSize = options.fontSize ?? 36;
-  const color = options.color ?? '#0f172a';
+  const position = {
+    x: point.x,
+    y: point.y,
+    width: 480,
+    height: options.kind === 'image' ? 320 : 72,
+  };
   const id = nextLayerId(options.kind);
   if (options.kind === 'text') {
     return {
       id,
       type: 'text',
-      position: { x: point.x, y: point.y, width, height },
+      position,
       content: {
         text: options.token,
-        style: { fontSize, color, textAlign: 'left' },
+        style: { fontSize: 36, color: '#0f172a', textAlign: 'left' },
       },
     };
   }
   return {
     id,
     type: 'image',
-    position: { x: point.x, y: point.y, width, height },
+    position,
     content: { src: options.token, alt: 'Placeholder image', fit: 'cover' },
   };
 }
@@ -83,7 +75,6 @@ export function createTokenTool(options: TokenToolOptions): SceneTool {
   return createPlaceTool({
     id: options.id,
     label: options.label,
-    shortcut: options.shortcut,
     build: (point) => buildTokenLayer(options, point),
   });
 }

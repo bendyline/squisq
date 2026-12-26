@@ -11,9 +11,7 @@
       "dataset": "driving-licence-data",
       "org": "department-for-transport",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "driving-licence-data-driving-licence-data-mar-2020-xlsx-8c5b7615.xlsx",
@@ -25,9 +23,7 @@
       "dataset": "driving-licence-data",
       "org": "department-for-transport",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-vascular-registry-2025-annual-report-appendices-2025-nvr-sotn-report-ap-b48de627.xlsx",
@@ -39,9 +35,7 @@
       "dataset": "national-vascular-registry-2025-annual-report-appendices",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-vascular-registry-2015-annual-report-aaa-repair-results-nvr-2015-annual-c861e03b.xlsx",
@@ -53,9 +47,7 @@
       "dataset": "national-vascular-registry-2015-annual-report-aaa-repair-results",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011-d-b3e8545a.xlsx",
@@ -67,9 +59,7 @@
       "dataset": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011",
       "org": "worcestershire-health-and-care-nhs-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011-o-559bc451.xlsx",
@@ -81,9 +71,7 @@
       "dataset": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011",
       "org": "worcestershire-health-and-care-nhs-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "department-of-finance-departmental-expenditure-over-f25-000-26-27-r378-payments--9cf1d37a.xlsx",
@@ -95,9 +83,7 @@
       "dataset": "department-of-finance-departmental-expenditure-over-f25-000-26-27",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "department-of-finance-departmental-expenditure-over-f25-000-26-27-r378-payments--f00f1b9b.xlsx",
@@ -109,9 +95,7 @@
       "dataset": "department-of-finance-departmental-expenditure-over-f25-000-26-27",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-fraud-information-fraud-informatiion-april-2018-to-march-2019--159589da.xlsx",
@@ -123,9 +107,7 @@
       "dataset": "stockport-council-fraud-information",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-fraud-information-fraud-information-april-2025-to-march-2026-x-cb8d1eff.xlsx",
@@ -137,9 +119,7 @@
       "dataset": "stockport-council-fraud-information",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "https-www-wirral-gov-uk-about-council-budgets-and-spending-payments-suppliers-an-4b4b7de7.xlsx",
@@ -151,9 +131,7 @@
       "dataset": "https-www-wirral-gov-uk-about-council-budgets-and-spending-payments-suppliers-and-agents",
       "org": "wirral-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "round-5-carotid-endarterectomy-audit-english-trust-data-uk-carotid-endarterectom-11e9facf.xlsx",
@@ -165,9 +143,7 @@
       "dataset": "round_5_carotid_endarterectomy_audit_english_trust_data",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-oesophago-gastric-cancer-audit-nogca-2022-nogca-report-2022-data-tables-cf192a35.xlsx",
@@ -179,9 +155,7 @@
       "dataset": "national-oesophago-gastric-cancer-audit-nogca-2022",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-oesophago-gastric-cancer-audit-nogca-2022-nogca-2022-dataviewer-v1-1-xl-5905842c.xlsx",
@@ -193,9 +167,7 @@
       "dataset": "national-oesophago-gastric-cancer-audit-nogca-2022",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-oesophago-gastric-cancer-audit-nogca-2021-nogca-report-2021-composite-f-86af6a14.xlsx",
@@ -207,9 +179,7 @@
       "dataset": "national-oesophago-gastric-cancer-audit-nogca-2021",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-oesophago-gastric-cancer-audit-nogca-2020-nogca-report-2020-data-tables-f5ddf48e.xlsx",
@@ -221,9 +191,7 @@
       "dataset": "national-oesophago-gastric-cancer-audit-nogca-2020",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-bowel-cancer-audit-2022-appendix-2022-xlsx-d31b5d9c.xlsx",
@@ -235,9 +203,7 @@
       "dataset": "national-bowel-cancer-audit-2022",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "establishments-approved-to-export-gb-list-of-establishments-in-non-eu-countries--a33d8b7c.xlsx",
@@ -249,9 +215,7 @@
       "dataset": "establishments-approved-to-export-gb",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "establishments-approved-to-export-gb-list-of-eu-and-efta-approved-establishments-6fc7f66e.xlsx",
@@ -263,9 +227,7 @@
       "dataset": "establishments-approved-to-export-gb",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "workforce-management-information-defra-defra-mwmi-122019-rev-xlsx-f845e0fc.xlsx",
@@ -277,9 +239,7 @@
       "dataset": "workforce-management-information-defra",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "workforce-management-information-defra-defra-mwmi-012020-xlsx-e2a21fbd.xlsx",
@@ -291,9 +251,7 @@
       "dataset": "workforce-management-information-defra",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "licensed-bus-operators-in-northern-ireland-licensed-bus-operators-at-14-august-2-e53482f4.xlsx",
@@ -305,9 +263,7 @@
       "dataset": "licensed-bus-operators-in-northern-ireland",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "licensed-bus-operators-in-northern-ireland-licensed-bus-operators-at-10-july-202-5857c268.xlsx",
@@ -319,9 +275,7 @@
       "dataset": "licensed-bus-operators-in-northern-ireland",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "food-and-you-2-survey-wave-11-24-077525-01foodandyou2wave11spssuserguide-d1-xlsx-7a74ad2a.xlsx",
@@ -333,9 +287,7 @@
       "dataset": "food-and-you-2-survey-wave-11",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "food-and-you-2-survey-wave-11-w11-allcountry-pub-251217-xlsx-22867c92.xlsx",
@@ -347,9 +299,7 @@
       "dataset": "food-and-you-2-survey-wave-11",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "food-and-you-2-survey-wave-1-to-wave-11-trends-34769799.xlsx",
@@ -361,9 +311,7 @@
       "dataset": "food-and-you-2-survey-wave-1-to-wave-11-trends",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "food-and-you-2-survey-wave-1-to-wave-11-trends-w1-11trends-allcountries-pub-post-78ddf81d.xlsx",
@@ -375,9 +323,7 @@
       "dataset": "food-and-you-2-survey-wave-1-to-wave-11-trends",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "completed-internal-audits-auditscompletedjune2026-xlsx-a44132ff.xlsx",
@@ -389,9 +335,7 @@
       "dataset": "completed-internal-audits",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "internal-audit-plan-internalauditplan202627-xlsx-4f67fa12.xlsx",
@@ -403,9 +347,7 @@
       "dataset": "internal-audit-plan",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nice-corporate-credit-card-expenditure-over-500-credit-card-expenditure-july-sep-55b18b18.xlsx",
@@ -417,9 +359,7 @@
       "dataset": "nice-corporate-credit-card-expenditure-over-500",
       "org": "national-institute-for-health-and-care-excellence",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nice-corporate-credit-card-expenditure-over-500-credit-card-expenditure-oct-to-d-c9032f34.xlsx",
@@ -431,9 +371,7 @@
       "dataset": "nice-corporate-credit-card-expenditure-over-500",
       "org": "national-institute-for-health-and-care-excellence",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "lps-call-handling-stats-dataset-lps-call-handling-2023-24-xlsx-17112106.xlsx",
@@ -445,9 +383,7 @@
       "dataset": "lps-call-handling-stats",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "lps-call-handling-stats-dataset-lps-call-handling-2024-25-xlsx-6a86b741.xlsx",
@@ -459,9 +395,7 @@
       "dataset": "lps-call-handling-stats",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-all-spend-spend-over-c2-a3500-january-2019-xlsx-047d0146.xlsx",
@@ -473,9 +407,7 @@
       "dataset": "stockport-council-all-spend",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-all-spend-spend-over-c2-a3500-february-2019-xlsx-ea19fb85.xlsx",
@@ -487,9 +419,7 @@
       "dataset": "stockport-council-all-spend",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-royal-cornwall-hospitals-nhs-trust-publicationofspen-64567935.xlsx",
@@ -501,9 +431,7 @@
       "dataset": "financial-transactions-data-royal-cornwall-hospitals-nhs-trust",
       "org": "royal-cornwall-hospitals-nhs-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "cornwall-partnership-nhs-foundation-trust-25k-expenditure-download-cfm-ecc1cd09.xlsx",
@@ -515,9 +443,7 @@
       "dataset": "cornwall-partnership-nhs-foundation-trust-25k-expenditure",
       "org": "cornwall-partnership-nhs-foundation-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "purchase-card-transactions-purchasing-card-nov-18-xlsx-f6dd611e.xlsx",
@@ -529,9 +455,7 @@
       "dataset": "purchase-card-transactions",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "purchase-card-transactions-purchasing-card-january-19-xlsx-bf7935ff.xlsx",
@@ -543,9 +467,7 @@
       "dataset": "purchase-card-transactions",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nutrition-and-dietary-health-2008-2012-ndns-ni-chapter8-tables-xlsx-705375be.xlsx",
@@ -557,9 +479,7 @@
       "dataset": "nutrition-and-dietary-health-2008-2012",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "amr-campylobacter-in-uk-retail-amrretailchickensurvey1415-xlsx-9a791267.xlsx",
@@ -571,9 +491,7 @@
       "dataset": "amr-campylobacter-in-uk-retail",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "amr-campylobacter-in-uk-retail-amrretailchickensurvey1516appendix1-xlsx-2fc37036.xlsx",
@@ -585,9 +503,7 @@
       "dataset": "amr-campylobacter-in-uk-retail",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "phnt-financial-transactions-over-25k-download-cfm-1eb473db.xlsx",
@@ -599,9 +515,7 @@
       "dataset": "phnt-financial-transactions-over-25k",
       "org": "plymouth-hospitals-nhs-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "phnt-financial-transactions-over-25k-download-cfm-4bf1dee7.xlsx",
@@ -613,9 +527,7 @@
       "dataset": "phnt-financial-transactions-over-25k",
       "org": "plymouth-hospitals-nhs-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "small-business-survey-statistics-lsbs-year-8-2022-sme-employers-data-xlsx-3f347bd0.xlsx",
@@ -627,9 +539,7 @@
       "dataset": "small-business-survey-statistics",
       "org": "department-for-business-innovation-science-and-trade",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "small-business-survey-statistics-lsbs-year-8-2022-sme-employers-data-tables-coho-3d0762ad.xlsx",
@@ -641,9 +551,7 @@
       "dataset": "small-business-survey-statistics",
       "org": "department-for-business-innovation-science-and-trade",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "business-population-estimates-for-the-uk-and-regions-bpe-2023-detailed-tables-xl-a09c7fd6.xlsx",
@@ -655,9 +563,7 @@
       "dataset": "business_population_estimates_for_the_uk_and_regions",
       "org": "department-for-business-innovation-science-and-trade",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "business-population-estimates-for-the-uk-and-regions-bpe-2025-detailed-tables-xl-223790df.xlsx",
@@ -669,9 +575,7 @@
       "dataset": "business_population_estimates_for_the_uk_and_regions",
       "org": "department-for-business-innovation-science-and-trade",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "monthly-statistics-of-building-materials-and-components-22-cs11-construction-bui-a523fecc.xlsx",
@@ -683,9 +587,7 @@
       "dataset": "monthly_statistics_of_building_materials_and_components",
       "org": "department-for-business-innovation-science-and-trade",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "monthly-statistics-of-building-materials-and-components-23-cs1-construction-buil-f74955c5.xlsx",
@@ -697,9 +599,7 @@
       "dataset": "monthly_statistics_of_building_materials_and_components",
       "org": "department-for-business-innovation-science-and-trade",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "chemical-contaminant-results-for-england-and-wales-chemicalcontaminants2026-xlsx-159a7ae6.xlsx",
@@ -711,9 +611,7 @@
       "dataset": "chemical-contaminant-results-for-england-and-wales",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "rqia-regulated-services-opendata-xlsx-3a977f29.xlsx",
@@ -725,9 +623,7 @@
       "dataset": "rqia-regulated-services",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "translink-bus-stop-list-bus-stop-export-20260806-xlsx-14edf264.xlsx",
@@ -739,9 +635,7 @@
       "dataset": "translink-bus-stop-list",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "consumer-insights-tracker-july-2023-present-fsa-consumerinsightssurvey-july25-ta-ce7b16d9.xlsx",
@@ -753,9 +647,7 @@
       "dataset": "consumer-insights-tracker-july-2023-present",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "consumer-insights-tracker-july-2023-present-fsa-consumerinsightssurvey-august25--854f0f3e.xlsx",
@@ -767,9 +659,7 @@
       "dataset": "consumer-insights-tracker-july-2023-present",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-nice-transparency-of-spend-over-25k-may-2025-xlsx-76fe1de3.xlsx",
@@ -781,9 +671,7 @@
       "dataset": "financial-transactions-data-nice",
       "org": "national-institute-for-health-and-care-excellence",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "provision-of-allergen-information-for-non-prepacked-food-fhspoiadultswithfhsbase-c92829b9.xlsx",
@@ -795,9 +683,7 @@
       "dataset": "provision-of-allergen-information-for-non-prepacked-food",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "provision-of-allergen-information-for-non-prepacked-food-fhspoiparentsofchildren-bdb243b3.xlsx",
@@ -809,9 +695,7 @@
       "dataset": "provision-of-allergen-information-for-non-prepacked-food",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "business-rates-rochdale-borough-council-businessrates-1may2026-xlsx-95c48754.xlsx",
@@ -823,9 +707,7 @@
       "dataset": "business-rates-rochdale-borough-council",
       "org": "rochdale-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "s106-agreements3-export-ward-report-xlsx-0011f333.xlsx",
@@ -837,9 +719,7 @@
       "dataset": "s106-agreements3",
       "org": "plymouth-city-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "s106-agreements3-export-ward-report-xlsx-34b8edc3.xlsx",
@@ -851,9 +731,7 @@
       "dataset": "s106-agreements3",
       "org": "plymouth-city-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-oesophago-gastric-cancer-audit-nogca-state-of-the-nation-report-january-b15f5ad0.xlsx",
@@ -865,9 +743,7 @@
       "dataset": "national-oesophago-gastric-cancer-audit-nogca-state-of-the-nation-report-january-2024",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-oesophago-gastric-cancer-audit-nogca-state-of-the-nation-report-january-4e4ede2f.xlsx",
@@ -879,9 +755,7 @@
       "dataset": "national-oesophago-gastric-cancer-audit-nogca-state-of-the-nation-report-january-2024",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "single-use-plastic-carrier-bags-charge-data-for-england-single-use-plastic-carri-7afe88e8.xlsx",
@@ -893,9 +767,7 @@
       "dataset": "single-use-plastic-carrier-bags-charge-data-for-england",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "single-use-plastic-carrier-bags-charge-data-for-england-single-use-plastic-carri-665e820b.xlsx",
@@ -907,9 +779,7 @@
       "dataset": "single-use-plastic-carrier-bags-charge-data-for-england",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "epilepsy12-2026-national-organisational-and-clinical-audits-combined-report-on-2-20c87929.xlsx",
@@ -921,9 +791,7 @@
       "dataset": "epilepsy12-2026-national-organisational-and-clinical-audits-combined-report-on-2025-data",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "epilepsy12-2026-national-organisational-and-clinical-audits-combined-report-on-2-0cf68cb9.xlsx",
@@ -935,9 +803,7 @@
       "dataset": "epilepsy12-2026-national-organisational-and-clinical-audits-combined-report-on-2025-data",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-contracts-register-stockport-contracts-register-january-to-mar-173d5d62.xlsx",
@@ -949,9 +815,7 @@
       "dataset": "stockport-council-contracts-register",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-contracts-register-stockport-contract-register-2019-20-q1-xlsx-03860924.xlsx",
@@ -963,9 +827,7 @@
       "dataset": "stockport-council-contracts-register",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockprot-council-invitations-to-tender-stockport-published-tenders-january-to-m-3c9f2bd6.xlsx",
@@ -977,9 +839,7 @@
       "dataset": "stockprot-council-invitations-to-tender",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockprot-council-invitations-to-tender-stockport-tenders-2019-20-q1-xlsx-7c3312f7.xlsx",
@@ -991,9 +851,7 @@
       "dataset": "stockprot-council-invitations-to-tender",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "oga-organogram-of-staff-roles-salaries-20230930-oga-organogram-senior-xlsx-6e09a227.xlsx",
@@ -1005,9 +863,7 @@
       "dataset": "oga-organogram-of-staff-roles-salaries",
       "org": "north-sea-transition-authority",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "oga-organogram-of-staff-roles-salaries-20230930-oga-organogram-junior-xlsx-c36e1b72.xlsx",
@@ -1019,9 +875,7 @@
       "dataset": "oga-organogram-of-staff-roles-salaries",
       "org": "north-sea-transition-authority",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "sites-of-biological-importance-sbi-in-greater-manchester-sbi-tabular-2022-review-7d302bf1.xlsx",
@@ -1033,9 +887,7 @@
       "dataset": "sites-of-biological-importance-sbi-in-greater-manchester",
       "org": "greater-manchester-ecology-unit",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "sites-of-biological-importance-sbi-in-greater-manchester-sbi-tabular-2023-review-b349ee8f.xlsx",
@@ -1047,9 +899,7 @@
       "dataset": "sites-of-biological-importance-sbi-in-greater-manchester",
       "org": "greater-manchester-ecology-unit",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "middlesbrough-brownfield-land-register-brownfield-register-june-2026-xlsx-b9da4920.xlsx",
@@ -1061,9 +911,7 @@
       "dataset": "middlesbrough-brownfield-land-register",
       "org": "middlesbrough-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "spend-over-f25-000-in-gloucestershire-health-and-care-nhsft-consolidated-expendi-46456d4d.xlsx",
@@ -1075,9 +923,7 @@
       "dataset": "spend-over-f25-000-in-gloucestershire-health-and-care-nhsft",
       "org": "2gether-nhs-foundation-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "spend-over-f25-000-in-gloucestershire-health-and-care-nhsft-consolidated-expendi-5358e7c2.xlsx",
@@ -1089,9 +935,7 @@
       "dataset": "spend-over-f25-000-in-gloucestershire-health-and-care-nhsft",
       "org": "2gether-nhs-foundation-trust",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "hmrc-business-plan-quarterly-data-summary-hmrc-q2-2019-to-2020-xlsx-828c2e02.xlsx",
@@ -1103,9 +947,7 @@
       "dataset": "hmrc-business-plan-quarterly-data-summary",
       "org": "hm-revenue-and-customs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "hmrc-business-plan-quarterly-data-summary-hmrc-peformance-update-october-to-dece-d38692c7.xlsx",
@@ -1117,9 +959,7 @@
       "dataset": "hmrc-business-plan-quarterly-data-summary",
       "org": "hm-revenue-and-customs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "defra-resource-capital-budget-defra-core-tables-2019-2020-xlsx-8452f1c3.xlsx",
@@ -1131,9 +971,7 @@
       "dataset": "defra-resource-capital-budget",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "defra-resource-capital-budget-core-tables-2020-21-publishing-301121-xlsx-9c60ff7f.xlsx",
@@ -1145,9 +983,7 @@
       "dataset": "defra-resource-capital-budget",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "spend-over-25000-in-the-food-standards-agency-04-2022-food-standards-agency-spen-6d6547e1.xlsx",
@@ -1159,9 +995,7 @@
       "dataset": "spend-over-25000-in-the-food-standards-agency",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "imperial-war-museum-spend-transparency-imperial-war-museum-spend-transparency-20-6358b166.xlsx",
@@ -1173,9 +1007,7 @@
       "dataset": "imperial-war-museum-spend-transparency",
       "org": "imperial-war-museum",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "imperial-war-museum-spend-transparency-imperial-war-museum-spend-transparency-20-4e33a96f.xlsx",
@@ -1187,9 +1019,7 @@
       "dataset": "imperial-war-museum-spend-transparency",
       "org": "imperial-war-museum",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "invitation-to-tender-jan-mar2025-invitation-to-tender-xlsx-d517f7f5.xlsx",
@@ -1201,9 +1031,7 @@
       "dataset": "invitation-to-tender",
       "org": "rochdale-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "invitation-to-tender-oct-dec2024-invitation-to-tender-xlsx-84b44223.xlsx",
@@ -1215,9 +1043,7 @@
       "dataset": "invitation-to-tender",
       "org": "rochdale-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "decc-gpc-spend-gpc-over-500-january-2016-pub-xlsx-b94d5e09.xlsx",
@@ -1229,9 +1055,7 @@
       "dataset": "decc-gpc-spend",
       "org": "department-of-energy-and-climate-change",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "decc-gpc-spend-gpc-over-500-february-2016-pub-xlsx-87eb29d4.xlsx",
@@ -1243,9 +1067,7 @@
       "dataset": "decc-gpc-spend",
       "org": "department-of-energy-and-climate-change",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nhs-nottingham-nottinghamshire-ccg-spend-over-25-000-52r-expenditure-over-25000--5a5f6ac7.xlsx",
@@ -1257,9 +1079,7 @@
       "dataset": "nhs-nottingham-nottinghamshire-ccg-spend-over-25-000",
       "org": "nhs-nottingham-nottinghamshire-icb",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nhs-nottingham-nottinghamshire-ccg-spend-over-25-000-52r-expenditure-over-25000--7727ca0e.xlsx",
@@ -1271,9 +1091,7 @@
       "dataset": "nhs-nottingham-nottinghamshire-ccg-spend-over-25-000",
       "org": "nhs-nottingham-nottinghamshire-icb",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nice-board-members-and-senior-management-team-allowances-and-expenses-board-smt--65cff971.xlsx",
@@ -1285,9 +1103,7 @@
       "dataset": "nice-board-members-and-senior-management-team-allowances-and-expenses",
       "org": "national-institute-for-health-and-care-excellence",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nice-board-members-and-senior-management-team-allowances-and-expenses-board-smt--1aed4381.xlsx",
@@ -1299,9 +1115,7 @@
       "dataset": "nice-board-members-and-senior-management-team-allowances-and-expenses",
       "org": "national-institute-for-health-and-care-excellence",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "https-www-hee-nhs-uk-our-work-pharmacy-community-pharmacy-workforce-survey-cpws2-0b990154.xlsx",
@@ -1313,9 +1127,7 @@
       "dataset": "https-www-hee-nhs-uk-our-work-pharmacy-community-pharmacy-workforce-survey",
       "org": "health-education-england",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "https-www-hee-nhs-uk-our-work-pharmacy-community-pharmacy-workforce-survey-ba24f004.xlsx",
@@ -1327,9 +1139,7 @@
       "dataset": "https-www-hee-nhs-uk-our-work-pharmacy-community-pharmacy-workforce-survey",
       "org": "health-education-england",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-spend-data-bis-bis-spending-february-2016-xlsx-9b4a3db3.xlsx",
@@ -1341,9 +1151,7 @@
       "dataset": "financial-transactions-spend-data-bis",
       "org": "department-for-business-innovation-and-skills",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-spend-data-bis-bis-spending-march-2016-xlsx-a5ea522c.xlsx",
@@ -1355,9 +1163,7 @@
       "dataset": "financial-transactions-spend-data-bis",
       "org": "department-for-business-innovation-and-skills",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "disclosure-ministerial-gifts-hospitality-travel-and-meetings-beis-copy-of-octobe-0523fb57.xlsx",
@@ -1369,9 +1175,7 @@
       "dataset": "disclosure-ministerial-gifts-hospitality-travel-and-meetings-beis",
       "org": "department-for-business-energy-and-industrial-strategy",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "disclosure-ministerial-gifts-hospitality-travel-and-meetings-beis-beis-ministeri-5a591f7f.xlsx",
@@ -1383,9 +1187,7 @@
       "dataset": "disclosure-ministerial-gifts-hospitality-travel-and-meetings-beis",
       "org": "department-for-business-energy-and-industrial-strategy",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "parking-data-2022-2023-parkingaccounts-xlsx-a147b4c0.xlsx",
@@ -1397,9 +1199,7 @@
       "dataset": "parking-data",
       "org": "rochdale-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "parking-data-2023-2024-parkingaccounts-xlsx-f2476301.xlsx",
@@ -1411,9 +1211,7 @@
       "dataset": "parking-data",
       "org": "rochdale-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "beis-information-asset-register-bis-15-627-information-asset-register-xlsx-ff2aabe5.xlsx",
@@ -1425,9 +1223,7 @@
       "dataset": "beis-information-asset-register",
       "org": "department-for-business-energy-and-industrial-strategy",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "field-operations-staff-hours-20230316timesheetdataoffieldopsstaff-201-xlsx-ff76ccd4.xlsx",
@@ -1439,9 +1235,7 @@
       "dataset": "field-operations-staff-hours",
       "org": "food-standards-agency",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-purchase-orders-over-5000-purchase-orders-over-c2-a35000-janua-6652b78e.xlsx",
@@ -1453,9 +1247,7 @@
       "dataset": "stockport-council-purchase-orders-over-5000",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "stockport-council-purchase-orders-over-5000-purchase-orders-over-c2-a35000-april-394b23d0.xlsx",
@@ -1467,9 +1259,7 @@
       "dataset": "stockport-council-purchase-orders-over-5000",
       "org": "stockport-metropolitan-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "open-data-up-to-17-18-csv-file-uploaded-csv-13-to-2016-17-invest-ni-upload-file--fba07001.xlsx",
@@ -1481,9 +1271,7 @@
       "dataset": "open-data-up-to-17-18-csv-file-uploaded-csv-13-to-2016-17",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "grants-to-voluntary-community-and-social-enterprise-organisations-grants-to-volu-3ae2f76f.xlsx",
@@ -1495,9 +1283,7 @@
       "dataset": "grants-to-voluntary-community-and-social-enterprise-organisations",
       "org": "cheltenham-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "grants-to-voluntary-community-and-social-enterprise-organisations-grants-to-volu-452e873e.xlsx",
@@ -1509,9 +1295,7 @@
       "dataset": "grants-to-voluntary-community-and-social-enterprise-organisations",
       "org": "cheltenham-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "cheltenham-fraud-investigations-fraud-data-2018-19-xlsx-98ae45bc.xlsx",
@@ -1523,9 +1307,7 @@
       "dataset": "cheltenham-fraud-investigations",
       "org": "cheltenham-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "cheltenham-fraud-investigations-fraud-data-2020-21-xlsx-b70fc9bb.xlsx",
@@ -1537,9 +1319,7 @@
       "dataset": "cheltenham-fraud-investigations",
       "org": "cheltenham-borough-council",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "department-of-finance-departmental-expenditure-over-f25-000-25-26-copy-of-r378-p-fca71ad4.xlsx",
@@ -1551,9 +1331,7 @@
       "dataset": "department-of-finance-departmental-expenditure-over-f25-000-25-26",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "department-of-finance-departmental-expenditure-over-f25-000-25-26-r378-payments--fd9a4973.xlsx",
@@ -1565,9 +1343,7 @@
       "dataset": "department-of-finance-departmental-expenditure-over-f25-000-25-26",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-vascular-registry-2023-annual-report-appendices-2023-nvr-state-of-the-n-bed5e72e.xlsx",
@@ -1579,9 +1355,7 @@
       "dataset": "national-vascular-registry-2023-annual-report-appendices",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-vascular-registry-2022-annual-report-appendices-2022-nvr-annual-report--eb2b0d1e.xlsx",
@@ -1593,9 +1367,7 @@
       "dataset": "national-vascular-registry-2022-annual-report-appendices",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-vascular-registry-2021-annual-report-appendices-2021-annual-report-appe-86335e32.xlsx",
@@ -1607,9 +1379,7 @@
       "dataset": "national-vascular-registry-2021-annual-report-appendices",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-vascular-registry-2017-annual-report-appendices-nvr-2017-annual-report--5c4f0376.xlsx",
@@ -1621,9 +1391,7 @@
       "dataset": "national-vascular-registry-2017-annual-report-appendices",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-vascular-registry-2016-annual-report-appendices-nvr-2016-annual-report--d2296510.xlsx",
@@ -1635,9 +1403,7 @@
       "dataset": "national-vascular-registry-2016-annual-report-appendices",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-cataract-audit-data-20description-20for-20the-20national-20cataract-20a-c96d873e.xlsx",
@@ -1649,9 +1415,7 @@
       "dataset": "national-cataract-audit",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "national-cataract-audit-year-2-data-data-20description-20for-20the-20national-20-0150eabc.xlsx",
@@ -1663,9 +1427,7 @@
       "dataset": "national-cataract-audit-year-2-data",
       "org": "healthcare-quality-improvement-partnership",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "uk-depopulation-report-animals-at-the-time-of-killing-depopulation-return-2020-x-bfb17a96.xlsx",
@@ -1677,9 +1439,7 @@
       "dataset": "uk-depopulation-report-animals-at-the-time-of-killing",
       "org": "department-for-environment-food-and-rural-affairs",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": true,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-nhsbsa-01-20-20april-csv-474786ea.csv",
@@ -1691,9 +1451,7 @@
       "dataset": "financial-transactions-data-nhsbsa",
       "org": "nhs-business-services-authority",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-nhsbsa-02-20-20may-csv-8f24b9ce.csv",
@@ -1705,9 +1463,7 @@
       "dataset": "financial-transactions-data-nhsbsa",
       "org": "nhs-business-services-authority",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-nhsbsa-gpc-payments-with-a-value-of-over-500-01-20-2-f469ffd9.csv",
@@ -1719,9 +1475,7 @@
       "dataset": "financial-transactions-data-nhsbsa-gpc-payments-with-a-value-of-over-500",
       "org": "nhs-business-services-authority",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "financial-transactions-data-nhsbsa-gpc-payments-with-a-value-of-over-500-02-20-2-00ec4292.csv",
@@ -1733,37 +1487,7 @@
       "dataset": "financial-transactions-data-nhsbsa-gpc-payments-with-a-value-of-over-500",
       "org": "nhs-business-services-authority",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
-    },
-    {
-      "id": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011-d-2bbd46cf.csv",
-      "url": "https://www.hacw.nhs.uk/download.cfm?doc=docm93jijm4n13325.xlsx&ver=24094",
-      "sha256": "2bbd46cfa6a2a902b717fa3169c0e1970d69943ca3e61ff1e35489b098140330",
-      "bytes": 27183,
-      "format": "csv",
-      "source": "data.gov.uk",
-      "dataset": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011",
-      "org": "worcestershire-health-and-care-nhs-trust",
-      "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
-    },
-    {
-      "id": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011-d-0bc06eea.csv",
-      "url": "https://www.hacw.nhs.uk/download.cfm?doc=docm93jijm4n15075.xlsx&ver=26922",
-      "sha256": "0bc06eea38c3135ce0f7a1794d62c39bfddd03111616bf7472880c1911c49a6c",
-      "bytes": 28007,
-      "format": "csv",
-      "source": "data.gov.uk",
-      "dataset": "financial-transactions-data-worcestershire-health-and-care-nhs-trust-july-2011",
-      "org": "worcestershire-health-and-care-nhs-trust",
-      "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "linear-bedrock-unit4-csv-4df9bc2d.csv",
@@ -1775,9 +1499,7 @@
       "dataset": "linear-bedrock-unit4",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "farm-census-district-electoral-area-201912-csv-d49b9745.csv",
@@ -1789,9 +1511,7 @@
       "dataset": "farm-census-district-electoral-area-201912",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "priority-habitats-woodland2-csv-a7219baa.csv",
@@ -1803,9 +1523,7 @@
       "dataset": "priority-habitats-woodland2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "1974-os-27-10k2-csv-9afda86a.csv",
@@ -1817,9 +1535,7 @@
       "dataset": "1974-os-27-10k2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "farm-census-district-electoral-area-201512-csv-4f47dfb2.csv",
@@ -1831,9 +1547,7 @@
       "dataset": "farm-census-district-electoral-area-201512",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "probe-metrics3-csv-b2d9f93a.csv",
@@ -1845,9 +1559,7 @@
       "dataset": "probe-metrics3",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "register-of-private-water-supplies-in-northern-ireland6-csv-f8abb8c8.csv",
@@ -1859,9 +1571,7 @@
       "dataset": "register-of-private-water-supplies-in-northern-ireland6",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "wfd-river-and-lake-monitoring-sites-2nd-cycle12-csv-a98ad86b.csv",
@@ -1873,9 +1583,7 @@
       "dataset": "wfd-river-and-lake-monitoring-sites-2nd-cycle12",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "1830-1834-os-cs-1st-ed2-csv-605d1801.csv",
@@ -1887,9 +1595,7 @@
       "dataset": "1830-1834-os-cs-1st-ed2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "shorelines-definition2-csv-d0e6f0f2.csv",
@@ -1901,9 +1607,7 @@
       "dataset": "shorelines-definition2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "1900-1906-os-cs-3rd-ed2-csv-7806a52e.csv",
@@ -1915,9 +1619,7 @@
       "dataset": "1900-1906-os-cs-3rd-ed2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "probes1-1-csv-e3400784.csv",
@@ -1929,9 +1631,7 @@
       "dataset": "probes1-1",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "2009-ortho-osni2-csv-a2678f8d.csv",
@@ -1943,9 +1643,7 @@
       "dataset": "2009-ortho-osni2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "priority-habitats-peatland2-csv-2ddc65f2.csv",
@@ -1957,9 +1655,7 @@
       "dataset": "priority-habitats-peatland2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "1919-1924-os-cs-4th-ed2-csv-bdf512ce.csv",
@@ -1971,9 +1667,7 @@
       "dataset": "1919-1924-os-cs-4th-ed2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "probe-metrics2-csv-e3848812.csv",
@@ -1985,9 +1679,7 @@
       "dataset": "probe-metrics2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "1965-os-27-10k2-csv-4999af63.csv",
@@ -1999,9 +1691,7 @@
       "dataset": "1965-os-27-10k2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "probes4-1-csv-57ace8b0.csv",
@@ -2013,9 +1703,7 @@
       "dataset": "probes4-1",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "boundary-line51-csv-7342c741.csv",
@@ -2027,9 +1715,7 @@
       "dataset": "boundary-line51",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "pollution-incidents-2011-to-2024-csv-9b508e88.csv",
@@ -2041,9 +1727,7 @@
       "dataset": "pollution-incidents-2011-to-2024",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "urban-waste-water-sensitive-areas-2nd-cycle12-csv-f0364b68.csv",
@@ -2055,9 +1739,7 @@
       "dataset": "urban-waste-water-sensitive-areas-2nd-cycle12",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nics-permanent-secretary-expenses-from-january-2026-to-march-2026-nics-permanent-588be10e.csv",
@@ -2069,9 +1751,7 @@
       "dataset": "nics-permanent-secretary-expenses-from-january-2026-to-march-2026",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "nics-permanent-secretary-expenses-from-january-2026-to-march-2026-mastercopy-of--d753cfd2.csv",
@@ -2083,9 +1763,7 @@
       "dataset": "nics-permanent-secretary-expenses-from-january-2026-to-march-2026",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "river-water-quality-monitoring-1990-to-2024-dissolved-zinc1-csv-29b9ea30.csv",
@@ -2097,9 +1775,7 @@
       "dataset": "river-water-quality-monitoring-1990-to-2024-dissolved-zinc1",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "surface-drinking-water-protected-areas12-csv-1a90d6b0.csv",
@@ -2111,9 +1787,7 @@
       "dataset": "surface-drinking-water-protected-areas12",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "river-water-quality-monitoring-1990-to-2024-dissolved-iron-csv-19dcbfc2.csv",
@@ -2125,9 +1799,7 @@
       "dataset": "river-water-quality-monitoring-1990-to-2024-dissolved-iron",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "1983-os-27-10k2-csv-1b49e003.csv",
@@ -2139,9 +1811,7 @@
       "dataset": "1983-os-27-10k2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "river-and-lake-monitoring-points-2024-csv-938fe963.csv",
@@ -2153,9 +1823,7 @@
       "dataset": "river-and-lake-monitoring-points-2024",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "water-framework-directive-2nd-cycle-interim-status12-csv-4c870169.csv",
@@ -2167,9 +1835,7 @@
       "dataset": "water-framework-directive-2nd-cycle-interim-status12",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "abstraction-licensing12-csv-ab5d5427.csv",
@@ -2181,9 +1847,7 @@
       "dataset": "abstraction-licensing12",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "fault-or-fracture-trace4-csv-8e1d2244.csv",
@@ -2195,9 +1859,7 @@
       "dataset": "fault-or-fracture-trace4",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "fold-axial-plane-trace5-csv-84421e29.csv",
@@ -2209,9 +1871,7 @@
       "dataset": "fold-axial-plane-trace5",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "linear-bedrock-intrusive5-csv-17771cc1.csv",
@@ -2223,9 +1883,7 @@
       "dataset": "linear-bedrock-intrusive5",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     },
     {
       "id": "priority-habitats-grassland2-csv-a56390d5.csv",
@@ -2237,9 +1895,7 @@
       "dataset": "priority-habitats-grassland2",
       "org": "open-data-ni",
       "license": "OGL-UK-3.0",
-      "provenance": "agency-published",
-      "oracleEligible": false,
-      "expected": "ok"
+      "provenance": "agency-published"
     }
   ]
 }

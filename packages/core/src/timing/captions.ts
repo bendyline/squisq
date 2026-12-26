@@ -85,9 +85,23 @@ function phrasesFromTiming(
   let words: CaptionWord[] = [];
   let phraseText = '';
 
+  const flush = (): void => {
+    if (!words.length) return;
+    phrases.push({
+      text: phraseText,
+      startTime: words[0].startTime,
+      endTime: words[words.length - 1].endTime,
+      audioSegment: segmentIndex,
+      words,
+    });
+    words = [];
+    phraseText = '';
+  };
+
   for (let index = 0; index < timing.bookmarks.length; index += 1) {
     const bookmark = timing.bookmarks[index];
     const fragment = bookmark.textFragment?.trim() ?? '';
+    // A mark without words only ends the word before it.
     if (!fragment) continue;
     const { text, paragraphEnd } = writtenWord(timing.sourceText, bookmark, fragment);
 
@@ -109,27 +123,32 @@ function phrasesFromTiming(
     words.push(word);
     phraseText += `${phraseText ? ' ' : ''}${text}`;
 
-    const flush =
+    if (
       paragraphEnd ||
       (/[.!?]$/.test(text) && words.length >= 4) ||
       (/[,;:]$/.test(text) && words.length >= targetWords - 2) ||
-      words.length >= targetWords + 3 ||
-      index === timing.bookmarks.length - 1;
-
-    if (flush) {
-      phrases.push({
-        text: phraseText,
-        startTime: words[0].startTime,
-        endTime: words[words.length - 1].endTime,
-        audioSegment: segmentIndex,
-        words,
-      });
-      words = [];
-      phraseText = '';
-    }
+      words.length >= targetWords + 3
+    )
+      flush();
   }
+  flush();
 
   return phrases;
+}
+
+/** Halve a sentence's words until each part is short enough, at the clause mark nearest the middle if any. */
+function splitLongSentence(words: string[], most: number): string[] {
+  if (words.length <= most) return [words.join(' ')];
+  const middle = words.length / 2;
+  const distance = (at: number) => Math.abs(at - middle);
+  const cut = words.reduce((nearest, word, index) => {
+    const at = index + 1;
+    // Not so near an end that a word or two would stand alone.
+    if (!/[,;:—–]$/.test(word) || at < 3 || words.length - at < 3) return nearest;
+    return nearest && distance(nearest) <= distance(at) ? nearest : at;
+  }, 0);
+  const at = cut || Math.ceil(middle);
+  return [words.slice(0, at), words.slice(at)].flatMap((part) => splitLongSentence(part, most));
 }
 
 function phrasesFromText(
@@ -143,7 +162,8 @@ function phrasesFromText(
   >,
 ): CaptionPhrase[] {
   const { segment } = source;
-  const sourceText = source.text?.trim();
+  // One space between words, so the lengths below add up to offsets into it.
+  const sourceText = source.text?.trim().replace(/\s+/g, ' ');
   if (!sourceText) return [];
 
   const prefix = source.spokenPrefix ?? '';
@@ -165,11 +185,10 @@ function phrasesFromText(
     });
   }
 
+  const longest = options.targetWordsPerPhrase * 1.5;
   const sentences = sourceText
-    .replace(/\n+/g, ' ')
-    .split(/(?<=[.!?])\s+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
+    .split(/(?<=[.!?])\s/)
+    .flatMap((sentence) => splitLongSentence(sentence.split(' '), longest));
   let phraseText = '';
   let phraseWordCount = 0;
   let phraseStartOffset = 0;
@@ -204,10 +223,7 @@ function phrasesFromText(
 
   for (const sentence of sentences) {
     const sentenceWords = sentence.split(/\s+/).filter(Boolean).length;
-    if (
-      phraseWordCount > 0 &&
-      phraseWordCount + sentenceWords > options.targetWordsPerPhrase * 1.5
-    ) {
+    if (phraseWordCount > 0 && phraseWordCount + sentenceWords > longest) {
       flush();
     }
     phraseText += `${phraseText ? ' ' : ''}${sentence}`;

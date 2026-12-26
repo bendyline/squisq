@@ -90,9 +90,9 @@ describe('pacingStep', () => {
   });
 
   it('the WPM setting is a live lever: higher baseWpm → faster cruise', () => {
-    // Same modest voice rate, different set pace. Because the set pace is a
-    // real feedforward term (not cancelled), doubling baseWpm must visibly
-    // speed the prompter up — the bug the user reported.
+    // The set pace is a feedforward term: at the same voice rate, a higher
+    // baseWpm must raise the cruise speed. If it cancels out, the WPM slider
+    // does nothing.
     const sylRate = 0.8 * BASE_WPS * meanSylPerWord;
     const slow = drive(createPacingState(), 0, 8, { speaking: true, sylRate });
     const fast = drive(createPacingState(), 0, 8, { speaking: true, sylRate }, { baseWpm: 260 });
@@ -100,17 +100,22 @@ describe('pacingStep', () => {
   });
 
   it('never crawls below the set pace floor while speaking', () => {
-    // A detector that reports almost nothing must still cruise near the set
-    // pace (blend keeps baseWps in play) — so the prompter can't stall out
-    // when syllable detection under-counts.
-    const state = drive(createPacingState(), 0, 6, { speaking: true, sylRate: 0.05 });
-    const slope = state.wordPos / 6;
-    expect(slope).toBeGreaterThan(BASE_WPS * DEFAULT_PACING_CONFIG.minRateMult * 0.8);
+    // The detector hears almost nothing, and only the voice sets the pace.
+    const state = drive(
+      createPacingState(),
+      0,
+      12,
+      { speaking: true, sylRate: 0.5 },
+      { voiceBlend: 1 },
+    );
+    expect(state.velocityWps).toBeGreaterThan(BASE_WPS * DEFAULT_PACING_CONFIG.minRateMult * 0.8);
   });
 
   it('clamps velocity at the cruise-band bounds', () => {
     // Absurdly fast reader: velocity respects the maxRateMult × set-pace
-    // clamp (plus the bounded PI correction).
+    // clamp (plus the bounded PI correction). A low maxRateMult puts the clamp
+    // well under the speed the voice alone reaches in 5 s.
+    const maxRateMult = 1.5;
     let state = createPacingState();
     let acc = 0;
     const sylRate = 6 * BASE_WPS * meanSylPerWord;
@@ -121,10 +126,9 @@ describe('pacingStep', () => {
         onsets += 1;
         acc -= 1;
       }
-      state = pacingStep(state, { tSec: t, speaking: true, onsets }, script);
+      state = pacingStep(state, { tSec: t, speaking: true, onsets }, script, { maxRateMult });
       expect(state.velocityWps).toBeLessThanOrEqual(
-        BASE_WPS * DEFAULT_PACING_CONFIG.maxRateMult * (1 + DEFAULT_PACING_CONFIG.maxCorrection) +
-          1e-9,
+        BASE_WPS * maxRateMult * (1 + DEFAULT_PACING_CONFIG.maxCorrection) + 1e-9,
       );
     }
   });
@@ -152,7 +156,7 @@ describe('pacingStep', () => {
     const detected = state.cumDetectedSyl;
     // The prompter should have advanced to roughly where those syllables land.
     const expectedPos = expectedSyllablesAt(script, state.wordPos);
-    expect(expectedPos).toBeGreaterThan(detected * 0.6);
+    expect(expectedPos).toBeGreaterThan(detected * 0.9);
   });
 
   it('reanchorPacing resets error tracking but keeps the learned rate', () => {

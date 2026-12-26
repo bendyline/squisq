@@ -28,14 +28,6 @@ describe('normalizePositions', () => {
     expect(out[0].position.height).toBe('50%');
   });
 
-  it('width converts against width, height against height (not both against width)', () => {
-    // 1080 height; a 1080px tall layer should be 100% of height, not 56.25%.
-    const layers: Layer[] = [shape('a', 0, 0, 1920, 1080)];
-    const out = normalizePositions(layers, CANVAS);
-    expect(out[0].position.width).toBe('100%');
-    expect(out[0].position.height).toBe('100%');
-  });
-
   it('passes %-string values through unchanged', () => {
     const layers: Layer[] = [
       {

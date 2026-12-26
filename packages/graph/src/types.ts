@@ -63,9 +63,9 @@ export interface LayoutOptions {
   placementSweeps?: number;
   /**
    * How edges crossing a container's border share ports. `neighbor`: one port
-   * per outside neighbor, so each trunk leaving a container names where it
-   * goes. `container`: one port per side, so the contents of a container show
-   * a single line per node toward the way out. Default `neighbor`.
+   * per outside neighbor, so each trunk names where it goes. `container`: one
+   * port per side, so its contents show a single line per node toward the way
+   * out. Edges against the flow take a port of their own. Default `neighbor`.
    */
   portSharing?: 'neighbor' | 'container';
   /**

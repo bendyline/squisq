@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rmdir,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeGeneratedLicenseMetadata } from '../scripts/remove-license-metadata.mjs';
@@ -18,24 +9,6 @@ async function createFixture(): Promise<{ packageDir: string; metadataDir: strin
   const metadataDir = join(packageDir, 'dist', '.license-meta');
   await mkdir(metadataDir, { recursive: true });
   return { packageDir, metadataDir };
-}
-
-async function cleanupFixture(packageDir: string, metadataDir: string): Promise<void> {
-  try {
-    for (const entry of await readdir(metadataDir, { withFileTypes: true })) {
-      const entryPath = join(metadataDir, entry.name);
-      if (entry.isDirectory()) {
-        await rmdir(entryPath);
-      } else {
-        await unlink(entryPath);
-      }
-    }
-    await rmdir(metadataDir);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  await rmdir(join(packageDir, 'dist'));
-  await rmdir(packageDir);
 }
 
 describe('removeGeneratedLicenseMetadata', () => {
@@ -48,8 +21,9 @@ describe('removeGeneratedLicenseMetadata', () => {
       await removeGeneratedLicenseMetadata(packageDir);
 
       await expect(lstat(metadataDir)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect((await lstat(join(packageDir, 'dist'))).isDirectory()).toBe(true);
     } finally {
-      await cleanupFixture(packageDir, metadataDir);
+      await rm(packageDir, { recursive: true, force: true });
     }
   });
 
@@ -64,7 +38,7 @@ describe('removeGeneratedLicenseMetadata', () => {
       );
       await expect(readFile(unexpected, 'utf8')).resolves.toBe('keep me');
     } finally {
-      await cleanupFixture(packageDir, metadataDir);
+      await rm(packageDir, { recursive: true, force: true });
     }
   });
 
@@ -79,7 +53,7 @@ describe('removeGeneratedLicenseMetadata', () => {
       );
       expect((await lstat(unexpected)).isDirectory()).toBe(true);
     } finally {
-      await cleanupFixture(packageDir, metadataDir);
+      await rm(packageDir, { recursive: true, force: true });
     }
   });
 });

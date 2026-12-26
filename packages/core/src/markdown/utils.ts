@@ -120,6 +120,8 @@ export function extractPlainText(
   // So is a `<br>` tag, the only break a table cell can hold, and the one the
   // editor writes there for Enter.
   if (node.type === 'htmlInline' && isHtmlLineBreak(node.rawHtml)) return '\n';
+  // A mention holds its name in a field, written as the renderers draw it.
+  if (node.type === 'mention') return `@${node.displayName}`;
 
   const children = getChildren(node);
   // Preserve boundaries between block-level elements (list items, paragraphs
@@ -137,7 +139,10 @@ export function extractPlainText(
       : node.type === 'tableRow'
         ? ' '
         : '';
-  return children.map((child) => extractPlainText(child, opts)).join(separator);
+  const parts = children.map((child) => extractPlainText(child, opts));
+  // Like a mention's name, a container's label is a field, not a child.
+  if (node.type === 'containerDirective' && node.label) parts.unshift(node.label);
+  return parts.join(separator);
 }
 
 /**
@@ -264,6 +269,9 @@ function isSequenceItem(content: string): boolean {
   return content === '-' || content.startsWith('- ');
 }
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHAR_RE = /[\u0000-\u001f]/g;
+
 /**
  * Read a complete quoted scalar from the start of `text`, returning the
  * decoded value and whatever follows the closing quote. Returns null when
@@ -281,8 +289,10 @@ function readQuotedScalar(text: string): { value: string; rest: string } | null 
       const raw = text.slice(0, i + 1);
       try {
         // Double-quoted YAML shares JSON's escape vocabulary for everything
-        // our formatter emits.
-        return { value: JSON.parse(raw) as string, rest: text.slice(i + 1) };
+        // our formatter emits. Unlike JSON it may hold a raw tab, and our
+        // formatter writes control characters raw.
+        const json = raw.replace(CONTROL_CHAR_RE, (ch) => JSON.stringify(ch).slice(1, -1));
+        return { value: JSON.parse(json) as string, rest: text.slice(i + 1) };
       } catch {
         // Be permissive for hand-authored YAML outside our formatter's subset.
         return { value: raw.slice(1, -1), rest: text.slice(i + 1) };
@@ -647,10 +657,17 @@ export function formatBlockScalar(value: string): string {
   return `|-\n${body}`;
 }
 
-const FRONTMATTER_BLOCK_RE = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n)?/;
-
-/** A frontmatter block with nothing between the fences (`---\n---`). */
-const EMPTY_FRONTMATTER_BLOCK_RE = /^---\r?\n---(\r?\n)?/;
+/**
+ * A leading frontmatter block, read exactly as `parseMarkdown` reads one: the
+ * fences are lines of `---` and nothing but spaces after it, the block may be
+ * empty, and a byte order mark may come first.
+ *
+ * Groups: the byte order mark, the opening fence line, the YAML, the line
+ * break after it, and the closing fence line. The YAML and its line break are
+ * undefined in a block with nothing between the fences.
+ */
+const FRONTMATTER_BLOCK_RE =
+  /^(\uFEFF?)(---[ \t]*\r?\n)(?:([\s\S]*?)(\r?\n))??(---[ \t]*(?:\r?\n|$))/;
 
 /**
  * Split a markdown source into its raw leading YAML frontmatter block and
@@ -667,9 +684,18 @@ export function splitFrontmatterBlock(source: string): {
   frontmatter: string | null;
   body: string;
 } {
-  const match = FRONTMATTER_BLOCK_RE.exec(source) ?? EMPTY_FRONTMATTER_BLOCK_RE.exec(source);
+  const match = FRONTMATTER_BLOCK_RE.exec(source);
   if (!match) return { frontmatter: null, body: source };
   return { frontmatter: match[0], body: source.slice(match[0].length) };
+}
+
+/**
+ * Keep the opening `---` rule of a document that has no frontmatter from
+ * reading as a frontmatter fence, which takes everything down to the next
+ * `---` line out of the document. `***` is the same rule.
+ */
+export function protectOpeningRule(source: string): string {
+  return splitFrontmatterBlock(source).frontmatter === null ? source : source.replace('---', '***');
 }
 
 /** Whether a single-line string is a JSON object or array (a compact payload). */
@@ -688,9 +714,15 @@ export function formatFrontmatterValue(value: string | number | boolean): string
   if (typeof value === 'boolean' || typeof value === 'number') return String(value);
   // Multi-line strings can't live on one line — emit a YAML literal block
   // scalar (`|-`) that `parseFrontmatter` reads back. This carries pretty-
-  // printed JSON payloads (opt-in custom templates/themes). Single-line
-  // values keep their exact historical output below.
-  if (/[\r\n]/.test(value)) return formatBlockScalar(value.replace(/\r\n?/g, '\n'));
+  // printed JSON payloads (opt-in custom templates/themes).
+  if (/[\r\n]/.test(value)) {
+    const text = value.replace(/\r\n?/g, '\n');
+    const block = formatBlockScalar(text);
+    // A block scalar cannot say that the text ends with a line break, that a
+    // line is only spaces, or that every line is indented. Quoting can.
+    const cursor: YamlCursor = { lines: block.split('\n'), i: 1 };
+    return parseBlockScalar(cursor, 0, false, '-') === text ? block : JSON.stringify(text);
+  }
   // A single-line JSON object/array literal round-trips verbatim: the parser
   // treats flow-looking values as opaque payload strings and never retypes
   // them (see the subset note above). Writing it unquoted keeps it
@@ -871,6 +903,9 @@ export function formatFrontmatterYaml(frontmatter: Record<string, unknown>): str
  * never mistaken for top-level keys (an indented `name: X` inside another
  * key's block scalar stays put even when `name` is being updated).
  *
+ * The block is written with the line endings it already has (a new block, with
+ * the document's), and the source is returned as it is when nothing changes.
+ *
  * A list value is written as a block sequence (`tags:` followed by `- a`
  * lines), or `[]` when empty, and reads back as the same list.
  *
@@ -885,12 +920,14 @@ export function setFrontmatterValues(
   const updateKeys = Object.keys(updates);
   if (updateKeys.length === 0) return source;
 
-  const match = source.match(FRONTMATTER_BLOCK_RE);
+  const match = FRONTMATTER_BLOCK_RE.exec(source);
   const handled = new Set<string>();
 
   // Existing frontmatter block — rewrite node-by-node, preserving order.
   if (match) {
-    const lines = match[1].split(/\r?\n/);
+    const [block, mark, openFence, yaml, , closeFence] = match;
+    const eol = openFence.endsWith('\r\n') ? '\r\n' : '\n';
+    const lines = yaml === undefined ? [] : yaml.split(/\r?\n/);
     const { rootIndent, entries } = scanRootEntries(lines);
     const newLines: string[] = [];
 
@@ -918,11 +955,19 @@ export function setFrontmatterValues(
       emitEntry(key, next, 0, newLines);
     }
 
-    // If every line got removed, drop the block entirely.
-    const nonEmpty = newLines.filter((l) => l.trim().length > 0);
-    const rest = source.slice(match[0].length);
-    if (nonEmpty.length === 0) return rest;
-    return `---\n${newLines.join('\n')}\n---\n${rest}`;
+    if (newLines.length === lines.length && newLines.every((line, n) => line === lines[n])) {
+      return source;
+    }
+
+    // If every line got removed, drop the block entirely — unless the body
+    // opens with a rule that would then read as a frontmatter fence.
+    const rest = source.slice(block.length);
+    if (newLines.every((line) => line.trim() === '')) {
+      return splitFrontmatterBlock(rest).frontmatter === null
+        ? mark + rest
+        : mark + openFence + closeFence + rest;
+    }
+    return mark + openFence + newLines.map((line) => line + eol).join('') + closeFence + rest;
   }
 
   // No existing block — only create one if there's at least one non-null
@@ -934,7 +979,11 @@ export function setFrontmatterValues(
     emitEntry(key, next, 0, fresh);
   }
   if (fresh.length === 0) return source;
-  return `---\n${fresh.join('\n')}\n---\n${source}`;
+  const eol = /\r?\n/.exec(source)?.[0] ?? '\n';
+  const mark = source.startsWith('\uFEFF') ? '\uFEFF' : '';
+  return (
+    mark + ['---', ...fresh, '---'].map((line) => line + eol).join('') + source.slice(mark.length)
+  );
 }
 
 /**
@@ -954,9 +1003,9 @@ export function renameFrontmatterKeys(source: string, renames: Record<string, st
   const pairs = Object.entries(renames).filter(([from, to]) => to !== '' && from !== to);
   if (pairs.length === 0) return source;
   const match = FRONTMATTER_BLOCK_RE.exec(source);
-  if (!match) return source;
+  const inner = match?.[3];
+  if (!match || inner === undefined) return source;
 
-  const inner = match[1];
   const eol = inner.includes('\r\n') ? '\r\n' : '\n';
   const lines = inner.split(/\r?\n/);
   const { rootIndent, entries } = scanRootEntries(lines);
@@ -987,7 +1036,7 @@ export function renameFrontmatterKeys(source: string, renames: Record<string, st
   }
 
   // The inner text starts right after the opening `---` line.
-  const innerStart = source.startsWith('---\r\n') ? 5 : 4;
+  const innerStart = match[1].length + match[2].length;
   return source.slice(0, innerStart) + lines.join(eol) + source.slice(innerStart + inner.length);
 }
 
@@ -1100,10 +1149,8 @@ export function inferDocumentTitle(doc: MarkdownDocument): string | undefined {
  *
  * Checks the editor's canonical `squisq-theme` key first, then the
  * shorter legacy aliases (`themeId`, `theme`). Returns `undefined`
- * when none of them carry a non-empty string. Centralizing the lookup
- * keeps the export pipelines (DOCX, PPTX, HTML, plain-HTML bundle) in
- * sync with whatever the editor writes — adding a new frontmatter
- * spelling later is a one-file change.
+ * when none of them carry a non-empty string. The editor clears the same
+ * spellings from its own list, `FRONTMATTER_SETTING_KEYS.theme`.
  */
 export function readFrontmatterThemeId(
   frontmatter: Record<string, unknown> | undefined,

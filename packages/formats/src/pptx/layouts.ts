@@ -11,8 +11,8 @@
  * (side-by-side content, positioned picture placeholders) becomes a custom
  * template.
  *
- * Shared by the PPTX importer (`inferLayouts`) and the theme dialog's
- * `inspectPptxLayouts` — one implementation, two consumers.
+ * Shared by the PPTX importer (`inferLayouts`), `inferThemeFromFile` and
+ * `inspectPptxLayouts`.
  */
 
 import type {
@@ -28,6 +28,7 @@ import {
   getPartRelationships,
   getPartXml,
   openPackage,
+  resolveMainPartPath,
   throwIfOoxmlAborted,
 } from '../ooxml/reader.js';
 import type { OoxmlOpenOptions } from '../ooxml/reader.js';
@@ -162,7 +163,7 @@ const CANCELLATION_CHECKPOINT_INTERVAL = 128;
 /** Decorative rects smaller than this share of the slide are clutter. */
 const MIN_DECORATION_AREA_PCT = 2;
 
-/** Default rects mirroring the exporter's slide proportions (percent). */
+/** Default rects (percent): the exporter's heights, at nearly the slide's full width. */
 const DEFAULT_TITLE_RECT: PctRect = { x: 5, y: 4, w: 90, h: 16.7 };
 const DEFAULT_BODY_RECT: PctRect = { x: 5, y: 23.3, w: 90, h: 66 };
 
@@ -212,14 +213,11 @@ function emuToPct(rect: EmuRect, sldSz: { cx: number; cy: number }): PctRect {
   };
 }
 
-/** Read `a:xfrm` (off + ext) under a shape's `p:spPr`. Degenerate extents count as missing. */
-function readXfrm(sp: Element): EmuRect | null {
-  const spPr = firstPml(sp, 'spPr');
-  if (!spPr) return null;
-  const xfrm = firstDml(spPr, 'xfrm');
+/** A position (`offTag`) and size (`extTag`) of an `a:xfrm`. Degenerate extents count as missing. */
+function xfrmRect(xfrm: Element | null, offTag: string, extTag: string): EmuRect | null {
   if (!xfrm) return null;
-  const off = firstDml(xfrm, 'off');
-  const ext = firstDml(xfrm, 'ext');
+  const off = firstDml(xfrm, offTag);
+  const ext = firstDml(xfrm, extTag);
   const x = intAttr(off, 'x');
   const y = intAttr(off, 'y');
   const cx = intAttr(ext, 'cx');
@@ -227,6 +225,33 @@ function readXfrm(sp: Element): EmuRect | null {
   if (x === undefined || y === undefined || cx === undefined || cy === undefined) return null;
   if (cx <= 0 || cy <= 0) return null;
   return { x, y, cx, cy };
+}
+
+/**
+ * Where a shape sits on the slide. A shape in a group is placed in the
+ * group's child space (`chOff`/`chExt`), which the group maps onto its own
+ * box, and groups nest.
+ */
+function readXfrm(sp: Element): EmuRect | null {
+  const spPr = firstPml(sp, 'spPr');
+  let rect = spPr && xfrmRect(firstDml(spPr, 'xfrm'), 'off', 'ext');
+  for (let node = sp.parentNode; rect && node; node = node.parentNode) {
+    if ((node as Element).localName !== 'grpSp') continue;
+    const groupPr = firstPml(node as Element, 'grpSpPr');
+    const xfrm = groupPr && firstDml(groupPr, 'xfrm');
+    const box = xfrm && xfrmRect(xfrm, 'off', 'ext');
+    const child = xfrm && xfrmRect(xfrm, 'chOff', 'chExt');
+    if (!box || !child) continue;
+    const scaleX = box.cx / child.cx;
+    const scaleY = box.cy / child.cy;
+    rect = {
+      x: box.x + (rect.x - child.x) * scaleX,
+      y: box.y + (rect.y - child.y) * scaleY,
+      cx: rect.cx * scaleX,
+      cy: rect.cy * scaleY,
+    };
+  }
+  return rect;
 }
 
 function placeholderKind(rawType: string): PlaceholderKind {
@@ -291,6 +316,21 @@ function parseLvl1Style(container: Element): PlaceholderTextStyle | undefined {
   return Object.keys(style).length > 0 ? style : undefined;
 }
 
+/** Where a text body's own properties set its text in the box, if they do. */
+function readAnchor(txBody: Element | null): PlaceholderTextStyle['anchor'] {
+  const bodyPr = txBody ? firstDml(txBody, 'bodyPr') : null;
+  switch (bodyPr?.getAttribute('anchor')) {
+    case 't':
+      return 'top';
+    case 'ctr':
+      return 'middle';
+    case 'b':
+      return 'bottom';
+    default:
+      return undefined;
+  }
+}
+
 function mergeTextStyle(
   primary: PlaceholderTextStyle | undefined,
   fallback: PlaceholderTextStyle | undefined,
@@ -353,6 +393,8 @@ async function readMasterIndex(
     const txBody = firstPml(sp, 'txBody');
     const lstStyle = txBody ? firstDml(txBody, 'lstStyle') : null;
     if (lstStyle) entry.style = parseLvl1Style(lstStyle);
+    const anchor = readAnchor(txBody);
+    if (anchor) entry.style = { ...entry.style, anchor };
 
     const typeKey = `${rawType || 'body'}:${idx}`;
     if (!index.exact.has(typeKey)) index.exact.set(typeKey, entry);
@@ -372,8 +414,8 @@ function resolveFillColor(solidFill: Element, hints: PptxColorHints): string | u
   if (srgbVal && /^[0-9a-fA-F]{6}$/.test(srgbVal)) return `#${srgbVal.toLowerCase()}`;
   const scheme = firstDml(solidFill, 'schemeClr');
   const schemeVal = scheme?.getAttribute('val');
-  if (schemeVal && hints.schemeColors?.[schemeVal]) return hints.schemeColors[schemeVal];
-  return undefined;
+  const color: unknown = schemeVal ? hints.schemeColors?.[schemeVal] : undefined;
+  return typeof color === 'string' && color ? color : undefined;
 }
 
 /** Direct child element of `parent` with the given DrawingML local name. */
@@ -517,17 +559,11 @@ async function extractLayout(
       );
     }
 
-    const bodyPr = txBody ? firstDml(txBody, 'bodyPr') : null;
-    const anchor = bodyPr?.getAttribute('anchor');
-    if (anchor === 't' || anchor === 'ctr' || anchor === 'b') {
-      textStyle = {
-        ...(textStyle ?? {}),
-        anchor: anchor === 't' ? 'top' : anchor === 'ctr' ? 'middle' : 'bottom',
-      };
-    }
+    const anchor = readAnchor(txBody);
+    if (anchor) textStyle = { ...textStyle, anchor };
 
     const orient = ph.getAttribute('orient');
-    const vert = bodyPr?.getAttribute('vert');
+    const vert = txBody ? firstDml(txBody, 'bodyPr')?.getAttribute('vert') : undefined;
     const vertical = orient === 'vert' || (!!vert && vert !== 'horz');
 
     placeholders.push({
@@ -657,22 +693,22 @@ function stage1(typeAttr: string | undefined): Directive | null {
   return null;
 }
 
-const WELL_KNOWN_NAMES: Record<string, Directive> = {
-  'title slide': { kind: 'builtin', template: 'title', paramSpec: 'titleSubtitle' },
-  'section header': { kind: 'builtin', template: 'sectionHeader' },
-  'two content': { kind: 'custom-two-column' },
-  comparison: { kind: 'comparison' },
-  'content with caption': { kind: 'custom-caption' },
-  'picture with caption': { kind: 'feature-by-geometry' },
-  'title and content': { kind: 'plain' },
-  'title only': { kind: 'plain' },
-  blank: { kind: 'skip' },
-  'vertical title and text': { kind: 'plain' },
-  'title and vertical text': { kind: 'plain' },
-};
+const WELL_KNOWN_NAMES: ReadonlyMap<string, Directive> = new Map([
+  ['title slide', { kind: 'builtin', template: 'title', paramSpec: 'titleSubtitle' }],
+  ['section header', { kind: 'builtin', template: 'sectionHeader' }],
+  ['two content', { kind: 'custom-two-column' }],
+  ['comparison', { kind: 'comparison' }],
+  ['content with caption', { kind: 'custom-caption' }],
+  ['picture with caption', { kind: 'feature-by-geometry' }],
+  ['title and content', { kind: 'plain' }],
+  ['title only', { kind: 'plain' }],
+  ['blank', { kind: 'skip' }],
+  ['vertical title and text', { kind: 'plain' }],
+  ['title and vertical text', { kind: 'plain' }],
+]);
 
 function stage2(name: string): Directive | null {
-  return WELL_KNOWN_NAMES[name.trim().toLowerCase()] ?? null;
+  return WELL_KNOWN_NAMES.get(name.trim().toLowerCase()) ?? null;
 }
 
 function contentPlaceholders(layout: ExtractedSlideLayout): ExtractedPlaceholder[] {
@@ -1017,12 +1053,16 @@ function resolveVerdict(
 
 // ── Deck-level analysis ──────────────────────────────────────────────
 
+/** Where the presentation part is by convention; the package's root relationship decides. */
+const PPTX_MAIN_PART = 'ppt/presentation.xml';
+
 async function readSlideSize(
   pkg: OoxmlPackage,
   signal?: AbortSignal,
 ): Promise<{ cx: number; cy: number }> {
   throwIfOoxmlAborted(signal);
-  const pres = await getPartXml(pkg, 'ppt/presentation.xml');
+  const mainPart = resolveMainPartPath(pkg, PPTX_MAIN_PART);
+  const pres = mainPart ? await getPartXml(pkg, mainPart) : null;
   const sldSz = pres ? firstPml(pres, 'sldSz') : null;
   const cx = intAttr(sldSz, 'cx');
   const cy = intAttr(sldSz, 'cy');
@@ -1035,9 +1075,10 @@ async function orderedSlidePathsForLayouts(
   signal?: AbortSignal,
 ): Promise<string[]> {
   throwIfOoxmlAborted(signal);
-  const pres = await getPartXml(pkg, 'ppt/presentation.xml');
-  if (!pres) return [];
-  const rels = await getPartRelationships(pkg, 'ppt/presentation.xml');
+  const mainPart = resolveMainPartPath(pkg, PPTX_MAIN_PART);
+  const pres = mainPart ? await getPartXml(pkg, mainPart) : null;
+  if (!mainPart || !pres) return [];
+  const rels = await getPartRelationships(pkg, mainPart);
   const relById = new Map(rels.map((r) => [r.id, r.target]));
   const out: string[] = [];
   const ids = pres.getElementsByTagNameNS(NS_PML, 'sldId');
@@ -1045,7 +1086,7 @@ async function orderedSlidePathsForLayouts(
     await cancellationCheckpoint(i, signal);
     const rid = attrNS(ids[i]!, NS_R, 'id', 'r:id');
     const target = rid ? relById.get(rid) : undefined;
-    if (target) out.push(resolveTarget('ppt', target));
+    if (target) out.push(resolveTarget(baseDirOf(mainPart), target));
   }
   return out;
 }
@@ -1162,7 +1203,7 @@ export async function analyzePptxLayouts(
   return { slideSize: sldSz, layouts, byLayoutPath, layoutPathBySlide, warnings };
 }
 
-// ── Dialog-path inspection API ───────────────────────────────────────
+// ── Inspection API ───────────────────────────────────────────────────
 
 export interface PptxLayoutSummary {
   layoutPath: string;
@@ -1181,9 +1222,8 @@ export interface PptxLayoutSummary {
 export type InspectPptxLayoutsOptions = AnalyzePptxLayoutsOptions;
 
 /**
- * Inspect a deck's layouts without importing it — used by the theme dialog
- * to list what a PPTX would contribute (built-in matches shown as
- * informational rows; custom templates offered for confirmation).
+ * Inspect a deck's layouts without importing it, for a host that lists what
+ * a PPTX would contribute: the built-in match or the custom template of each.
  */
 export async function inspectPptxLayouts(
   data: ArrayBuffer | Blob,

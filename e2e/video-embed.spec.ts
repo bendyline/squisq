@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
-import { selectUseMode, switchView } from './view-tabs';
+import { loadSample as openSample } from './appReady';
+import { markdownSource, selectUseMode, switchView } from './view-tabs';
 
 /**
  * Hosted-video embeds: a top-level paragraph that is only a link (or bare
@@ -25,19 +25,7 @@ async function blockProviders(page: Page) {
 
 async function loadSample(page: Page, sample: string) {
   await blockProviders(page);
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption(sample);
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
-}
-
-async function markdownSource(page: Page): Promise<string> {
-  await switchView(page, 'Markdown');
-  await page.locator('[data-testid="raw-editor"]').waitFor({ state: 'visible' });
-  return (await page.locator('.monaco-editor .view-lines').first().innerText()).replace(
-    /\s+/g,
-    ' ',
-  );
+  await openSample(page, sample);
 }
 
 test('the Write view plays standalone video links above their captions', async ({ page }) => {

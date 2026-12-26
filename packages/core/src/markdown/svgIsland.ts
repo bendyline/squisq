@@ -237,7 +237,7 @@ const ANIMATION_ELEMENTS = new Set(['animate', 'animateTransform', 'animateMotio
 const TEXT_ELEMENTS = new Set(['text', 'tspan', 'textPath', 'title', 'desc', 'style']);
 /** Integration points / raw text: text children only, never elements. */
 const TEXT_ONLY_ELEMENTS = new Set(['title', 'desc', 'style']);
-/** Elements that may carry `href`, and what it may point at. */
+/** Elements whose `href` may be a local `#id`; `image` takes a raster data URI instead. */
 const LOCAL_HREF_ELEMENTS = new Set([
   'use',
   'textPath',
@@ -903,8 +903,9 @@ function parseViewBox(value: string | undefined): { width: number; height: numbe
   return width > 0 && height > 0 ? { width, height } : undefined;
 }
 
+/** Three decimals, and never 0: a size of nothing has no aspect ratio. */
 function roundSize(value: number): number {
-  return Math.round(value * 1000) / 1000;
+  return Math.max(1, Math.round(value * 1000)) / 1000;
 }
 
 /**
@@ -920,7 +921,14 @@ function sizeRoot(root: IslandElement): { width: number; height: number } {
     if (viewBox) {
       if (width) height = (width * viewBox.height) / viewBox.width;
       else if (height) width = (height * viewBox.width) / viewBox.height;
-      else ({ width, height } = viewBox);
+      else {
+        // A drawing in units such as degrees is less than a pixel across:
+        // give it the size an SVG with no size gets.
+        const across = Math.max(viewBox.width, viewBox.height);
+        const scale = across < 1 ? 300 / across : 1;
+        width = viewBox.width * scale;
+        height = viewBox.height * scale;
+      }
     } else {
       width ??= 300;
       height ??= 150;
@@ -965,14 +973,9 @@ function usesXlink(element: IslandElement): boolean {
   return element.children.some((child) => typeof child !== 'string' && usesXlink(child));
 }
 
-interface SerializeOptions {
-  color?: string;
-  replaceCurrentColor?: boolean;
-}
-
 function serializeElement(
   element: IslandElement,
-  options: SerializeOptions,
+  options: SvgIslandMarkupOptions,
   root: boolean,
 ): string {
   const recolor = (value: string): string =>

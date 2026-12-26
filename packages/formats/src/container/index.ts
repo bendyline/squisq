@@ -38,9 +38,6 @@ export type { ZipSafetyLimits, ZipSafetyErrorCode, ZipSafetyErrorOptions };
  *
  * All files in the container are written to the ZIP archive preserving
  * their path structure. The resulting blob can be saved as a .zip file.
- *
- * @param container — The container to serialize
- * @returns A Blob containing the ZIP archive
  */
 export async function containerToZip(
   container: ContentContainer,
@@ -59,7 +56,10 @@ export async function containerToZip(
 
   const compression = options.compression ?? 'DEFLATE';
   const compressionLevel = options.compressionLevel ?? 6;
-  if (!Number.isSafeInteger(compressionLevel) || compressionLevel < 1 || compressionLevel > 9) {
+  if (
+    compression === 'DEFLATE' &&
+    (!Number.isSafeInteger(compressionLevel) || compressionLevel < 1 || compressionLevel > 9)
+  ) {
     throw new Error('ZIP compression level must be an integer between 1 and 9');
   }
   return zip.generateAsync({
@@ -75,9 +75,6 @@ export async function containerToZip(
  * Reads all files from the ZIP and writes them into a new MemoryContentContainer.
  * Directory entries are skipped. The resulting container can be used immediately
  * for rendering, editing, or saving to persistent storage.
- *
- * @param zipData — The ZIP archive as ArrayBuffer, Uint8Array, or Blob
- * @returns A MemoryContentContainer populated with the ZIP's contents
  */
 export async function zipToContainer(
   zipData: ArrayBuffer | Uint8Array | Blob,

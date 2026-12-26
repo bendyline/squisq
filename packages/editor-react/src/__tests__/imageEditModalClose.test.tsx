@@ -1,11 +1,10 @@
-/** @vitest-environment jsdom */
 /**
  * Closing the image-edit modal must not strand edits in the sidecar: the
  * layers autosave to `state.json`, so a close that skipped the picture
  * showed the edits again on reopen while the document kept the old image.
  */
 import { forwardRef, useImperativeHandle } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import type { ImageEditDoc, MediaProvider } from '@bendyline/squisq/schemas';
@@ -39,45 +38,8 @@ vi.mock('../ImageEditor', () => ({
 
 import { ImageEditModal } from '../imageEditor/ImageEditModal';
 import { IMAGE_EDIT_WRITE_BACK_FILENAME, imageEditSignature } from '../imageEditor/writeBack';
-
-function seeded(): ImageEditDoc {
-  return {
-    version: 1,
-    canvas: { width: 300, height: 400, background: 'transparent' },
-    layers: [
-      {
-        id: 'base',
-        type: 'image',
-        name: 'Background',
-        position: { x: 0, y: 0, width: 300, height: 400 },
-        content: { src: 'assets/source.jpg', alt: '', fit: 'fill' },
-      },
-    ],
-    meta: { sourcePath: 'assets/source.jpg' },
-  };
-}
-
-function withText(): ImageEditDoc {
-  const doc = seeded();
-  doc.layers.push({
-    id: 'layer-1',
-    type: 'text',
-    name: 'Text',
-    position: { x: 10, y: 20, width: 240, height: 48 },
-    content: { text: 'Yess yat', style: { fontSize: 32, color: '#111111' } },
-  });
-  return doc;
-}
-
-function provider(): MediaProvider & { addMedia: ReturnType<typeof vi.fn> } {
-  return {
-    addMedia: vi.fn(async (name: string) => name),
-    resolveUrl: vi.fn(async (name: string) => `blob:${name}`),
-    listMedia: vi.fn(async () => []),
-    removeMedia: vi.fn(async () => {}),
-    dispose: vi.fn(),
-  };
-}
+import { fakeMediaProvider } from './fakeMediaRecorder';
+import { seeded, withText } from './imageEditFixtures';
 
 function renderModal(container: MemoryContentContainer, mediaProvider: MediaProvider) {
   const onClose = vi.fn();
@@ -115,7 +77,7 @@ beforeEach(() => {
 describe('ImageEditModal close', () => {
   it('writes edits back to the picture when × is tapped', async () => {
     const container = new MemoryContentContainer();
-    const mediaProvider = provider();
+    const mediaProvider = fakeMediaProvider();
     harness.doc = withText();
     const { onClose, onSaved } = renderModal(container, mediaProvider);
     await screen.findByTestId('image-editor-stub');
@@ -133,7 +95,7 @@ describe('ImageEditModal close', () => {
   });
 
   it('saves on Escape the same way', async () => {
-    const mediaProvider = provider();
+    const mediaProvider = fakeMediaProvider();
     harness.doc = withText();
     const { onSaved } = renderModal(new MemoryContentContainer(), mediaProvider);
     await screen.findByTestId('image-editor-stub');
@@ -145,7 +107,7 @@ describe('ImageEditModal close', () => {
   });
 
   it('just closes an untouched image', async () => {
-    const mediaProvider = provider();
+    const mediaProvider = fakeMediaProvider();
     harness.doc = seeded();
     const { onClose, onSaved } = renderModal(new MemoryContentContainer(), mediaProvider);
     await screen.findByTestId('image-editor-stub');
@@ -160,7 +122,7 @@ describe('ImageEditModal close', () => {
 
   it('remembers across sessions that the picture already matches the layers', async () => {
     const container = new MemoryContentContainer();
-    const mediaProvider = provider();
+    const mediaProvider = fakeMediaProvider();
     harness.doc = withText();
     const first = renderModal(container, mediaProvider);
     await screen.findByTestId('image-editor-stub');
@@ -177,21 +139,38 @@ describe('ImageEditModal close', () => {
     expect(mediaProvider.addMedia).toHaveBeenCalledTimes(1);
   });
 
-  it('saves edits a previous session left unsaved', async () => {
-    // A sidecar from before write-back records existed, holding edits the
-    // picture never got: the case that hid "Yess yat" from the document.
-    const mediaProvider = provider();
+  it('saves when the write-back record cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const container = new MemoryContentContainer();
+    const read = container.readFile.bind(container);
+    container.readFile = async (path) => {
+      if (path.endsWith(IMAGE_EDIT_WRITE_BACK_FILENAME)) throw new Error('timeout');
+      return read(path);
+    };
     harness.doc = withText();
-    const { onSaved } = renderModal(new MemoryContentContainer(), mediaProvider);
+    const { onSaved } = renderModal(container, fakeMediaProvider());
     await screen.findByTestId('image-editor-stub');
-
     fireEvent.click(screen.getByTestId('image-edit-modal-close'));
-
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    warn.mockRestore();
+  });
+
+  it('closes on a press on the backdrop, not on a drag that ends there', async () => {
+    harness.doc = seeded();
+    const { onClose } = renderModal(new MemoryContentContainer(), fakeMediaProvider());
+    const stub = await screen.findByTestId('image-editor-stub');
+    const backdrop = screen.getByTestId('image-edit-modal');
+    fireEvent.mouseDown(stub);
+    fireEvent.mouseUp(backdrop);
+    fireEvent.click(backdrop);
+    await act(async () => Promise.resolve());
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.mouseDown(backdrop);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
   it('stays open when the save fails, and the next × closes without saving', async () => {
-    const mediaProvider = provider();
+    const mediaProvider = fakeMediaProvider();
     harness.doc = withText();
     harness.saveSucceeds = false;
     const { onClose, onSaved } = renderModal(new MemoryContentContainer(), mediaProvider);

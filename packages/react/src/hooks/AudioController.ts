@@ -11,7 +11,7 @@
  * allowing the same component code to work in both environments.
  */
 
-import type { AudioTrack, AudioSegment } from '@bendyline/squisq/schemas';
+import type { AudioSegment } from '@bendyline/squisq/schemas';
 
 export interface AudioState {
   /** Current time in overall timeline (seconds) */
@@ -56,20 +56,6 @@ export interface AudioActions {
 
 export type AudioController = AudioState & AudioActions;
 
-export interface AudioControllerConfig {
-  /** Audio track with segments */
-  audioTrack: AudioTrack | undefined;
-  /** Base path for resolving audio URLs */
-  basePath: string;
-  /** Article ID (for EFB companion) */
-  articleId?: string;
-  /** Tile/geohash (for EFB companion) */
-  tile?: string;
-}
-
-/**
- * Calculate segment start times and total duration from an audio track
- */
 export function calculateSegmentTiming(segments: AudioSegment[] | undefined): {
   segmentStarts: number[];
   totalDuration: number;
@@ -88,9 +74,6 @@ export function calculateSegmentTiming(segments: AudioSegment[] | undefined): {
   return { segmentStarts, totalDuration: time };
 }
 
-/**
- * Find which segment a given time falls into
- */
 export function findSegmentAtTime(
   time: number,
   segments: AudioSegment[] | undefined,

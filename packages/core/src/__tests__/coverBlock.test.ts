@@ -4,19 +4,17 @@ import {
   expandCoverBlock,
   startBlockToCoverInput,
   fitCoverTitleSize,
-  coverScrimAlphaAtY,
   COVER_SCRIM_STOPS,
   frostedCoverLayout,
   opticalCentreShiftEm,
 } from '../doc/templates/coverBlock';
 import { createTemplateContext, DEFAULT_THEME, VIEWPORT_PRESETS } from '../doc/templates/index';
+import { themedFontSize } from '../doc/utils/themeUtils';
 import { THEMES } from '../schemas/themeLibrary';
 import { contrastRatio } from '../schemas/colorUtils';
 import type { StartBlockConfig } from '../schemas/Doc';
 import type { CoverBlockInput } from '../doc/templates/coverBlock';
 import type { ImageLayer, TextLayer, ShapeLayer } from '../schemas/Doc';
-
-// ── Helpers ──────────────────────────────────────────────────────────
 
 const landscapeContext = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
 const portraitContext = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.portrait);
@@ -37,8 +35,6 @@ function findText(layers: ReturnType<typeof coverBlock>, id: string) {
 function findShape(layers: ReturnType<typeof coverBlock>, id: string) {
   return findLayer(layers, id) as ShapeLayer | undefined;
 }
-
-// ── coverBlock with hero image ──────────────────────────────────────
 
 describe('coverBlock with hero image', () => {
   const input: CoverBlockInput = {
@@ -110,8 +106,6 @@ describe('coverBlock with hero image', () => {
   });
 });
 
-// ── coverBlock without hero image (theme background) ────────────────
-
 describe('coverBlock without hero image', () => {
   const input: CoverBlockInput = {
     title: 'Title Only',
@@ -150,15 +144,13 @@ describe('coverBlock without hero image', () => {
   it('title centered (not pushed to bottom)', () => {
     const layers = coverBlock(input, landscapeContext);
     const title = findLayer(layers, 'cover-title');
-    // Without hero: uses layout.primaryY which is typically around 35-40%
-    expect(title!.position.y).not.toBe('70%');
-    expect(title!.position.y).not.toBe('75%');
+    expect(title!.position.y).toBe(landscapeContext.layout.primaryY);
   });
 
   it('subtitle uses layout secondaryY', () => {
     const layers = coverBlock(input, landscapeContext);
     const subtitle = findLayer(layers, 'cover-subtitle');
-    expect(subtitle!.position.y).not.toBe('82%');
+    expect(subtitle!.position.y).toBe(landscapeContext.layout.secondaryY);
   });
 
   // The accent rule sat at a fixed 42%/58% slot and ran through the second
@@ -246,8 +238,6 @@ describe('coverBlock without hero image', () => {
   });
 });
 
-// ── coverBlock title-only (no subtitle) ─────────────────────────────
-
 describe('coverBlock title-only', () => {
   it('no subtitle layer when subtitle is omitted', () => {
     const layers = coverBlock({ title: 'Solo Title' }, landscapeContext);
@@ -304,14 +294,33 @@ describe('coverBlock title-only', () => {
   });
 });
 
-// ── Viewport scaling ────────────────────────────────────────────────
+describe('coverBlock with a long subtitle', () => {
+  const sentence = 'The survey team walked the whole of the northern shore in one summer. ';
+  it.each([
+    ['over a hero in landscape', 'hero.jpg', landscapeContext],
+    ['over a hero in portrait', 'hero.jpg', portraitContext],
+    ['without a hero in landscape', undefined, landscapeContext],
+    ['without a hero in portrait', undefined, portraitContext],
+  ])('keeps it below the title and inside the frame %s', (_name, heroSrc, context) => {
+    for (const repeats of [3, 6, 20]) {
+      const layers = coverBlock(
+        { title: 'Northern Shore', heroSrc, subtitle: sentence.repeat(repeats).trim() },
+        context,
+      );
+      const edges = (id: string) => {
+        const { position, content } = findText(layers, id)!;
+        // The renderer centres a wrapped block on its anchor only under shrinkToFit.
+        expect(content.style.shrinkToFit).toBe(true);
+        const [y, height] = [parseFloat(String(position.y)), parseFloat(String(position.height))];
+        return { top: y - height / 2, bottom: y + height / 2 };
+      };
+      expect(edges('cover-subtitle').bottom).toBeLessThanOrEqual(94.1);
+      expect(edges('cover-subtitle').top).toBeGreaterThanOrEqual(edges('cover-title').bottom - 0.1);
+    }
+  });
+});
 
 describe('coverBlock viewport scaling', () => {
-  it('produces layers for portrait viewport', () => {
-    const layers = coverBlock({ heroSrc: 'img.jpg', title: 'Portrait' }, portraitContext);
-    expect(layers.length).toBeGreaterThanOrEqual(3); // hero + gradient + title
-  });
-
   it('title font size differs between landscape and portrait', () => {
     const landLayers = coverBlock({ title: 'Test' }, landscapeContext);
     const portLayers = coverBlock({ title: 'Test' }, portraitContext);
@@ -320,8 +329,6 @@ describe('coverBlock viewport scaling', () => {
     expect(landTitle!.content.style.fontSize).not.toBe(portTitle!.content.style.fontSize);
   });
 });
-
-// ── Long-title auto-fit ─────────────────────────────────────────────
 
 describe('coverBlock long-title auto-fit', () => {
   const LONG = 'Seattle: The Emerald City That Rebuilt Itself on Top of Itself';
@@ -385,6 +392,22 @@ function toHex(rgb: [number, number, number]): string {
       )
       .join('')
   );
+}
+
+/** Scrim opacity at `y` percent down from the top, on the ramp the CSS gradient renders. */
+function coverScrimAlphaAtY(yPctFromTop: number): number {
+  const pos = 100 - yPctFromTop;
+  const stops = COVER_SCRIM_STOPS;
+  if (pos <= stops[0].pos) return stops[0].alpha;
+  for (let i = 1; i < stops.length; i++) {
+    const prev = stops[i - 1];
+    const next = stops[i];
+    if (pos <= next.pos) {
+      const t = (pos - prev.pos) / (next.pos - prev.pos);
+      return prev.alpha + (next.alpha - prev.alpha) * t;
+    }
+  }
+  return stops[stops.length - 1].alpha;
 }
 
 /**
@@ -515,14 +538,10 @@ describe('coverBlock hero scrim contrast', () => {
   });
 });
 
-// ── startBlockToCoverInput ──────────────────────────────────────────
-
-// ── coverStyle: 'frosted' ───────────────────────────────────────────
-
 describe('coverBlock frosted style', () => {
   const frosted = (title: string, extra: Partial<CoverBlockInput> = {}) =>
     ({ heroSrc: 'hero.jpg', title, coverStyle: 'frosted', ...extra }) as CoverBlockInput;
-  const { width: W, height: H } = VIEWPORT_PRESETS.landscape;
+  const { height: H } = VIEWPORT_PRESETS.landscape;
 
   it('keeps the photo clear: a frosted plate, no scrim', () => {
     const layers = coverBlock(frosted('Conguillío National Park'), landscapeContext);
@@ -602,7 +621,6 @@ describe('coverBlock frosted style', () => {
         expect(lines.length).toBeLessThanOrEqual(3);
       }
     }
-    expect(W).toBeGreaterThan(H);
   });
 
   it('balances a long title across its lines and keeps explicit breaks', () => {
@@ -625,13 +643,12 @@ describe('coverBlock frosted style', () => {
 
   it('shrinks a title that will not fit three lines, down to the cover minimum', () => {
     const roomy = frostedCoverLayout('Colonia', undefined, landscapeContext);
-    const crowded = frostedCoverLayout(
-      'Reserva Provincial La Payunia and the Volcanic Fields of Southern Mendoza',
-      undefined,
-      landscapeContext,
-    );
+    const title = 'Reserva Provincial La Payunia and the Volcanic Fields of Southern Mendoza';
+    const crowded = frostedCoverLayout(title, undefined, landscapeContext);
+    const overfull = frostedCoverLayout(`${title} ${title}`, undefined, landscapeContext);
     expect(crowded.fontSize).toBeLessThan(roomy.fontSize);
-    expect(crowded.fontSize).toBeGreaterThan(0);
+    expect(crowded.lines).toHaveLength(3);
+    expect(overfull.fontSize).toBe(themedFontSize(62, landscapeContext, true));
   });
 
   it('draws the title box the renderer will not re-wrap', () => {
@@ -827,16 +844,7 @@ describe('startBlockToCoverInput', () => {
     expect(result.heroCredit).toBe('Credit');
     expect(result.heroLicense).toBe('MIT');
   });
-
-  it('handles config without heroSrc', () => {
-    const config: StartBlockConfig = { title: 'Title Only' };
-    const result = startBlockToCoverInput(config);
-    expect(result.heroSrc).toBeUndefined();
-    expect(result.title).toBe('Title Only');
-  });
 });
-
-// ── expandCoverBlock ────────────────────────────────────────────────
 
 describe('expandCoverBlock', () => {
   it('returns layers from StartBlockConfig', () => {

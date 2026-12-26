@@ -37,9 +37,7 @@ export interface RecorderButtonProps {
   slides?: RecorderSlidesOptions | null;
   /** Button label. Defaults to `'Record'`. */
   label?: string;
-  /** Optional inline button styles. */
   style?: CSSProperties;
-  /** Whether the button is disabled. */
   disabled?: boolean;
 }
 
@@ -71,7 +69,6 @@ export function RecorderButton({
         {label}
       </button>
       {open &&
-        typeof document !== 'undefined' &&
         createPortal(
           <RecorderModal
             mediaProvider={mediaProvider}

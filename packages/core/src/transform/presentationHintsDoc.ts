@@ -6,11 +6,8 @@
  * - **Document settings** are frontmatter keys: `squisq-summary-density`
  *   (how long the summary is), `squisq-summary-supporting-slides`, and
  *   `squisq-summary-section-titles` (each section opens on a slide of its
- *   heading). Without the first, a document is
- *   summarized as key points — unless it holds a summary keyed to a passage
- *   (`passage=`). Those are written with their density, so one without the
- *   key was made when `balanced` was the default and is read that way, which
- *   keeps the slides its summaries were made for.
+ *   heading). `SUMMARY_DENSITY_KEY` says how a document without the first is
+ *   read.
  * - **Section settings** are on the section's heading tag:
  *   `## Results {[slideLayout=cards supportingSlides=false slideCount=2]}`.
  * - **Slide designs** are `{[summary]}` accessory blocks under the section.

@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * A drawing or layout still exactly as Insert left it is no slide in the Use
  * views: the slideshow spent a whole slide on the word "Drawing" or "Layout",
  * as an exported deck already did not. The Write view's rail keeps it, a

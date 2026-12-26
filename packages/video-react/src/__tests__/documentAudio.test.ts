@@ -43,7 +43,9 @@ function installRecordingContext(): ContextRecord[] {
     }
 
     async decodeAudioData(data: ArrayBuffer): Promise<AudioBuffer> {
-      return { src: new TextDecoder().decode(data) } as unknown as AudioBuffer;
+      const src = new TextDecoder().decode(data);
+      if (src === 'damaged') throw new Error('cannot decode');
+      return { src } as unknown as AudioBuffer;
     }
 
     createBufferSource(): AudioBufferSourceNode {
@@ -55,13 +57,6 @@ function installRecordingContext(): ContextRecord[] {
         start: (...args: number[]) => record.starts.push({ src: node.buffer?.src ?? '?', args }),
       };
       return node as unknown as AudioBufferSourceNode;
-    }
-
-    createGain(): GainNode {
-      return {
-        gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
-        connect: vi.fn(),
-      } as unknown as GainNode;
     }
 
     async startRendering(): Promise<AudioBuffer> {
@@ -186,6 +181,30 @@ describe('renderDocumentAudio', () => {
       'Audio files could not be loaded: audio/take.webm',
     );
     await expect(renderDocumentAudio(doc, { readMedia, missingMedia: 'skip' })).resolves.toBeNull();
+  });
+
+  it('rejects when a file does not decode, unless asked to skip it', async () => {
+    const contexts = installRecordingContext();
+    const doc: Doc = {
+      articleId: 'damaged',
+      duration: 4,
+      blocks: [{ id: 'b1', startTime: 0, duration: 4, audioSegment: 0 }],
+      audio: {
+        segments: [
+          { name: 'a', src: 'a.mp3', startTime: 0, duration: 2 },
+          { name: 'b', src: 'b.mp3', startTime: 2, duration: 2 },
+        ],
+      },
+    };
+    const readMedia = async (src: string) =>
+      new TextEncoder().encode(src === 'b.mp3' ? 'damaged' : src).buffer;
+    await expect(renderDocumentAudio(doc, { readMedia })).rejects.toThrow(
+      'No decodable audio track was found in: b.mp3',
+    );
+    await expect(
+      renderDocumentAudio(doc, { readMedia, missingMedia: 'skip' }),
+    ).resolves.not.toBeNull();
+    expect(contexts[1].starts.map((start) => start.src)).toEqual(['a.mp3']);
   });
 
   it('stops at the abort signal', async () => {

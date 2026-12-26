@@ -6,8 +6,7 @@
  * `drawingCommands.ts`); nothing new is written here. These helpers remain
  * so the editor can *read* documents authored before that change and
  * migrate them to child sub-blocks on first edit (see `LayoutAdapter`'s
- * migration effect). `updateLayer` is still used by the in-memory image
- * editor designer.
+ * migration effect).
  *
  * The legacy encoding piggy-backed on the `data-block-attrs` round-trip
  * path by storing the layers as a base64-JSON Pandoc param named
@@ -30,6 +29,7 @@ import {
   serializePandocAttributes,
   type HeadingAttributes,
 } from '@bendyline/squisq/markdown';
+import { runEdit } from '../commands/layoutCommands';
 import { nodeAtOrNull } from '../nodeAtOrNull';
 
 const LAYERS_PARAM = 'layers';
@@ -48,30 +48,27 @@ export function writeLayersToHeading(
   headingPos: number,
   layers: readonly Layer[],
 ): boolean {
-  return editor
-    .chain()
-    .command(({ tr }) => {
-      const node = nodeAtOrNull(tr.doc, headingPos);
-      if (!node || node.type.name !== 'heading') return false;
-      const attrs = getHeadingAttrs(node);
-      const params = { ...(attrs.params ?? {}) };
-      if (layers.length === 0) {
-        delete params[LAYERS_PARAM];
-      } else {
-        params[LAYERS_PARAM] = encodeLayers(layers);
-      }
-      const nextAttrs: HeadingAttributes = { ...attrs };
-      nextAttrs.params = Object.keys(params).length > 0 ? params : undefined;
-      // `serializePandocAttributes` returns the full `{…}` block, but
-      // `data-block-attrs` stores the INSIDE of those braces (matching the
-      // reader `parsePandocAttrTokens` and `tiptapBridge`). Strip them so
-      // the value round-trips — otherwise the next read sees `{layers=…}`
-      // as a malformed token and drops every layer.
-      const raw = serializePandocAttributes(nextAttrs);
-      tr.setNodeAttribute(headingPos, 'dataBlockAttrs', stripBraces(raw));
-      return true;
-    })
-    .run();
+  return runEdit(editor, ({ tr }) => {
+    const node = nodeAtOrNull(tr.doc, headingPos);
+    if (!node || node.type.name !== 'heading') return false;
+    const attrs = getHeadingAttrs(node);
+    const params = { ...(attrs.params ?? {}) };
+    if (layers.length === 0) {
+      delete params[LAYERS_PARAM];
+    } else {
+      params[LAYERS_PARAM] = encodeLayers(layers);
+    }
+    const nextAttrs: HeadingAttributes = { ...attrs };
+    nextAttrs.params = Object.keys(params).length > 0 ? params : undefined;
+    // `serializePandocAttributes` returns the full `{…}` block, but
+    // `data-block-attrs` stores the INSIDE of those braces (matching the
+    // reader `parsePandocAttrTokens` and `tiptapBridge`). Strip them so
+    // the value round-trips — otherwise the next read sees `{layers=…}`
+    // as a malformed token and drops every layer.
+    const raw = serializePandocAttributes(nextAttrs);
+    tr.setNodeAttribute(headingPos, 'dataBlockAttrs', stripBraces(raw));
+    return true;
+  });
 }
 
 function utf8ToBase64(str: string): string {
@@ -126,35 +123,4 @@ function stripBraces(s: string | null): string | null {
   if (s === '{}') return null;
   if (s.startsWith('{') && s.endsWith('}')) return s.slice(1, -1);
   return s;
-}
-
-/**
- * Apply a per-layer transform to the persisted layer list. Convenience
- * for adapter dispatch functions that need to mutate one layer in place
- * (e.g. `moveLayer`, `setLayerAttr`). The transform receives the
- * matching layer (or `undefined` to insert) and returns the next
- * version (or `null` to remove).
- */
-export function updateLayer(
-  editor: Editor,
-  headingPos: number,
-  layerId: string,
-  transform: (current: Layer | undefined) => Layer | null,
-): boolean {
-  const node = nodeAtOrNull(editor.state.doc, headingPos);
-  if (!node) return false;
-  const layers = readLayersFromHeading(node);
-  const idx = layers.findIndex((l) => l.id === layerId);
-  const current = idx >= 0 ? layers[idx] : undefined;
-  const next = transform(current);
-  let updated: Layer[];
-  if (next == null) {
-    updated = layers.filter((l) => l.id !== layerId);
-  } else if (idx >= 0) {
-    updated = layers.slice();
-    updated[idx] = next;
-  } else {
-    updated = [...layers, next];
-  }
-  return writeLayersToHeading(editor, headingPos, updated);
 }

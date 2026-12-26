@@ -1,7 +1,4 @@
 /**
- * resolveBlockVisual — resolves a doc block into a renderable card (with
- * `layers`) via the shared preview pipeline and canonical materializer.
- *
  * Kept in its own module (rather than alongside `BlockThumbnail` in
  * `TimelineBlockPreview.tsx`) so that component file exports only components,
  * which keeps React Fast Refresh working.

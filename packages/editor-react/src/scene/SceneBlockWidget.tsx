@@ -3,19 +3,19 @@
  * heading whose `dataTemplate` is `layout` or `drawing`.
  *
  * Owns the maximize toggle and picks the right adapter for the mode.
- * Resolves the heading's position dynamically each render via
- * `headingKey`, so the widget survives attribute-only doc changes
+ * Looks the heading's position up again by `headingKey` after each
+ * transaction, so the widget survives attribute-only doc changes
  * without going stale when content above shifts.
  *
- * In `drawing` mode it also hosts the shape palette (gallery of shape
- * kinds) and the properties panel for the current selection — surfaced
- * from the drawing adapter + the Scene's `onSelectionChange`.
+ * It also hosts the shape palette (`drawing` mode) and the toolbar's inline
+ * style controls for the current selection (`buildPropsBar`).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Editor } from '@tiptap/react';
-import type { Layer } from '@bendyline/squisq/schemas';
+import type { Layer, MediaProvider } from '@bendyline/squisq/schemas';
+import { MediaContext } from '@bendyline/squisq-react';
 import { Scene } from './Scene';
 import { useLayoutAdapter } from './adapters/LayoutAdapter';
 import { useDrawingAdapter, type ConnectorStyleInput } from './adapters/DrawingAdapter';
@@ -43,6 +43,7 @@ interface SceneBlockWidgetProps {
   /** Host element for portal targeting (used by maximize overlay). */
   host?: HTMLElement | null;
   textChannel?: SceneTextChannel;
+  mediaProvider?: () => MediaProvider | null;
 }
 
 // Default viewport for layout/drawing surfaces. Matches Squisq's 16:9
@@ -80,10 +81,9 @@ function resolveSceneHeadingPos(
 
 /**
  * Mounts the canvas only while its heading exists. ProseMirror destroys a
- * replaced widget's DOM at once but its React root a tick later, and a
- * transaction in between used to re-render the canvas against the heading's
- * old position: past the end of a shrunken document (entering block-at-a-time,
- * deleting a large selection) that threw `Position N outside of fragment`.
+ * replaced widget's DOM at once but its React root a tick later. A transaction
+ * in between can shorten the document past the heading's old position, where a
+ * canvas would throw `Position N outside of fragment`.
  */
 export function SceneBlockWidget(props: SceneBlockWidgetProps) {
   const { editor, headingKey, fallbackParentPos, mode } = props;
@@ -113,6 +113,7 @@ function SceneBlockCanvas({
   mode,
   host,
   textChannel,
+  mediaProvider,
 }: SceneBlockWidgetProps & { parentPos: number }) {
   const layout = useLayoutAdapter(editor, parentPos);
   const drawing = useDrawingAdapter(editor, parentPos);
@@ -131,8 +132,10 @@ function SceneBlockCanvas({
     () => ({
       channel: textChannel,
       resolveEditableId: (id) => {
+        if (!editor.isEditable) return null;
         const l = layersRef.current.find((x) => x.id === id);
-        return l && l.type === 'text' ? id : null;
+        // A text shape that was just placed is not drawn yet.
+        return !l || l.type === 'text' ? id : null;
       },
       getHtml: (id) => {
         const l = layersRef.current.find((x) => x.id === id);
@@ -155,13 +158,15 @@ function SceneBlockCanvas({
       // content is stored as the child sub-block's markdown body.
       level: isDrawing ? 'inline' : 'block',
     }),
-    [isDrawing, textChannel],
+    [editor, isDrawing, textChannel],
   );
 
   const [maximized, setMaximized] = useState(false);
   const [activeToolId, setActiveToolId] = useState<string>('select');
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [selectedLayerIds, setSelectedLayerIds] = useState<ReadonlySet<string>>(() => new Set());
+  const selectedLayerId = selectedLayerIds.values().next().value ?? null;
+  const [selectionEpoch, setSelectionEpoch] = useState(0);
 
   const selectedShapeId = isDrawing && selectedLayerId ? shapeIdFromLayerId(selectedLayerId) : null;
 
@@ -169,10 +174,13 @@ function SceneBlockCanvas({
     <Scene
       viewport={SCENE_VIEWPORT}
       layers={adapter.layers}
-      edges={adapter.edges}
       tools={adapter.tools}
       onCommand={adapter.dispatch}
-      onSelectionChange={(ids) => setSelectedLayerId(ids.values().next().value ?? null)}
+      onSelectionChange={(ids) => {
+        setSelectedLayerIds(ids);
+        drawing.clearSelectedEdge();
+      }}
+      selectionEpoch={selectionEpoch}
       activeToolId={activeToolId}
       onActiveToolIdChange={setActiveToolId}
       layerFollows={adapter.layerFollows}
@@ -180,7 +188,6 @@ function SceneBlockCanvas({
       showMaximize
       maximized={maximized}
       onToggleMaximize={() => setMaximized((m) => !m)}
-      showToolbar={false}
       textEditing={textConfig}
     />
   );
@@ -191,25 +198,24 @@ function SceneBlockCanvas({
   // a Delete action keyed off the current selection.
   const canDelete = isDrawing ? !!selectedLayerId || !!drawing.selectedEdgeId : !!selectedLayerId;
   const deleteSelected = () => {
-    if (selectedLayerId) {
-      adapter.dispatch({ kind: 'removeLayer', id: selectedLayerId });
-      setSelectedLayerId(null);
+    if (selectedLayerIds.size > 0) {
+      adapter.dispatch({
+        kind: 'batch',
+        commands: [...selectedLayerIds].map((id) => ({ kind: 'removeLayer', id })),
+      });
+      setSelectionEpoch((n) => n + 1);
       return;
     }
     if (isDrawing && drawing.selectedEdge) {
       adapter.dispatch({
         kind: 'removeEdge',
+        id: drawing.selectedEdge.id,
         source: drawing.selectedEdge.source,
         target: drawing.selectedEdge.target,
       });
     }
   };
-  const freshLayerId = (prefix: string) => {
-    const used = new Set(adapter.layers.map((l) => l.id));
-    let i = 1;
-    while (used.has(`${prefix}-${i}`)) i++;
-    return `${prefix}-${i}`;
-  };
+  // The adapter gives a new layer its id.
   const addLayoutLayer = (layer: Layer) => adapter.dispatch({ kind: 'addLayer', layer });
 
   const deleteAction: SceneBlockAction = {
@@ -232,7 +238,7 @@ function SceneBlockCanvas({
           onClick: () =>
             addLayoutLayer({
               type: 'text',
-              id: freshLayerId('text'),
+              id: '',
               content: {
                 text: 'Text',
                 style: {
@@ -253,7 +259,7 @@ function SceneBlockCanvas({
           onClick: () =>
             addLayoutLayer({
               type: 'shape',
-              id: freshLayerId('box'),
+              id: '',
               content: {
                 shape: 'rect',
                 fill: '#e0e7ff',
@@ -298,7 +304,7 @@ function SceneBlockCanvas({
 
   // Per-selection style controls, rendered inline in the contextual toolbar
   // (Fill/Stroke for shapes & boxes, Color for text, marker/line/routing for
-  // a drawing connector). Replaces the old floating properties panel.
+  // a drawing connector).
   const propsBar = buildPropsBar({
     isDrawing,
     selectedLayer,
@@ -313,11 +319,11 @@ function SceneBlockCanvas({
     <SceneBlockToolbar
       tools={adapter.tools}
       activeToolId={activeToolId}
-      // Clicking the Shape tool opens its palette (dropping down from the
-      // button); other tools just activate.
+      // The Shape tool's button opens its palette (dropping down from it) and
+      // closes it again, as do the other tools' buttons.
       onSelectTool={(id) => {
         setActiveToolId(id);
-        if (id === 'draw') setPaletteOpen(true);
+        setPaletteOpen(id === 'draw' && !paletteOpen);
       }}
       actions={actions}
       alignment={alignment}
@@ -342,7 +348,12 @@ function SceneBlockCanvas({
     />
   );
 
-  const body = <div className="squisq-scene-stage">{canvas}</div>;
+  // This widget is a React root of its own, outside the editor's providers.
+  const body = (
+    <MediaContext.Provider value={mediaProvider?.() ?? null}>
+      <div className="squisq-scene-stage">{canvas}</div>
+    </MediaContext.Provider>
+  );
 
   if (maximized) {
     return (

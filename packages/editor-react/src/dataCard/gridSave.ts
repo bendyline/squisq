@@ -3,14 +3,15 @@
  * → in-place overwrite, with a `.versions/data/` pre-save backup.
  *
  * Order of operations and their whys:
- *  1. BACKUP the original bytes first (`buildDataBackupPath`, pruned to the
- *     newest 3 per sidecar) — the only cross-save undo the grid offers.
- *     No container = no backup; the result says so rather than hiding it.
- *  2. Serialize from the latest persisted bytes with a snapshot of this
+ *  1. Serialize from the latest persisted bytes with a snapshot of this
  *     region's journal, preserving saves made by other regions of the file.
  *     Formula neutralization applies ONLY to journal-edited, non-numeric
  *     cells (`serializeCsvRows` defaults `preserve`; blanket escaping would
  *     corrupt every negative number in a re-saved file).
+ *  2. BACKUP the persisted bytes (`buildDataBackupPath`, the newest 3 kept
+ *     per sidecar) — the only cross-save undo the grid offers. It waits for
+ *     the new bytes, so a save that cannot be serialized spends no backup.
+ *     No container = no backup; the result says so rather than hiding it.
  *  3. `addMedia(samePath)` with FORK DETECTION: `addMedia` returns the path
  *     the host actually used, and a collision-renaming provider would
  *     silently fork the document's reference — surface it instead.
@@ -20,7 +21,12 @@
 
 import type { MediaProvider } from '@bendyline/squisq/schemas';
 import type { ContentContainer } from '@bendyline/squisq/storage';
-import { DATA_BACKUP_PREFIX, buildDataBackupPath } from '@bendyline/squisq/versions';
+import {
+  DATA_BACKUP_PREFIX,
+  buildDataBackupPath,
+  formatVersionTimestamp,
+  parseVersionTimestamp,
+} from '@bendyline/squisq/versions';
 import type { EditJournal } from '@bendyline/squisq-grid-react';
 import type { CsvSourceMeta, XlsxSourceMeta } from './ingestAdapters';
 import type { FormulaEditRecord } from './formulaSupport';
@@ -53,23 +59,68 @@ function neutralizeEdited(text: string): string {
   return `'${text}`;
 }
 
+interface DataBackup {
+  path: string;
+  size: number;
+  stamp: string;
+  /** Position among the backups of one second, as `buildDataBackupPath` takes it. */
+  collision: number;
+}
+
+/** The backups of exactly this sidecar, newest first. */
+async function listBackups(
+  container: ContentContainer,
+  path: string,
+  now: Date,
+): Promise<DataBackup[]> {
+  // The names around the stamp come from the builder: `q3.csv` must not claim
+  // the backups of `q3.final.csv` or `q3.xlsx`.
+  const sample = buildDataBackupPath(path, now);
+  const stampAt = sample.lastIndexOf(formatVersionTimestamp(now));
+  const head = sample.slice(0, stampAt);
+  const tail = sample.slice(stampAt + formatVersionTimestamp(now).length);
+  const backups: DataBackup[] = [];
+  for (const entry of await container.listFiles(DATA_BACKUP_PREFIX)) {
+    if (!entry.path.startsWith(head) || !entry.path.endsWith(tail)) continue;
+    const [stamp = '', suffix, ...rest] = entry.path
+      .slice(head.length, entry.path.length - tail.length)
+      .split('-');
+    const position = suffix === undefined ? 1 : Number(suffix);
+    if (rest.length > 0 || !Number.isInteger(position) || !parseVersionTimestamp(stamp)) continue;
+    backups.push({ path: entry.path, size: entry.size, stamp, collision: position - 1 });
+  }
+  return backups.sort((a, b) =>
+    a.stamp === b.stamp ? b.collision - a.collision : a.stamp < b.stamp ? 1 : -1,
+  );
+}
+
+function sameBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+  return left.every((byte, index) => byte === right[index]);
+}
+
 async function backupOriginal(
   container: ContentContainer,
   path: string,
   original: ArrayBuffer,
   mime: string,
 ): Promise<void> {
-  const backupPath = buildDataBackupPath(path, new Date());
-  await container.writeFile(backupPath, original, mime);
-  // Prune: keep the newest N backups for this sidecar. Backup names embed a
-  // sortable timestamp, so lexicographic order is chronological.
-  const flattenedPrefix = `${DATA_BACKUP_PREFIX}${path.replace(/\.[^.]+$/, '').replace(/\//g, '__')}.`;
-  const entries = (await container.listFiles(DATA_BACKUP_PREFIX))
-    .filter((entry) => entry.path.startsWith(flattenedPrefix))
-    .map((entry) => entry.path)
-    .sort();
-  for (const stale of entries.slice(0, Math.max(0, entries.length - BACKUPS_KEPT_PER_SIDECAR))) {
-    await container.removeFile(stale);
+  const now = new Date();
+  const backups = await listBackups(container, path, now);
+  const newest = backups[0];
+  // A retried save would otherwise push the older versions out with copies.
+  if (newest && newest.size === original.byteLength) {
+    const kept = await container.readFile(newest.path);
+    if (kept && sameBytes(kept, original)) return;
+  }
+  const stamp = formatVersionTimestamp(now);
+  const sameSecond = backups.find((backup) => backup.stamp === stamp);
+  const collision = sameSecond ? sameSecond.collision + 1 : 0;
+  await container.writeFile(buildDataBackupPath(path, now, collision), original, mime);
+  for (const stale of backups.slice(BACKUPS_KEPT_PER_SIDECAR - 1)) {
+    await container.removeFile(stale.path);
   }
 }
 
@@ -90,16 +141,15 @@ export async function saveCsvEdits(options: SaveCsvEditsOptions): Promise<GridSa
     const mime = path.toLowerCase().endsWith('.tsv') ? 'text/tab-separated-values' : 'text/csv';
 
     try {
-      if (container) {
-        await backupOriginal(container, path, originalBytes, mime);
-      } else {
-        notices.push('no workspace container — saved without a backup copy');
-      }
-
       // Copy the parse baseline; splat journal edits (journal rowIds are BODY
       // row indices — offset past the header row when present).
-      const { parseCsv, serializeCsvRows } = await import('@bendyline/squisq-formats/csv');
-      const rows = parseCsv(new TextDecoder().decode(originalBytes), csv.delimiter);
+      const { SIDECAR_CSV_LIMITS, parseCsv, serializeCsvRows } =
+        await import('@bendyline/squisq-formats/csv');
+      const rows = parseCsv(
+        new TextDecoder().decode(originalBytes),
+        csv.delimiter,
+        SIDECAR_CSV_LIMITS,
+      );
       const offset = csv.hasHeader ? 1 : 0;
       for (const entry of snapshot) {
         const targetRow = entry.rowId + offset;
@@ -117,6 +167,12 @@ export async function saveCsvEdits(options: SaveCsvEditsOptions): Promise<GridSa
       });
       const bytes = new TextEncoder().encode(csv.bom ? `\uFEFF${text}` : text)
         .buffer as ArrayBuffer;
+
+      if (container) {
+        await backupOriginal(container, path, originalBytes, mime);
+      } else {
+        notices.push('no workspace container — saved without a backup copy');
+      }
 
       const savedPath = await mediaProvider.addMedia(path, bytes, mime);
       if (savedPath !== path) {
@@ -173,12 +229,6 @@ export async function saveXlsxEdits(options: SaveXlsxEditsOptions): Promise<Grid
     const notices: string[] = [];
 
     try {
-      if (container) {
-        await backupOriginal(container, path, originalBytes, XLSX_MIME);
-      } else {
-        notices.push('no workspace container — saved without a backup copy');
-      }
-
       const { patchXlsxCellValues, formatCellRef } = await import('@bendyline/squisq-formats/xlsx');
       const bodyTop = xlsx.anchorRow + (xlsx.hasHeader ? 1 : 0);
       const patches: import('@bendyline/squisq-formats/xlsx').XlsxCellPatch[] = snapshot
@@ -200,6 +250,12 @@ export async function saveXlsxEdits(options: SaveXlsxEditsOptions): Promise<Grid
         });
       }
       const bytes = await patchXlsxCellValues(originalBytes, patches);
+
+      if (container) {
+        await backupOriginal(container, path, originalBytes, XLSX_MIME);
+      } else {
+        notices.push('no workspace container — saved without a backup copy');
+      }
 
       const savedPath = await mediaProvider.addMedia(path, bytes, XLSX_MIME);
       if (savedPath !== path) {

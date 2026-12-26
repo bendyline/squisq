@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
@@ -21,8 +18,8 @@ import {
 } from '../teleprompter/recording/narrationSave';
 import type { ExecuteNarrationSaveDeps, NarrationSavePlanArgs } from '../teleprompter/index';
 import { buildFilename } from '../recorder/formats';
-import type { MediaProvider } from '@bendyline/squisq/schemas';
 import type { ContentContainer } from '@bendyline/squisq/storage';
+import { fakeMediaProvider } from './fakeMediaRecorder';
 
 describe('insertNarrationPreamble', () => {
   it('inserts at the top of a plain document', () => {
@@ -42,33 +39,12 @@ describe('insertNarrationPreamble', () => {
     );
   });
 
-  it('replaces a previous take (and its camera line) on retake', () => {
-    const withTake = insertNarrationPreamble(
-      '# Title\n\nBody.\n',
-      'audio/narration-old.webm',
-      'video/narration-cam-old.webm',
-    );
-    expect(withTake).toContain('narration-old');
-    expect(withTake).toContain('<video src="video/narration-cam-old.webm"');
-
-    const retaken = insertNarrationPreamble(withTake, 'audio/narration-new.webm', null);
-    expect(retaken).not.toContain('narration-old');
-    expect(retaken).not.toContain('narration-cam-old');
-    expect(retaken).toContain('{[audio src=audio/narration-new.webm anchor=document]}');
-    // No duplicate annotations.
-    expect(retaken.match(/\{\[audio /g)?.length).toBe(1);
-  });
-
   /**
    * Regression: the camera matcher used to require a `narration-cam-`
    * prefix (trailing hyphen), but `buildFilename('video', ext,
    * 'narration-cam')` short-circuits the timestamp when a basename is
    * given and emits `video/narration-cam.webm` — no hyphen. The matcher
    * never fired, so every retake APPENDED another `<video>` line.
-   *
-   * This asserts against the REAL filename the plan produces rather than
-   * a hand-crafted `narration-cam-old.webm`, which is what let the bug
-   * hide in the previous version of this suite.
    */
   it('replaces the camera line across retakes using the REAL produced filename', () => {
     const cameraPath = `video/${buildFilename('video', '.webm', 'narration-cam')}`;
@@ -204,16 +180,27 @@ describe('insertNarrationPreamble', () => {
     );
   });
 
-  it('round-trips through markdownToDoc as documentMedia', () => {
-    const next = insertNarrationPreamble(
-      '---\ntitle: Doc\n---\n\n# Title\n\nBody.\n',
-      'audio/narration-1.webm',
-      null,
+  it.each([
+    'audio/take-[1].webm',
+    'Plan [draft]_files/audio/narration-1.webm',
+    'audio/it\'s "it".webm',
+  ])('plays and replaces a take saved as %s', (path) => {
+    const first = insertNarrationPreamble('# Title\n\nBody.\n', path, null);
+    expect(markdownToDoc(parseMarkdown(first)).documentMedia?.map((clip) => clip.src)).toEqual([
+      path,
+    ]);
+
+    const second = insertNarrationPreamble(first, 'audio/narration-2.webm', null);
+    expect(second).toBe(
+      '{[audio src=audio/narration-2.webm anchor=document]}\n\n# Title\n\nBody.\n',
     );
-    const doc = markdownToDoc(parseMarkdown(next));
-    expect(doc.documentMedia?.length).toBe(1);
-    expect(doc.documentMedia![0].src).toBe('audio/narration-1.webm');
-    expect(doc.documentMedia![0].anchor).toBe('document');
+  });
+
+  it('replaces a line whose brackets were left unquoted', () => {
+    const source = '{[audio src=audio/take-[1].webm anchor=document]}\n\n# Title\n';
+    expect(insertNarrationPreamble(source, 'audio/narration-2.webm', null)).toBe(
+      '{[audio src=audio/narration-2.webm anchor=document]}\n\n# Title\n',
+    );
   });
 });
 
@@ -245,10 +232,8 @@ describe('buildNarrationSavePlan', () => {
       baseWpm: 150,
       cameraOffsetSec: 0.02,
     });
-    expect(plan.audioRelativeName).toMatch(/^audio\/narration-.*\.webm$/);
-    // Exact, not `/^video\/narration-cam.*\.webm$/` — the loose matcher
-    // passed either way and hid the fact that `buildFilename` emits no
-    // timestamp (and so no trailing hyphen) when given a basename.
+    expect(plan.audioRelativeName).toMatch(/^audio\/narration-\d{8}-\d{6}\.webm$/);
+    // Exact: a basename gets no timestamp.
     expect(plan.cameraRelativeName).toBe('video/narration-cam.webm');
     expect(plan.sidecarPathFor('audio/renamed.webm')).toBe('audio/renamed.webm.timing.json');
 
@@ -272,19 +257,6 @@ describe('buildNarrationSavePlan', () => {
     expect(plan.sidecarPayload.blocks).toEqual([]);
     expect(plan.sidecarPayload.bookmarks).toEqual([]);
     expect(plan.sidecarPayload.sourceText).toBe(script.sourceText);
-  });
-
-  it('nextMarkdown composes the preamble from one snapshot', () => {
-    const plan = buildNarrationSavePlan({
-      script,
-      alignment,
-      durationSec: 10,
-      audioExt: '.webm',
-      cameraExt: null,
-      baseWpm: 150,
-    });
-    const next = plan.nextMarkdown('# One\n\nAlpha beta.\n', 'audio/narration-x.webm', null);
-    expect(next).toContain('{[audio src=audio/narration-x.webm anchor=document]}');
   });
 
   it('honors a user-chosen audioBasename (sanitized, no timestamp)', () => {
@@ -319,21 +291,6 @@ describe('buildNarrationSavePlan', () => {
     });
   });
 
-  it('writes a host-supplied generator (generated narration, method "tts")', () => {
-    const plan = buildNarrationSavePlan({
-      script,
-      alignment,
-      durationSec: 10,
-      audioExt: '.webm',
-      cameraExt: null,
-      generator: { name: 'docblocks-kokoro', method: 'tts' },
-    });
-    expect(plan.sidecarPayload.generator).toEqual({ name: 'docblocks-kokoro', method: 'tts' });
-    const parsed = parseNarrationTimingJson(JSON.stringify(plan.sidecarPayload));
-    expect(parsed?.generator?.method).toBe('tts');
-    expect(parsed?.blocks.length).toBe(script.blocks.length);
-  });
-
   it('keeps the host generator on the empty-timing fallback too', () => {
     const plan = buildNarrationSavePlan({
       script,
@@ -351,25 +308,13 @@ describe('buildNarrationSavePlan', () => {
       baseWpm: 160,
     });
   });
-
-  it('falls back to the timestamped narration- default without audioBasename', () => {
-    const plan = buildNarrationSavePlan({
-      script,
-      alignment,
-      durationSec: 10,
-      audioExt: '.webm',
-      cameraExt: null,
-      baseWpm: 150,
-    });
-    expect(plan.audioRelativeName).toMatch(/^audio\/narration-\d{8}-\d{6}\.webm$/);
-  });
 });
 
 /**
  * `executeNarrationSave` writes audio, then the sidecar, then the camera,
  * then the markdown. A throw in any later step used to leave the earlier
  * writes committed with nothing referencing them, and — because
- * `TeleprompterView.handleSave` rebuilds the plan per attempt and
+ * `useNarrationStage` rebuilds the plan per attempt and
  * `buildFilename` stamps to the SECOND — a retry a moment later wrote a
  * SECOND audio file under a fresh name. The first was then unreachable
  * forever: no markdown ever pointed at it.
@@ -393,7 +338,7 @@ describe('executeNarrationSave — partial failure and retry', () => {
     vi.useRealTimers();
   });
 
-  function makePlan(cameraExt: string | null = null) {
+  function makePlan(cameraExt: string | null = null, audioBasename?: string) {
     return buildNarrationSavePlan({
       script: saveScript,
       alignment: null,
@@ -401,6 +346,7 @@ describe('executeNarrationSave — partial failure and retry', () => {
       audioExt: '.webm',
       cameraExt,
       baseWpm: 150,
+      audioBasename,
     });
   }
 
@@ -413,12 +359,7 @@ describe('executeNarrationSave — partial failure and retry', () => {
     };
   }
 
-  /**
-   * Records every write as an APPEND, not a keyed set. A Map keyed by path
-   * would silently absorb a duplicate audio write whenever both attempts
-   * landed in the same clock second (`buildFilename` stamps to the second) —
-   * which is exactly the case a fast test hits, and it hides the bug.
-   */
+  // Records every write as an append; a Map would absorb a duplicate write to the same path.
   function makeHarness() {
     const writes: string[] = [];
     const media = new Set<string>();
@@ -427,19 +368,16 @@ describe('executeNarrationSave — partial failure and retry', () => {
     let sidecarFails = false;
     let sidecarWrites = 0;
 
-    const mediaProvider = {
-      addMedia: async (name: string) => {
+    const mediaProvider = fakeMediaProvider({
+      addMedia: async (name) => {
         writes.push(name);
         media.add(name);
         return name;
       },
-      removeMedia: async (path: string) => {
+      removeMedia: async (path) => {
         media.delete(path);
       },
-      resolveUrl: async (p: string) => p,
-      listMedia: async () => [],
-      dispose: () => {},
-    } as unknown as MediaProvider;
+    });
 
     const container = {
       writeFile: async (path: string, data: Uint8Array) => {
@@ -498,10 +436,7 @@ describe('executeNarrationSave — partial failure and retry', () => {
     expect(progress.audioPath).toBe(firstAudio);
     expect(progress.sidecarPath).toBeUndefined();
 
-    // The user retries a few seconds later. The clock matters: `buildFilename`
-    // stamps to the SECOND, so a same-second retry would collide onto the same
-    // path and hide a duplicate write behind an overwrite. Move time on so the
-    // rebuilt plan genuinely proposes a NEW filename — the real duplicate.
+    // A later second, so the rebuilt plan proposes a new filename.
     vi.setSystemTime(new Date(BASE_TIME.getTime() + 5000));
     expect(makePlan().audioRelativeName).not.toBe(firstAudio);
 
@@ -598,27 +533,54 @@ describe('executeNarrationSave — partial failure and retry', () => {
     await discardNarrationSaveProgress(progress, {
       mediaProvider: h.deps.mediaProvider,
       container: h.deps.container,
+      getMarkdownSource: h.deps.getMarkdownSource,
     });
 
     expect(h.audioFiles()).toEqual([]);
     expect(progress.audioPath).toBeUndefined();
   });
 
-  it('a fresh take after a discarded failure starts clean (no resurrected path)', async () => {
+  it('discards an abandoned sidecar that the media provider stored', async () => {
+    const stored = new Set<string>();
+    const mediaProvider = fakeMediaProvider({
+      addMedia: async (name) => {
+        if (name.startsWith('video/')) throw new Error('camera write failed');
+        const path = name.endsWith('.json') ? `data/${name}` : name;
+        stored.add(path);
+        return path;
+      },
+      removeMedia: async (path) => {
+        stored.delete(path);
+      },
+    });
+    const deps = { ...makeHarness().deps, mediaProvider, container: null };
+    const progress: NarrationSaveProgress = {};
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(
+      executeNarrationSave(makePlan('.webm'), makeTake(true), deps, progress),
+    ).rejects.toThrow('camera write failed');
+    expect(stored.size).toBe(2);
+
+    await discardNarrationSaveProgress(progress, deps);
+    expect([...stored]).toEqual([]);
+  });
+
+  it('keeps an abandoned file that the document already plays under that name', async () => {
     const h = makeHarness();
+    const plan = makePlan(null, 'intro');
+    await executeNarrationSave(plan, makeTake(), h.deps);
+    expect(h.source).toContain('audio/intro.webm');
+
+    // A second take with the same name overwrites the file, then fails.
     const progress: NarrationSaveProgress = {};
     h.failSidecar(true);
-    await expect(executeNarrationSave(makePlan(), makeTake(), h.deps, progress)).rejects.toThrow();
-    await discardNarrationSaveProgress(progress, {
-      mediaProvider: h.deps.mediaProvider,
-      container: h.deps.container,
-    });
+    await expect(executeNarrationSave(plan, makeTake(), h.deps, progress)).rejects.toThrow();
+    await discardNarrationSaveProgress(progress, h.deps);
 
-    h.failSidecar(false);
-    // A NEW take gets a NEW progress record — the view keys it by take identity.
-    const result = await executeNarrationSave(makePlan(), makeTake(), h.deps, {});
-    expect(h.audioFiles()).toEqual([result.audioPath]);
-    expect(h.source).toContain(`{[audio src=${result.audioPath} anchor=document]}`);
+    expect([...h.media]).toEqual(['audio/intro.webm']);
+    expect([...h.files.keys()]).toEqual(['audio/intro.webm.timing.json']);
+    expect(progress.audioPath).toBeUndefined();
   });
 });
 
@@ -660,13 +622,7 @@ describe('executeNarrationSave — host-generated narration', () => {
     let sourceWrites = 0;
     let revisions = 0;
     const deps: ExecuteNarrationSaveDeps = {
-      mediaProvider: {
-        addMedia: async (name: string) => name,
-        removeMedia: async () => {},
-        resolveUrl: async (p: string) => p,
-        listMedia: async () => [],
-        dispose: () => {},
-      } as unknown as MediaProvider,
+      mediaProvider: fakeMediaProvider(),
       container: {
         writeFile: async (path: string, data: Uint8Array) => {
           sidecars.set(path, data);

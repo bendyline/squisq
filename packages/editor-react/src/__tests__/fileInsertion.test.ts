@@ -1,82 +1,20 @@
-import { Editor } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { tiptapToMarkdown } from '../tiptapBridge';
-import { LinkWithTitle } from '../WysiwygEditor';
-import { HeadingWithTemplate } from '../TemplateAnnotation';
-import { DATA_CARD_KEY, DataCardExtension } from '../dataCard/DataCardExtension';
+import { DATA_CARD_KEY } from '../dataCard/DataCardExtension';
 import { buildSquisqMediaReference, fileReference } from '../mediaDragMime';
-import {
-  addFileToDocument,
-  insertDataReference,
-  type MediaInsertionTarget,
-} from '../mediaInsertion';
+import { addFileToDocument, insertDataReference } from '../mediaInsertion';
 import { partitionFiles, resolveDocBasename } from '../utils/dropUtils';
+import { dataCardEditor } from './dataCardEditor';
+import { fakeMonaco, wysiwygTarget } from './mediaInsertionTargets';
 
 /**
  * Insert → File: a data file becomes a sidecar reference block, media embeds
  * as Image/Media does, and anything else is stored and linked by name.
  */
 
-const editors: Editor[] = [];
-afterEach(() => {
-  for (const editor of editors.splice(0)) editor.destroy();
-});
-
-function makeEditor(content = '<p>Intro text</p>'): Editor {
-  const editor = new Editor({
-    extensions: [
-      StarterKit.configure({ heading: false }),
-      HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      LinkWithTitle.configure({ openOnClick: false, autolink: false }),
-      DataCardExtension.configure({ mediaProvider: () => null, mediaRevision: () => 0 }),
-    ],
-    content,
-  });
-  editors.push(editor);
-  return editor;
-}
-
-function wysiwyg(editor: Editor): MediaInsertionTarget {
-  return {
-    activeView: 'wysiwyg',
-    tiptapEditor: editor,
-    monacoEditor: null,
-    appendMarkdown: vi.fn(),
-  };
-}
-
-/** Just enough of a Monaco editor for an insertion over `lines`. */
-function fakeMonaco(lines: string[], line: number, column: number) {
-  const edits: string[] = [];
-  const range = {
-    startLineNumber: line,
-    startColumn: column,
-    endLineNumber: line,
-    endColumn: column,
-  };
-  const monaco = {
-    getSelection: () => range,
-    getModel: () => ({
-      getLineContent: (n: number) => lines[n - 1] ?? '',
-      getLineCount: () => lines.length,
-    }),
-    executeEdits: (_source: string, ops: Array<{ text: string }>) => {
-      edits.push(...ops.map((op) => op.text));
-      return true;
-    },
-    focus: () => undefined,
-  };
-  const target: MediaInsertionTarget = {
-    activeView: 'raw',
-    tiptapEditor: null,
-    monacoEditor: monaco as unknown as MediaInsertionTarget['monacoEditor'],
-    appendMarkdown: vi.fn(),
-  };
-  return { target, edits };
-}
+const makeEditor = (content = '<p>Intro text</p>') => dataCardEditor(content);
 
 /** A MediaProvider that stores files by name in memory. */
 function memoryProvider() {
@@ -149,7 +87,7 @@ describe('insertDataReference', () => {
   it('writes a data-table heading and a body link the data card claims', () => {
     const editor = makeEditor();
     editor.commands.focus('end');
-    insertDataReference(wysiwyg(editor), 'notes_files/data/q3.csv', 'q3.csv');
+    insertDataReference(wysiwygTarget(editor), 'notes_files/data/q3.csv', 'q3.csv');
     const md = tiptapToMarkdown(editor.getHTML());
     expect(md).toContain('Intro text');
     expect(md).toContain('## q3 {[dataTable src=notes_files/data/q3.csv]}');
@@ -160,7 +98,7 @@ describe('insertDataReference', () => {
   it('takes the place of the empty line the caret is on', () => {
     const editor = makeEditor('<p>Intro text</p><p></p>');
     editor.commands.focus('end');
-    insertDataReference(wysiwyg(editor), 'notes_files/data/q3.csv', 'q3.csv');
+    insertDataReference(wysiwygTarget(editor), 'notes_files/data/q3.csv', 'q3.csv');
     expect(editor.getJSON().content?.map((node) => node.type)).toEqual([
       'paragraph',
       'heading',
@@ -184,7 +122,7 @@ describe('addFileToDocument', () => {
     const editor = makeEditor();
     editor.commands.focus('end');
     const file = makeFile('Item,Qty\nwidget,2\n', 'q3.csv', 'text/csv');
-    const path = await addFileToDocument(file, wysiwyg(editor), {
+    const path = await addFileToDocument(file, wysiwygTarget(editor), {
       mediaProvider: provider,
       workspaceContainer: await containerFor('notes.md'),
     });
@@ -210,7 +148,7 @@ describe('addFileToDocument', () => {
     const editor = makeEditor();
     editor.commands.focus('end');
     const file = makeFile(new Uint8Array([1, 2, 3]), 'readings.dat');
-    const path = await addFileToDocument(file, wysiwyg(editor), { mediaProvider: provider });
+    const path = await addFileToDocument(file, wysiwygTarget(editor), { mediaProvider: provider });
     expect(path).toBe('readings.dat');
     expect(stored.get('readings.dat')?.mimeType).toBe('application/octet-stream');
     expect(tiptapToMarkdown(editor.getHTML())).toContain('[readings.dat](readings.dat)');
@@ -221,7 +159,7 @@ describe('addFileToDocument', () => {
     const editor = makeEditor();
     editor.commands.focus('end');
     const file = makeFile(new Uint8Array([1]), 'Q3 Report.zip', 'application/zip');
-    await addFileToDocument(file, wysiwyg(editor), { mediaProvider: provider });
+    await addFileToDocument(file, wysiwygTarget(editor), { mediaProvider: provider });
     expect(tiptapToMarkdown(editor.getHTML())).toContain('[Q3 Report.zip](<Q3 Report.zip>)');
   });
 

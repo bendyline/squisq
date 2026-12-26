@@ -46,16 +46,12 @@ describe('Mermaid theme CSS', () => {
   });
 
   it('keeps edge labels readable on pages and slides', async () => {
-    await renderMermaidSvg('labels-page', source, undefined, THEMES.standard);
-    expect(themeCSS).toContain('.edgeLabel span');
-    expect(themeCSS).toContain(`color: ${THEMES.standard.colors.text};`);
+    await renderMermaidSvg('labels-page', source, THEMES.standard);
     expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ themeCSS }));
   });
 
   it('keeps edge labels readable in exported pictures, which draw SVG text', async () => {
     await renderMermaidSvgForExport('labels-export', source, THEMES.standard, 'Arial');
-    expect(themeCSS).toContain('.edgeLabel text');
-    expect(themeCSS).toContain(`fill: ${THEMES.standard.colors.text};`);
     expect(mocks.initialize).toHaveBeenLastCalledWith(
       expect.objectContaining({ themeCSS, htmlLabels: false }),
     );

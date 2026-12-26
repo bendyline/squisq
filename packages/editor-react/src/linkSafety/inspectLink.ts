@@ -4,13 +4,17 @@
  * confirmation dialog and its tests read the same facts.
  */
 
-/** The address as a web URL, when it is one (`http:`, `https:`, or `//host`). */
+/**
+ * The address as a web URL, when it is one (`http:`, `https:`, or `//host`),
+ * read as a browser reads it: tabs and line breaks do not count, and a
+ * backslash is a slash.
+ */
 export function externalLinkUrl(href: string): URL | null {
-  const trimmed = href.trim();
-  if (!/^(?:https?:)?\/\//i.test(trimmed)) return null;
+  const address = href.trim().replace(/[\t\n\r]/g, '');
+  const remote = /^[\\/]{2}/.test(address) ? `https:${address}` : address;
+  if (!/^https?:/i.test(remote)) return null;
   try {
-    const url = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
+    return new URL(remote);
   } catch {
     return null;
   }
@@ -49,13 +53,17 @@ const REDIRECT_PARAMS = [
   'link',
 ];
 
+function bareHost(host: string): string {
+  return host.toLowerCase().replace(/\.$/, '');
+}
+
 /**
  * The name a site registered (`google.com` for `accounts.google.com`), close
  * enough without the public suffix list: the last two labels, or three under a
  * country's second-level suffix (`bbc.co.uk`). An IP address is its own site.
  */
 function siteOf(host: string): string {
-  const name = host.toLowerCase().replace(/\.$/, '');
+  const name = bareHost(host);
   if (/^[\d.]+$/.test(name) || name.includes(':')) return name;
   const labels = name.split('.');
   const take =
@@ -67,9 +75,13 @@ function siteOf(host: string): string {
   return labels.slice(-take).join('.');
 }
 
-/** Both names belong to one registered site (`mail.x.test` and `x.test`). */
+/**
+ * Both names belong to one registered site (`mail.x.test` and `x.test`). A name
+ * under the other needs no guess at the suffix: `www.bmw.de` and `bmw.de`.
+ */
 function sameSite(a: string, b: string): boolean {
-  return siteOf(a) === siteOf(b);
+  const [x, y] = [bareHost(a), bareHost(b)];
+  return siteOf(x) === siteOf(y) || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
 }
 
 /** The host link text names, when it reads as an address or a domain. */
@@ -81,7 +93,7 @@ function hostNamedBy(text: string): string | undefined {
   if (!/^https?:\/\//i.test(candidate)) return undefined;
   try {
     const host = new URL(candidate).hostname;
-    return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host) || host.startsWith('xn--') ? host : undefined;
+    return /^[a-z0-9.-]+\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/i.test(host) ? host : undefined;
   } catch {
     return undefined;
   }

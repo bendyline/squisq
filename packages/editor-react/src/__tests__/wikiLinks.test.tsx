@@ -11,6 +11,7 @@ import TableHeader from '@tiptap/extension-table-header';
 import { WikiLink } from '../WikiLink';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
 import { EditorProvider, useEditorContext } from '../EditorContext';
+import { PlainHtmlPreview } from '../PlainHtmlPreview';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 
 afterEach(cleanup);
@@ -124,6 +125,33 @@ describe('wiki editor', () => {
       expect(snapshot).toContain(source);
     });
     expect(open).not.toHaveBeenCalled();
+  });
+  it('links the readable targets in every preview when one cannot be read', async () => {
+    const source = 'See [[a]], [[b]] and [[c]].';
+    const wikiLinks = {
+      exists: async (target: string) => {
+        if (target === 'b') throw new Error('Permission denied');
+        return true;
+      },
+      open: async () => {},
+    };
+    const { container } = render(
+      <EditorProvider initialMarkdown={source} wikiLinks={wikiLinks}>
+        <PresentationSnapshot />
+        <PlainHtmlPreview markdown={source} wikiLinks={wikiLinks} />
+      </EditorProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId('wiki-projection').textContent!.match(/"url":"[^"]*"/g) ?? []).join(),
+      ).toContain('"url":"a.md","url":"","url":"c.md"'),
+    );
+    await waitFor(() =>
+      expect(container.querySelector('iframe')!.srcdoc.match(/href="[^"]*\.md"/g)).toEqual([
+        'href="a.md"',
+        'href="c.md"',
+      ]),
+    );
   });
   it('round-trips an atomic node without escaping names or changing code', () => {
     const source =

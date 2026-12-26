@@ -8,10 +8,12 @@
  * declines such art (`garbled-labels`) so it renders as a faithful code
  * block — but a user can then ask to "repair" it. This is that repair.
  *
- * It is deliberately AGGRESSIVE and lossy — never on the auto-detection path
- * (a mistake there would hide real code). It is only invoked when the user
- * explicitly opts in, and the result is a fully editable diagram, so an
- * imperfect edge or two is fine (the canvas lets the user fix them).
+ * It is deliberately AGGRESSIVE — never on the auto-detection path (a mistake
+ * there would hide real code). It is only invoked when the user explicitly
+ * opts in, and the result is a fully editable diagram, so an imperfect edge or
+ * two is fine (the canvas lets the user fix them). Words are not: each one
+ * ends up in a box or in the diagram's notes, and a repair that cannot read a
+ * row, or whose art does not read back with every word, is refused.
  *
  * Pipeline:
  *  1. Aggressive box tracing (walls may cross edge routing).
@@ -23,10 +25,34 @@
  *  4. Re-render clean via `renderAsciiDiagram` — the output re-parses cleanly.
  */
 
-import { isHoriz, isVert, isJunction, arrowDirection } from './chars.js';
-import { toGrid, traceBoxes, type TracedRect } from './parse.js';
+import {
+  isHoriz,
+  isVert,
+  isJunction,
+  isPlus,
+  isSideBorderChar,
+  arrowDirection,
+  asciiArrowDirection,
+  type ArrowDirection,
+} from './chars.js';
+import {
+  asciiArrowGate,
+  hasWords,
+  isDividerRow,
+  toGrid,
+  traceBoxes,
+  trimDrawing,
+  type TracedRect,
+} from './parse.js';
 import { renderAsciiDiagram } from './render.js';
-import { detectAsciiDiagram } from './detect.js';
+import { detectAsciiDiagram, isLattice } from './detect.js';
+import {
+  arrangeAsciiDiagram,
+  ASCII_DIAGRAM_SPREAD_FACTORS,
+  asciiDiagramMeaning,
+  spreadAsciiDiagram,
+} from './arrange.js';
+import { uniqueId } from '../uniqueId.js';
 import type { AsciiDiagram, AsciiDiagramEdge, AsciiDiagramNode } from './types.js';
 
 export interface RepairResult {
@@ -49,32 +75,74 @@ const BAND_COL_GAP = 4;
 
 /**
  * True when a fence is a box diagram too broken for clean detection but worth
- * offering to repair: it has box corners and aggressively traces ≥2 boxes,
- * yet conservative detection declines it. Clean diagrams (already detected)
- * and non-box art both return false, so the three states partition cleanly.
+ * offering to repair: conservative detection declines it, yet the aggressive
+ * pass can redraw it. Clean diagrams (already detected), query results and
+ * non-box art all return false, so the three states partition cleanly.
  */
 export function isRepairableDiagram(text: string): boolean {
   // Already a clean diagram → not a repair candidate (the canvas handles it).
-  if (detectAsciiDiagram(text).isDiagram) return false;
-  const grid = toGrid(text);
-  const rects = traceBoxes(grid, true);
-  return dedupeRects(rects).length >= MIN_REPAIR_BOXES;
+  const { isDiagram, reasons } = detectAsciiDiagram(text);
+  if (isDiagram || /^too-(?:many-lines|wide)/.test(reasons[0] ?? '')) return false;
+  return repairAsciiDiagram(text) !== null;
 }
 
 /**
  * Reconstruct a clean diagram from broken art. Returns `null` when fewer than
- * two boxes can be recovered (nothing worth repairing).
+ * two boxes can be recovered, when the boxes are the cells of a table, or when
+ * the redrawn art would lose some of the author's words.
  */
 export function repairAsciiDiagram(text: string): RepairResult | null {
   const grid = toGrid(text);
   const rects = dedupeRects(traceBoxes(grid, true));
-  if (rects.length < MIN_REPAIR_BOXES) return null;
+  if (rects.length < MIN_REPAIR_BOXES || isTable(rects)) return null;
 
-  const nodes = buildNodes(grid, rects);
+  const words = readWords(grid, rects);
+  if (!words) return null;
+  const nodes = buildNodes(rects, words.labels);
   const edges = recoverEdges(grid, rects, nodes);
   const style = detectGridStyle(grid);
-  const diagram: AsciiDiagram = { nodes, edges, style, warnings: ['repaired'] };
-  return { diagram, art: renderAsciiDiagram(diagram) };
+  return redrawn({
+    nodes,
+    edges,
+    style,
+    ...(words.notes.length > 0 ? { notes: words.notes } : {}),
+    warnings: ['repaired'],
+  });
+}
+
+/** The boxes of a query result, which detection turns down on purpose. */
+function isTable(rects: readonly TracedRect[]): boolean {
+  return isLattice({
+    nodes: rects.map((rect) => ({
+      col: rect.c0,
+      row: rect.r0,
+      wCols: rect.c1 - rect.c0 + 1,
+      hRows: rect.r1 - rect.r0 + 1,
+    })),
+  });
+}
+
+/**
+ * Draw the diagram so that it reads back: as laid out, else spread apart, else
+ * arranged. An edge may change on the way; a box or a word may not.
+ */
+function redrawn(diagram: AsciiDiagram): RepairResult | null {
+  const meaning = asciiDiagramMeaning(diagram);
+  const words = asciiDiagramMeaning({ ...diagram, edges: [] });
+  let fallback: RepairResult | null = null;
+  for (const layout of [
+    () => diagram,
+    ...ASCII_DIAGRAM_SPREAD_FACTORS.map((factor) => () => spreadAsciiDiagram(diagram, factor)),
+    () => arrangeAsciiDiagram(diagram),
+  ]) {
+    const result = { diagram: layout(), art: '' };
+    result.art = renderAsciiDiagram(result.diagram);
+    const back = detectAsciiDiagram(result.art, { explicit: true }).diagram;
+    if (!back) continue;
+    if (asciiDiagramMeaning(back) === meaning) return result;
+    if (asciiDiagramMeaning({ ...back, edges: [] }) === words) fallback ??= result;
+  }
+  return fallback;
 }
 
 // ---------------------------------------------------------------------------
@@ -99,11 +167,82 @@ function dedupeRects(rects: TracedRect[]): TracedRect[] {
 // Label recovery (row-band segment matching)
 // ---------------------------------------------------------------------------
 
-function buildNodes(grid: string[][], rects: TracedRect[]): AsciiDiagramNode[] {
-  const W = grid[0]?.length ?? 0;
-  const labels = rects.map(() => [] as string[]);
-  const index = new Map(rects.map((r, i) => [r, i] as const));
+/**
+ * The words of the art: each box's label lines, and what stands outside every
+ * box. Null when a row's text cannot be told apart.
+ */
+function readWords(
+  grid: string[][],
+  rects: TracedRect[],
+): { labels: string[][]; notes: string[] } | null {
+  const labels = rects.map((rect) => (rect.borderTitle ? [rect.borderTitle] : []));
+  const notes: string[] = [];
+  // A container's own label stands above its first child.
+  const childRow = rects.map((_, i) =>
+    Math.min(...rects.filter((_child, j) => smallestContainer(rects, j) === i).map((c) => c.r0)),
+  );
+  for (let r = 0; r < grid.length; r++) {
+    const row = [...grid[r]];
+    for (const { r0, r1, c0, c1 } of rects) if (r === r0 || r === r1) row.fill(' ', c0, c1 + 1);
+    const inRow = rects
+      .map((_, i) => i)
+      .filter((i) => r > rects[i].r0 && r < rects[i].r1 && r < childRow[i])
+      .sort((a, b) => rects[a].c0 - rects[b].c0);
+    const texts = readRow(
+      row,
+      inRow.map((i) => rects[i]),
+      inRow.some((i) => isPlus(grid[rects[i].r0][rects[i].c0])),
+    );
+    if (!texts) return null;
+    inRow.forEach((i, k) => {
+      const text = isDividerRow(texts.inside[k]) ? '' : cleanLabelText(texts.inside[k]);
+      const line = childRow[i] === Infinity ? text : trimDrawing(text);
+      if (line) labels[i].push(line);
+    });
+    for (const text of texts.outside) {
+      notes.push(
+        ...text
+          .split(/\s{2,}/)
+          .map(trimDrawing)
+          .filter(hasWords),
+      );
+    }
+  }
+  return { labels, notes };
+}
 
+/**
+ * Split one row between the boxes it crosses. The side borders decide while
+ * they stand where the box says; in a row pushed out of line they are counted
+ * instead, then its texts. ASCII borders are `|`, which Unicode art keeps for
+ * its labels (`stdin | stdout`).
+ */
+function readRow(
+  row: string[],
+  boxes: readonly TracedRect[],
+  ascii: boolean,
+): { inside: string[]; outside: string[] } | null {
+  const text = (from: number, to: number): string => row.slice(from, to).join('');
+  if (boxes.every((b) => isSideBorderChar(row[b.c0]) && isSideBorderChar(row[b.c1]))) {
+    return {
+      inside: boxes.map((b) => text(b.c0 + 1, b.c1)),
+      outside: [...boxes, null].map((b, i) =>
+        text(i === 0 ? 0 : boxes[i - 1].c1 + 1, b ? b.c0 : row.length),
+      ),
+    };
+  }
+  const parts = text(0, row.length).split(ascii ? /[│┃║|]/ : /[│┃║]/);
+  if (parts.length === 2 * boxes.length + 1) {
+    return {
+      inside: parts.filter((_, i) => i % 2 === 1),
+      outside: parts.filter((_, i) => i % 2 === 0),
+    };
+  }
+  const texts = parts.filter((part) => cleanLabelText(part).length > 0);
+  return texts.length === boxes.length ? { inside: texts, outside: [] } : null;
+}
+
+function buildNodes(rects: TracedRect[], labels: readonly string[][]): AsciiDiagramNode[] {
   // Group boxes into horizontal bands (row ranges overlap).
   const bands: TracedRect[][] = [];
   for (const r of rects) {
@@ -113,38 +252,6 @@ function buildNodes(grid: string[][], rects: TracedRect[]): AsciiDiagramNode[] {
       bands.push(band);
     }
     band.push(r);
-  }
-
-  for (const band of bands) {
-    band.sort((a, b) => a.c0 - b.c0);
-    const minR = Math.min(...band.map((b) => b.r0 + 1));
-    const maxR = Math.max(...band.map((b) => b.r1 - 1));
-    for (let r = minR; r <= maxR; r++) {
-      const inRow = band.filter((b) => r > b.r0 && r < b.r1);
-      if (inRow.length === 0) continue;
-      const rowText = grid[r].join('');
-      // Split the row into `│`-delimited segments; a clean band row yields one
-      // non-empty segment per box, matched by reading order.
-      const segs = rowText
-        .split(/[│┃║]/)
-        .map(cleanLabelText)
-        .filter((s) => s.length > 0);
-      if (segs.length === inRow.length) {
-        inRow.forEach((b, i) => {
-          const idx = index.get(b);
-          if (idx !== undefined && segs[i]) labels[idx].push(segs[i]);
-        });
-      } else {
-        // Fallback: slice each box's own columns (works when its border cols
-        // still line up — isolated boxes, or when the band-split is ambiguous).
-        for (const b of inRow) {
-          const idx = index.get(b);
-          if (idx === undefined) continue;
-          const t = cleanLabelText(grid[r].slice(b.c0 + 1, Math.min(b.c1, W)).join(''));
-          if (t) labels[idx].push(t);
-        }
-      }
-    }
   }
 
   // Normalize rows onto well-spaced band offsets. Preserving the original
@@ -187,12 +294,9 @@ function buildNodes(grid: string[][], rects: TracedRect[]): AsciiDiagramNode[] {
   // Assign ids (slug of the first label line, deduped), then resolve
   // containment (a box strictly inside another becomes its child).
   const parentIdx = rects.map((_, i) => smallestContainer(rects, i));
-  const usedIds = new Map<string, number>();
+  const usedIds = new Set<string>();
   const nodes: AsciiDiagramNode[] = rects.map((rect, i) => {
-    let id = slugify(labels[i][0] ?? '');
-    const n = usedIds.get(id) ?? 0;
-    usedIds.set(id, n + 1);
-    if (n > 0) id = `${id}-${n + 1}`;
+    const id = uniqueId(slugify(labels[i][0] ?? ''), usedIds);
     const band = rectBand.get(rect);
     const nested = parentIdx[i] >= 0;
     const row = band && !nested ? (bandRow.get(band) ?? rect.r0) : rect.r0;
@@ -216,17 +320,27 @@ function buildNodes(grid: string[][], rects: TracedRect[]): AsciiDiagramNode[] {
  * Strip UNICODE box-drawing chars and arrowheads (edge routing that bled into
  * a label). ASCII `-`/`|`/`+` are kept — they're common in real label text
  * (`molen-tooling`, `read-only`, `stdin | stdout`), and a unicode diagram
- * (the common case) never uses them as borders anyway.
+ * (the common case) never uses them as borders anyway. So is an arrow between
+ * two words (`yes → no`), which leads nowhere.
  */
 function cleanLabelText(seg: string): string {
-  let out = '';
-  for (const ch of seg) {
+  const chars = Array.from(seg);
+  const isDrawing = (ch: string): boolean => {
     const code = ch.codePointAt(0) ?? 0;
-    const box = code >= 0x2500 && code <= 0x257f; // Box Drawing block
-    if (box || arrowDirection(ch) !== null) out += ' ';
-    else out += ch;
-  }
-  return out.replace(/\s+/g, ' ').trim();
+    return (code >= 0x2500 && code <= 0x257f) || arrowDirection(ch) !== null;
+  };
+  const word = (ch: string | undefined): boolean =>
+    ch !== undefined && ch !== ' ' && !isDrawing(ch);
+  const beside = (i: number, dir: 1 | -1): boolean =>
+    word(chars[i + dir] === ' ' ? chars[i + 2 * dir] : chars[i + dir]);
+  return chars
+    .map((ch, i) => {
+      if (!isDrawing(ch)) return ch;
+      return arrowDirection(ch) !== null && beside(i, -1) && beside(i, 1) ? ch : ' ';
+    })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function smallestContainer(rects: TracedRect[], i: number): number {
@@ -270,6 +384,13 @@ function recoverEdges(
     r >= 0 && r < H && c >= 0 && c < W ? grid[r][c] : ' ';
   const isConnector = (ch: string): boolean =>
     isVert(ch) || isHoriz(ch) || isJunction(ch) || arrowDirection(ch) !== null;
+  const isBoxCell = (r: number, c: number): boolean =>
+    rects.some((b) => r >= b.r0 && r <= b.r1 && c >= b.c0 && c <= b.c1);
+  const arrowAt = (r: number, c: number): ArrowDirection | null => {
+    const ascii = asciiArrowDirection(at(r, c));
+    if (ascii === null) return arrowDirection(at(r, c));
+    return asciiArrowGate(grid, r, c, ascii, isBoxCell) ? ascii : null;
+  };
 
   const colOverlap = (a: TracedRect, b: TracedRect): boolean =>
     Math.max(a.c0, b.c0) <= Math.min(a.c1, b.c1);
@@ -301,8 +422,10 @@ function recoverEdges(
           gapHasConnector(at, A.r1 + 1, B.r0 - 1, lo - 1, hi + 1, isConnector) &&
           !boxBetweenVert(rects, i, j, lo, hi)
         ) {
-          const directed = gapHasArrow(at, A.r1 + 1, B.r0, lo - 1, hi + 1, 'down');
-          push(i, j, directed);
+          const down = gapHasArrow(arrowAt, A.r1 + 1, B.r0, lo - 1, hi + 1, 'down');
+          const up = gapHasArrow(arrowAt, A.r1, B.r0 - 1, lo - 1, hi + 1, 'up');
+          if (up) push(j, i, true);
+          if (down || !up) push(i, j, down);
         }
       }
 
@@ -313,11 +436,11 @@ function recoverEdges(
       if (A.c1 < B.c0 && B.c0 - A.c1 <= MAX_EDGE_COL_GAP && rowOverlap(A, B) && i < j) {
         const lo = Math.max(A.r0, B.r0);
         const hi = Math.min(A.r1, B.r1);
-        const rightArrow = gapHasArrow(at, lo - 1, hi + 1, A.c1 + 1, B.c0, 'right');
-        const leftArrow = gapHasArrow(at, lo - 1, hi + 1, A.c1 + 1, B.c0, 'left');
+        const rightArrow = gapHasArrow(arrowAt, lo - 1, hi + 1, A.c1 + 1, B.c0, 'right');
+        const leftArrow = gapHasArrow(arrowAt, lo - 1, hi + 1, A.c1, B.c0 - 1, 'left');
         if ((rightArrow || leftArrow) && !boxBetweenHoriz(rects, i, j, lo, hi)) {
-          if (leftArrow && !rightArrow) push(j, i, true);
-          else push(i, j, true);
+          if (leftArrow) push(j, i, true);
+          if (rightArrow) push(i, j, true);
         }
       }
     }
@@ -339,16 +462,16 @@ function gapHasConnector(
 }
 
 function gapHasArrow(
-  at: (r: number, c: number) => string,
+  arrowAt: (r: number, c: number) => ArrowDirection | null,
   r0: number,
   r1: number,
   c0: number,
   c1: number,
-  dir: 'down' | 'up' | 'left' | 'right',
+  dir: ArrowDirection,
 ): boolean {
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
-      if (arrowDirection(at(r, c)) === dir) return true;
+      if (arrowAt(r, c) === dir) return true;
     }
   }
   return false;

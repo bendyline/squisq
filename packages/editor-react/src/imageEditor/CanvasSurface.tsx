@@ -19,6 +19,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { PathLayer } from '@bendyline/squisq-react';
 import type { ImageEditDoc, ImageEditLayer } from '@bendyline/squisq/schemas';
 import type { CanvasRect, ImageEditorAction, ImageEditorTool } from './state.js';
+import { layerBox, moveLayerTo, resolvePosition } from './layerGeometry.js';
 import { EditorImageLayer } from './layers/EditorImageLayer.js';
 import { EditorTextLayer } from './layers/EditorTextLayer.js';
 import { EditorShapeLayer } from './layers/EditorShapeLayer.js';
@@ -40,12 +41,10 @@ export interface CanvasSurfaceProps {
    */
   onCreateShapeFromPoints?: (x1: number, y1: number, x2: number, y2: number) => void;
   /**
-   * When true the shape tool uses drag-to-draw instead of click-to-place.
-   * Set by the host when the active shape kind is line-based (line, arrow, etc.).
+   * Set when the active shape kind is drawn by dragging rather than placed by
+   * a click: what the drag outlines until it ends.
    */
-  shapeDragDraw?: boolean;
-  /** Background fill behind the canvas (the editor "paper"). */
-  workspaceBackground?: string;
+  shapeDragDraw?: 'line' | 'rect';
   /** Current zoom level (1 = 100% = 1:1 pixels). */
   zoom?: number;
   /** Called when a zoom-rect drag or other gesture wants to change zoom. */
@@ -60,21 +59,16 @@ export interface CanvasSurfaceProps {
 }
 
 interface DragState {
-  layerId: string;
+  /** The layer as it was when the drag began. */
+  layer: ImageEditLayer;
   startCanvasX: number;
   startCanvasY: number;
   startBox: CanvasRect;
   handle: Handle | 'move';
 }
 
-interface CropDragState {
-  startCanvasX: number;
-  startCanvasY: number;
-  currentX: number;
-  currentY: number;
-}
-
-interface ShapeLineDragState {
+/** A crop, zoom or draw-a-line drag, in canvas coordinates. */
+interface SpanDragState {
   startX: number;
   startY: number;
   currentX: number;
@@ -91,7 +85,6 @@ export function CanvasSurface({
   onCreateShapeAt,
   onCreateShapeFromPoints,
   shapeDragDraw,
-  workspaceBackground,
   zoom = 1,
   onSetZoom,
   surfaceRef,
@@ -100,14 +93,15 @@ export function CanvasSurface({
   const checkerId = `squisq-image-editor-checker-${useId().replace(/:/g, '')}`;
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  const [, forceRender] = useState(0);
-  const [cropDrag, setCropDrag] = useState<CropDragState | null>(null);
-  const [shapeLineDrag, setShapeLineDrag] = useState<ShapeLineDragState | null>(null);
+  const [cropDrag, setCropDrag] = useState<SpanDragState | null>(null);
+  const [shapeLineDrag, setShapeLineDrag] = useState<SpanDragState | null>(null);
   const internalWrapRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollRef = useRef<{ left: number; top: number } | null>(null);
-  const [zoomDrag, setZoomDrag] = useState<CropDragState | null>(null); // reuse CropDragState shape
+  const [zoomDrag, setZoomDrag] = useState<SpanDragState | null>(null);
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const { canvas } = doc;
 
   /** Convert client-space coordinates to canvas coordinates. */
   const toCanvas = useCallback(
@@ -169,17 +163,16 @@ export function CanvasSurface({
       e.stopPropagation();
       const pt = toCanvas(e.clientX, e.clientY);
       dispatch({ type: 'select', layerId: layer.id });
-      const box = layerBox(layer, doc);
       dragRef.current = {
-        layerId: layer.id,
+        layer,
         startCanvasX: pt.x,
         startCanvasY: pt.y,
-        startBox: box,
+        startBox: layerBox(layer, doc.canvas),
         handle: 'move',
       };
       (e.target as Element).setPointerCapture?.(e.pointerId);
     },
-    [tool, dispatch, toCanvas, doc],
+    [tool, dispatch, toCanvas, doc.canvas],
   );
 
   const onPointerDownHandle = useCallback(
@@ -189,12 +182,11 @@ export function CanvasSurface({
       if (!layer || layer.locked) return;
       e.stopPropagation();
       const pt = toCanvas(e.clientX, e.clientY);
-      const box = layerBox(layer, doc);
       dragRef.current = {
-        layerId: layer.id,
+        layer,
         startCanvasX: pt.x,
         startCanvasY: pt.y,
-        startBox: box,
+        startBox: layerBox(layer, doc.canvas),
         handle,
       };
       (e.target as Element).setPointerCapture?.(e.pointerId);
@@ -212,13 +204,13 @@ export function CanvasSurface({
       }
       if (tool === 'zoom-rect') {
         e.preventDefault();
-        setZoomDrag({ startCanvasX: pt.x, startCanvasY: pt.y, currentX: pt.x, currentY: pt.y });
+        setZoomDrag({ startX: pt.x, startY: pt.y, currentX: pt.x, currentY: pt.y });
         (e.target as Element).setPointerCapture?.(e.pointerId);
         return;
       }
       if (tool === 'crop') {
         e.preventDefault();
-        setCropDrag({ startCanvasX: pt.x, startCanvasY: pt.y, currentX: pt.x, currentY: pt.y });
+        setCropDrag({ startX: pt.x, startY: pt.y, currentX: pt.x, currentY: pt.y });
         (e.target as Element).setPointerCapture?.(e.pointerId);
         return;
       }
@@ -241,6 +233,7 @@ export function CanvasSurface({
 
   useEffect(() => {
     function onMove(e: PointerEvent) {
+      if (!e.isPrimary) return;
       const drag = dragRef.current;
       if (drag) {
         const pt = toCanvas(e.clientX, e.clientY);
@@ -249,15 +242,13 @@ export function CanvasSurface({
         const next = applyHandle(drag.startBox, drag.handle, dx, dy);
         dispatch({
           type: 'update-layer',
-          layerId: drag.layerId,
-          patch: {
-            position: {
-              x: Math.round(next.x),
-              y: Math.round(next.y),
-              width: Math.round(next.width),
-              height: Math.round(next.height),
-            },
-          },
+          layerId: drag.layer.id,
+          patch: moveLayerTo(drag.layer, canvas, {
+            x: Math.round(next.x),
+            y: Math.round(next.y),
+            width: Math.round(next.width),
+            height: Math.round(next.height),
+          }),
         });
         return;
       }
@@ -276,11 +267,15 @@ export function CanvasSurface({
         setCropDrag((prev) => (prev ? { ...prev, currentX: pt.x, currentY: pt.y } : prev));
       }
     }
-    function onUp() {
-      if (dragRef.current) {
-        dragRef.current = null;
-        forceRender((n) => n + 1);
-      }
+    function onCancel() {
+      dragRef.current = null;
+      setShapeLineDrag(null);
+      setZoomDrag(null);
+      setCropDrag(null);
+    }
+    function onUp(e: PointerEvent) {
+      if (!e.isPrimary) return;
+      dragRef.current = null;
       if (shapeLineDrag) {
         const dist = Math.hypot(
           shapeLineDrag.currentX - shapeLineDrag.startX,
@@ -300,8 +295,8 @@ export function CanvasSurface({
         setShapeLineDrag(null);
       }
       if (zoomDrag) {
-        const rectW = Math.abs(zoomDrag.currentX - zoomDrag.startCanvasX);
-        const rectH = Math.abs(zoomDrag.currentY - zoomDrag.startCanvasY);
+        const rectW = Math.abs(zoomDrag.currentX - zoomDrag.startX);
+        const rectH = Math.abs(zoomDrag.currentY - zoomDrag.startY);
         if (rectW >= 10 && rectH >= 10 && onSetZoom && internalWrapRef.current) {
           const wrap = internalWrapRef.current;
           const viewportW = wrap.clientWidth - 32;
@@ -310,8 +305,8 @@ export function CanvasSurface({
             0.0625,
             Math.min(16, Math.min(viewportW / rectW, viewportH / rectH)),
           );
-          const cx = Math.min(zoomDrag.startCanvasX, zoomDrag.currentX) + rectW / 2;
-          const cy = Math.min(zoomDrag.startCanvasY, zoomDrag.currentY) + rectH / 2;
+          const cx = Math.min(zoomDrag.startX, zoomDrag.currentX) + rectW / 2;
+          const cy = Math.min(zoomDrag.startY, zoomDrag.currentY) + rectH / 2;
           pendingScrollRef.current = {
             left: cx * newZoom - wrap.clientWidth / 2 + 16,
             top: cy * newZoom - wrap.clientHeight / 2 + 16,
@@ -332,12 +327,15 @@ export function CanvasSurface({
     }
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
     };
   }, [
     toCanvas,
+    canvas,
     dispatch,
     cropDrag,
     shapeLineDrag,
@@ -351,7 +349,7 @@ export function CanvasSurface({
   const selectedLayer = selectedLayerId
     ? (doc.layers.find((l) => l.id === selectedLayerId) ?? null)
     : null;
-  const selectedBox = selectedLayer ? layerBox(selectedLayer, doc) : null;
+  const selectedBox = selectedLayer ? layerBox(selectedLayer, canvas) : null;
   const selectionBox =
     selectedLayer && selectedLayer.type === 'text'
       ? measureTextLayerBox(selectedLayer, selectedBox!)
@@ -379,11 +377,7 @@ export function CanvasSurface({
   })();
 
   return (
-    <div
-      ref={setWrapRefCallback}
-      className="squisq-image-editor-surface"
-      style={{ background: workspaceBackground ?? '#1f1f24' }}
-    >
+    <div ref={setWrapRefCallback} className="squisq-image-editor-surface">
       <div className="squisq-image-editor-canvas-wrap">
         <svg
           ref={svgRef}
@@ -391,6 +385,10 @@ export function CanvasSurface({
           width={Math.round(doc.canvas.width * zoom)}
           height={Math.round(doc.canvas.height * zoom)}
           className={`squisq-image-editor-canvas squisq-image-editor-canvas--tool-${tool}`}
+          onPointerDownCapture={(e) => {
+            // A second finger does not start or take over a drag.
+            if (!e.isPrimary) e.stopPropagation();
+          }}
           onPointerDown={onPointerDownEmpty}
         >
           {/* Canvas background */}
@@ -419,7 +417,7 @@ export function CanvasSurface({
             const onPointerDown = (e: React.PointerEvent<SVGGElement>) =>
               onPointerDownLayer(e, layer);
             const onDoubleClick =
-              layer.type === 'text'
+              layer.type === 'text' && !layer.locked
                 ? (e: React.MouseEvent<SVGGElement>) => {
                     e.stopPropagation();
                     dispatch({ type: 'select', layerId: layer.id });
@@ -435,21 +433,31 @@ export function CanvasSurface({
                 opacity={opacity}
                 visibility={isEditing ? 'hidden' : undefined}
                 pointerEvents={isEditing ? 'none' : undefined}
-                style={{ cursor: tool === 'select' && !layer.locked ? 'move' : undefined }}
+                style={{
+                  cursor: tool === 'select' && !layer.locked ? 'move' : undefined,
+                  // CSS has its own name for Canvas2D's `lighter`.
+                  mixBlendMode: (layer.blendMode === 'lighter'
+                    ? 'plus-lighter'
+                    : layer.blendMode) as React.CSSProperties['mixBlendMode'],
+                }}
                 onPointerDown={isEditing ? undefined : onPointerDown}
                 onDoubleClick={onDoubleClick}
               >
                 {layer.type === 'image' && (
                   <EditorImageLayer
                     layer={layer}
-                    canvas={doc.canvas}
+                    canvas={canvas}
                     resolveAssetUrl={resolveAssetUrl}
                   />
                 )}
-                {layer.type === 'text' && <EditorTextLayer layer={layer} canvas={doc.canvas} />}
-                {layer.type === 'shape' && <EditorShapeLayer layer={layer} canvas={doc.canvas} />}
+                {layer.type === 'text' && <EditorTextLayer layer={layer} canvas={canvas} />}
+                {layer.type === 'shape' && <EditorShapeLayer layer={layer} canvas={canvas} />}
                 {layer.type === 'path' && (
-                  <PathLayer layer={layer} viewport={doc.canvas} blockTime={0} />
+                  <PathLayer
+                    layer={{ ...layer, position: resolvePosition(layer, canvas) }}
+                    viewport={canvas}
+                    blockTime={0}
+                  />
                 )}
               </g>
             );
@@ -463,6 +471,7 @@ export function CanvasSurface({
             editingLayerId !== selectedLayer.id && (
               <SelectionHandles
                 box={paddedSelectionBox}
+                zoom={zoom}
                 onHandlePointerDown={onPointerDownHandle}
               />
             )}
@@ -472,7 +481,7 @@ export function CanvasSurface({
             (() => {
               const editLayer = doc.layers.find((l) => l.id === editingLayerId);
               if (!editLayer || editLayer.type !== 'text') return null;
-              const pos = layerBox(editLayer, doc);
+              const pos = layerBox(editLayer, canvas);
               const textLayer = editLayer as ImageEditLayer & { type: 'text' };
               const s = textLayer.content;
               const editBox = measureTextLayerBox(textLayer, pos);
@@ -534,60 +543,41 @@ export function CanvasSurface({
               );
             })()}
 
-          {/* Shape drag-to-draw preview */}
-          {shapeLineDrag && (
-            <line
-              x1={shapeLineDrag.startX}
-              y1={shapeLineDrag.startY}
-              x2={shapeLineDrag.currentX}
-              y2={shapeLineDrag.currentY}
-              stroke="#39f"
-              strokeWidth={2}
-              strokeDasharray="6 4"
-              pointerEvents="none"
+          {/* What the drag under way will draw, zoom to or keep */}
+          {shapeLineDrag &&
+            (shapeDragDraw === 'rect' ? (
+              <rect
+                {...normalizeCropRect(shapeLineDrag)}
+                {...DRAG_OUTLINE}
+                fill="none"
+                stroke="#39f"
+              />
+            ) : (
+              <line
+                x1={shapeLineDrag.startX}
+                y1={shapeLineDrag.startY}
+                x2={shapeLineDrag.currentX}
+                y2={shapeLineDrag.currentY}
+                {...DRAG_OUTLINE}
+                stroke="#39f"
+              />
+            ))}
+          {zoomDrag && (
+            <rect
+              {...normalizeCropRect(zoomDrag)}
+              {...DRAG_OUTLINE}
+              fill="rgba(255,200,0,0.08)"
+              stroke="#f90"
             />
           )}
-
-          {/* Zoom-rect drag preview */}
-          {zoomDrag &&
-            (() => {
-              const r = normalizeCropRect(zoomDrag);
-              return (
-                <g pointerEvents="none">
-                  <rect
-                    x={r.x}
-                    y={r.y}
-                    width={r.width}
-                    height={r.height}
-                    fill="rgba(255,200,0,0.08)"
-                    stroke="#f90"
-                    strokeWidth={2}
-                    strokeDasharray="6 4"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </g>
-              );
-            })()}
-
-          {/* Crop rectangle preview */}
-          {cropDrag &&
-            (() => {
-              const r = normalizeCropRect(cropDrag);
-              return (
-                <g pointerEvents="none">
-                  <rect
-                    x={r.x}
-                    y={r.y}
-                    width={r.width}
-                    height={r.height}
-                    fill="rgba(255,255,255,0.05)"
-                    stroke="#39f"
-                    strokeWidth={2}
-                    strokeDasharray="6 4"
-                  />
-                </g>
-              );
-            })()}
+          {cropDrag && (
+            <rect
+              {...normalizeCropRect(cropDrag)}
+              {...DRAG_OUTLINE}
+              fill="rgba(255,255,255,0.05)"
+              stroke="#39f"
+            />
+          )}
         </svg>
       </div>
     </div>
@@ -598,17 +588,15 @@ export function CanvasSurface({
 // Helpers
 // ============================================
 
-/** Resolve a layer's pixel box, ignoring anchor/percentage strings (the editor authors numeric coords). */
-function layerBox(layer: ImageEditLayer, doc: ImageEditDoc): CanvasRect {
-  const p = layer.position;
-  const x = typeof p.x === 'number' ? p.x : 0;
-  const y = typeof p.y === 'number' ? p.y : 0;
-  const width = typeof p.width === 'number' ? p.width : doc.canvas.width;
-  const height = typeof p.height === 'number' ? p.height : doc.canvas.height;
-  return { x, y, width, height };
-}
-
 const MIN_DIM = 4;
+
+/** Two screen pixels wide at any zoom. */
+const DRAG_OUTLINE = {
+  strokeWidth: 2,
+  strokeDasharray: '6 4',
+  vectorEffect: 'non-scaling-stroke',
+  pointerEvents: 'none',
+} as const;
 
 function applyHandle(box: CanvasRect, handle: Handle | 'move', dx: number, dy: number): CanvasRect {
   if (handle === 'move') return { ...box, x: box.x + dx, y: box.y + dy };
@@ -631,11 +619,11 @@ function applyHandle(box: CanvasRect, handle: Handle | 'move', dx: number, dy: n
   return { x, y, width, height };
 }
 
-function normalizeCropRect(d: CropDragState): CanvasRect {
-  const x = Math.min(d.startCanvasX, d.currentX);
-  const y = Math.min(d.startCanvasY, d.currentY);
-  const width = Math.abs(d.currentX - d.startCanvasX);
-  const height = Math.abs(d.currentY - d.startCanvasY);
+function normalizeCropRect(d: SpanDragState): CanvasRect {
+  const x = Math.min(d.startX, d.currentX);
+  const y = Math.min(d.startY, d.currentY);
+  const width = Math.abs(d.currentX - d.startX);
+  const height = Math.abs(d.currentY - d.startY);
   return { x, y, width, height };
 }
 

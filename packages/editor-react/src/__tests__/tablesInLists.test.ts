@@ -17,6 +17,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import { parseMarkdown, type MarkdownNode } from '@bendyline/squisq/markdown';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 import { insertEmptyTable } from '../toolbar/sceneBlockInserts';
+import { WikiLink } from '../WikiLink';
 
 const extensions = [
   StarterKit,
@@ -28,6 +29,7 @@ const extensions = [
   TableHeader,
   TaskList,
   TaskItem.configure({ nested: true }),
+  WikiLink,
 ];
 
 let editor: Editor | undefined;
@@ -178,6 +180,9 @@ describe('Insert → Table', () => {
     ['a bullet', '- One\n- Two'],
     ['a nested bullet', '- One\n  - Two'],
     ['a task', '- [ ] One\n- [ ] Two'],
+    ['a bullet that holds only a wiki link', '- One\n- [[Budget]]'],
+    ['the only bullet, holding a wiki link', '- [[Budget]]'],
+    ['a task that holds only a wiki link', '- [ ] One\n- [ ] [[Budget]]'],
   ])('goes below the list from %s', (_name, markdown) => {
     const live = open(markdown);
     live.commands.focus('end');

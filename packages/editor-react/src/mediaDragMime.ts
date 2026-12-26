@@ -9,6 +9,7 @@
  * ({@link squisqMediaNode}) — used by Files-panel drags, file drops and the
  * toolbar's Image/Media and File items alike.
  */
+import { escapeHtml } from './htmlEntities';
 import { escapeLinkLabel, formatLinkDestination } from './markdownDestination';
 
 export const SQUISQ_MEDIA_MIME = 'application/x-squisq-media';
@@ -143,14 +144,6 @@ export function squisqMediaNode(payload: SquisqMediaDragPayload): SquisqMediaNod
   }
 }
 
-function escapeHtmlAttribute(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
 /**
  * Build the source-form reference for an existing Files-panel entry.
  *
@@ -162,9 +155,9 @@ export function buildSquisqMediaReference(payload: SquisqMediaDragPayload): stri
     case 'image':
       return `![${escapeLinkLabel(payload.alt)}](${formatLinkDestination(payload.name)})`;
     case 'video':
-      return `<video src="${escapeHtmlAttribute(payload.name)}" controls width="${INSERTED_VIDEO_WIDTH}"></video>`;
+      return `<video src="${escapeHtml(payload.name)}" controls width="${INSERTED_VIDEO_WIDTH}"></video>`;
     case 'audio':
-      return `<audio src="${escapeHtmlAttribute(payload.name)}" controls></audio>`;
+      return `<audio src="${escapeHtml(payload.name)}" controls></audio>`;
     default:
       return `[${escapeLinkLabel(payload.alt)}](${formatLinkDestination(payload.name)})`;
   }

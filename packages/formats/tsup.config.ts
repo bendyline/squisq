@@ -34,12 +34,4 @@ export default defineConfig({
   async onSuccess() {
     await copyDistFonts(import.meta.dirname);
   },
-  external: [
-    '@bendyline/squisq',
-    '@pdf-lib/fontkit',
-    'jszip',
-    'pdf-lib',
-    'pdfjs-dist',
-    'hyparquet',
-  ],
 });

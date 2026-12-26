@@ -16,12 +16,13 @@ export interface CanvasPrompterFrame {
   wordPos: number;
   fontSizePx: number;
   mirrored: boolean;
-  colors: { bg: string; text: string; accent: string; muted: string };
+  colors: { bg: string; text: string; accent: string };
   countdownRemaining: number | null;
   recording: boolean;
 }
 
 interface LayoutCache {
+  script: NarrationScript;
   key: string;
   /** Line index of each token. */
   tokenLine: number[];
@@ -49,8 +50,8 @@ function layoutTokens(
   fontPx: number,
   maxWidth: number,
 ): LayoutCache {
-  const key = `${script.tokens.length}:${script.sourceText.length}:${fontPx}:${maxWidth}`;
-  if (layoutCache && layoutCache.key === key) return layoutCache;
+  const key = `${fontPx}:${maxWidth}`;
+  if (layoutCache?.script === script && layoutCache.key === key) return layoutCache;
   const spaceW = ctx.measureText(' ').width;
   const tokenLine = new Array<number>(script.tokens.length);
   const lines: number[][] = [];
@@ -71,7 +72,7 @@ function layoutTokens(
     x += w + spaceW;
   }
   if (current.length > 0) lines.push(current);
-  layoutCache = { key, tokenLine, lines };
+  layoutCache = { script, key, tokenLine, lines };
   return layoutCache;
 }
 
@@ -101,17 +102,19 @@ export function drawPrompterFrame(canvas: HTMLCanvasElement, frame: CanvasPrompt
     const frac = Math.min(Math.max(frame.wordPos - rawActive, 0), 1);
     // Keep the highlight off standalone punctuation (em-dashes, bullets).
     const active = nearestSpoken(frame.script.tokens, rawActive);
-    const activeLine = layout.tokenLine[active] ?? 0;
+    const line = layout.tokenLine[rawActive];
+    const nextLine = layout.tokenLine[Math.min(rawActive + 1, count - 1)];
     const eyeY = height * 0.38;
     const spaceW = ctx.measureText(' ').width;
-    const scrollY = (activeLine + frac) * lineH - eyeY;
+    // Glide only toward a word on the next line, like `targetOffsetFor`.
+    const scrollY = (line + (nextLine - line) * frac) * lineH - eyeY;
 
     const firstLine = Math.max(0, Math.floor(scrollY / lineH) - 1);
     const lastLine = Math.min(layout.lines.length - 1, Math.ceil((scrollY + height) / lineH) + 1);
-    for (let line = firstLine; line <= lastLine; line++) {
-      const y = line * lineH - scrollY;
+    for (let row = firstLine; row <= lastLine; row++) {
+      const y = row * lineH - scrollY;
       let x = marginX;
-      for (const tokenIdx of layout.lines[line]) {
+      for (const tokenIdx of layout.lines[row]) {
         const token = frame.script.tokens[tokenIdx];
         if (tokenIdx === active) {
           ctx.fillStyle = frame.colors.accent;
@@ -136,20 +139,20 @@ export function drawPrompterFrame(canvas: HTMLCanvasElement, frame: CanvasPrompt
     ctx.closePath();
     ctx.fill();
   }
-  ctx.restore();
 
-  // Overlays draw unmirrored so they stay readable.
+  // Flipped with the text, to read right in a beam-splitter's glass.
   if (frame.countdownRemaining !== null) {
-    ctx.save();
-    ctx.fillStyle = `${frame.colors.bg}cc`;
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = frame.colors.bg;
     ctx.fillRect(0, 0, width, height);
+    ctx.globalAlpha = 1;
     ctx.fillStyle = frame.colors.accent;
     ctx.font = `800 ${Math.round(height * 0.4)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(frame.countdownRemaining), width / 2, height / 2);
-    ctx.restore();
   }
+  ctx.restore();
   if (frame.recording) {
     ctx.save();
     ctx.fillStyle = '#e5484d';

@@ -8,8 +8,7 @@
 
 import { act, fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { VideoExportResult } from '../hooks/useVideoExport';
-import type { Doc } from '@bendyline/squisq/schemas';
+import { completedExport, minimalDoc } from './videoExportFixtures';
 
 const useVideoExportMock = vi.hoisted(() => vi.fn());
 
@@ -19,40 +18,6 @@ vi.mock('../hooks/useVideoExport', () => ({
 
 import { exportFileBaseName } from '../exportFilename';
 import { videoExportFilename, VideoExportModal } from '../VideoExportModal';
-
-function docWith(overrides: Partial<Doc> = {}): Doc {
-  return {
-    articleId: 'export-filename-test',
-    duration: 5,
-    blocks: [{ id: 'b1', startTime: 0, duration: 5, audioSegment: 0, layers: [] }],
-    audio: { segments: [] },
-    ...overrides,
-  };
-}
-
-function completedExport(outputFormat: 'mp4' | 'gif' = 'mp4'): VideoExportResult {
-  return {
-    state: 'complete',
-    progress: 100,
-    phase: '',
-    currentFrameTime: null,
-    processingFps: null,
-    duration: 5,
-    outputFormat,
-    backend: 'webcodecs',
-    downloadUrl: 'blob:export',
-    outputBlob: new Blob(['video'], { type: `video/${outputFormat}` }),
-    fileSize: 5,
-    audioIncluded: false,
-    audioSkippedReason: null,
-    error: null,
-    elapsed: 2,
-    estimatedRemaining: 0,
-    startExport: vi.fn(async () => {}),
-    cancel: vi.fn(),
-    reset: vi.fn(),
-  };
-}
 
 describe('exportFileBaseName', () => {
   it('keeps a title readable, dots and case included', () => {
@@ -84,24 +49,24 @@ describe('exportFileBaseName', () => {
 
 describe('videoExportFilename', () => {
   it('prefers the host name, then the frontmatter title, then the cover title', () => {
-    const doc = docWith({
+    const doc = minimalDoc({
       frontmatter: { title: 'Authored Title' },
       startBlock: { title: 'Top Heading' },
     });
     expect(videoExportFilename(doc, 'mp4', 'Host Name')).toBe('Host Name.mp4');
     expect(videoExportFilename(doc, 'mp4')).toBe('Authored Title.mp4');
-    expect(videoExportFilename(docWith({ startBlock: { title: 'Top Heading' } }), 'gif')).toBe(
+    expect(videoExportFilename(minimalDoc({ startBlock: { title: 'Top Heading' } }), 'gif')).toBe(
       'Top Heading.gif',
     );
   });
 
   it('skips a blank host name or frontmatter title', () => {
-    const doc = docWith({ frontmatter: { title: '   ' }, startBlock: { title: 'Top Heading' } });
+    const doc = minimalDoc({ frontmatter: { title: '   ' }, startBlock: { title: 'Top Heading' } });
     expect(videoExportFilename(doc, 'mp4', '  ')).toBe('Top Heading.mp4');
   });
 
   it('falls back to document, with no date', () => {
-    expect(videoExportFilename(docWith(), 'mp4')).toBe('document.mp4');
+    expect(videoExportFilename(minimalDoc(), 'mp4')).toBe('document.mp4');
   });
 });
 
@@ -111,7 +76,7 @@ describe('VideoExportModal save name', () => {
     const saveOutput = vi.fn(async (_blob: Blob, _filename: string) => true);
     const { getByRole } = render(
       <VideoExportModal
-        doc={docWith({ startBlock: { title: 'Top Heading' } })}
+        doc={minimalDoc({ startBlock: { title: 'Top Heading' } })}
         fileBaseName="Fist Fighter Arts"
         saveOutput={saveOutput}
         onClose={() => {}}
@@ -136,7 +101,7 @@ describe('VideoExportModal save name', () => {
     try {
       const { getByRole } = render(
         <VideoExportModal
-          doc={docWith({ frontmatter: { title: 'Launch Recap' } })}
+          doc={minimalDoc({ frontmatter: { title: 'Launch Recap' } })}
           onClose={() => {}}
         />,
       );

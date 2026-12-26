@@ -7,9 +7,17 @@
  */
 
 import { useCallback, useId, useMemo } from 'react';
-import type { Block, Doc, Theme, ViewportConfig } from '@bendyline/squisq/schemas';
+import type {
+  Block,
+  CustomTemplateDefinition,
+  Doc,
+  Theme,
+  ViewportConfig,
+} from '@bendyline/squisq/schemas';
 import { flattenBlocks, previewBlockTemplate } from '@bendyline/squisq/doc';
 import { findBlockSliceAtLineInDoc, recommendTemplatesForSlice } from '../blockSlice';
+import { writeDocCustomTemplates } from '../customDefinitionsFrontmatter';
+import { useDocCustomTemplates } from '../customTemplates/useDocCustomTemplates';
 import { useEditorContext } from '../EditorContext';
 import { setSourceHeadingTemplate } from '../headingTemplateLine';
 import { TemplatePicker, TEMPLATE_NAMES, templateLabel } from '../TemplatePicker';
@@ -97,9 +105,8 @@ function resolveSlideBlockType(doc: Doc | null, slide: ActiveSlide | null): Slid
 
 /**
  * "Slide: <type> ▾" — changes the block type of the section the Slideshow is
- * showing, so retyping a slide no longer means a trip to Write and back. It
- * opens the same gallery as Write's block picker and writes the same
- * `{[template]}` heading annotation, as one edit to the document source.
+ * showing. It opens the same gallery as Write's block picker and writes the
+ * same `{[template]}` heading annotation, as one edit to the document source.
  * When the slide on screen has no type to change, pressing it says why.
  *
  * `activeTheme` / `activeViewport` are the preview settings' own, passed in
@@ -115,9 +122,26 @@ export function SlideBlockTypeControl({
   activeViewport: ViewportConfig;
 }) {
   const slide = useActiveSlide();
-  const { colorScheme, doc, markdownDoc, markdownSource, setMarkdownSource, mediaProvider } =
-    useEditorContext();
-  const state = useMemo(() => resolveSlideBlockType(doc, slide), [doc, slide]);
+  const {
+    colorScheme,
+    doc,
+    markdownDoc,
+    markdownSource,
+    setMarkdownSource,
+    mediaProvider,
+    readOnly,
+  } = useEditorContext();
+  const { docTemplates } = useDocCustomTemplates();
+  const state = useMemo<SlideBlockType>(() => {
+    const resolved = resolveSlideBlockType(doc, slide);
+    if (!readOnly || !resolved.editable) return resolved;
+    return {
+      editable: false,
+      template: resolved.template,
+      label: templateLabel(resolved.template, doc?.customTemplates),
+      reason: 'This document is read-only.',
+    };
+  }, [doc, slide, readOnly]);
   const block = state.editable ? state.block : null;
   const labelId = useId();
   const triggerId = useId();
@@ -145,21 +169,26 @@ export function SlideBlockTypeControl({
   );
 
   const handleChange = useCallback(
-    (template: string) => {
+    (template: string, custom?: CustomTemplateDefinition) => {
       if (headingLine === null) return;
       // Null means the line is no longer that heading (the source moved on
       // since the last parse); leave the document alone rather than guess.
-      const next = setSourceHeadingTemplate(markdownSource, headingLine, template);
-      if (next !== null && next !== markdownSource) setMarkdownSource(next);
+      let next = setSourceHeadingTemplate(markdownSource, headingLine, template);
+      if (next === null) return;
+      // The document must hold every layout it uses.
+      if (custom && !docTemplates.some((t) => t.name === custom.name)) {
+        next = writeDocCustomTemplates(next, [...docTemplates, custom]);
+      }
+      if (next !== markdownSource) setMarkdownSource(next);
     },
-    [headingLine, markdownSource, setMarkdownSource],
+    [docTemplates, headingLine, markdownSource, setMarkdownSource],
   );
 
   // The trigger's label is a fixed width (see `.squisq-slide-block-type`), so
   // a long type name is cut short there; the tooltip carries it whole.
   const label = state.editable
     ? templateLabel(state.template, doc?.customTemplates)
-    : (state.label ?? (state.template ? templateLabel(state.template) : '—'));
+    : (state.label ?? (state.template ? templateLabel(state.template, doc?.customTemplates) : '—'));
 
   return (
     <div

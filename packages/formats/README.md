@@ -39,7 +39,7 @@ For a uniform, format-agnostic entry point over every converter, use the **forma
 | **CSV**               | ✅     | ✅     | —     | `@bendyline/squisq-formats/csv`       |
 | **Container ZIP**     | ✅     | ✅     | —     | `@bendyline/squisq-formats/container` |
 
-¹ XLSX export is **tables-only** (v1.5) — see the [XLSX](#xlsx) section.
+¹ XLSX export is **tables-only** — see the [XLSX](#xlsx) section.
 
 ## Quick Examples
 
@@ -62,7 +62,7 @@ const imported = await docxToMarkdownDoc(docxBuffer, { extractImages: true });
 const container = await docxToContainer(docxBuffer);
 ```
 
-**Fidelity:** import covers headings, paragraphs, inline formatting (bold, italic, strikethrough, inline code), hyperlinks, lists, tables, blockquotes, code blocks, footnotes, and embedded images (opt-in via `extractImages`; always on for `docxToContainer`). Export embeds images only when provided via `options.images`; otherwise they appear as placeholder text.
+**Fidelity:** import covers headings, paragraphs, inline formatting (bold, italic, strikethrough, inline code), hyperlinks, lists, tables, blockquotes, code blocks, footnotes, and embedded images (opt-in via `extractImages`, otherwise `[Image: alt]` text; always on for `docxToContainer`). Export embeds images only when provided via `options.images`; otherwise they appear as placeholder text.
 
 ### PDF
 
@@ -93,10 +93,10 @@ const container = await pdfToContainer(pdfBuffer);
 
 DOCX, EPUB, PDF and PPTX cannot draw Mermaid or Squisq diagrams, so on their
 own they export diagram source as text. `rasterizeDiagrams` finds every
-diagram — Mermaid fences, ASCII `diagram`/`timeline`/`tree` fences, and
-`{[drawing]}`/`{[layout]}`/`{[diagram]}` heading blocks — asks a renderer for
-a PNG of each, and returns the document with each diagram replaced by an
-image plus the bytes for the exporters' `images` option. Drawing needs a
+diagram — Mermaid fences, ASCII `diagram`/`timeline`/`tree` fences,
+`{[drawing]}`/`{[layout]}`/`{[diagram]}` heading blocks, and chart blocks —
+asks a renderer for a PNG of each, and returns the document with each diagram
+(for a chart, its table) replaced by an image plus the bytes for the exporters' `images` option. Drawing needs a
 browser; `@bendyline/squisq-react/diagram-pictures` provides the renderer.
 
 ```ts
@@ -128,7 +128,7 @@ import {
 } from '@bendyline/squisq-formats/html';
 
 // Interactive player export: Doc → single self-contained HTML string
-// (player inlined, images as data URIs, timer-based playback — no audio)
+// (player inlined, images and audio as data URIs; a timer plays it when there is no audio)
 const html = docToHtml(doc, { playerScript: PLAYER_BUNDLE, images });
 
 // Interactive player export: Doc → ZIP Blob (external assets + optional audio)
@@ -160,7 +160,7 @@ const page = applyHtmlPageTemplate(
 );
 ```
 
-The unnamed `<slot>` receives the body (between `<!-- squisq:content -->` markers, which `htmlToMarkdownDoc` honors on re-import), named slots receive text values or keep their fallback children, relative URLs are rebased from the template's folder to the page's, and everything else in the template is copied byte for byte.
+The unnamed `<slot>` receives the body (between `<!-- squisq:content -->` markers, which `htmlToMarkdownDoc` honors on re-import), named slots receive text values or keep their fallback children, relative URLs are rebased from the template's folder to the page's, and everything else in the template is copied byte for byte. A document's `squisq-header` and `squisq-footer` are in `parts.headerHtml` and `parts.footerHtml`, not in `bodyHtml`; place them yourself.
 
 The subpath also exports `markdownDocsToPlainHtmlBundle` / `markdownDocsToHtmlBundle` (recursive multi-doc ZIP bundles with `.md` links rewritten to `.html`), `htmlToMarkdownDocSync` / `htmlToMarkdown`, and helpers (`collectImagePaths`, `collectLinkRefs`, `inferMimeType`).
 
@@ -205,7 +205,7 @@ const imported = await pptxToMarkdownDoc(pptxBuffer);
 const container = await pptxToContainer(pptxBuffer);
 ```
 
-**Fidelity:** `markdownDocToPptx` preserves inline formatting as DrawingML runs. `docToPptx` treats a template-backed/player-ready `Doc` as a visual deck: it uses the same renderable-block flattening, timing expansion, managed-cover policy, theme, transitions, and materialized layer stack as slideshow view, so the PPTX has the same slide count and a matching 16:9 canvas. Text, shapes, tables, paths, and supplied images become editable native PowerPoint objects; browser-only map/video/Mermaid layers degrade to a static image when supplied or a labeled text fallback. Import reads slide order from `ppt/presentation.xml` and converts each slide's title (→ H2), body text (→ bullet list), and tables. **Slide-image extraction (v1.5):** import can now extract slide-level `<p:pic>` bitmaps into `images/` — `pptxToContainer` returns a container with those files and forces `extractImages: true`, while `pptxToMarkdownDoc` leaves it off by default. Honest limit: only slide-level `<p:pic>` bitmaps are extracted — layout/master images, charts, SmartArt, and picture-fills are **not**.
+**Fidelity:** `markdownDocToPptx` preserves inline formatting as DrawingML runs. `docToPptx` treats a template-backed/player-ready `Doc` as a visual deck: it uses the same renderable-block flattening, timing expansion, managed-cover policy, theme, transitions, and materialized layer stack as slideshow view, so the PPTX has the same slide count and a matching 16:9 canvas. Text, shapes, tables, paths, and supplied images become editable native PowerPoint objects; browser-only map/video/Mermaid layers degrade to a static image when supplied or a labeled text fallback. Import reads slide order from `ppt/presentation.xml` and converts each slide's title (→ H2), text (→ paragraphs, and lists where it has bullets, numbers or a body placeholder), and tables. **Slide-image extraction:** import can extract slide-level `<p:pic>` bitmaps into `images/` — `pptxToContainer` returns a container with those files and forces `extractImages: true`, while `pptxToMarkdownDoc` leaves it off by default. Honest limit: only slide-level `<p:pic>` bitmaps are extracted — layout/master images, charts, SmartArt, and picture-fills are **not**.
 
 ### CSV
 
@@ -228,14 +228,14 @@ Self-contained RFC-4180 parser/serializer (not OOXML). Cell formatting is flatte
 ```ts
 import { xlsxToMarkdownDoc, markdownDocToXlsx } from '@bendyline/squisq-formats/xlsx';
 
-// Import: XLSX → MarkdownDocument (one table per sheet; or pick one via `sheet`)
+// Import: XLSX → MarkdownDocument (one table per block of cells; pick a sheet via `sheet`)
 const imported = await xlsxToMarkdownDoc(xlsxBuffer, { sheet: 0 });
 
-// Export: MarkdownDocument → XLSX (ArrayBuffer) — one worksheet per markdown table
+// Export: MarkdownDocument → XLSX (ArrayBuffer)
 const xlsxBytes = await markdownDocToXlsx(markdownDoc);
 ```
 
-**Export is implemented (v1.5) with tables-only fidelity:** every markdown `table` becomes one worksheet, named after the nearest preceding heading (auto-named `Sheet1`, `Sheet2`, … otherwise). All non-table content is dropped. Numeric-looking cells are written as numbers; everything else as inline strings. A document with no tables yields a single empty (but valid) sheet — export never throws. `markdownDocToXlsx` / `docToXlsx` now return `Promise<ArrayBuffer>` (previously threw / returned `Blob`).
+**Export writes tables only:** each markdown `table` becomes a worksheet named after the nearest preceding heading (auto-named `Sheet1`, `Sheet2`, … otherwise), and tables whose heading names the same `sheet=` share one, each at its `anchor=`. All non-table content is dropped. Cells are written as text; plain numbers become numeric cells with `inferNumericCells`, which is on by default when tables carry `sheet=`. A document with no tables yields a single empty (but valid) sheet, and one over `maxCells` (100,000 by default) throws a `RangeError`.
 
 ### Container ZIP
 
@@ -307,8 +307,8 @@ stranger in a process that you end when it takes too much memory or time.
 
 ### Archive import safety
 
-Every production ZIP readâ€”container ZIP/DBK sniffing and OOXML-backed DOCX,
-PPTX, and XLSX importâ€”uses one JSZip-backed bounded read session. The session
+Every production ZIP read—container ZIP/DBK sniffing and OOXML-backed DOCX,
+PPTX, and XLSX import—uses one JSZip-backed bounded read session. The session
 checks paths and central-directory metadata before inflation, then consumes
 JSZip's incremental member stream while sharing an actual emitted-byte budget
 across all members. Repeated OOXML part reads are cached and charged once;
@@ -337,7 +337,7 @@ the `/container` and `/ooxml` subpaths. They expose `code`, and where relevant
 
 JSZip's public pause is cooperative: it prevents the next compressed-input
 tick, but pako may finish producing chunks already in the current synchronous
-tick. Once a limit fails, Squisq discards those chunks immediatelyâ€”they are not
+tick. Once a limit fails, Squisq discards those chunks immediately—they are not
 retained, CRC-counted, or written to a container.
 
 ### Doc-level Convenience Functions
@@ -403,7 +403,7 @@ Also exported: `createRegistry` / `defaultRegistry` / `defaultFormats`, `BUILTIN
 | `@bendyline/squisq-formats/container`    | `ContentContainer` ↔ ZIP serialization                                          |
 | `@bendyline/squisq-formats/registry`     | Format registry + programmatic `convert()` (also re-exported from the root)     |
 
-The package root re-exports the common converters; `./container`, the plain-HTML/bundle functions, `docxToContainer`, `pdfToContainer`, `PdfPageSize`, and the image utilities are subpath-only.
+The package root re-exports the common converters; `./container`, the plain-HTML/bundle functions, `docxToContainer`, `pdfToContainer`, and the image utilities are subpath-only.
 
 See the full [API Reference](https://github.com/bendyline/squisq/blob/main/docs/API.md#bendylinesquisq-formats) for every signature and options interface.
 

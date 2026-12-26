@@ -4,11 +4,6 @@
  * Compact slide navigation controls for the DocPlayer slideshow display mode.
  * Renders in the lower-right corner with previous / slide counter / next buttons,
  * similar to PowerPoint/Keynote presentation navigation.
- *
- * Related Files:
- * - DocPlayer.tsx — Parent component (renders this when displayMode='slideshow')
- * - DocControlsOverlay.tsx — Video-mode controls (overlay layout)
- * - types.ts — Shared type definitions
  */
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -185,8 +180,8 @@ export function DocControlsSlideshow({
         WebkitBackdropFilter: 'blur(8px)',
       }}
     >
-      {/* Previous button */}
       <button
+        type="button"
         onClick={(e) => {
           e.stopPropagation();
           (slideNav.prevStep ?? slideNav.prevSlide)();
@@ -371,8 +366,8 @@ export function DocControlsSlideshow({
           </button>
         </>
       )}
-      {/* Next button */}
       <button
+        type="button"
         onClick={(e) => {
           e.stopPropagation();
           (slideNav.nextStep ?? slideNav.nextSlide)();

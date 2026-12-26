@@ -8,29 +8,9 @@ import {
   closeNeedsConfirm,
   escapeClosesDialog,
   narrationCaptureSummary,
-  narrationQuiescent,
   narrationToggleLocked,
 } from '../recorder/narrationModePolicy';
 import type { RecorderState } from '../recorder/hooks/useMediaRecorder';
-import type { NarrationRecorderState } from '../teleprompter/recording/useNarrationRecorder';
-
-const NARRATION_STATES: NarrationRecorderState[] = [
-  'idle',
-  'starting',
-  'recording',
-  'processing',
-  'review',
-  'saving',
-  'error',
-];
-
-describe('narrationQuiescent', () => {
-  it('is true only for idle and error', () => {
-    for (const state of NARRATION_STATES) {
-      expect(narrationQuiescent(state)).toBe(state === 'idle' || state === 'error');
-    }
-  });
-});
 
 describe('narrationToggleLocked', () => {
   it('locks while the simple recorder is busy', () => {
@@ -48,8 +28,8 @@ describe('narrationToggleLocked', () => {
   });
 
   it('locks while a narration take is in flight or awaiting review', () => {
-    for (const state of NARRATION_STATES) {
-      expect(narrationToggleLocked('idle', false, state)).toBe(!narrationQuiescent(state));
+    for (const state of ['starting', 'recording', 'processing', 'review', 'saving'] as const) {
+      expect(narrationToggleLocked('idle', false, state)).toBe(true);
     }
   });
 

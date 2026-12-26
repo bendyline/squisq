@@ -6,45 +6,15 @@
  * BOM) reproduced, fork detection when the host renames on save.
  */
 
-import { describe, expect, it } from 'vitest';
-import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { DATA_BACKUP_PREFIX, buildDataBackupPath } from '@bendyline/squisq/versions';
 import { EditJournal } from '@bendyline/squisq-grid-react';
 import { ingestSidecarBytes } from '../dataCard/ingestAdapters';
-import { saveCsvEdits } from '../dataCard/gridSave';
+import { saveCsvEdits, saveXlsxEdits } from '../dataCard/gridSave';
+import { savingMediaProvider } from './savingMediaProvider';
 
 const PATH = 'report_files/data/q3.csv';
-
-interface FakeProvider extends MediaProvider {
-  saved: { path: string; bytes: ArrayBuffer; mimeType: string }[];
-}
-
-function makeProvider(returnPath?: (requested: string) => string): FakeProvider {
-  const saved: FakeProvider['saved'] = [];
-  return {
-    saved,
-    async resolveUrl(relativePath: string) {
-      return relativePath;
-    },
-    async listMedia(): Promise<MediaEntry[]> {
-      return [];
-    },
-    async addMedia(name: string, data: ArrayBuffer | Blob | Uint8Array, mimeType: string) {
-      // instanceof is realm-sensitive under vitest's VM pool — duck-type.
-      const bytes: ArrayBuffer = ArrayBuffer.isView(data)
-        ? (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
-        : 'byteLength' in data
-          ? (data as ArrayBuffer)
-          : await (data as Blob).arrayBuffer();
-      const path = returnPath ? returnPath(name) : name;
-      saved.push({ path, bytes, mimeType });
-      return path;
-    },
-    async removeMedia() {},
-    dispose() {},
-  };
-}
 
 function encode(text: string): ArrayBuffer {
   return new TextEncoder().encode(text).buffer as ArrayBuffer;
@@ -71,7 +41,7 @@ describe('saveCsvEdits', () => {
     // Edit body row 1 (gadget), col 1: 3 → 7. Row 0 (widget,-5) untouched.
     journal.commit([{ rowId: 1, col: 1, prev: 3, next: 7 }]);
 
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveCsvEdits({
       path: PATH,
       originalBytes: bytes,
@@ -96,7 +66,7 @@ describe('saveCsvEdits', () => {
       { rowId: 1, col: 1, prev: 2, next: -5 },
     ]);
 
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveCsvEdits({
       path: PATH,
       originalBytes: bytes,
@@ -119,7 +89,7 @@ describe('saveCsvEdits', () => {
 
     const journal = new EditJournal();
     journal.commit([{ rowId: 0, col: 1, prev: 1, next: 9 }]);
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveCsvEdits({
       path: PATH,
       originalBytes: bytes,
@@ -139,7 +109,7 @@ describe('saveCsvEdits', () => {
     expect(csv.delimiter).toBe('\t');
     const journal = new EditJournal();
     journal.commit([{ rowId: 0, col: 0, prev: 'x', next: 'z' }]);
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveCsvEdits({
       path: 'report_files/data/q3.tsv',
       originalBytes: bytes,
@@ -167,7 +137,7 @@ describe('saveCsvEdits', () => {
 
     const journal = new EditJournal();
     journal.commit([{ rowId: 0, col: 1, prev: 1, next: 2 }]);
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveCsvEdits({
       path: PATH,
       originalBytes: bytes,
@@ -191,12 +161,111 @@ describe('saveCsvEdits', () => {
     expect(newest.startsWith(`${DATA_BACKUP_PREFIX}report_files__data__q3.`)).toBe(true);
   });
 
+  describe('backups', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const backupPaths = async (container: MemoryContentContainer) =>
+      (await container.listFiles(DATA_BACKUP_PREFIX)).map((entry) => entry.path);
+
+    /** A card on `PATH`: each `save(n)` edits the one value cell and saves. */
+    async function openCard(container: MemoryContentContainer, provider = savingMediaProvider()) {
+      const { bytes, csv } = await ingestCsv('A,B\nx,0\n');
+      const journal = new EditJournal();
+      return (next: number) => {
+        journal.commit([{ rowId: 0, col: 1, prev: 0, next }]);
+        return saveCsvEdits({
+          path: PATH,
+          originalBytes: bytes,
+          csv,
+          journal,
+          mediaProvider: provider,
+          container,
+        });
+      };
+    }
+
+    it('never prunes the backups of another sidecar', async () => {
+      const container = new MemoryContentContainer();
+      const neighbours = ['report_files/data/q3.2024.csv', 'report_files/data/q3.xlsx'].flatMap(
+        (sidecar) =>
+          [2020, 2021].map((year) => buildDataBackupPath(sidecar, new Date(Date.UTC(year, 0, 1)))),
+      );
+      for (const path of neighbours) await container.writeFile(path, encode('other'), 'text/csv');
+
+      const save = await openCard(container);
+      expect((await save(1)).ok).toBe(true);
+      expect(await backupPaths(container)).toEqual(expect.arrayContaining(neighbours));
+      expect(await backupPaths(container)).toHaveLength(neighbours.length + 1);
+    });
+
+    it('keeps one backup per save, and the newest three, within one second', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 1) });
+      const container = new MemoryContentContainer();
+      const save = await openCard(container);
+      const contents = async () =>
+        (
+          await Promise.all(
+            (await backupPaths(container)).map(async (path) =>
+              decode((await container.readFile(path))!),
+            ),
+          )
+        ).sort();
+
+      await save(1);
+      await save(2);
+      expect(await contents()).toEqual(['A,B\nx,0\n', 'A,B\nx,1\n']);
+      for (const value of [3, 4, 5, 6, 7, 8, 9, 10, 11]) await save(value);
+      expect(await contents()).toEqual(['A,B\nx,10\n', 'A,B\nx,8\n', 'A,B\nx,9\n']);
+    });
+
+    it('does not trade older backups for copies of the same bytes when saving fails', async () => {
+      const container = new MemoryContentContainer();
+      const older = [2021, 2022].map((year) =>
+        buildDataBackupPath(PATH, new Date(Date.UTC(year, 0, 1))),
+      );
+      for (const path of older) await container.writeFile(path, encode('old'), 'text/csv');
+      const provider = savingMediaProvider();
+      provider.addMedia = async () => {
+        throw new Error('offline');
+      };
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 1) });
+      const save = await openCard(container, provider);
+      for (const attempt of [1, 2, 3, 4]) {
+        vi.setSystemTime(Date.UTC(2026, 0, 1, 0, attempt));
+        expect((await save(attempt)).ok).toBe(false);
+      }
+      expect(await backupPaths(container)).toEqual(expect.arrayContaining(older));
+      expect(await backupPaths(container)).toHaveLength(3);
+    });
+  });
+
+  it('saves an edit to a sheet beyond the parser default limits', async () => {
+    const source = `Id,Value\n${Array.from({ length: 12_000 }, (_, i) => `${i},v${i}`).join('\n')}\n`;
+    const { bytes, csv } = await ingestCsv(source);
+    const journal = new EditJournal();
+    journal.commit([{ rowId: 11_000, col: 1, prev: 'v11000', next: 'edited' }]);
+    const provider = savingMediaProvider();
+    const result = await saveCsvEdits({
+      path: PATH,
+      originalBytes: bytes,
+      csv,
+      journal,
+      mediaProvider: provider,
+      container: null,
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(decode(provider.saved[0]!.bytes)).toBe(source.replace('11000,v11000', '11000,edited'));
+    expect(journal.dirtyCount).toBe(0);
+  });
+
   it('reports a fork when the host saves to a different path', async () => {
     const source = 'A,B\nx,1\n';
     const { bytes, csv } = await ingestCsv(source);
     const journal = new EditJournal();
     journal.commit([{ rowId: 0, col: 1, prev: 1, next: 2 }]);
-    const provider = makeProvider(() => 'report_files/data/q3-1.csv');
+    const provider = savingMediaProvider(() => 'report_files/data/q3-1.csv');
 
     const result = await saveCsvEdits({
       path: PATH,
@@ -219,7 +288,7 @@ describe('saveCsvEdits', () => {
     const { bytes, csv } = await ingestCsv(source);
     const journal = new EditJournal();
     journal.commit([{ rowId: 0, col: 1, prev: 1, next: 2 }]);
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     provider.addMedia = async () => {
       throw new Error('quota exceeded');
     };
@@ -255,10 +324,8 @@ describe('saveXlsxEdits', () => {
   }
 
   it('patches edited cells in place and re-ingests the new values', async () => {
-    const { ingestSidecarBytes: ingest } = await import('../dataCard/ingestAdapters');
-    const { saveXlsxEdits } = await import('../dataCard/gridSave');
     const bytes = await workbookBytes();
-    const first = await ingest(bytes, 'xlsx', {});
+    const first = await ingestSidecarBytes(bytes, 'xlsx', {});
     expect(first.xlsx).toBeDefined();
 
     const journal = new EditJournal();
@@ -266,7 +333,7 @@ describe('saveXlsxEdits', () => {
       { rowId: 0, col: 1, prev: 100, next: 175 },
       { rowId: 1, col: 0, prev: 'East', next: 'Northeast' },
     ]);
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveXlsxEdits({
       path: 'report_files/data/book.xlsx',
       originalBytes: bytes,
@@ -279,7 +346,7 @@ describe('saveXlsxEdits', () => {
     expect(journal.dirtyCount).toBe(0);
     expect(provider.saved[0]!.mimeType).toContain('spreadsheetml');
 
-    const reingested = await ingest(provider.saved[0]!.bytes, 'xlsx', {});
+    const reingested = await ingestSidecarBytes(provider.saved[0]!.bytes, 'xlsx', {});
     expect(reingested.ingest.cells).toEqual([
       ['West', 175],
       ['Northeast', 250],
@@ -287,10 +354,8 @@ describe('saveXlsxEdits', () => {
   });
 
   it('writes a backup before patching', async () => {
-    const { ingestSidecarBytes: ingest } = await import('../dataCard/ingestAdapters');
-    const { saveXlsxEdits } = await import('../dataCard/gridSave');
     const bytes = await workbookBytes();
-    const first = await ingest(bytes, 'xlsx', {});
+    const first = await ingestSidecarBytes(bytes, 'xlsx', {});
     const container = new MemoryContentContainer();
     const journal = new EditJournal();
     journal.commit([{ rowId: 0, col: 1, prev: 100, next: 5 }]);
@@ -300,7 +365,7 @@ describe('saveXlsxEdits', () => {
       originalBytes: bytes,
       xlsx: first.xlsx!,
       journal,
-      mediaProvider: makeProvider(),
+      mediaProvider: savingMediaProvider(),
       container,
     });
     expect(result.ok).toBe(true);

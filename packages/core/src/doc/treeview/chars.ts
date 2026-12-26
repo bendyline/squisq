@@ -24,9 +24,6 @@ export function isBranchTee(ch: string): boolean {
 export function isBranchElbow(ch: string): boolean {
   return BRANCH_ELBOW.has(ch);
 }
-export function isUnicodeBranch(ch: string): boolean {
-  return BRANCH_TEE.has(ch) || BRANCH_ELBOW.has(ch);
-}
 export function isDashChar(ch: string): boolean {
   return DASH_CHARS.has(ch);
 }

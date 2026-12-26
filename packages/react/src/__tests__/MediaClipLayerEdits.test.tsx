@@ -1,7 +1,5 @@
-/** @vitest-environment jsdom */
-
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { render } from '@testing-library/react';
 import type { ScheduledClip } from '@bendyline/squisq/schemas';
 import { MediaClipLayer } from '../MediaClipLayer';
 import { clipLevelAt, mountedClips } from '../mediaClipPlayback';
@@ -41,6 +39,13 @@ describe('clipLevelAt', () => {
     expect(clipLevelAt(clip, 18)).toBeCloseTo(g / 2, 6);
   });
 
+  it('shortens fades that are longer than the clip, as the export does', () => {
+    const clip = { ...base, absoluteEnd: 14, fadeIn: 3, fadeOut: 3 };
+    expect(clipLevelAt(clip, 11)).toBeCloseTo(0.5, 6);
+    expect(clipLevelAt(clip, 12)).toBeCloseTo(1, 6);
+    expect(clipLevelAt(clip, 13)).toBeCloseTo(0.5, 6);
+  });
+
   it('allows boosts above unity', () => {
     expect(clipLevelAt({ ...base, gain: 6 }, 15)).toBeCloseTo(Math.pow(10, 6 / 20), 6);
   });
@@ -67,27 +72,6 @@ describe('mountedClips', () => {
 });
 
 describe('MediaClipLayer with cut segments', () => {
-  const setTimes: number[] = [];
-  beforeEach(() => {
-    setTimes.length = 0;
-    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
-    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
-      configurable: true,
-      get() {
-        return (this as { _t?: number })._t ?? 0;
-      },
-      set(value: number) {
-        (this as { _t?: number })._t = value;
-        setTimes.push(value);
-      },
-    });
-  });
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it('renders two elements and parks the upcoming segment on its in-point', () => {
     const { container } = render(
       <MediaClipLayer schedule={segments(4)} currentTime={4.5} isPlaying basePath="" />,

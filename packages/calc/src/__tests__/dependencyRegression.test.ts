@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createInHouseEngine } from '../engine.js';
 import { DependencyIndex } from '../dependencyGraph.js';
 const addr = (col: number) => ({ sheet: 'S', row: 0, col });
-describe('review: calculation invariants', () => {
+describe('calculation invariants', () => {
   it('settles an iterative self-cycle before its ordinary dependents', async () => {
     const engine = createInHouseEngine({ cyclePolicy: 'iterate', iterateMaxChange: 0.000001 });
     await engine.loadWorkbook({
@@ -146,5 +146,30 @@ describe('review: calculation invariants', () => {
     } finally {
       e.dispose();
     }
+  });
+
+  it('follows the cells a short result range is stretched over', async () => {
+    const engine = createInHouseEngine();
+    await engine.loadWorkbook({
+      sheets: [
+        {
+          name: 'S',
+          cells: [
+            [{ value: 1 }, { value: 10 }, { formula: '=SUMIF(A1:A3,">1",B1)' }],
+            [{ value: 2 }, { value: 20 }, { formula: '=LOOKUP(3,A1:A3,B1:B2)' }],
+            [{ value: 3 }, { value: 30 }, { formula: '=AVERAGEIF(A1:A3,3,B1:B2)' }],
+          ],
+        },
+      ],
+    });
+    await engine.evaluateAll();
+    const results = async (): Promise<unknown[]> => {
+      const cells = [0, 1, 2].map((row) => ({ sheet: 'S', row, col: 2 }));
+      return (await engine.getCells(cells)).map(({ value }) => value);
+    };
+    expect(await results()).toEqual([50, 30, 30]);
+    engine.setCellValue({ sheet: 'S', row: 2, col: 1 }, 100);
+    await engine.evaluateAll();
+    expect(await results()).toEqual([120, 100, 100]);
   });
 });

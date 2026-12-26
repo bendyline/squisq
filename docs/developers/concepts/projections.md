@@ -8,7 +8,8 @@ description: The functions that reshape a Doc for each rendition — slides, pag
 A `Doc` keeps a document's structure: nested blocks, Markdown bodies, authored timing. No
 rendition draws that structure directly. A **projection** reshapes it into what one rendition
 needs — a flat list of timed slides, a column of page sections, a single canvas of cells — and every
-consumer of that rendition calls the same projection, so they cannot drift apart.
+consumer of that rendition uses the same projection, so they cannot drift apart. One exception:
+`convert()` to an HTML slideshow [embeds the document unprojected](../guides/conversion.md#html-needs-the-player).
 
 Here is one document in three projections. Use the theme switcher on any preview to see how each
 rendition adapts.
@@ -123,7 +124,7 @@ for (const slide of slides) {
 
 // Page sections — what LinearDocView renders.
 const sections = materializePageSections(doc, { theme, cover: doc.startBlock ?? false });
-console.log(sections.map(({ section }) => `${section.kind}:${section.blockId || 'cover'}`));
+console.log(sections.map(({ section }) => `${section.kind}:${section.blockId}`));
 // ['hero:cover', 'stat-band:water-quality', 'quote-band:what-the-divers-saw', 'item-list:next-steps']
 
 // Dashboard — one canvas.
@@ -143,13 +144,14 @@ const canvasLayers = composeDashboardLayers(dashboard); // one flat Layer[] for 
 - renders a heading that has no tag through the loss-averse `content` template — heading and full
   body — instead of the heading-only `sectionHeader` that `markdownToDoc` records as its default;
 - derives each slide's template inputs from its heading and body and coerces its tag parameters;
-- interleaves document images that no block shows as their own image slides;
+- gives a document image that no slide shows an image slide of its own;
 - synthesizes a single, source-less audio segment spanning the deck, as a playback clock.
 
-| Option             | Default | Effect                                                                                                                                         |
-| ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `documentTitle`    | none    | Header for the leading heading-less block when the frontmatter has no `title` — typically the file name, via `documentTitleFromFileName(name)` |
-| `interleaveImages` | `true`  | Add the extra image slides. Pass `false` when a fixed set of slides must map one-to-one to blocks                                              |
+| Option                      | Default | Effect                                                                                                                                                                           |
+| --------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `documentTitle`             | none    | Header for the leading heading-less block when the frontmatter has no `title` — typically the file name, via `documentTitleFromFileName(name)`                                   |
+| `interleaveImages`          | `true`  | Add the extra image slides; off by default when recorded narration sets the timing, and never on in a saved presentation. Pass `false` when slides must map one-to-one to blocks |
+| `omitUntouchedPlaceholders` | `false` | Leave out drawings and layouts that are still exactly as the Insert menu left them. The slideshow and the exports pass `true`                                                    |
 
 `expandDocBlocks(blocks, options)` then schedules the slides: it materializes each block's layers
 through `materializeBlockLayers`, adds persistent layers and default transitions, and assigns start
@@ -161,8 +163,9 @@ Exporters and custom renderers call it themselves.
 When you pass `audioSegments` (real narration), `expandDocBlocks` paces the deck for video: it
 splits a block that would stay on screen longer than about 20 seconds into repeated parts, and
 merges a block shorter than about 5 seconds into its predecessor. That is right for a continuous
-video and wrong for a deck, where it duplicates or deletes authored slides. Discrete consumers turn
-both off:
+video and wrong for a deck, where it duplicates or deletes authored slides. Slides that a
+[transform style](#transform-styles) made over recordings come with their final times
+(`timelineLocked`) and are never split or merged. Discrete consumers turn both off for every slide:
 
 ```ts
 const slidesDoc = buildPreviewDoc(doc);
@@ -233,8 +236,10 @@ read through a [`ContentContainer`](storage.md). The third, a transform style, i
 ### Narration and audio
 
 `resolveAudioMapping(doc, container)` populates `doc.audio.segments` from narration files in the
-container — explicit `{[audio …]}` references first, then files matched to blocks by content — and
-assigns blocks to segments. Its first step is `applyNarrationTiming(doc, container)`: when the
+container — headings that name a file with `{[audio=file.mp3]}` first, then files matched to blocks by content — and
+assigns blocks to segments. The blocks of a recording share its length by their reading time, so their
+`startTime` and `duration` follow the voice, whatever start the author pinned. When some sections have no recording and the recordings are too short to
+cover them, each recording is added to its block's `media` as a timed clip instead. Its first step is `applyNarrationTiming(doc, container)`: when the
 document carries a document-anchored narration take with a timing sidecar (`<media>.timing.json`),
 it re-times every block to the recorded voice, and rebuilds the captions when the sidecar has
 word timings.
@@ -262,6 +267,21 @@ deck and returns `{ doc, stats }`. `getTransformStyleIds()` lists the built-in s
 `documentary`, `magazine`, `data-driven`, `narrative`, `minimal`, `headings-and-features`, and
 `dynamic-slides`. Its output already consists of typed template blocks, so it feeds
 `buildPreviewDoc` like any other `Doc`.
+
+In a recorded document, run it after `resolveAudioMapping`: each slide then shows while the words it
+came from are read, and the deck ends with the last recording.
+
+When slides replace a section, its media goes with them:
+
+- **Timed clips** (`block.media`) move to the first slide in the section's place (`sourceBlockId`
+  names the section) and play for the section's length, across its other slides. In a narrated
+  document each clip keeps its time instead, on whichever slide is on screen then.
+- **Videos in the body** are in `contents` of each of those slides, where every slide's copy starts
+  where the one before stopped. An online video is on the first highlight only, because its player
+  starts over on every slide.
+
+Without narration, the slides of a section with something to play begin when the section begins, not
+where the highlighted words would be spoken.
 
 ## The order the editor uses
 
@@ -303,14 +323,10 @@ export async function projectForPreview(
   // 3. Optional summary style ("Transform" in the editor).
   const contentDoc = transformStyle ? applyTransform(resolved, transformStyle).doc : resolved;
 
-  // 4. The slide projection. A document-anchored take owns the timeline,
-  //    so interleaved image slides would push every later slide off the audio.
-  const narrationOwnsTimeline = (contentDoc.documentMedia ?? []).some(
-    (clip) => clip.anchor === 'document',
-  );
+  // 4. The slide projection.
   const playerDoc = buildPreviewDoc(contentDoc, {
     documentTitle: fileName.replace(/\.[^.]+$/, ''),
-    interleaveImages: !narrationOwnsTimeline,
+    omitUntouchedPlaceholders: true,
   });
 
   return {
@@ -321,8 +337,8 @@ export async function projectForPreview(
 }
 ```
 
-The real hook adds three details: it shows the unresolved projection immediately and swaps in the
-resolved one when the pre-passes finish; it falls back to the unresolved projection if audio
+The real hook adds three details: a newly opened document shows its unresolved projection at once,
+and after an edit the previous projection stays on screen, until the pre-passes finish; it falls back to the unresolved projection if audio
 discovery fails; and it starts a fresh `tableCache` whenever the host signals that workspace files
 changed (a re-upload or a saved grid edit). Without a workspace container, it skips step 2.
 

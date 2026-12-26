@@ -9,6 +9,8 @@ import { createPresentationPlan } from '../transform/presentationPlanner.js';
 import { compilePresentationPlan } from '../transform/presentationCompiler.js';
 import { defaultPresentationHints } from '../transform/presentationHints.js';
 import { matchNumberHighlight } from '../recommend/numberHighlight.js';
+import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
+import { unplacedLayers } from './materializeTestUtils.js';
 
 const block = (template: string, items: string[], title = 'How water moves'): Block =>
   ({
@@ -99,6 +101,30 @@ describe('concept blocks', () => {
       Number(label.position.width),
     );
   });
+
+  // Words split on spaces, so a long address and a sentence of Chinese are each one word.
+  const LONG_WORDS = [
+    `https://example.com/${'a-very-long-path/'.repeat(8)}end`,
+    '水在太阳的照射下蒸发成为水蒸气并上升到大气层的高处'.repeat(5),
+  ];
+  const wordy = (word: string): [string, string[]][] => [
+    ['process', [`Read: ${word}`, 'Then: two', 'Last: three']],
+    ['process', [`1914: ${word}`, '1939: two', '1950: three']],
+    ['cycle', [`Read: ${word.slice(0, 160)}`, 'Then: two']],
+    ['cycle', [`Read: ${word.slice(0, 90)}`, 'Then: two', 'Next: three', 'Last: four']],
+    ['layers', [`Read: ${word}`, 'Then: two', 'Last: three']],
+  ];
+  it.each(['landscape', 'portrait'] as const)(
+    'places every idea in %s when one holds a word wider than its column',
+    (orientation) => {
+      const viewport = VIEWPORT_PRESETS[orientation];
+      for (const word of LONG_WORDS)
+        for (const [template, items] of wordy(word)) {
+          const layers = expandDocBlocks([block(template, items)], { viewport })[0]!.layers!;
+          expect(unplacedLayers(layers), `${template} ${items[0]}`).toEqual([]);
+        }
+    },
+  );
 
   it('sets a single unlabelled idea as a lead paragraph, not a lone card', () => {
     const layers = layersOf(block('cards', ['Water is always on the move.']));
@@ -270,6 +296,23 @@ describe('dynamic slides drawn as concepts', () => {
     // The timing names the same steps the drawn block reveals.
     const steps = blockBuildSteps(expandDocBlocks([cycle])[0]!);
     expect(cycle.buildTiming!.sourceText).toBe(buildSourceText(steps));
+  });
+});
+
+describe('layers legend', () => {
+  it('keeps each swatch clear of its words in portrait', () => {
+    const [drawn] = expandDocBlocks(
+      [block('layers', ['Core: one', 'Middle: two', 'Outer: three'])],
+      { viewport: VIEWPORT_PRESETS.portrait },
+    );
+    const at = (id: string) => drawn!.layers!.find((layer) => layer.id === id)!.position;
+    for (const index of [0, 1, 2]) {
+      const swatch = at(`layer-${index}-swatch`);
+      const label = at(`layer-${index}-label`);
+      expect(Number(swatch.x) + Number(swatch.width)).toBeLessThanOrEqual(
+        Number(label.x) - Number(label.width) / 2,
+      );
+    }
   });
 });
 

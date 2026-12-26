@@ -1,36 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { drawingBlock } from '../doc/templates/drawingBlock.js';
-import { createTemplateContext } from '../schemas/BlockTemplates.js';
-import { DEFAULT_THEME } from '../schemas/themeLibrary.js';
-import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
-import type { Block, Layer, ShapeLayer, PathLayer, TextLayer } from '../schemas/Doc.js';
+import { ctxWith, shape } from './sceneTestUtils.js';
+import type { Block, ShapeLayer, PathLayer, TextLayer } from '../schemas/Doc.js';
 import type { DrawingBlockInput } from '../schemas/BlockTemplates.js';
-
-function shape(
-  id: string,
-  template: string,
-  overrides: Record<string, string> = {},
-  extra: Partial<Block> = {},
-): Block {
-  return {
-    id,
-    startTime: 0,
-    duration: 0,
-    audioSegment: 0,
-    template,
-    templateOverrides: overrides,
-    ...extra,
-  } as Block;
-}
 
 function makeInput(overrides: Partial<DrawingBlockInput> = {}): DrawingBlockInput {
   return { template: 'drawing', id: 'sketch', duration: 0, audioSegment: 0, ...overrides };
-}
-
-function ctxWith(children: Block[]) {
-  const ctx = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
-  ctx.children = children;
-  return ctx;
 }
 
 describe('drawingBlock template', () => {
@@ -60,6 +35,20 @@ describe('drawingBlock template', () => {
     expect(texts.map((t) => t.content.text).sort()).toEqual(['CEO', 'Dev']);
   });
 
+  it('keeps a line that runs left and up inside the frame', () => {
+    const line = (box: Record<string, string>) =>
+      drawingBlock(makeInput(), ctxWith([shape('l', 'line', box)])).find(
+        (l): l is PathLayer => l.type === 'path',
+      )!.content.d;
+    const [x1, y1, x2, y2] = line({ x: '200', y: '100', width: '-200', height: '-100' })
+      .match(/[\d.-]+/g)!
+      .map(Number);
+    // The same box as the line drawn the other way round.
+    expect(line({ x: '0', y: '0', width: '200', height: '100' })).toBe(
+      `M ${x2} ${y2} L ${x1} ${y1}`,
+    );
+  });
+
   it('renders a from/to line as a path connector behind the shapes', () => {
     const layers = drawingBlock(
       makeInput(),
@@ -78,6 +67,26 @@ describe('drawingBlock template', () => {
       layers.findIndex((l) => l.type === 'shape' && l.id !== 'bg'),
     );
     expect(layers.indexOf(paths[0])).toBeGreaterThan(layers.findIndex((l) => l.id === 'bg'));
+  });
+
+  it('places a freehand path with the shapes it was drawn against', () => {
+    // The stroke runs from the first box's corner to the second's.
+    const layers = drawingBlock(
+      makeInput(),
+      ctxWith([
+        shape('a', 'rect', { x: '0', y: '0', width: '100', height: '100' }),
+        shape('b', 'rect', { x: '300', y: '200', width: '100', height: '100' }),
+        shape('p', 'path', { d: 'M 100 100 L 300 200' }),
+      ]),
+    );
+    const box = (id: string) => layers.find((l) => l.id === id)!.position;
+    const [a, b] = [box('shape-a'), box('shape-b')];
+    const path = layers.find((l): l is PathLayer => l.id === 'shape-p')!;
+    const [x1, y1, x2, y2] = path.content.d.match(/[\d.]+/gu)!.map(Number);
+    expect(x1).toBeCloseTo(Number(a.x) + Number(a.width), 1);
+    expect(y1).toBeCloseTo(Number(a.y) + Number(a.height), 1);
+    expect(x2).toBeCloseTo(Number(b.x), 1);
+    expect(y2).toBeCloseTo(Number(b.y), 1);
   });
 
   it('emits a title layer when input.title is set', () => {
@@ -124,8 +133,7 @@ describe('drawingBlock integration with materializeBlockLayers', () => {
       ],
     };
     const layers = materializeBlockLayers(parent, { persistentLayers: false }).layers;
-    const types = new Set(layers.map((l: Layer) => l.type));
-    expect(types.has('shape')).toBe(true);
-    expect(types.has('path')).toBe(true);
+    expect(layers.map((l) => l.id)).toEqual(expect.arrayContaining(['shape-ceo', 'shape-dev']));
+    expect(layers.some((l) => l.type === 'path')).toBe(true);
   });
 });

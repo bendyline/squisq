@@ -83,11 +83,10 @@ export function desiredCellZoom(candidate: DashboardZoomCandidate): DashboardZoo
 /**
  * Resolve every cell's final zoom level.
  *
- * Explicit levels are honored verbatim. Automatic picks are then
- * quantized so the dashboard as a whole uses at most base 1× plus ONE
- * boost level: when both 1.5× and 2× are wanted, the boost with the most
- * cells wins (explicit pins count double so autos rally to the author's
- * level; ties boost to 2×), and the other autos snap to it.
+ * Explicit levels are honored verbatim. Automatic picks then share ONE boost
+ * level: the pinned one when there is one, else whichever of 1.5× and 2× more
+ * cells want. Ties go to 2×. Pins that differ each keep their own level, and
+ * the automatic picks take the one most pins have.
  */
 export function resolveDashboardZooms(
   candidates: readonly DashboardZoomCandidate[],
@@ -98,23 +97,11 @@ export function resolveDashboardZooms(
     return mode === 'auto' ? desiredCellZoom(candidate) : 1;
   });
 
-  const boostVotes = new Map<DashboardZoomLevel, number>();
-  candidates.forEach((candidate, index) => {
-    const level = levels[index];
-    if (level === 1) return;
-    const weight = candidate.explicit !== undefined ? 2 : 1;
-    boostVotes.set(level, (boostVotes.get(level) ?? 0) + weight);
-  });
-  if (boostVotes.size <= 1) return levels;
-
-  let winner: DashboardZoomLevel = 2;
-  let winnerVotes = -1;
-  for (const [level, votes] of boostVotes) {
-    if (votes > winnerVotes || (votes === winnerVotes && level > winner)) {
-      winner = level;
-      winnerVotes = votes;
-    }
-  }
+  const pins = candidates.flatMap(({ explicit }) => (explicit && explicit > 1 ? [explicit] : []));
+  const wanted = pins.length > 0 ? pins : levels;
+  const votes = (level: DashboardZoomLevel): number =>
+    wanted.filter((other) => other === level).length;
+  const winner: DashboardZoomLevel = votes(1.5) > votes(2) ? 1.5 : 2;
   return candidates.map((candidate, index) => {
     if (candidate.explicit !== undefined) return candidate.explicit;
     return levels[index] === 1 ? 1 : winner;

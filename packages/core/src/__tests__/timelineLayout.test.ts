@@ -92,10 +92,10 @@ describe('timeline callout type in a slide feature box', () => {
         .map(
           (layer) => (layer as { content: { style: { fontSize: number } } }).content.style.fontSize,
         );
-    return {
-      events: font('timeline-event-label-'),
-      descriptions: font('timeline-event-description-'),
-    };
+    const events = font('timeline-event-label-');
+    const descriptions = font('timeline-event-description-');
+    expect([events.length, descriptions.length]).toEqual([3, 3]);
+    return { events, descriptions };
   };
   const at = (width: number, height: number) =>
     timelineBlock(

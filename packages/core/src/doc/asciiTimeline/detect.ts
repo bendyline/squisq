@@ -95,7 +95,10 @@ export function detectAsciiTimeline(
   // A tree item may itself contain a marker rail in its label. Connector
   // prefixes (`├── ●──●`, `|-- ●--●`) identify the outer structure as a
   // tree, so conservative untagged detection must not claim that row.
-  if (!explicit && /^[ \t]*(?:[│|][ \t]*)*[├└+|`][─━═-]{1,4}[ \t]+[●○◉◆◇•]/mu.test(text)) {
+  if (
+    !explicit &&
+    /^[ \t\u00a0]*(?:[│|][ \t\u00a0]*)*[├└+|`][─━═-]{1,4}[ \t\u00a0]+[●○◉◆◇•]/mu.test(text)
+  ) {
     return { isTimeline: false, reasons: ['tree-connector-prefix'] };
   }
 

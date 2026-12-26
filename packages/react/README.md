@@ -32,9 +32,8 @@ function App() {
 media paths. With neither `markdown` nor `doc`, the player renders a themed empty
 state rather than crashing.
 
-> **v1.5 breaking changes:** the old `script` prop is now `doc`, and the
-> `audioProvider` prop is now `audioController` (its type `AudioProvider` was
-> renamed to `AudioController`). `LinearDocView` gained the same `markdown` prop.
+`LinearDocView` takes the same two props. Renamed and removed APIs are listed in the
+[migration guide](https://github.com/bendyline/squisq/blob/main/MIGRATION.md).
 
 ## Components
 
@@ -44,18 +43,18 @@ state rather than crashing.
 | `LinearDocView`         | Scroll-based linear rendering of all blocks                         |
 | `BlockRenderer`         | SVG-based renderer for a single block                               |
 | `MarkdownRenderer`      | Renders Squisq markdown as a visual document                        |
-| `DocPlayerWithSidebar`  | DocPlayer with a sidebar navigation panel                           |
+| `DocPlayerWithSidebar`  | DocPlayer with its playback controls in a strip beside it           |
 | `CaptionOverlay`        | Timed caption/subtitle overlay                                      |
 | `DocProgressBar`        | Playback progress indicator                                         |
-| `DocControlsOverlay`    | Floating playback controls                                          |
+| `DocControlsOverlay`    | Playback controls over the bottom of the player                     |
 | `DocControlsBottom`     | Bottom-bar playback controls                                        |
-| `DocControlsSidebar`    | Sidebar navigation controls                                         |
+| `DocControlsSidebar`    | Playback controls as a vertical strip                               |
 | `DocControlsSlideshow`  | Slideshow-style navigation controls                                 |
 | `SocialCaptionOverlay`  | Large centered word-by-word (TikTok/Reels-style) captions           |
 | `InlineVideoPlayer`     | Native `<video>` wrapper resolving `src`/`poster` via MediaContext  |
 | `InlineAudioPlayer`     | Native `<audio>` wrapper resolving `src` via MediaContext           |
 | `AnimatedImageControls` | Play/pause controls over an animated GIF/WebP/APNG image            |
-| `MediaClipLayer`        | Hidden `<audio>`/`<video>` elements for timed media clips           |
+| `MediaClipLayer`        | The `<audio>`/`<video>` elements of timed media clips               |
 | `JsonView`              | Read-only viewer for JSON values bound to a Squisq-annotated schema |
 
 ### Fenced-code copy control
@@ -122,10 +121,6 @@ and layout engines. Documents that contain Mermaid fences should use the full
 variant at `dist/squisq-player.full.global.js` (also exported as
 `@bendyline/squisq-react/standalone/full`). Other diagrams are supported by
 both variants.
-
-The former `mountStatic()` shortcut was removed; pass `mode: 'static'` to
-`mount()`. Render methods are instance-scoped and are no longer copied to
-top-level `window.seekTo` / `window.getDuration` properties.
 
 Interactive mount:
 

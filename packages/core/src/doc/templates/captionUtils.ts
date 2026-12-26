@@ -42,6 +42,17 @@ export function createBackgroundLayer(id: string, fill: string): Layer {
 }
 
 /**
+ * Height (px) of a table whose cells stay on one line: 2.4em a row for the cell
+ * padding, plus TableLayer's rules — 2px under the header, 1px between body
+ * rows, the 1px frame, and a pixel for rounding. A box without the rules is a
+ * few pixels short, which scrolls the table and clips its last row.
+ */
+export function tableRowsHeight(bodyRows: number, hasHeader: boolean, fontSize: number): number {
+  const rows = Math.max(1, bodyRows + (hasHeader ? 1 : 0));
+  return rows * fontSize * 2.4 + (hasHeader ? 2 : 0) + Math.max(0, bodyRows - 1) + 3;
+}
+
+/**
  * Estimate the rendered height (px) of a wrapped text block.
  *
  * Templates are pure functions with no access to real text metrics, but
@@ -68,7 +79,8 @@ export function estimateTextHeight(
  * Mirror the renderer's character-based wrapping closely enough to reserve
  * vertical space for an independently positioned text layer. Word-aware: a
  * word longer than the line is broken across lines the way the renderer
- * does, and a `\n` in the text always starts a new line.
+ * does. A `\n` counts as a space; use `estimateProseLineCount` for text
+ * with line breaks.
  */
 export function estimateWrappedLineCount(text: string, fontSize: number, maxWidth: number): number {
   if (!text.trim()) return 1;

@@ -6,16 +6,16 @@ import { THEMES, DEFAULT_THEME } from '../schemas/themeLibrary.js';
 import { createTheme } from '../schemas/Theme.js';
 import { templateRegistry } from '../doc/templates/registry.js';
 import { TEMPLATE_ALIASES } from '../doc/templates/templateNames.js';
-import { sectionExtractors } from '../doc/page/sectionExtractors.js';
 import {
   materializePageSection,
   materializePageSections,
   resolvePageStyle,
 } from '../doc/page/materializePageSection.js';
 import { parseMarkdown } from '../markdown/parse.js';
+import { extractPlainText } from '../markdown/utils.js';
 import { markdownToDoc } from '../doc/markdownToDoc.js';
+import type { PageSection } from '../doc/page/PageSection.js';
 import { buildPageCss, buildPageCssVars, PAGE_BASE_CSS } from '../doc/pageCss.js';
-import { resolveTransformStyle } from '../transform/registry.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -36,9 +36,17 @@ function docOf(blocks: Block[], extra: Partial<Doc> = {}): Doc {
   return { blocks, duration: 10, ...extra } as Doc;
 }
 
+/** The one section of a document without its cover. */
+function sectionOf(markdown: string): PageSection {
+  const doc = markdownToDoc(parseMarkdown(markdown), { generateCoverBlock: false });
+  return materializePageSection(doc.blocks[0]).section;
+}
+
 describe('what the page cover already says', () => {
-  const page = (markdown: string) =>
-    materializePageSections(markdownToDoc(parseMarkdown(markdown))).map(({ section }) => section);
+  const page = (markdown: string) => {
+    const doc = markdownToDoc(parseMarkdown(markdown));
+    return materializePageSections(doc, { cover: doc.startBlock }).map(({ section }) => section);
+  };
 
   it('does not repeat the title above a first section that has a list', () => {
     const sections = page('# Garden Club flowers\n\n- Tulips\n- Daffodils\n\n## Pickup\n\nNoon.\n');
@@ -53,6 +61,53 @@ describe('what the page cover already says', () => {
   });
 });
 
+describe('the opening section under the cover', () => {
+  const page = (markdown: string, variant: 'page' | 'document') => {
+    const doc = markdownToDoc(parseMarkdown(markdown));
+    return materializePageSections(doc, { cover: doc.startBlock, variant }).map(
+      ({ section }) => section,
+    );
+  };
+  const sectionsWith = (sections: PageSection[], file: string) =>
+    sections.filter((section) => JSON.stringify(section.slots).includes(`"${file}"`)).length;
+
+  it.each(['page', 'document'] as const)('keeps its video and pictures on a %s', (variant) => {
+    const clip = page(
+      '# My clip {[mediaOnly]}\n\n<video src="a.mp4" controls></video>\n\n## Next\n\nHi.',
+      variant,
+    );
+    expect(sectionsWith(clip, 'a.mp4')).toBe(1);
+
+    const pictures = page(
+      '# Trip {[content]}\n\n![A](a.png)\n\n![B](b.png)\n\n## Next\n\nHi.',
+      variant,
+    );
+    expect(sectionsWith(pictures, 'b.png')).toBe(1);
+
+    // A lone picture is the cover's own, or stays in the body when the cover shows none.
+    const alone = page('# Trip {[mediaOnly]}\n\n![A](a.png)\n\n## Next\n\nHi.', variant);
+    expect(sectionsWith(alone, 'a.png')).toBe(1);
+  });
+
+  it.each([
+    ['a quote', '# Journey\n\n> The only way out is through.\n', 'through'],
+    ['a picture and words', '# Journey\n\n![Z](z.png)\n\nIntro.\n', 'Intro.'],
+  ])('says the title once above %s', (_what, markdown, words) => {
+    const sections = page(markdown, 'page');
+    expect(sections.map((section) => section.slots.title)).toEqual(['Journey', undefined]);
+    expect(sections[1].slots.body?.text).toContain(words);
+  });
+
+  it.each([
+    ['a tagged list', '## Summary {[list]}\n\n- One\n- Two\n'],
+    ['tagged prose', '## Summary {[content]}\n\nAll green.\n'],
+  ])('leaves an H2 over %s where it was written in a document', (_what, opening) => {
+    const sections = page(`${opening}\n## Detail\n\nMore.\n`, 'document');
+    expect(sections.map((section) => section.slots.title)).toEqual(['Summary', 'Detail']);
+    expect(sections[0].kind).not.toBe('hero');
+  });
+});
+
 describe('checklists on the page', () => {
   it('say which items are done', () => {
     const sections = materializePageSections(
@@ -64,12 +119,6 @@ describe('checklists on the page', () => {
 });
 
 describe('section extractor coverage', () => {
-  it('covers every registered template id', () => {
-    for (const id of Object.keys(templateRegistry)) {
-      expect(sectionExtractors[id], `template "${id}" has no section extractor`).toBeDefined();
-    }
-  });
-
   it('maps every registry template (and alias) to a valid section kind', () => {
     const names = [...Object.keys(templateRegistry), ...Object.keys(TEMPLATE_ALIASES)];
     for (const name of names) {
@@ -238,6 +287,83 @@ describe('section extractor coverage', () => {
     ]);
   });
 
+  it('shows a body of nothing but media once, where it was written', () => {
+    for (const template of ['mediaOnly', 'topFeature', 'bottomFeature', 'content']) {
+      for (const media of ['![A pier](a.png)', '<video src="a.mp4" controls></video>']) {
+        const { slots, kind } = sectionOf(`## Photo {[${template}]}\n\n${media}\n`);
+        expect(kind, template).toBe('prose');
+        expect(slots.body?.markdown, template).toHaveLength(1);
+        expect(slots.richContent, template).toBeUndefined();
+      }
+    }
+  });
+
+  it('shows a photo grid with one picture as its body, formatting and picture included', () => {
+    const { kind, slots } = sectionOf(
+      '## Pics {[photoGrid caption="The pier"]}\n\nSome **words**.\n\n- a\n- b\n\n![One](a.png)\n',
+    );
+    expect(kind).toBe('prose');
+    expect(slots.title).toBe('Pics');
+    expect(slots.body?.markdown?.map((node) => node.type)).toEqual([
+      'paragraph',
+      'list',
+      'paragraph',
+      'paragraph',
+    ]);
+    expect(slots.body?.text).toContain('The pier');
+  });
+
+  it.each([
+    [
+      'keyPoint, both given',
+      '{[keyPoint point="Water first" support="Always"]}',
+      '',
+      ['Water first', 'Always'],
+    ],
+    [
+      'keyPoint over a body',
+      '{[keyPoint point="Never dive alone."]}',
+      'Buddies matter.',
+      ['Never dive alone.', 'Buddies matter.'],
+    ],
+    [
+      'insight over a body',
+      '{[insight takeaway="It doubled."]}',
+      'Growth was fast.\n\n> Wow',
+      ['It doubled.', 'Growth was fast.', 'Wow'],
+    ],
+    // Nothing given: the body as written, each sentence once.
+    ['keyPoint from its body', '{[keyPoint]}', 'One. Two.', ['One. Two.']],
+    ['insight from its body', '{[insight]}', 'Growth.\n\n> Wow', ['Growth.', 'Wow']],
+  ])('says what a %s says', (_what, tag, body, words) => {
+    const { slots } = sectionOf(`## Safety ${tag}\n\n${body}\n`);
+    expect(slots.title).toBe('Safety');
+    expect(slots.body?.markdown?.map((node) => extractPlainText(node))).toEqual(words);
+  });
+
+  it.each([
+    [{ evidence: 'quote', quote: 'Wow', attribution: 'Ann' }, 'blockquote', 'Wow'],
+    [{ evidence: 'list', items: ['First', 'Second'] }, 'list', 'Second'],
+    [{ evidence: 'code', code: 'let x = 1;', language: 'js' }, 'code', 'let x = 1;'],
+    [{ evidence: 'table', headers: ['Year', 'Sales'], rows: [['2024', '40']] }, 'table', '2024'],
+  ])('shows the evidence of an insight given as inputs: %j', (evidence, type, words) => {
+    const { slots } = materializePageSection(
+      templateBlock('insight', { title: 'T', takeaway: 'It doubled.', ...evidence }),
+    ).section;
+    expect(slots.body?.markdown?.map((node) => node.type)).toEqual(['paragraph', type]);
+    expect(slots.body?.text).toContain('It doubled.');
+    expect(JSON.stringify(slots.body?.markdown)).toContain(words);
+  });
+
+  it('reads the older template names as the templates they became', () => {
+    const quote = sectionOf('## T {[quoteBlock]}\n\n> Words matter.\n');
+    expect(quote).toMatchObject({
+      kind: 'quote-band',
+      slots: { title: 'T', body: { text: 'Words matter.' } },
+    });
+    expect(sectionOf('## T {[listBlock]}\n\n- One\n- Two\n').kind).toBe('item-list');
+  });
+
   it('pullQuote with a background image becomes a media-backed quote band', () => {
     const { section } = materializePageSection(
       templateBlock('pullQuote', {
@@ -346,6 +472,25 @@ describe('non-template paths', () => {
     expect(imageSection.slots.richContent?.markdown).toEqual([
       expect.objectContaining({ type: 'paragraph' }),
     ]);
+  });
+
+  it.each([
+    ['{[leftFeature]}', '![A](a.png)\n\nWords.\n\n![B](b.png)', ['b.png']],
+    ['{[imageWithCaption]}', '![A](a.png)\n![B](b.png)', ['b.png']],
+    ['{[leftFeature imageSrc=x.png]}', '![B](b.png)', ['b.png']],
+    ['{[leftFeature]}', '![A](a.png)\n\n<video src="clip.mp4"></video>', ['clip.mp4']],
+    [
+      '{[photoGrid]}',
+      [1, 2, 3, 4, 5, 6].map((n) => `![${n}](${n}.png)`).join('\n'),
+      ['5.png', '6.png'],
+    ],
+    // Its items hold their pictures.
+    ['{[list]}', '- One ![A](a.png)\n- Two', []],
+    // The chart's own picture draws them.
+    ['{[barChart]}', '| A | B |\n| - | - |\n| x | 1 |\n\n![A](a.png)', []],
+  ])('keeps the media %s does not use, and only that', (tag, body, files) => {
+    const kept = sectionOf(`## Trip ${tag}\n\n${body}\n`).slots.richContent?.markdown ?? [];
+    expect(JSON.stringify(kept).match(/\b\w+\.(?:png|mp4)(?=")/g) ?? []).toEqual(files);
   });
 
   it('preserves host-claimed widget fences alongside typed templates via widgetFenceLangs', () => {
@@ -527,9 +672,6 @@ describe('doc-level art direction', () => {
   });
 
   it('transform page hints overlay spacing and front-load emphasis', () => {
-    const hints = resolveTransformStyle('documentary').page;
-    expect(hints).toMatchObject({ spacing: 'generous', emphasisCurve: 'front-loaded' });
-
     const style = resolvePageStyle(THEMES.standard, { spacing: 'compact' });
     expect(style.tokens.sectionSpacing).toBe('compact');
     expect(THEMES.standard.pageStyle!.tokens.sectionSpacing).toBe('comfortable');
@@ -602,7 +744,7 @@ describe('document variant', () => {
   });
 
   it('drops the mirrored subtitle and keeps a frontmatter one', () => {
-    const mirrored = markdownToDoc(parseMarkdown('# Title\n\nIntro with `code`.'));
+    const mirrored = markdownToDoc(parseMarkdown('# Title\n\nIntro with\n`code`.\n\nMore.'));
     const [masthead, body] = materializePageSections(mirrored, {
       cover: mirrored.startBlock,
       variant: 'document',

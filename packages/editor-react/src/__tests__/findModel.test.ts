@@ -1,6 +1,4 @@
-/** @vitest-environment jsdom */
-
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
@@ -17,12 +15,7 @@ import {
   nextFindIndexAfter,
   normalizeFindIndex,
 } from '../find/findModel';
-
-const editors: Editor[] = [];
-
-afterEach(() => {
-  editors.splice(0).forEach((editor) => editor.destroy());
-});
+import { trackEditor } from './testEditors';
 
 describe('Find model', () => {
   it('finds case-insensitive literal matches and escapes punctuation', () => {
@@ -32,6 +25,14 @@ describe('Find model', () => {
     ]);
   });
 
+  it.each(['caf\u00e9', 'cafe\u0301'])('finds %j however its accents are stored', (query) => {
+    expect(findTextMatches('Un cafe\u0301, un CAF\u00c9.', query)).toEqual([
+      { from: 3, to: 8 },
+      { from: 13, to: 17 },
+    ]);
+    expect(findTextMatches('cafe\u0301s', query, { wholeWord: true })).toEqual([]);
+  });
+
   it('wraps next and previous indexes', () => {
     expect(normalizeFindIndex(3, 3)).toBe(0);
     expect(normalizeFindIndex(-1, 3)).toBe(2);
@@ -39,40 +40,42 @@ describe('Find model', () => {
   });
 
   it('matches across adjacent formatted spans but not across paragraphs', () => {
-    const editor = new Editor({
-      extensions: [StarterKit],
-      content: '<p>Hello <strong>wide</strong> world</p><p>Hello world</p>',
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        extensions: [StarterKit],
+        content: '<p>Hello <strong>wide</strong> world</p><p>Hello world</p>',
+      }),
+    );
 
     expect(findProseMirrorMatches(editor.state.doc, 'hello wide world')).toHaveLength(1);
     expect(findProseMirrorMatches(editor.state.doc, 'worldhello')).toHaveLength(0);
   });
 
   it('leaves the side information folded in Write alone: slide summaries and study cards', () => {
-    const editor = new Editor({
-      extensions: [
-        StarterKit.configure({ heading: false }),
-        HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      ],
-      content: markdownToTiptap(
-        [
-          '## Plants',
-          '',
-          'Leaves catch the light.',
-          '',
-          '### Where does it happen? {[quiz]}',
-          '',
-          '- [ ] In the roots',
-          '- [x] In the leaves',
-          '',
-          '## Water',
-          '',
-          'Roots drink from the leaves of grass.',
-        ].join('\n'),
-      ),
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        extensions: [
+          StarterKit.configure({ heading: false }),
+          HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
+        ],
+        content: markdownToTiptap(
+          [
+            '## Plants',
+            '',
+            'Leaves catch the light.',
+            '',
+            '### Where does it happen? {[quiz]}',
+            '',
+            '- [ ] In the roots',
+            '- [x] In the leaves',
+            '',
+            '## Water',
+            '',
+            'Roots drink from the leaves of grass.',
+          ].join('\n'),
+        ),
+      }),
+    );
     // "leaves" appears in the section's text, the card, and the next section.
     expect(findProseMirrorMatches(editor.state.doc, 'leaves')).toHaveLength(2);
     expect(findProseMirrorMatches(editor.state.doc, 'In the roots')).toHaveLength(0);
@@ -81,12 +84,13 @@ describe('Find model', () => {
   it('decorates every WYSIWYG match and marks the selected one separately', () => {
     const element = document.createElement('div');
     document.body.append(element);
-    const editor = new Editor({
-      element,
-      extensions: [StarterKit, FindHighlightExtension],
-      content: '<p>Alpha alpha ALPHA</p>',
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        element,
+        extensions: [StarterKit, FindHighlightExtension],
+        content: '<p>Alpha alpha ALPHA</p>',
+      }),
+    );
 
     expect(updateTiptapFindHighlights(editor, 'alpha', 1)).toBe(3);
     expect(element.querySelectorAll('.squisq-find-match')).toHaveLength(3);
@@ -120,12 +124,13 @@ describe('Find model', () => {
   it('moves the editor selection to the current match only when asked', () => {
     const element = document.createElement('div');
     document.body.append(element);
-    const editor = new Editor({
-      element,
-      extensions: [StarterKit, FindHighlightExtension],
-      content: '<p>one two one</p>',
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        element,
+        extensions: [StarterKit, FindHighlightExtension],
+        content: '<p>one two one</p>',
+      }),
+    );
     const before = editor.state.selection.from;
 
     updateTiptapFindHighlights(editor, 'one', 1);
@@ -138,11 +143,12 @@ describe('Find model', () => {
   });
 
   it('replaces the current match and moves past the inserted text', () => {
-    const editor = new Editor({
-      extensions: [StarterKit, FindHighlightExtension],
-      content: '<p>a b a b a</p>',
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        extensions: [StarterKit, FindHighlightExtension],
+        content: '<p>a b a b a</p>',
+      }),
+    );
 
     // A replacement that contains the query must not be matched again in
     // place: both `a`s of the inserted `aa` are skipped.
@@ -152,11 +158,12 @@ describe('Find model', () => {
   });
 
   it('replaces every match in a single undoable step', () => {
-    const editor = new Editor({
-      extensions: [StarterKit, FindHighlightExtension],
-      content: '<p>Hello <strong>wide</strong> world, hello again</p>',
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        extensions: [StarterKit, FindHighlightExtension],
+        content: '<p>Hello <strong>wide</strong> world, hello again</p>',
+      }),
+    );
 
     expect(replaceAllTiptapFindMatches(editor, 'hello', 'bye')).toBe(2);
     expect(editor.getText()).toBe('bye wide world, bye again');

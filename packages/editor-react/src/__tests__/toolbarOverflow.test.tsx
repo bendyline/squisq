@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorProvider } from '../EditorContext';
@@ -15,20 +12,10 @@ const ROW_HEIGHT = 28;
 const DEFAULT_LANE_WIDTH = 200;
 
 function rect(left: number, right: number): DOMRect {
-  return {
-    x: left,
-    y: 0,
-    left,
-    right,
-    top: 0,
-    bottom: ROW_HEIGHT,
-    width: right - left,
-    height: ROW_HEIGHT,
-    toJSON: () => ({}),
-  } as DOMRect;
+  return new DOMRect(left, 0, right - left, ROW_HEIGHT);
 }
 
-const EMPTY_RECT = { ...rect(0, 0), bottom: 0, height: 0 } as DOMRect;
+const EMPTY_RECT = new DOMRect();
 
 /** The lane's buttons, in their laid-out order. */
 function laneButtons(element: Element): HTMLElement[] {
@@ -274,15 +261,28 @@ describe('<Toolbar> menu dismissal', () => {
     expect(document.querySelector('.squisq-insert-menu')).not.toBeNull();
   });
 
-  it('closes the Insert menu even when the pressed element stops propagation', () => {
+  it.each([
+    ['Insert menu', '.squisq-insert-menu', openInsertMenu],
+    [
+      'View menu',
+      '[role="menu"][aria-label="View"]',
+      () => fireEvent.click(screen.getByRole('button', { name: /^View: / })),
+    ],
+    [
+      'emoji picker',
+      '.squisq-emoji-picker',
+      () => fireEvent.click(within(openInsertMenu()).getByRole('menuitem', { name: /Emoji/ })),
+    ],
+  ])('closes the %s even when the pressed element stops propagation', (_name, selector, open) => {
     renderToolbar();
-    openInsertMenu();
+    open();
+    expect(document.querySelector(selector)).not.toBeNull();
     const block = canvas();
     block.addEventListener('pointerdown', (event) => event.stopPropagation());
 
     fireEvent.pointerDown(block);
 
-    expect(document.querySelector('.squisq-insert-menu')).toBeNull();
+    expect(document.querySelector(selector)).toBeNull();
   });
 
   it('closes the overflow menu on a pointer press outside it', () => {

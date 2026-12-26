@@ -110,7 +110,9 @@ typo easy to spot.
 
 In the stored JSON (see below), a layer can also carry a `repeat` setting that draws it once per
 item — a thumbnail for every image in the body, a row for every list item or child heading —
-filled with `{item}`, `{item:src}` (an image's address), and `{index}` (its number).
+filled with `{item}`, `{item:src}` (an image's address), and `{index}` (its number). Its `gap` is
+the space between the copies, in the same unit as the layer's size; copies sized in percent sit 2%
+apart when you leave it out.
 
 A custom template draws exactly what you designed. Colors and fonts set on its layers stay fixed
 when you change the document's [theme](themes.md), so pick them to suit the themes you use. In
@@ -144,7 +146,8 @@ at the top of this page. For each template:
 Inside the layers, full property names (`type`, `position`, `content`, `fontSize`) and their
 short codes (`ty`, `po`, `ct`, `fz`) both work; the editor writes the short codes when it saves.
 Positions are percentages of the slide. A template that doesn't validate is ignored, and blocks
-that ask for it are shown with a fallback layout instead.
+that ask for it are shown with a fallback layout instead. It stays in the file when you save
+another template.
 
 ## Layouts from PowerPoint
 

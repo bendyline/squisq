@@ -4,16 +4,19 @@
  * rich-text block spacing.
  */
 
-import type {
-  TextLayer,
-  TextParagraph,
-  TextParagraphField,
-  TextStyle,
-} from '@bendyline/squisq/schemas';
+import type { TextLayer, TextParagraphField, TextStyle } from '@bendyline/squisq/schemas';
 import { splitIconMarkers } from '@bendyline/squisq/icon-marker';
 import { escapeXml } from '../ooxml/xmlUtils.js';
 import { fontAwesomeFace, fontAwesomeGlyph } from '../shared/fontAwesome.js';
-import { fillXml, lineXml, officeTypeface, parseCssColor, solidColorXml } from './drawingXml.js';
+import {
+  fillXml,
+  lineXml,
+  officeTypeface,
+  parseCssColor,
+  solidColorXml,
+  textLinkXml,
+  type LinkTarget,
+} from './drawingXml.js';
 import {
   EMU_PER_CANVAS_PX,
   resolveLayerRect,
@@ -32,6 +35,7 @@ import {
   measurableText,
   wrapByChars,
 } from './textFit.js';
+import { splitAtLinks, type LinkedParagraph, type TextLink } from './textLinks.js';
 import { listParagraphXml, planListParagraphs, type ListParagraphPlan } from './textLists.js';
 
 export function buildLayerTextShape(
@@ -192,7 +196,7 @@ export function buildLayerTextShape(
  * 960pt width, so one canvas px is half a point — for text sizes and
  * paragraph spacing alike.
  */
-const TEXT_PX_TO_CENTIPOINTS = 50;
+export const TEXT_PX_TO_CENTIPOINTS = 50;
 
 /**
  * PowerPoint's single line spacing is the font's own line height — about
@@ -224,7 +228,7 @@ interface StructuredParagraphOptions {
  * the player's rich text draws there — rather than empty lines.
  */
 function buildStructuredParagraphs(
-  paragraphs: readonly TextParagraph[],
+  paragraphs: readonly LinkedParagraph[],
   style: TextStyle,
   align: string,
   options: StructuredParagraphOptions,
@@ -241,6 +245,7 @@ function buildStructuredParagraphs(
         list: plans[index],
         indentPx: options.indentPx,
         fields: paragraph.fields,
+        links: paragraph.links,
       });
     })
     .join('');
@@ -253,6 +258,8 @@ interface LayerParagraphOptions {
   indentPx?: number;
   /** Ranges of the text that are live values (a header/footer's slide number or date). */
   fields?: readonly TextParagraphField[];
+  /** Ranges of the text that are links, in order. */
+  links?: readonly TextLink[];
 }
 
 /**
@@ -294,14 +301,14 @@ function buildLayerTextParagraph(
     10000,
     Math.round(((style.lineHeight ?? 1.4) / OFFICE_SINGLE_LINE_EM) * 100000),
   );
-  const lineRuns = (line: string): string =>
+  const lineRuns = (line: string, link?: LinkTarget): string =>
     splitIconMarkers(line)
       .map((run) => {
         if (run.type === 'text') {
           if (!run.text) return '';
           return (
             `<a:r><a:rPr ${textRunProperties}>${solidColorXml(color)}` +
-            `<a:latin typeface="${escapeXml(typeface)}"/></a:rPr>` +
+            `<a:latin typeface="${escapeXml(typeface)}"/>${textLinkXml(link)}</a:rPr>` +
             `<a:t>${escapeXml(run.text)}</a:t></a:r>`
           );
         }
@@ -311,10 +318,14 @@ function buildLayerTextParagraph(
         const iconTypeface = fontAwesomeFace(run.family).typeface;
         return (
           `<a:r><a:rPr lang="en-US" dirty="0" sz="${size}">${solidColorXml(color)}` +
-          `<a:latin typeface="${escapeXml(iconTypeface)}"/></a:rPr>` +
+          `<a:latin typeface="${escapeXml(iconTypeface)}"/>${textLinkXml(link)}</a:rPr>` +
           `<a:t>${escapeXml(glyph)}</a:t></a:r>`
         );
       })
+      .join('');
+  const textRuns = (start: number, end: number): string =>
+    splitAtLinks(text, start, end, options.links)
+      .map((part) => lineRuns(part.text, part.target))
       .join('');
   // Live values are fields, which PowerPoint keeps current; the text around
   // them is ordinary runs. (A paragraph with fields is one line.)
@@ -324,20 +335,28 @@ function buildLayerTextParagraph(
     for (const field of [...fields].sort((a, b) => a.start - b.start)) {
       const office = officeField(field);
       if (!office || field.start < last) continue;
-      out += lineRuns(text.slice(last, field.start));
+      out += textRuns(last, field.start);
       out +=
         `<a:fld id="${office.id}" type="${office.type}"><a:rPr ${textRunProperties}>` +
         `${solidColorXml(color)}<a:latin typeface="${escapeXml(typeface)}"/></a:rPr>` +
         `<a:t>${escapeXml(text.slice(field.start, field.end))}</a:t></a:fld>`;
       last = field.end;
     }
-    return out + lineRuns(text.slice(last));
+    return out + textRuns(last, text.length);
   };
+  let lineStart = 0;
   // A `\n` inside one paragraph is a line break, not a new paragraph — a
   // new paragraph would give a list item's second line its own bullet.
   const runs = options.fields?.length
     ? fieldRuns(options.fields)
-    : text.split('\n').map(lineRuns).join(`<a:br><a:rPr ${textRunProperties}/></a:br>`);
+    : text
+        .split('\n')
+        .map((line) => {
+          const start = lineStart;
+          lineStart += line.length + 1;
+          return textRuns(start, start + line.length);
+        })
+        .join(`<a:br><a:rPr ${textRunProperties}/></a:br>`);
   const spaceBefore = Math.round((options.spaceBefore ?? 0) * TEXT_PX_TO_CENTIPOINTS);
   const { attributes, bullet } = options.list
     ? listParagraphXml(options.list, options.indentPx ?? style.fontSize * LIST_INDENT_EM)

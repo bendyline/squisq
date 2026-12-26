@@ -21,6 +21,8 @@ function bigTableMarkdown(rows: number): string {
     '| -- | ------ |',
   ];
   for (let i = 0; i < rows; i++) lines.push(`| T${i} | ${i * 3} |`);
+  lines.push('', '## Formulas {[dataTable sheet=Data anchor=B2 role=formulas]}', '');
+  lines.push('| B | C |', '| - | - |', '|   |   |', '|   | =1-1 |');
   lines.push('', '## Summary {[dataTable sheet=Data anchor=F2]}', '');
   lines.push('| Metric | Value |', '| ------ | ----- |', '| Total  | 42    |', '');
   return lines.join('\n');
@@ -67,6 +69,7 @@ describe('xlsxToContainer', () => {
     const container = await xlsxToContainer(bytes, { sourceName: 'small.xlsx' });
 
     const viaContainer = await readDoc(container);
+    expect(viaContainer).toContain('role=formulas');
     const viaDoc = stringifyMarkdown(await xlsxToMarkdownDoc(bytes));
     expect(viaContainer).toBe(viaDoc);
 
@@ -149,7 +152,7 @@ describe('csvToContainer', () => {
     expect(doc.blocks[0].templateOverrides?.src).toBe(
       'q3-transactions_files/data/Q3 Transactions.csv',
     );
-    expect(markdown).not.toContain('| Id | Amount |');
+    expect(markdown).not.toMatch(/\| Id\s+\| Amount/);
 
     const sidecar = await container.readFile('q3-transactions_files/data/Q3 Transactions.csv');
     expect(new TextDecoder().decode(sidecar!)).toBe(source);
@@ -174,6 +177,55 @@ describe('csvToContainer', () => {
     expect(resolved.blocks[0].templateData?.rows).toEqual([
       ['North', '1200'],
       ['South', '900'],
+    ]);
+  });
+
+  it.each([
+    ['a.csv', 'City;Pop\r\n"Austin, TX";1\r\n', { delimiter: ';' }],
+    ['a.tsv', 'City,Pop\r\n"Austin, TX",1\r\n', { delimiter: ',' }],
+    ['a.csv', 'City\tPop\r\nAustin, TX\t1\r\n', { delimiter: '\t' }],
+  ])(
+    'reads a spilled %s with the delimiter it was imported with',
+    async (sourceName, csv, opts) => {
+      const container = await csvToContainer(csv, { sourceName, sidecar: 'always', ...opts });
+      const { doc: resolved } = await resolveDataReferences(
+        markdownToDoc(parseMarkdown(await readDoc(container))),
+        container,
+        { readers: defaultDataReaders() },
+      );
+      expect(resolved.blocks[0].templateData?.headers).toEqual(['City', 'Pop']);
+      expect(resolved.blocks[0].templateData?.rows).toEqual([['Austin, TX', '1']]);
+    },
+  );
+
+  it('keeps the bytes of text in another encoding when it changes the delimiter', async () => {
+    // Windows-1252, as Excel saves a CSV in much of Europe: 0xE9 is an e-acute.
+    const bytes = Uint8Array.from('Caf\u00e9;Prix\r\nCr\u00e8me, froide;3\r\n', (c) =>
+      c.charCodeAt(0),
+    );
+    const container = await csvToContainer(bytes.buffer, {
+      sourceName: 'a.csv',
+      sidecar: 'always',
+      delimiter: ';',
+    });
+    const stored = new Uint8Array((await container.readFile('a_files/data/a.csv'))!);
+    expect(String.fromCharCode(...stored)).toBe('Caf\u00e9,Prix\r\n"Cr\u00e8me, froide",3\r\n');
+  });
+
+  it('marks a spilled headerless CSV as having no header row', async () => {
+    const container = await csvToContainer('1,2\n3,4\n', {
+      sourceName: 'a.csv',
+      sidecar: 'always',
+      hasHeader: false,
+    });
+    const { doc: resolved } = await resolveDataReferences(
+      markdownToDoc(parseMarkdown(await readDoc(container))),
+      container,
+      { readers: defaultDataReaders() },
+    );
+    expect(resolved.blocks[0].templateData?.rows).toEqual([
+      ['1', '2'],
+      ['3', '4'],
     ]);
   });
 });

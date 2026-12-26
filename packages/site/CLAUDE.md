@@ -37,11 +37,25 @@ site/                   # squisq-site (dev/demo, not published)
                         #   embedded media AND data sidecars ride along into the editor
                         #   workspace. Opening a CSV/TSV always sidecars (the file IS the
                         #   content: doc = one {[dataTable src=…]} reference); XLSX keeps
-                        #   the size threshold; .tsv rides the CSV importer with a tab
-                        #   delimiter; .parquet synthesizes the sidecar container directly
+                        #   the size threshold; .tsv rides the CSV importer; .parquet
+                        #   synthesizes the sidecar container directly
+    exportPreparation.ts # What an export renders: prepareRenderedDoc reads in the document's
+                        #   files (video lengths, narration, data rows), prepareVideoExportDoc
+                        #   then projects it with buildPreviewDoc like the preview
+    exportHelpers.ts    # Collecting pictures, sound and the Content Zip. Every export takes an
+                        #   onWarning: a file it cannot include is always named to the author
+    exportDiagrams.ts   # Diagram pictures and data tables for formats that cannot draw them.
+                        #   Pictures take the theme of the page they go on
+    plainHtmlExport.ts  # Script-free HTML: one page, a page with its files, linked pages
+    quickDownload.ts    # The Download menu's files (the Export dialog builds its own from the
+                        #   same helpers)
     ImportProgressModal.tsx # Staged progress + failure dialog shown during those imports
-    pdfWorker.ts        # One-time pdfjs worker registration (shared by import + export)
+    pdfWorker.ts        # One-time pdfjs worker registration, for PDF import
     ffmpegWasmConfig.ts # Same-origin ffmpeg.wasm core URLs used by MP4/GIF export
+    swatches/, deckReview/, crossBrowser/ # Pages the visual review scripts open and capture;
+                        #   reviewWaits.ts is what all three wait for first
+  public/fonts/         # Self-hosted theme fonts: a face for every curated font stack, credited
+                        #   in NOTICE.md (siteFonts.test.ts checks both)
   vite.config.ts        # Serves/copies the pinned ffmpeg core for browser export
 ```
 

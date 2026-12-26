@@ -32,6 +32,16 @@ describe('haversineDistance', () => {
   });
 });
 
+describe('haversineDistance between opposite points', () => {
+  it('is half the circumference, never NaN', () => {
+    for (let i = 0; i < 2000; i++) {
+      const from = { lat: ((i * 7.13) % 180) - 90, lng: ((i * 13.37) % 180) - 180 };
+      const to = { lat: -from.lat, lng: from.lng + 180 };
+      expect(haversineDistance(from, to)).toBeCloseTo(20015.09, 1);
+    }
+  });
+});
+
 describe('calculateBearing', () => {
   it('returns ~0 for due north', () => {
     const from = { lat: 0, lng: 0 };

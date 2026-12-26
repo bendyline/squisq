@@ -185,6 +185,15 @@ describe("ImageLayer framing from the photo's shape", () => {
     expect(container.querySelector('[data-image-framing="whole"]')).toBeNull();
   });
 
+  it('frames a photo whose query names an SVG', () => {
+    const src = 'standing-query.jpg?name=logo.svg';
+    rememberImageAspect(`/media/${src}`, 1000, 1500);
+    expect(renderLayer(photo(src)).querySelector('[data-image-framing="whole"]')).not.toBeNull();
+    rememberImageAspect('/media/drawing.svg?v=2', 1000, 1500);
+    const drawing = renderLayer(photo('drawing.svg?v=2'));
+    expect(drawing.querySelector('[data-image-framing="whole"]')).toBeNull();
+  });
+
   it('shows a standing portrait whole over a blurred, darkened copy of itself', () => {
     rememberImageAspect('/media/standing.jpg', 1000, 1500);
     const container = renderLayer(
@@ -319,6 +328,28 @@ describe('measureDocImageAspects', () => {
       DEFAULT_INTERACTIVE_RESOURCE_POLICY,
     );
     expect(knownImageAspect('data:image/jpeg;base64,tall-cabinet-card.jpg')).toBeCloseTo(600 / 900);
+  });
+
+  it('measures a photo whose query names an SVG, and no SVG', async () => {
+    class LoadingImage {
+      onload: (() => void) | null = null;
+      naturalWidth = 600;
+      naturalHeight = 900;
+      set src(_url: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', LoadingImage);
+    const provider = { resolveUrl: async (path: string) => `data:image/jpeg;base64,${path}` };
+    const layers = [photo('crest.jpg?name=logo.svg'), photo('crest.svg?v=3')];
+    await measureDocImageAspects(
+      [{ id: 'a', startTime: 0, duration: 5, audioSegment: 0, layers }] as never,
+      provider as never,
+      '/',
+      DEFAULT_INTERACTIVE_RESOURCE_POLICY,
+    );
+    expect(knownImageAspect('data:image/jpeg;base64,crest.jpg?name=logo.svg')).toBeCloseTo(2 / 3);
+    expect(knownImageAspect('data:image/jpeg;base64,crest.svg?v=3')).toBeUndefined();
   });
 
   function photo(src: string): ImageLayerType {

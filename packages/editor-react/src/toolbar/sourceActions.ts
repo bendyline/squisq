@@ -4,18 +4,20 @@
  * What a toolbar action does in the Source view: it types the Markdown for
  * the action. With text selected, an inline action wraps it and a block
  * action prefixes each selected line; with none, the action inserts
- * placeholder text and puts the caret where the author fills it in.
+ * placeholder text and puts the caret where the author fills it in. A new block
+ * (chart, diagram, layout) never takes the place of selected text.
  *
  * Link is the exception: it opens the link dialog rather than typing, so
  * {@link applySourceAction} returns what the dialog should open with and the
  * toolbar, which owns the dialog, opens it.
  *
- * Plain functions over Monaco's editor (types only: no runtime import), kept
- * out of Toolbar.tsx, which is at its line budget.
+ * Plain functions over Monaco's editor (types only: no runtime import).
  */
 
-import type { IRange, editor as MonacoEditor } from 'monaco-editor';
+import type { IPosition, IRange, editor as MonacoEditor } from 'monaco-editor';
 import { alertMarkerLine, type MarkdownAlertKind } from '@bendyline/squisq/markdown';
+import { escapeLinkLabel, formatLinkDestination } from '../markdownDestination';
+import { splitLinkDestination } from '../markdownLinks';
 import { chartStarterMarkdown, DEFAULT_CHART_TYPE } from '../chart/chartTypes';
 import { sourceWikiLink, type WikiLinkEdit } from '../wikiLinkEditing';
 import {
@@ -26,6 +28,7 @@ import {
   TREE_STARTER_MARKDOWN,
 } from './sceneBlockInserts';
 import { TASK_LIST_MARKDOWN } from './toolbarButtons';
+import { blockInsertionPoint, joinBlockAt } from '../sourceEdits';
 
 /** What the link dialog opens with when Link is chosen in the Source view. */
 export interface SourceLinkRequest {
@@ -36,8 +39,34 @@ export interface SourceLinkRequest {
   wikiModel?: MonacoEditor.ITextModel;
   initialText: string;
   initialUrl: string;
+  /** The title of the link being edited, which the dialog does not show. */
+  title?: string;
   /** The `[text](url)` under the caret to replace; null uses the selection. */
   rawRange: IRange | null;
+}
+
+/** An inline link in one line of source: its text, then its destination and title. */
+const SOURCE_LINK_RE =
+  /\[((?:\\.|[^[\]\\]|\[[^[\]]*\])*)\]\((<[^<>]*>[^)]*|(?:\\.|[^()\\]|\([^()]*\))*)\)/g;
+
+/** Whether every bracket in `text` that is not escaped has its partner. */
+function bracketsBalance(text: string): boolean {
+  let depth = 0;
+  for (const [token] of text.matchAll(/\\.|[[\]]/g)) {
+    if (token === '[') depth++;
+    else if (token === ']' && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/**
+ * `[text](url "title")` for the Source view. `text` is Markdown the author
+ * wrote, so it is escaped only when its brackets would break the link.
+ */
+export function sourceLinkMarkdown(text: string, url: string, title?: string): string {
+  const label = bracketsBalance(text) ? text : escapeLinkLabel(text);
+  const suffix = title ? ` "${title.replace(/[\\"]/g, '\\$&')}"` : '';
+  return `[${label}](${formatLinkDestination(url)}${suffix})`;
 }
 
 /** An alert as Markdown, on lines of its own, saying `text`. */
@@ -75,6 +104,66 @@ export function insertSourceAlert(
   });
   monacoEditor.revealPositionInCenterIfOutsideViewport({ lineNumber, column });
   monacoEditor.focus();
+}
+
+/**
+ * Insert a new block's Markdown at the caret, as one undoable edit, and put the
+ * caret under it. Selected text is kept: the block goes after the one the
+ * selection ends in, where the Write view puts it.
+ */
+export function insertSourceBlock(monacoEditor: MonacoEditor.ICodeEditor, markdown: string): void {
+  const selection = monacoEditor.getSelection();
+  const model = monacoEditor.getModel();
+  if (!selection || !model) return;
+  const { endLineNumber, endColumn } = selection;
+  let range: IRange = selection;
+  let text = markdown;
+  if (selection.isEmpty()) {
+    // A blank line keeps the rest of the line out of the block: a chart's data
+    // table would take it as a row.
+    if (
+      model
+        .getLineContent(endLineNumber)
+        .slice(endColumn - 1)
+        .trim()
+    )
+      text += '\n';
+  } else {
+    const source = model.getValue();
+    const lastSelected = model.getOffsetAt({ lineNumber: endLineNumber, column: endColumn }) - 1;
+    const { offset } = blockInsertionPoint(source, lastSelected, 'afterBlock');
+    const edit = joinBlockAt(source, offset, markdown);
+    const from = model.getPositionAt(edit.start);
+    const to = model.getPositionAt(edit.end);
+    range = {
+      startLineNumber: from.lineNumber,
+      startColumn: from.column,
+      endLineNumber: to.lineNumber,
+      endColumn: to.column,
+    };
+    text = edit.text;
+  }
+  monacoEditor.executeEdits('toolbar', [{ range, text }]);
+  // Counted in lines: a CRLF file has longer offsets.
+  const caret = {
+    lineNumber: range.startLineNumber + text.trimEnd().split('\n').length,
+    column: 1,
+  };
+  monacoEditor.setPosition(caret);
+  monacoEditor.revealPositionInCenterIfOutsideViewport(caret);
+  monacoEditor.focus();
+}
+
+/**
+ * Where typing `text` at `start` leaves the caret. Counted in lines: a CRLF
+ * file has longer offsets.
+ */
+export function positionAfter(start: IPosition, text: string): IPosition {
+  const lines = text.split('\n');
+  const last = lines[lines.length - 1]!.length;
+  return lines.length === 1
+    ? { lineNumber: start.lineNumber, column: start.column + last }
+    : { lineNumber: start.lineNumber + lines.length - 1, column: last + 1 };
 }
 
 /**
@@ -205,16 +294,15 @@ export function applySourceAction(
       const lineNumber = selection.startLineNumber;
       const lineText = model.getLineContent(lineNumber);
       const cursorCol = selection.startColumn;
-      const linkRe = /\[([^\]]*)\]\(([^)]*)\)/g;
-      let match: RegExpExecArray | null;
-      let existing: { text: string; url: string; range: IRange } | null = null;
-      while ((match = linkRe.exec(lineText)) !== null) {
-        const startCol = match.index + 1; // 1-based
+      let existing: { text: string; url: string; title: string | null; range: IRange } | null =
+        null;
+      for (const match of lineText.matchAll(SOURCE_LINK_RE)) {
+        const startCol = (match.index ?? 0) + 1; // 1-based
         const endCol = startCol + match[0].length;
         if (cursorCol >= startCol && cursorCol <= endCol) {
           existing = {
-            text: match[1],
-            url: match[2],
+            text: match[1]!,
+            ...splitLinkDestination(match[2]!),
             range: {
               startLineNumber: lineNumber,
               startColumn: startCol,
@@ -230,6 +318,7 @@ export function applySourceAction(
         mode: existing ? 'update' : 'insert',
         initialText: existing ? existing.text : hasSelection ? selectedText : '',
         initialUrl: existing ? existing.url : '',
+        title: existing?.title ?? undefined,
         rawRange: existing ? existing.range : null,
       };
     }
@@ -245,45 +334,17 @@ export function applySourceAction(
       newCursorOffset = replacement.length;
       break;
     }
-    case 'chart': {
-      // Default chart starter: annotated heading + sample table.
-      replacement = chartStarterMarkdown(DEFAULT_CHART_TYPE);
-      newCursorOffset = replacement.length;
-      break;
-    }
-    case 'diagram': {
-      // A diagram is an ASCII-art code fence; the WYSIWYG view
-      // renders its editable canvas, preview renders it as a slide.
-      replacement = DIAGRAM_STARTER_MARKDOWN;
-      newCursorOffset = replacement.length;
-      break;
-    }
-    case 'complexdiagram': {
-      replacement = MERMAID_STARTER_MARKDOWN;
-      newCursorOffset = replacement.length;
-      break;
-    }
-    case 'tree': {
-      replacement = TREE_STARTER_MARKDOWN;
-      newCursorOffset = replacement.length;
-      break;
-    }
-    case 'timeline': {
-      replacement = TIMELINE_STARTER_MARKDOWN;
-      newCursorOffset = replacement.length;
-      break;
-    }
-    case 'drawing': {
-      replacement = '\n## Drawing {[drawing]}\n';
-      newCursorOffset = replacement.length;
-      break;
-    }
-    case 'layout': {
-      // Seed a starter text layer (a child sub-block) so it isn't blank.
-      replacement = LAYOUT_STARTER_MARKDOWN;
-      newCursorOffset = replacement.length;
-      break;
-    }
+    // New blocks share their starters with the document that has no Monaco
+    // editor yet.
+    case 'chart':
+    case 'diagram':
+    case 'complexdiagram':
+    case 'tree':
+    case 'timeline':
+    case 'drawing':
+    case 'layout':
+      insertSourceBlock(monacoEditor, appendedSourceMarkdown(id));
+      return null;
   }
 
   // Apply the edit via Monaco's executeEdits for proper undo support
@@ -292,11 +353,9 @@ export function applySourceAction(
 
   // If no selection, move the cursor to the command's preferred edit point.
   if (!hasSelection && newCursorOffset > 0) {
-    const startPos = model.getPositionAt(
-      model.getOffsetAt(range.getStartPosition()) + newCursorOffset,
-    );
-    monacoEditor.setPosition(startPos);
-    monacoEditor.revealPositionInCenterIfOutsideViewport(startPos);
+    const caret = positionAfter(range.getStartPosition(), replacement.slice(0, newCursorOffset));
+    monacoEditor.setPosition(caret);
+    monacoEditor.revealPositionInCenterIfOutsideViewport(caret);
   }
 
   monacoEditor.focus();
@@ -308,6 +367,8 @@ export function applySourceAction(
  * has no Monaco editor to type into; empty when the action has none.
  */
 export function appendedSourceMarkdown(id: string): string {
+  const level = Number(/^h([1-6])$/.exec(id)?.[1] ?? 0);
+  if (level) return `\n${'#'.repeat(level)} Heading ${level}\n`;
   switch (id) {
     case 'bold':
       return '**bold text**';
@@ -321,12 +382,6 @@ export function appendedSourceMarkdown(id: string): string {
       return '<sub>2</sub>';
     case 'code':
       return '`code`';
-    case 'h1':
-      return '\n# Heading 1\n';
-    case 'h2':
-      return '\n## Heading 2\n';
-    case 'h3':
-      return '\n### Heading 3\n';
     case 'quote':
       return '\n> Quote\n';
     case 'ul':

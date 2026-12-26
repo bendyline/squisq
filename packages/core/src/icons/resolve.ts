@@ -17,6 +17,7 @@
 
 import { ICONS } from './iconData.js';
 import type { IconEntry, IconFamily } from './iconData.js';
+import { isReservedAnnotationToken } from '../doc/templates/templateNames.js';
 
 // Index built once per module: name → IconEntry[]. Multi-entry buckets
 // indicate cross-family collisions that require a qualified token.
@@ -37,10 +38,8 @@ const FAMILY_PREFIXES: Record<string, IconFamily> = {
 };
 
 /**
- * True when a token looks like an icon reference. Used by the markdown
- * parser to decide whether a `{[…]}` body in a heading is worth probing
- * (the heading-template path already extracted the trailing annotation
- * by the time inline detection runs).
+ * True when a token is spelled like an icon reference; {@link resolveIcon}
+ * rejects anything else.
  */
 export function looksLikeIconToken(token: string): boolean {
   return /^[a-zA-Z0-9_:-]+$/.test(token);
@@ -71,15 +70,20 @@ export function resolveIcon(token: string): IconEntry | null {
 
 /**
  * The canonical "shortest unambiguous" token for an icon — bare if the
- * name is unique, otherwise the qualified form. Used when serializing
+ * name is unique and not a block name such as `list`, which core reads as a
+ * block tag, otherwise the qualified form. Used when serializing
  * a resolved icon back to markdown so we don't gratuitously qualify
  * names that don't need it.
  */
 export function canonicalIconToken(entry: IconEntry): string {
-  const bucket = BY_NAME.get(entry.name);
-  if (bucket && bucket.length === 1) return entry.name;
-  return `fa-${entry.family}:${entry.name}`;
+  return isReservedAnnotationToken(entry.name) ? qualifiedToken(entry) : uniqueName(entry);
 }
+
+const qualifiedToken = (entry: IconEntry) => `fa-${entry.family}:${entry.name}`;
+
+/** The bare name if only one family has it, otherwise the qualified form. */
+const uniqueName = (entry: IconEntry) =>
+  BY_NAME.get(entry.name)?.length === 1 ? entry.name : qualifiedToken(entry);
 
 /**
  * Render the icon's Unicode codepoint as a single-character string.
@@ -97,28 +101,40 @@ export function iconGlyph(entry: IconEntry): string {
 
 /** Single autocomplete suggestion. `score` ranks lower-is-better:
  *  0 = name starts-with query, 1 = name contains query,
- *  2 = keyword contains query. */
+ *  2 = keywords contain query, 3 = empty query. */
 export interface IconSuggestion {
   entry: IconEntry;
   token: string;
   score: number;
 }
 
+/** What to offer before the author has typed anything. */
+const COMMON_ICONS = (
+  'check xmark star heart circle-info circle-check circle-question triangle-exclamation lightbulb ' +
+  'bell flag bookmark thumbs-up user users envelope phone calendar clock location-dot house ' +
+  'magnifying-glass gear wrench lock key link globe cloud bolt fire leaf book pen file folder ' +
+  'image camera video music microphone chart-line chart-pie money-bill cart-shopping truck plane ' +
+  'car code database'
+).split(' ');
+
 /**
- * Rank icons against a partial token typed by the user. Used by the
+ * Rank icons against a partial token typed by the user; an empty one gets
+ * common icons, then the catalog in its own order. Used by the
  * Monaco completion provider in editor-react and re-exported so any
  * host can build its own typeahead.
  */
 export function suggestIcons(query: string, limit = 50): IconSuggestion[] {
   const q = query.trim().toLowerCase();
+  if (!q) {
+    const common = COMMON_ICONS.flatMap((name) => resolveIcon(`solid:${name}`) ?? []);
+    return [...new Set([...common, ...ICONS])]
+      .slice(0, limit)
+      .map((entry) => ({ entry, token: canonicalIconToken(entry), score: 3 }));
+  }
   const matches: IconSuggestion[] = [];
   for (const icon of ICONS) {
     let score = -1;
-    if (!q) {
-      // Empty query — surface a few common icons. We just walk in
-      // order; the limit cuts it off.
-      score = 3;
-    } else if (icon.name.startsWith(q)) {
+    if (icon.name.startsWith(q)) {
       score = 0;
     } else if (icon.name.includes(q)) {
       score = 1;
@@ -127,13 +143,11 @@ export function suggestIcons(query: string, limit = 50): IconSuggestion[] {
     }
     if (score < 0) continue;
     matches.push({ entry: icon, token: canonicalIconToken(icon), score });
-    if (matches.length > 400) break; // hard cap before sort
   }
-  matches.sort(
-    (a, b) =>
-      a.score - b.score || a.token.length - b.token.length || a.token.localeCompare(b.token),
-  );
+  matches.sort((a, b) => {
+    if (a.score !== b.score) return a.score - b.score;
+    const [nameA, nameB] = [uniqueName(a.entry), uniqueName(b.entry)];
+    return nameA.length - nameB.length || nameA.localeCompare(nameB);
+  });
   return matches.slice(0, limit);
 }
-
-export type { IconEntry, IconFamily };

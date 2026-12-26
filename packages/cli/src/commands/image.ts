@@ -12,7 +12,7 @@
  */
 
 import { mkdir } from 'node:fs/promises';
-import { dirname, basename, extname, resolve } from 'node:path';
+import { dirname, extname, resolve } from 'node:path';
 import type { Command } from 'commander';
 import type { Doc } from '@bendyline/squisq/schemas';
 import {
@@ -27,7 +27,8 @@ import {
   resolveDashboardDimensions,
   type DashboardResolutionId,
 } from '@bendyline/squisq-video';
-import { readInput } from '../util/readInput.js';
+import { fileWarnings } from '../util/inputDiagnostics.js';
+import { docForRender, inputBaseName, readInput } from '../util/readInput.js';
 import {
   applyTransformToDoc,
   assertValidThemeId,
@@ -35,9 +36,7 @@ import {
 } from '../util/applyTransformPipeline.js';
 import { renderDocToDashboardPng } from '../api.js';
 import { assertOutputsWritable } from '../util/outputGuard.js';
-
-/** Single source for the command's name so a rename is a one-line edit. */
-const IMAGE_COMMAND_NAME = 'image';
+import { clearProgress, writeProgress } from '../util/progressBar.js';
 
 const VALID_IMAGE_FORMATS = ['png'] as const;
 
@@ -67,7 +66,7 @@ interface ImageCommandOptions {
 export function registerImageCommand(program: Command): void {
   const resolutionIds = DASHBOARD_RESOLUTIONS.map((preset) => preset.id).join(', ');
   program
-    .command(IMAGE_COMMAND_NAME)
+    .command('image')
     .description("Render a squisq document's Dashboard to a PNG image")
     .argument('<input>', 'Path to .md/.json file, .zip/.dbk container, or folder')
     .argument('[output]', 'Output .png path (default: <input>.png)')
@@ -164,10 +163,7 @@ async function runImage(inputPath: string, opts: ImageCommandOptions): Promise<v
     await assertValidTransformStyle(opts.transform);
   }
 
-  // Determine output path
-  const inputBasename = basename(resolvedInput);
-  const inputExt = extname(inputBasename);
-  const baseName = inputExt ? inputBasename.slice(0, -inputExt.length) : inputBasename;
+  const baseName = await inputBaseName(resolvedInput);
   const outputPath = opts.output
     ? resolve(opts.output)
     : resolve(dirname(resolvedInput), `${baseName}.png`);
@@ -179,28 +175,17 @@ async function runImage(inputPath: string, opts: ImageCommandOptions): Promise<v
   console.error(`Reading: ${resolvedInput}`);
   const result = await readInput(resolvedInput);
   const { container } = result;
+  for (const warning of await fileWarnings(result, { data: true })) {
+    console.error(`  ⚠ ${warning}`);
+  }
 
   if (opts.theme) {
     await assertValidThemeId(opts.theme, result);
   }
 
   // ── Step 2: Get or parse Doc ────────────────────────────────────
-  let doc: Doc = result.doc;
-  if (result.markdownDoc) {
-    if (opts.autoTemplates === false) {
-      const { markdownToDoc, resolveAudioMapping, resolveDataReferences } =
-        await import('@bendyline/squisq/doc');
-      const { defaultDataReaders } = await import('@bendyline/squisq-formats/data');
-      const audioDoc = await resolveAudioMapping(
-        markdownToDoc(result.markdownDoc, { autoTemplates: false }),
-        container,
-      );
-      doc = (await resolveDataReferences(audioDoc, container, { readers: defaultDataReaders() }))
-        .doc;
-    }
-  } else {
-    console.error('Using pre-built Doc JSON');
-  }
+  let doc: Doc = await docForRender(result, opts);
+  if (!result.markdownDoc) console.error('Using pre-built Doc JSON');
 
   // Validate --layout against the layouts this document can actually use:
   // its own custom layouts (frontmatter) plus the built-ins.
@@ -227,22 +212,21 @@ async function runImage(inputPath: string, opts: ImageCommandOptions): Promise<v
     `Rendering dashboard PNG: ${dimensions.width}×${dimensions.height}, layout: ${requestedLayout ?? DASHBOARD_AUTO_LAYOUT_ID}, style: ${requestedStyle ?? 'document'}, title: ${titleReadout(opts.title)}`,
   );
 
-  // ── Step 3: Render via programmatic API ─────────────────────────
   const rendered = await renderDocToDashboardPng(doc, container, {
     outputPath,
-    ...(opts.resolution !== undefined
-      ? { resolution: opts.resolution as DashboardResolutionId }
-      : width !== undefined && height !== undefined
-        ? { width, height }
-        : {}),
+    resolution: opts.resolution as DashboardResolutionId | undefined,
+    width,
+    height,
     layout: requestedLayout,
     style: requestedStyle,
     title: opts.title,
     documentTitle: baseName,
     onProgress: (phase: string, percent: number) => writeProgress(phase, percent, 100),
-  });
+  }).finally(clearProgress);
 
-  clearProgress();
+  for (const warning of rendered.warnings) {
+    console.error(`  ⚠ ${warning}`);
+  }
   console.error(`  ✓ ${rendered.outputPath} (${rendered.width}×${rendered.height})`);
   console.error('Done.');
 }
@@ -256,19 +240,4 @@ async function runImage(inputPath: string, opts: ImageCommandOptions): Promise<v
 function titleReadout(title: boolean | undefined): string {
   if (title === undefined) return 'document';
   return title ? 'on' : 'off';
-}
-
-// ── Progress helpers ──────────────────────────────────────────────
-
-const BAR_WIDTH = 30;
-
-function writeProgress(label: string, current: number, total: number): void {
-  const pct = Math.min(100, Math.round((current / total) * 100));
-  const filled = Math.round((pct / 100) * BAR_WIDTH);
-  const bar = '█'.repeat(filled) + '░'.repeat(BAR_WIDTH - filled);
-  process.stderr.write(`\r  ${label}: ${bar} ${pct}%  `);
-}
-
-function clearProgress(): void {
-  process.stderr.write('\r' + ' '.repeat(80) + '\r');
 }

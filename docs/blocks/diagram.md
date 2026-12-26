@@ -134,7 +134,7 @@ The template reads these keys from the tag:
 | ------------- | ------------------------------------------------------ | ------------------------------------------------------ |
 | `title`       | Replaces the heading as the title; `title=""` hides it | Text                                                   |
 | `colorScheme` | Colors the nodes and lines from the theme's palette    | A theme color-scheme name, such as `blue` or `green`   |
-| `nodeShape`   | Node outline                                           | `rounded` (default), `pill`                            |
+| `nodeShape`   | Node outline                                           | `rounded` (default), `rect`, `pill`                    |
 | `lineStyle`   | Line pattern for every connection                      | `solid` (default), `dashed`, `dotted`                  |
 | `endStyle`    | Marker at the end of each arrow (default `arrow`)      | `arrow`, `open`, `diamond`, `circle`, `square`, `none` |
 | `startStyle`  | Marker at the start of every line (default `none`)     | `arrow`, `open`, `diamond`, `circle`, `square`, `none` |

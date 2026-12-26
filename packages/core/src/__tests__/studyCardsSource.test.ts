@@ -9,6 +9,7 @@ import {
   studyCardDraftFromMarkdown,
   studyCardDraftFromText,
   studyCardDraftOf,
+  studyCardDraftProblem,
   writeStudyCards,
   type StudyCardChange,
 } from '../doc/flashcards/studyCardsSource';
@@ -154,6 +155,49 @@ describe('what cannot be written', () => {
     ]);
     expect(written.cards.map((card) => card.question)).toEqual(['Fine?']);
     expect(written.result).not.toContain('Never written');
+  });
+
+  it('leaves out a card that would be cut short beside one already there with the same words', () => {
+    const source = writeStudyCards(DOC, [
+      add('water', flashcard('Which mode study flashcard?', 'Yes.')),
+    ]).result;
+    const written = writeStudyCards(source, [
+      add('water', flashcard('Which mode? {study=flashcard}', 'Yes.')),
+    ]);
+    expect(written.result).toBe(source);
+    expect(written.rejected).toEqual([
+      { change: 0, ownerId: 'water', message: expect.stringContaining('cannot end in {…}') },
+    ]);
+  });
+
+  it.each([
+    ['first', ['Which mode? {study=flashcard}', 'Which mode study flashcard?'], 0],
+    ['last', ['Which mode study flashcard?', 'Which mode? {study=flashcard}'], 1],
+  ])(
+    'reports the card that would be cut short and writes the other with the same words: %s',
+    (_place, questions, change) => {
+      const written = writeStudyCards(
+        DOC,
+        questions.map((question) => add('water', flashcard(question, 'Yes.'))),
+      );
+      expect(written.cards.map((card) => card.question)).toEqual(['Which mode study flashcard?']);
+      expect(written.rejected).toMatchObject([{ change, ownerId: 'water' }]);
+    },
+  );
+
+  it('says when a card’s passage key is not one, whichever kind it is', () => {
+    const passage = 'bad key!';
+    for (const card of [
+      flashcard('What?', 'That.', { passage }),
+      {
+        ...quiz('Which?', [
+          ['This', true],
+          ['That', false],
+        ]),
+        passage,
+      },
+    ])
+      expect(studyCardDraftProblem(card)).toBe('The card’s passage key is not valid.');
   });
 
   it('refuses a card with no answer, too few choices or not exactly one ticked', () => {

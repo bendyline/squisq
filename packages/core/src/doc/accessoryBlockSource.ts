@@ -65,7 +65,10 @@ export interface AccessoryBlockSource {
   nextHeadingIndex(index: number): number;
   /** Index of the node that ends a heading's block: the next heading at its level or shallower. */
   extentEndIndex(index: number): number;
-  /** Set or clear parameters on a block's heading tag; null when its heading cannot hold them. */
+  /**
+   * Set or clear parameters on a block's heading tag; null when its heading
+   * cannot hold them or already has them.
+   */
   headingEdit(block: Block, updates: Record<string, string | null>): SourceTextEdit | null;
   /** Remove a block's heading and everything under it. */
   deletion(block: Block): SourceTextEdit | null;
@@ -237,7 +240,8 @@ export function openAccessoryBlockSource(source: string): AccessoryBlockSource {
     return {
       start: offsetAt(at),
       end: offsetAt(at),
-      text: toEol(at < nodes.length ? `${body}\n\n` : `\n\n${body}\n`),
+      // `finish` ends the document's last line.
+      text: toEol(at < nodes.length ? `${body}\n\n` : `\n\n${body}`),
     };
   }
 
@@ -322,8 +326,7 @@ export function removeAccessoryBlocks(
     const edit = located.deletion(block);
     if (edit) edits.push(edit);
   }
-  const sorted = sortSourceTextEdits(edits);
-  return { edits: sorted, result: applySourceTextEdits(source, sorted) };
+  return located.finish(edits);
 }
 
 function markdownDocument(children: MarkdownBlockNode[]): MarkdownDocument {

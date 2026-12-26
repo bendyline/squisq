@@ -31,10 +31,11 @@ export function buildSegmentTitleMap(doc: Doc): Map<number, string> {
   for (let index = 0; index < doc.audio.segments.length; index++) {
     if (map.has(index)) continue;
     const name = doc.audio.segments[index].name;
-    if (name.includes('intro')) {
+    if (/^(?:\S*[-_\d])?intro$/i.test(name)) {
       map.set(index, 'Introduction');
-    } else if (name.includes('flight-context')) {
-      map.set(index, 'Flight Context');
+    } else if (/\s/.test(name)) {
+      // Written as a title, not as a file name: its hyphens belong to it.
+      map.set(index, name.charAt(0).toUpperCase() + name.slice(1));
     } else {
       const title = name
         .split('-')

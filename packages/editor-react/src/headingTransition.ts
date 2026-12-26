@@ -20,8 +20,6 @@
  */
 
 import {
-  matchTrailingTemplateAnnotation,
-  matchTrailingPandocAttr,
   parsePandocAttrTokens,
   serializePandocAttributes,
   tokenizeAttrTokens,
@@ -29,6 +27,7 @@ import {
   quoteAttrValue,
   type HeadingAttributes,
 } from '@bendyline/squisq/markdown';
+import { splitHeadingLine } from './headingTemplateLine';
 
 /** Raw (un-coerced) transition attribute values for one block. */
 export interface TransitionFields {
@@ -44,8 +43,6 @@ export const EMPTY_TRANSITION: TransitionFields = { type: '', direction: '', dur
 
 /** The three keys this module owns, in canonical emit order. */
 const TRANSITION_KEYS = ['transition', 'transitionDirection', 'transitionDuration'] as const;
-
-const HEADING_LINE_RE = /^(#{1,6}\s+)([\s\S]*)$/;
 
 // ============================================
 // params map ⇄ fields
@@ -83,40 +80,21 @@ function applyFieldsToParams(
   return out;
 }
 
-function removeFieldsFromAttrs(attrs: HeadingAttributes): HeadingAttributes {
-  if (!attrs.params) return attrs;
+function removeFieldsFromAttrs(attrs: HeadingAttributes): void {
+  if (!attrs.params) return;
   const params = applyFieldsToParams(attrs.params, EMPTY_TRANSITION);
   if (Object.keys(params).length > 0) attrs.params = params;
   else delete attrs.params;
-  return attrs;
 }
 
-/** Parse a bare `key=value …` token string into a params map. */
-function paramsFromTokenString(input: string, skipFirstToken: boolean): Record<string, string> {
-  const tokens = tokenizeAttrTokens(input);
+/** The `key=value` tokens of an annotation as a params map. */
+function paramsFromTokens(tokens: readonly string[]): Record<string, string> {
   const params: Record<string, string> = {};
-  for (const token of skipFirstToken ? tokens.slice(1) : tokens) {
+  for (const token of tokens) {
     const kv = splitKeyValueToken(token);
     if (kv) params[kv.key] = kv.value;
   }
   return params;
-}
-
-function templatePartsFromInner(inner: string | null | undefined): {
-  template: string | undefined;
-  params: Record<string, string>;
-} {
-  if (!inner) return { template: undefined, params: {} };
-  const tokens = tokenizeAttrTokens(inner);
-  const firstIsParam = tokens.length > 0 && tokens[0].indexOf('=') > 0;
-  const template = firstIsParam || tokens.length === 0 ? undefined : tokens[0];
-  const startIdx = template ? 1 : 0;
-  const params: Record<string, string> = {};
-  for (const token of tokens.slice(startIdx)) {
-    const kv = splitKeyValueToken(token);
-    if (kv) params[kv.key] = kv.value;
-  }
-  return { template, params };
 }
 
 function paramsToInner(params: Record<string, string>): string | null {
@@ -124,10 +102,7 @@ function paramsToInner(params: Record<string, string>): string | null {
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
-function templateAnnotationOrNull(
-  template: string | undefined,
-  params: Record<string, string>,
-): string | null {
+function templateAnnotationOrNull(template: string, params: Record<string, string>): string | null {
   const parts: string[] = [];
   if (template) parts.push(template);
   const paramInner = paramsToInner(params);
@@ -139,45 +114,6 @@ function templateAnnotationOrNull(
 // Heading line (Markdown / Monaco view)
 // ============================================
 
-interface SplitHeadingLine {
-  /** `## ` */
-  prefix: string;
-  /** Bare heading text (trailing whitespace stripped). */
-  text: string;
-  /** Inner of the trailing Pandoc `{…}` block, or null. */
-  pandocInner: string | null;
-  /** Verbatim trailing `{[…]}` template annotation (no leading space), or ''. */
-  templateText: string;
-}
-
-/**
- * Split a heading line into its prefix, bare text, and trailing annotation
- * blocks. Mirrors the peel-off order in `tiptapBridge` / core's parser:
- * the `{[…]}` template annotation sits at the very end, the Pandoc `{…}`
- * block just before it. Returns null when `line` is not a heading.
- */
-function splitHeadingLine(line: string): SplitHeadingLine | null {
-  const m = line.match(HEADING_LINE_RE);
-  if (!m) return null;
-  let rest = m[2];
-
-  let templateText = '';
-  const tm = matchTrailingTemplateAnnotation(rest);
-  if (tm) {
-    templateText = rest.slice(tm.index).trim();
-    rest = rest.slice(0, tm.index);
-  }
-
-  let pandocInner: string | null = null;
-  const pm = matchTrailingPandocAttr(rest);
-  if (pm) {
-    pandocInner = pm.inner;
-    rest = rest.slice(0, pm.index);
-  }
-
-  return { prefix: m[1], text: rest.replace(/\s+$/, ''), pandocInner, templateText };
-}
-
 /**
  * Read the transition fields off a heading line. Looks in both the Pandoc
  * `{…}` block (legacy) and the `{[…]}` template params (canonical),
@@ -185,11 +121,9 @@ function splitHeadingLine(line: string): SplitHeadingLine | null {
  * non-heading lines.
  */
 export function readHeadingLineTransition(line: string): TransitionFields {
-  const split = splitHeadingLine(line);
+  const split = splitHeadingLine(line.replace(/\r$/, ''));
   if (!split) return { ...EMPTY_TRANSITION };
-  const fromTemplate = split.templateText
-    ? templatePartsFromInner(stripTemplateBraces(split.templateText)).params
-    : {};
+  const fromTemplate = paramsFromTokens(split.params);
   const fromPandoc = split.pandocInner
     ? (parsePandocAttrTokens(split.pandocInner).params ?? {})
     : {};
@@ -203,7 +137,8 @@ export function readHeadingLineTransition(line: string): TransitionFields {
  * returned unchanged.
  */
 export function setHeadingLineTransition(line: string, next: TransitionFields): string {
-  const split = splitHeadingLine(line);
+  const lineEnd = line.endsWith('\r') ? '\r' : '';
+  const split = splitHeadingLine(line.slice(0, line.length - lineEnd.length));
   if (!split) return line;
   const attrs: HeadingAttributes = split.pandocInner
     ? parsePandocAttrTokens(split.pandocInner)
@@ -211,22 +146,13 @@ export function setHeadingLineTransition(line: string, next: TransitionFields): 
   removeFieldsFromAttrs(attrs);
   const pandoc = pandocBlockOrNull(attrs);
 
-  const templateParts = templatePartsFromInner(
-    split.templateText ? stripTemplateBraces(split.templateText) : null,
-  );
-  const templateParams = applyFieldsToParams(templateParts.params, next);
-  const template = templateAnnotationOrNull(templateParts.template, templateParams);
+  const templateParams = applyFieldsToParams(paramsFromTokens(split.params), next);
+  const template = templateAnnotationOrNull(split.template, templateParams);
 
   let out = split.prefix + split.text;
   if (pandoc) out += ` ${pandoc}`;
   if (template) out += ` ${template}`;
-  return out;
-}
-
-/** Strip the outer `{[` … `]}` from a verbatim template annotation. */
-function stripTemplateBraces(templateText: string): string {
-  const m = templateText.match(/^\{\[([\s\S]*)\]\}[\s\]}]*$/);
-  return m ? m[1] : templateText;
+  return out + lineEnd;
 }
 
 // ============================================
@@ -243,7 +169,7 @@ export function readBlockAttrsTransition(
   blockAttrsInner: string | null | undefined,
   templateParams: string | null | undefined,
 ): TransitionFields {
-  const fromTemplate = templateParams ? paramsFromTokenString(templateParams, false) : {};
+  const fromTemplate = paramsFromTokens(tokenizeAttrTokens(templateParams ?? ''));
   const fromPandoc = blockAttrsInner ? (parsePandocAttrTokens(blockAttrsInner).params ?? {}) : {};
   return fieldsFromParams({ ...fromTemplate, ...fromPandoc });
 }
@@ -269,7 +195,10 @@ export function setHeadingAttrsTransition(
   removeFieldsFromAttrs(attrs);
   const pandoc = pandocBlockOrNull(attrs);
 
-  const params = applyFieldsToParams(paramsFromTokenString(templateParams ?? '', false), next);
+  const params = applyFieldsToParams(
+    paramsFromTokens(tokenizeAttrTokens(templateParams ?? '')),
+    next,
+  );
   return {
     blockAttrsInner: pandoc ? pandoc.slice(1, -1) : null,
     templateParams: paramsToInner(params),

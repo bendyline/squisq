@@ -3,7 +3,7 @@
  * with the shared OOXML writer (dogfooding), then imports it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type {
   MarkdownBlockNode,
   MarkdownHeading,
@@ -19,14 +19,17 @@ import {
 } from '../ooxml/namespaces';
 import { createPackage } from '../ooxml/writer';
 import { xmlDeclaration } from '../ooxml/xmlUtils';
-import { xlsxToMarkdownDoc } from '../xlsx/import';
+import { xlsxToCellGrids, xlsxToMarkdownDoc, xlsxToTables } from '../xlsx/import';
+import { patchXlsxCellValues } from '../xlsx/patch';
 
 const REL_WORKSHEET =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet';
 const REL_SHARED_STRINGS =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings';
 
-async function buildTestXlsx(): Promise<ArrayBuffer> {
+async function buildTestXlsx(
+  parts = { strings: 'sharedStrings.xml', styles: 'styles.xml' },
+): Promise<ArrayBuffer> {
   const pkg = createPackage();
 
   pkg.addPart(
@@ -36,14 +39,14 @@ async function buildTestXlsx(): Promise<ArrayBuffer> {
     'application/xml',
   );
   pkg.addPart(
-    'xl/sharedStrings.xml',
+    `xl/${parts.strings}`,
     `${xmlDeclaration()}<sst xmlns="${NS_SML}">` +
       `<si><t>Name</t></si><si><t>Age</t></si><si><t>Alice</t></si>` +
       `<si><t>Start</t></si><si><t>Zip</t></si></sst>`,
     'application/xml',
   );
   pkg.addPart(
-    'xl/styles.xml',
+    `xl/${parts.styles}`,
     `${xmlDeclaration()}<styleSheet xmlns="${NS_SML}">` +
       `<numFmts count="1"><numFmt numFmtId="164" formatCode="00000"/></numFmts>` +
       `<cellXfs count="3">` +
@@ -72,12 +75,12 @@ async function buildTestXlsx(): Promise<ArrayBuffer> {
   pkg.addRelationship('xl/workbook.xml', {
     id: 'rId2',
     type: REL_SHARED_STRINGS,
-    target: 'sharedStrings.xml',
+    target: parts.strings,
   });
   pkg.addRelationship('xl/workbook.xml', {
     id: 'rId3',
     type: REL_STYLES,
-    target: 'styles.xml',
+    target: parts.styles,
   });
 
   return pkg.toArrayBuffer();
@@ -102,6 +105,17 @@ describe('xlsxToMarkdownDoc', () => {
     expect((table.children[1]!.children[1]!.children[0] as MarkdownText).value).toBe('30');
     expect((table.children[1]!.children[2]!.children[0] as MarkdownText).value).toBe('2024-01-01');
     expect((table.children[1]!.children[3]!.children[0] as MarkdownText).value).toBe('00123');
+  });
+
+  it('finds shared strings and styles through the workbook relationships', async () => {
+    const renamed = await buildTestXlsx({ strings: 'text/strings.xml', styles: 'myStyles.xml' });
+    expect(await xlsxToMarkdownDoc(renamed)).toEqual(
+      await xlsxToMarkdownDoc(await buildTestXlsx()),
+    );
+    // The patcher reads date formats from the same part.
+    await expect(
+      patchXlsxCellValues(renamed, [{ sheet: 'Data', ref: 'C2', value: 1 }]),
+    ).rejects.toMatchObject({ code: 'date-value-unsupported' });
   });
 
   it('selects a single sheet by name without a heading', async () => {
@@ -197,10 +211,6 @@ describe('xlsxToMarkdownDoc rich text', () => {
     expect((await cells())[0]![0]).toBe('Hello world');
   });
 
-  it('still reads a single-run inlineStr', async () => {
-    expect((await cells())[0]![1]).toBe('Plain');
-  });
-
   it('excludes rPh phonetic runs from an inlineStr', async () => {
     expect((await cells())[0]![2]).toBe('漢字');
   });
@@ -230,9 +240,20 @@ describe('xlsxToMarkdownDoc rich text', () => {
  * markdown table's header.
  *
  * @param rowsXml - raw `<row>` elements for the single worksheet
+ * @param formatCode - the number format of cell style 1
  */
-async function buildSparseXlsx(rowsXml: string): Promise<ArrayBuffer> {
+async function buildSparseXlsx(rowsXml: string, formatCode?: string): Promise<ArrayBuffer> {
   const pkg = createPackage();
+  if (formatCode !== undefined) {
+    pkg.addPart(
+      'xl/styles.xml',
+      `${xmlDeclaration()}<styleSheet xmlns="${NS_SML}">` +
+        `<numFmts count="1"><numFmt numFmtId="164" formatCode="${formatCode}"/></numFmts>` +
+        `<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+      CONTENT_TYPE_XLSX_STYLES,
+    );
+    pkg.addRelationship('xl/workbook.xml', { id: 'rId2', type: REL_STYLES, target: 'styles.xml' });
+  }
 
   pkg.addPart(
     'xl/workbook.xml',
@@ -266,6 +287,41 @@ async function importedGrid(rowsXml: string): Promise<string[][]> {
     row.children.map((cell) => (cell.children[0] as MarkdownText | undefined)?.value ?? ''),
   );
 }
+
+describe('xlsxToCellGrids — dates and times', () => {
+  // The first five end a hair before the hour or day they stand for.
+  it.each([
+    ['[h]:mm', '0.12499999999999999', '03:00'],
+    ['[h]:mm:ss', '1.9999999999999998', '48:00:00'],
+    ['yyyy-mm-dd hh:mm', '45000.999999', '2023-03-16 00:00'],
+    ['yyyy-mm-dd', '45000.999999', '2023-03-16'],
+    ['hh:mm', '0.999995', '00:00'],
+    ['hh:mm', '0.99999', '23:59'],
+    ['mm:ss', '0.5', '12:00:00'],
+    ['mmm', '45000', '2023-03-15'],
+    ['mmmm', '45000', '2023-03-15'],
+  ])('reads %s %s as %s', async (formatCode, value, expected) => {
+    const { sheets } = await xlsxToCellGrids(
+      await buildSparseXlsx(`<row r="1"><c r="A1" s="1"><v>${value}</v></c></row>`, formatCode),
+    );
+    expect(sheets[0]!.cells[0]![0]).toEqual({ text: expected, kind: 'date', value: expected });
+  });
+});
+
+describe('xlsxToCellGrids — references past the sheet', () => {
+  it('leaves out cells beyond XFD1048576 and says so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { sheets } = await xlsxToCellGrids(
+      await buildSparseXlsx(
+        '<row r="1"><c r="A1"><v>1</v></c><c r="ZZZZZ1"><v>2</v></c></row>' +
+          '<row r="999999999"><c r="A999999999"><v>3</v></c></row>',
+      ),
+    );
+    expect(sheets[0]!.cells.map((row) => row.map((cell) => cell.text))).toEqual([['1']]);
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/2 cell/);
+    warn.mockRestore();
+  });
+});
 
 describe('xlsxToMarkdownDoc — sparse rows', () => {
   it('preserves leading blank rows so data does not become the header', async () => {
@@ -447,6 +503,24 @@ describe('xlsxToMarkdownDoc — regions', () => {
     const doc = await xlsxToMarkdownDoc(await buildRegionXlsx(), { regions: false });
     expect(doc.children.filter((n) => n.type === 'table')).toHaveLength(1);
     expect(headings(doc)).toEqual([['Sales', {}]]);
+  });
+});
+
+describe('xlsxToTables', () => {
+  it('gives one table per sheet when regions are off', async () => {
+    const bytes = await buildSparseXlsx(
+      [1, 2]
+        .map(
+          (r) =>
+            `<row r="${r}"><c r="A${r}"><v>1</v></c><c r="B${r}"><v>2</v></c>` +
+            `<c r="E${r}"><v>3</v></c><c r="F${r}"><v>4</v></c></row>`,
+        )
+        .join(''),
+    );
+    expect((await xlsxToTables(bytes)).map((table) => table.anchor)).toEqual(['A1', 'E1']);
+    expect(await xlsxToTables(bytes, { regions: false })).toMatchObject([
+      { anchor: 'A1', rows: [1, 2].map(() => [1, 2, null, null, 3, 4]) },
+    ]);
   });
 });
 

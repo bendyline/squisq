@@ -48,6 +48,26 @@ describe('buildColumnarTable typing', () => {
     expect([...column.codes]).toEqual([0, 1, 0, 0]);
   });
 
+  it('shows the cells that do not fit the hinted kind of their column', () => {
+    const table = buildColumnarTable({
+      headers: ['N', 'B'],
+      cells: [
+        [10, true],
+        ['n/a', 'maybe'],
+        [' ', null],
+        [2, 'FALSE'],
+      ],
+      hints: [{ kind: 'number' }, { kind: 'boolean' }],
+    });
+    const values = table.columns.map((column) =>
+      [0, 1, 2, 3].map((row) => columnCellValue(column, row)),
+    );
+    expect(values).toEqual([
+      [10, 'n/a', null, 2],
+      [true, 'maybe', null, false],
+    ]);
+  });
+
   it('honors kind hints (XLSX adapters know better than inference)', () => {
     const table = buildColumnarTable({
       headers: ['D'],
@@ -83,6 +103,30 @@ describe('EditJournal', () => {
 
     journal.commit([{ rowId: 3, col: 0, prev: 'x', next: 'y' }]);
     expect(journal.canRedo).toBe(false); // new commit clears redo
+  });
+
+  it('undoes and redoes a formula edit, which is not a value to save', () => {
+    const journal = new EditJournal();
+    journal.commit([{ rowId: 0, col: 1, prev: 100, next: 150 }]);
+    journal.commit([{ rowId: 0, col: 1, prev: 150, next: 200, nextFormula: 'A1*2' }]);
+    journal.commit([
+      { rowId: 0, col: 1, prev: 200, next: 300, prevFormula: 'A1*2', nextFormula: 'A1*3' },
+    ]);
+    expect(journal.entries()).toEqual([]);
+    expect(journal.dirtyCount).toBe(0);
+    expect(journal.isDirty(0, 1)).toBe(true);
+
+    expect(journal.undo()).toEqual([{ rowId: 0, col: 1, value: 200, formula: 'A1*2' }]);
+    expect(journal.redo()).toEqual([{ rowId: 0, col: 1, value: 300, formula: 'A1*3' }]);
+    journal.undo();
+    expect(journal.undo()).toEqual([{ rowId: 0, col: 1, value: 150 }]);
+    expect(journal.entries()).toEqual([{ rowId: 0, col: 1, prev: 100, next: 150 }]);
+
+    // Back to the formula it had: nothing is left to save.
+    const back = new EditJournal();
+    back.commit([{ rowId: 0, col: 1, prev: 9, next: 8, prevFormula: 'A1', nextFormula: 'A2' }]);
+    back.commit([{ rowId: 0, col: 1, prev: 8, next: 9, prevFormula: 'A2', nextFormula: 'A1' }]);
+    expect(back.isDirty(0, 1)).toBe(false);
   });
 
   it('survives remounts via the module cache and dies on revision bumps', () => {

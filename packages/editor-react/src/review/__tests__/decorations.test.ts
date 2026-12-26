@@ -109,6 +109,8 @@ describe('reviewHoverMarkdown', () => {
     const text = reviewHoverMarkdown(
       finding({ suggestions: [{ text: 'x', kind: 'replaceBlock', label: 'Tighten' }] }),
     );
-    expect(text).toContain('Tighten');
+    // The message itself says "Tighten this.", so look for the suggestion's line.
+    expect(text).toContain('- Tighten');
+    expect(text).not.toContain('Rewrite this block');
   });
 });

@@ -7,7 +7,7 @@
  * Core, grammar, feature, and service promises are cached across editors.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { loader } from '@monaco-editor/react';
 import {
   monacoLanguageRequestKey,
@@ -21,12 +21,18 @@ let monacoPromise: Promise<SquisqMonacoModule> | null = null;
 let monacoSuggestionsPromise: Promise<void> | null = null;
 let monacoNamespace: typeof import('monaco-editor') | null = null;
 const loadedLanguageProfiles = new Set<string>();
+/** Every mounted editor is told of one failed load; the console hears of it once. */
+let reportedLoadError: unknown = null;
 
 export interface UseMonacoLoaderResult {
   /** The Monaco namespace once loaded, or `null` while the core is in flight. */
   monaco: typeof import('monaco-editor') | null;
   /** True after the compact core and this caller's language profile are ready. */
   ready: boolean;
+  /** True when the last load failed, for example offline: show the text without Monaco. */
+  failed: boolean;
+  /** Load again after a failure. */
+  retry: () => void;
 }
 
 function languagesFromRequestKey(requestKey: string): string[] {
@@ -107,27 +113,39 @@ export function useMonacoLoader(
     () => monacoNamespace !== null && loadedLanguageProfiles.has(requestKey),
   );
 
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setFailed(false);
+    setAttempt((count) => count + 1);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void loadMonacoProfile(requestKey, languageServices)
       .then(() => {
-        if (!cancelled) setInitialReady(true);
+        if (cancelled) return;
+        setInitialReady(true);
+        setFailed(false);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // Monaco could not load: offline, a stale chunk URL, or a test
-        // environment torn down mid-import. The consumer stays un-`ready` and
-        // keeps its fallback; a lazy editor chunk must never surface as an
-        // unhandled rejection in the host page.
+        // environment torn down mid-import. The consumer shows its fallback; a
+        // lazy editor chunk must never surface as an unhandled rejection in
+        // the host page.
+        if (cancelled) return;
+        setFailed(true);
+        if (error === reportedLoadError) return;
+        reportedLoadError = error;
+        console.warn('The Monaco code editor could not be loaded', error);
       });
     return () => {
       cancelled = true;
     };
-  }, [languageServices, requestKey]);
+  }, [attempt, languageServices, requestKey]);
 
-  return {
-    monaco: monacoNamespace,
-    // Once this mounted consumer has completed its first profile, later
-    // language additions register in place without unmounting the editor.
-    ready: monacoNamespace !== null && initialReady,
-  };
+  // Once this mounted consumer has completed its first profile, later
+  // language additions register in place without unmounting the editor.
+  const ready = monacoNamespace !== null && initialReady;
+  return { monaco: monacoNamespace, ready, failed: failed && !ready, retry };
 }

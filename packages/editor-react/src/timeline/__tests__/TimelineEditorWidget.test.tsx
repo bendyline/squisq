@@ -9,6 +9,7 @@ import { HeadingWithTemplate } from '../../TemplateAnnotation';
 import { TimelineEditorWidget } from '../TimelineEditorWidget';
 import { TIMELINE_VIEW_KEY, TimelineViewExtension } from '../TimelineViewExtension';
 import { useTimelineData, type TimelineViewData } from '../timelineData';
+import { trackEditor } from '../../__tests__/testEditors';
 
 const TIMELINE: AsciiTimeline = {
   tracks: [
@@ -50,7 +51,6 @@ const TIMELINE: AsciiTimeline = {
 };
 
 const ART = renderAsciiTimeline(TIMELINE);
-const editors: Editor[] = [];
 
 beforeAll(() => {
   if (typeof globalThis.PointerEvent !== 'undefined') return;
@@ -66,20 +66,20 @@ beforeAll(() => {
 });
 
 function makeEditor(editable = true, art = ART): Editor {
-  const editor = new Editor({
-    editable,
-    extensions: [
-      StarterKit.configure({
-        heading: false,
-        codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
-      }),
-      HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      TimelineViewExtension,
-    ],
-    content: markdownToTiptap(`\`\`\`timeline\n${art}\n\`\`\`\n`),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      editable,
+      extensions: [
+        StarterKit.configure({
+          heading: false,
+          codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
+        }),
+        HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
+        TimelineViewExtension,
+      ],
+      content: markdownToTiptap(`\`\`\`timeline\n${art}\n\`\`\`\n`),
+    }),
+  );
 }
 
 function blockIdOf(editor: Editor): string {
@@ -116,8 +116,6 @@ function trackOf(editor: Editor, id: string) {
 
 afterEach(() => {
   cleanup();
-  for (const editor of editors) editor.destroy();
-  editors.length = 0;
 });
 
 describe('TimelineEditorWidget', () => {
@@ -208,21 +206,23 @@ describe('TimelineEditorWidget', () => {
     ).toBe('true');
   });
 
+  it.each(['Label', 'Callout text'])('drops what was typed in %s on Escape', (name) => {
+    const editor = renderWidget();
+    const before = editor.getHTML();
+    fireEvent.click(screen.getByRole('button', { name: /Edit Review/ }));
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name });
+    field.focus();
+    fireEvent.change(field, { target: { value: 'Discard me' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(document.activeElement).not.toBe(field);
+    expect(field.value).not.toBe('Discard me');
+    expect(editor.getHTML()).toBe(before);
+  });
+
   it('adds one point on an armed rail, then returns to selection mode', async () => {
     const editor = renderWidget();
     const rail = screen.getByRole('group', { name: 'Kernel timeline rail' });
-    rail.getBoundingClientRect = () =>
-      ({
-        x: 100,
-        y: 0,
-        left: 100,
-        top: 0,
-        right: 500,
-        bottom: 40,
-        width: 400,
-        height: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    rail.getBoundingClientRect = () => new DOMRect(100, 0, 400, 40);
 
     const addPoint = screen.getByRole('button', { name: 'Add point to Kernel timeline' });
     expect(addPoint.getAttribute('aria-pressed')).toBe('false');
@@ -249,18 +249,7 @@ describe('TimelineEditorWidget', () => {
   it('previews a dragged dot and commits its new position only on drop', async () => {
     const editor = renderWidget();
     const rail = screen.getByRole('group', { name: 'Kernel timeline rail' });
-    rail.getBoundingClientRect = () =>
-      ({
-        x: 100,
-        y: 0,
-        left: 100,
-        top: 0,
-        right: 500,
-        bottom: 40,
-        width: 400,
-        height: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    rail.getBoundingClientRect = () => new DOMRect(100, 0, 400, 40);
 
     const review = screen.getByRole('button', { name: /Edit Review, Kernel/ });
     fireEvent.pointerDown(review, { pointerId: 7, button: 0, clientX: 300 });
@@ -288,8 +277,7 @@ describe('TimelineEditorWidget', () => {
   it('cancels a pointer drag without rewriting the timeline', async () => {
     const editor = renderWidget();
     const rail = screen.getByRole('group', { name: 'Kernel timeline rail' });
-    rail.getBoundingClientRect = () =>
-      ({ left: 0, right: 400, top: 0, bottom: 40, width: 400, height: 40 }) as DOMRect;
+    rail.getBoundingClientRect = () => new DOMRect(0, 0, 400, 40);
     const before = JSON.stringify(editor.state.doc.toJSON());
     const review = screen.getByRole('button', { name: /Edit Review, Kernel/ });
 
@@ -328,7 +316,13 @@ describe('TimelineEditorWidget', () => {
     ).toBe(true);
 
     const rail = screen.getByRole('group', { name: 'Kernel timeline rail' });
+    rail.getBoundingClientRect = () => new DOMRect(100, 0, 400, 40);
     fireEvent.click(rail, { clientX: 200 });
+    fireEvent.pointerDown(review, { pointerId: 7, button: 0, clientX: 300 });
+    fireEvent.pointerMove(review, { pointerId: 7, clientX: 400 });
+    const point = review.closest<HTMLElement>('.squisq-ascii-timeline-point');
+    expect(point?.style.left).toBe('50%');
+    expect(point?.className).not.toContain('--dragging');
     await Promise.resolve();
     expect(JSON.stringify(editor.state.doc.toJSON())).toBe(before);
     expect(screen.queryByRole('button', { name: /Add point to Kernel at/ })).toBeNull();
@@ -410,5 +404,14 @@ describe('TimelineEditorWidget', () => {
     expect(editor.state.doc.childCount).toBe(1);
     expect(editor.state.doc.firstChild?.type.name).toBe('codeBlock');
     expect(editor.state.doc.firstChild?.textContent).toContain('Gate');
+
+    // jsdom never turns these into an edit, so check that none gets out.
+    const names = ['beforeinput', 'paste', 'compositionstart', 'compositionend', 'keydown'];
+    const escaped: string[] = [];
+    for (const name of names) {
+      editor.view.dom.addEventListener(name, () => escaped.push(name));
+      fireEvent(screen.getByLabelText('Label'), new Event(name, { bubbles: true }));
+    }
+    expect(escaped).toEqual([]);
   });
 });

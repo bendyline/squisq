@@ -1,5 +1,6 @@
-import { test, expect, devices, type CDPSession, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { test, expect, devices, type Page } from '@playwright/test';
+import { loadSample } from './appReady';
+import { Finger } from './finger';
 
 /**
  * E2E tests for the navigation sheet: the outline and block previews that a
@@ -15,41 +16,7 @@ const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['
 test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
 
 async function loadFeaturesSample(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('features-demo');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
-}
-
-class Finger {
-  private constructor(private readonly cdp: CDPSession) {}
-
-  static async on(page: Page): Promise<Finger> {
-    return new Finger(await page.context().newCDPSession(page));
-  }
-
-  async down(x: number, y: number): Promise<void> {
-    await this.cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x, y, id: 1 }],
-    });
-  }
-
-  /** Glide in even steps, as a finger reports its way across the glass. */
-  async move(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
-    const STEPS = 10;
-    for (let step = 1; step <= STEPS; step++) {
-      const t = step / STEPS;
-      await this.cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, id: 1 }],
-      });
-    }
-  }
-
-  async up(): Promise<void> {
-    await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  }
+  await loadSample(page, 'features-demo');
 }
 
 async function editorBody(page: Page) {

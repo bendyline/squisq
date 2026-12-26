@@ -10,7 +10,7 @@
  * Shares the link dialog's frame and modal contract (`useModalDialog`).
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   VIDEO_EMBED_PROVIDERS,
   parseVideoEmbedInput,
@@ -79,20 +79,17 @@ export function VideoEmbedDialog({
 
   // Pasted embed code often names the video (`title="Product tour"`).
   useEffect(() => {
-    if (!titleTouched.current && parsed?.title) setTitle(parsed.title);
+    if (!titleTouched.current) setTitle(parsed?.title ?? '');
   }, [parsed]);
 
-  const handleSubmit = useCallback(
-    (event: React.FormEvent) => {
-      event.preventDefault();
-      if (!parsed) {
-        inputRef.current?.focus();
-        return;
-      }
-      onConfirm(parsed.embed, title.trim());
-    },
-    [parsed, title, onConfirm],
-  );
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!parsed) {
+      inputRef.current?.focus();
+      return;
+    }
+    onConfirm(parsed.embed, title.trim());
+  };
 
   const isUpdate = mode === 'update';
   const invalid = hasInput && !parsed;
@@ -205,5 +202,3 @@ export function VideoEmbedDialog({
     </div>
   );
 }
-
-export default VideoEmbedDialog;

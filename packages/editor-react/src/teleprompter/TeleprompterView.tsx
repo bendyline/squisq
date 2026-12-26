@@ -5,10 +5,9 @@
  * review bar, control rail). The Record media dialog mounts the same two
  * pieces directly; keep this wrapper API-stable.
  *
- * Recording (scenario 1) is prop-gated: PreviewPanel passes
- * `recording` deps (media provider + markdown writers) when the host
- * allows it; without them this is a pure prompter (scenario 2) with
- * zero capture code paths.
+ * Recording is prop-gated: PreviewPanel passes `recording` deps (media
+ * provider + markdown writers) when the host allows it; without them
+ * this is a pure prompter with zero capture code paths.
  */
 
 import type { Doc, Theme } from '@bendyline/squisq/schemas';

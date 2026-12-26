@@ -42,8 +42,8 @@ react-viewer/
     "preview": "vite preview"
   },
   "dependencies": {
-    "@bendyline/squisq": "2.13.6",
-    "@bendyline/squisq-react": "2.12.18",
+    "@bendyline/squisq": "2.15.2",
+    "@bendyline/squisq-react": "2.13.2",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
@@ -285,7 +285,7 @@ textarea {
   border-radius: 6px;
   background: #fff;
 }
-/* Page mode scrolls inside the stage; the canvases keep their 16:9 shape. */
+/* Page mode scrolls inside the stage; the canvases get their height from their aspect ratio. */
 .stage--page > * {
   height: 100%;
 }
@@ -367,7 +367,7 @@ For the page, the viewer renders `LinearDocView` directly. `DocPlayer` with `dis
 > [!NOTE]
 > In `DocPlayer`, `displayMode="page"` does not give you the scrolling page; it plays the document like `"video"`. Use `"linear"` or `LinearDocView`.
 
-The slideshow and dashboard fill their container's width at an aspect ratio that follows the browser window's shape: 16:9 in a wide window, 9:16 in a tall one. The page fills its container's height and scrolls inside it, so its container needs a definite height; that is what the `.stage--page > *` rule in `app.css` provides.
+The slideshow and dashboard fill their container's width at an aspect ratio that follows the browser window's shape: 16:9 in a wide window, 9:16 in a tall one, 1:1 in between. The page fills its container's height and scrolls inside it, so its container needs a definite height; that is what the `.stage--page > *` rule in `app.css` provides.
 
 ### Themes
 

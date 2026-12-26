@@ -24,6 +24,7 @@
 import type { Layer, LinearGradient, BorderStyle } from '@bendyline/squisq/schemas';
 import { AVAILABLE_FONT_STACKS } from '@bendyline/squisq/schemas';
 import { Icon } from '../Icon';
+import { colorInputValue } from '../utils/colorInputValue';
 
 interface LayerToolbarProps {
   layer: Layer;
@@ -36,7 +37,7 @@ export function LayerToolbar({ layer, onAttr }: LayerToolbarProps) {
     <div className="squisq-layer-toolbar" role="toolbar" aria-label="Layer styling">
       {layer.type === 'text' && <TextControls layer={layer} onAttr={onAttr} />}
       {layer.type === 'shape' && <ShapeControls layer={layer} onAttr={onAttr} />}
-      {layer.type === 'path' && <PathControls layer={layer} onAttr={onAttr} />}
+      {layer.type === 'path' && <FillBorderControls content={layer.content} onAttr={onAttr} />}
       {layer.type === 'image' && <ImageControls layer={layer} onAttr={onAttr} />}
     </div>
   );
@@ -156,7 +157,6 @@ function TextControls({
         color={style.borderColor}
         width={style.borderWidth}
         style={style.borderStyle}
-        defaultColor="#1e293b"
         noBorderValue={undefined}
         colorPath="content.style.borderColor"
         widthPath="content.style.borderWidth"
@@ -181,7 +181,8 @@ function nearestSize(size: number): number {
 /**
  * Fill + border controls shared by native `ShapeLayer`s and computed
  * `PathLayer` shapes — both keep fill/stroke under the same
- * `content.*` paths, so the editor is identical.
+ * `content.*` paths, so the editor is identical. Paths get no shape-kind
+ * select, because the placed shape fixes their geometry.
  */
 function FillBorderControls({
   content,
@@ -222,7 +223,6 @@ function FillBorderControls({
         color={content.stroke}
         width={content.strokeWidth}
         style={content.borderStyle}
-        defaultColor="#1e293b"
         noBorderValue="none"
         colorPath="content.stroke"
         widthPath="content.strokeWidth"
@@ -257,19 +257,6 @@ function ShapeControls({
       <FillBorderControls content={layer.content} onAttr={onAttr} />
     </>
   );
-}
-
-function PathControls({
-  layer,
-  onAttr,
-}: {
-  layer: Layer & { type: 'path' };
-  onAttr: LayerToolbarProps['onAttr'];
-}) {
-  // Computed shapes (diamond, star, arrows…) carry the same fill/stroke
-  // fields as native shapes — no shape-kind select since the geometry is
-  // fixed by the placed shape.
-  return <FillBorderControls content={layer.content} onAttr={onAttr} />;
 }
 
 // ─── Image ──────────────────────────────────────────────────────
@@ -356,7 +343,7 @@ function Color({
       <input
         type="color"
         aria-label={label}
-        value={normalizeColor(value)}
+        value={colorInputValue(value)}
         onChange={(e) => onChange(e.target.value)}
         style={cleared ? { opacity: 0.4 } : undefined}
       />
@@ -381,7 +368,8 @@ const GRADIENT_DIRECTIONS: Array<[string, number, string]> = [
   ['↓', 0, 'Top to bottom'],
   ['→', 90, 'Left to right'],
   ['↘', 45, 'Diagonal ↘'],
-  ['↙', 135, 'Diagonal ↙'],
+  ['↙', 315, 'Diagonal ↙'],
+  ['↗', 135, 'Diagonal ↗'],
 ];
 
 function FillEditor({
@@ -481,7 +469,6 @@ function BorderEditor({
   color,
   width,
   style,
-  defaultColor,
   noBorderValue,
   colorPath,
   widthPath,
@@ -491,7 +478,6 @@ function BorderEditor({
   color: string | undefined;
   width: number | undefined;
   style: BorderStyle | undefined;
-  defaultColor: string;
   noBorderValue: 'none' | undefined;
   colorPath: string;
   widthPath: string;
@@ -502,7 +488,7 @@ function BorderEditor({
     <>
       <Color
         label="Border color"
-        value={color && color !== 'none' ? color : defaultColor}
+        value={color && color !== 'none' ? color : '#1e293b'}
         onChange={(v) => onAttr(colorPath, v)}
         clearLabel="No border"
         onClear={() => onAttr(colorPath, noBorderValue)}
@@ -561,20 +547,4 @@ function Opacity({
 
 function Sep() {
   return <div className="squisq-layer-toolbar-sep" aria-hidden="true" />;
-}
-
-/** Coerce an arbitrary CSS color to a 6-digit hex the color input accepts. */
-function normalizeColor(v: string): string {
-  if (/^#[0-9a-f]{6}$/i.test(v)) return v;
-  if (/^#[0-9a-f]{3}$/i.test(v)) {
-    return (
-      '#' +
-      v
-        .slice(1)
-        .split('')
-        .map((c) => c + c)
-        .join('')
-    );
-  }
-  return '#000000';
 }

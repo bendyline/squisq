@@ -3,25 +3,20 @@
  *
  * The slideshow draws tables as tables: a `dataTable` slide's table layer,
  * and tables written in an ordinary slide's body (the content template's
- * rich text). The deck once wrote the first as a grid of separate text boxes
- * and flattened the second into lines of spaced words ("Item Cost Notes"),
- * so neither could be edited, resized or restyled as a table in PowerPoint.
- * Both now become one `a:tbl` graphic frame, styled the way the player draws
- * them; bodyBlocks.ts sets a body's table between the words around it.
+ * rich text). Each becomes one `a:tbl` graphic frame, which PowerPoint can
+ * edit, styled the way the player draws it; bodyBlocks.ts sets a body's table
+ * between the words around it.
  */
 
-import type { TableLayer, TextParagraphTable } from '@bendyline/squisq/schemas';
+import type { TableLayer } from '@bendyline/squisq/schemas';
 import { escapeXml } from '../ooxml/xmlUtils.js';
-import { officeTypeface, parseCssColor, solidColorXml } from './drawingXml.js';
+import { officeTypeface, parseCssColor, solidColorXml, textLinkXml } from './drawingXml.js';
 import type { ParsedColor } from './cssPaint.js';
-import { resolveLayerRect, toEmuRect, type LayerRect } from './geometry.js';
+import { EMU_PER_CANVAS_PX, resolveLayerRect, toEmuRect, type LayerRect } from './geometry.js';
+import { TEXT_PX_TO_CENTIPOINTS } from './layerText.js';
 import { DEFAULT_FONT } from './styles.js';
 import { averageCharEm, wrapByChars } from './textFit.js';
-
-/** One canvas px is half a point: font sizes in hundredths of a point. */
-const PX_TO_CENTIPOINTS = 50;
-/** One canvas px in EMU, for borders and cell margins. */
-const EMU_PER_PX = 12192000 / 1920;
+import { splitAtLinks, type LinkedTable, type TextLink } from './textLinks.js';
 
 export interface NativeTableStyle {
   /** Cell type size, canvas px. */
@@ -45,13 +40,13 @@ export interface NativeTableStyle {
   verticalAnchor: 't' | 'ctr';
 }
 
-function columnCount(table: TextParagraphTable): number {
+function columnCount(table: LinkedTable): number {
   return Math.max(1, table.header.length, ...table.rows.map((row) => row.length));
 }
 
 /** Each row's height (canvas px) when the table is `width` wide. */
 export function tableRowHeights(
-  table: TextParagraphTable,
+  table: LinkedTable,
   style: NativeTableStyle,
   width: number,
 ): number[] {
@@ -76,7 +71,7 @@ export function tableRowHeights(
 
 function borderXml(tag: string, style: NativeTableStyle): string {
   if (!style.border || style.borderWidth <= 0) return `<a:${tag}><a:noFill/></a:${tag}>`;
-  const width = Math.max(1, Math.round(style.borderWidth * EMU_PER_PX));
+  const width = Math.max(1, Math.round(style.borderWidth * EMU_PER_CANVAS_PX));
   return (
     `<a:${tag} w="${width}" cap="flat" cmpd="sng" algn="ctr">` +
     `${solidColorXml(style.border)}<a:prstDash val="solid"/></a:${tag}>`
@@ -89,8 +84,9 @@ function cellXml(
   fill: ParsedColor | null,
   align: string | null | undefined,
   style: NativeTableStyle,
+  links?: readonly TextLink[],
 ): string {
-  const size = Math.max(100, Math.round(style.fontSize * PX_TO_CENTIPOINTS));
+  const size = Math.max(100, Math.round(style.fontSize * TEXT_PX_TO_CENTIPOINTS));
   const color = parseCssColor(header ? (style.headerColor ?? style.color) : style.color, '000000');
   const typeface = escapeXml(
     officeTypeface(
@@ -100,20 +96,22 @@ function cellXml(
   );
   const algn = align === 'center' ? 'ctr' : align === 'right' ? 'r' : 'l';
   const runProps = `lang="en-US" sz="${size}"${header ? ' b="1"' : ''} dirty="0"`;
+  let lineStart = 0;
   const paragraphs = text
     .split('\n')
-    .map(
-      (line) =>
-        `<a:p><a:pPr algn="${algn}"/>` +
-        (line
-          ? `<a:r><a:rPr ${runProps}>${solidColorXml(color)}<a:latin typeface="${typeface}"/>` +
-            `</a:rPr><a:t>${escapeXml(line)}</a:t></a:r>`
-          : '') +
-        `<a:endParaRPr ${runProps}/></a:p>`,
-    )
+    .map((line) => {
+      const start = lineStart;
+      lineStart += line.length + 1;
+      const runs = splitAtLinks(text, start, start + line.length, links).map(
+        (part) =>
+          `<a:r><a:rPr ${runProps}>${solidColorXml(color)}<a:latin typeface="${typeface}"/>` +
+          `${textLinkXml(part.target)}</a:rPr><a:t>${escapeXml(part.text)}</a:t></a:r>`,
+      );
+      return `<a:p><a:pPr algn="${algn}"/>${runs.join('')}` + `<a:endParaRPr ${runProps}/></a:p>`;
+    })
     .join('');
-  const marX = Math.round(style.padX * EMU_PER_PX);
-  const marY = Math.round(style.padY * EMU_PER_PX);
+  const marX = Math.round(style.padX * EMU_PER_CANVAS_PX);
+  const marY = Math.round(style.padY * EMU_PER_CANVAS_PX);
   // CT_TableCellProperties: the four edges, then the fill.
   return (
     `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraphs}</a:txBody>` +
@@ -129,7 +127,7 @@ function cellXml(
  * rows `rowHeights` tall (canvas px), header row bold and tinted.
  */
 export function nativeTableFrameXml(
-  table: TextParagraphTable,
+  table: LinkedTable,
   style: NativeTableStyle,
   rect: LayerRect,
   rowHeights: readonly number[],
@@ -153,9 +151,16 @@ export function nativeTableFrameXml(
         : rowIndex % 2 === 0
           ? (style.evenRowFill ?? style.cellFill)
           : style.cellFill;
-      const height = Math.max(1, Math.round((rowHeights[rowIndex] ?? 0) * EMU_PER_PX));
+      const height = Math.max(1, Math.round((rowHeights[rowIndex] ?? 0) * EMU_PER_CANVAS_PX));
       const cells = Array.from({ length: columns }, (_, index) =>
-        cellXml(row[index] ?? '', header, fill, table.align?.[index], style),
+        cellXml(
+          row[index] ?? '',
+          header,
+          fill,
+          table.align?.[index],
+          style,
+          table.links?.[rowIndex]?.[index],
+        ),
       ).join('');
       return `<a:tr h="${height}">${cells}</a:tr>`;
     })
@@ -172,11 +177,7 @@ export function nativeTableFrameXml(
 }
 
 /** A `dataTable` slide's table layer as one native table filling its box. */
-export function tableLayerXml(
-  layer: TableLayer,
-  table: TextParagraphTable,
-  shapeId: number,
-): string {
+export function tableLayerXml(layer: TableLayer, table: LinkedTable, shapeId: number): string {
   const { style } = layer.content;
   const rect = resolveLayerRect(layer.position, 1920, 1080);
   const rowCount = table.rows.length + 1;

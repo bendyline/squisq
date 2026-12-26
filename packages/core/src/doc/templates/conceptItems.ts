@@ -172,12 +172,58 @@ export interface DatedItem extends ConceptItem {
   when: string;
 }
 
-const MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+';
-/** A leading date: a year ("1859", "1990s", "300 BC"), optionally after a month and day. */
-const LEADING_DATE = new RegExp(
-  `^((?:${MONTH}(?:\\d{1,2},?\\s+)?)?(?:\\d{4}s?|\\d{1,4}\\s?(?:BCE?|AD|CE))(?![.,]?\\d))[\\s,:;—–-]*(.*)$`,
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "2024-05" or "2024-05-01"; or a year ("1859", "1990s", "300 BC"), optionally after a month and day. */
+const DATE =
+  '(?:\\d{4}-(?:0[1-9]|1[0-2])(?:-\\d{2})?(?![\\p{L}\\d])|' +
+  `(?:(?:${MONTHS.join('|')})[a-z]*\\.?\\s+(?:\\d{1,2},?\\s+)?)?` +
+  '(?:\\d{4}s?|\\d{1,4}\\s?(?:BCE?|AD|CE))(?![.,]?\\d))';
+const LEADING_DATE = new RegExp(`^${DATE}`, 'u');
+/** What makes a leading date a range: "–1918", "–18", " – Mar 2021", "–present". */
+const RANGE_END = new RegExp(
+  `^(?:[—–-]\\d{2}(?![\\p{L}\\d])|\\s?[—–-]\\s?(${DATE}|(?:[Pp]resent|[Nn]ow|[Tt]oday)(?=\\s*(?:[,:;—–-]|$))))`,
   'u',
 );
+
+/** Year, month and day of a date, as far as it names them; years before our era are negative. */
+function dateParts(date: string): Array<number | undefined> {
+  const iso = date.match(/^(\d{4})-(\d{2})(?:-(\d{2}))?/u);
+  if (iso) return iso.slice(1).map((part) => (part ? Number(part) : undefined));
+  const year = Number(date.match(/\d{1,4}(?=s?\s?(?:BCE?|AD|CE)?$)/u)?.[0] ?? NaN);
+  const month = MONTHS.indexOf(date.slice(0, 3)) + 1;
+  const day = month ? date.match(/\s(\d{1,2}),?\s+\d/u)?.[1] : undefined;
+  return [/BCE?$/u.test(date) ? -year : year, month || undefined, day ? Number(day) : undefined];
+}
+
+/** Whether `b` is before `a`, judged by the parts both name. */
+function runsBackward(a: string, b: string): boolean {
+  const [from, to] = [dateParts(a), dateParts(b)];
+  for (let i = 0; i < 3; i += 1) {
+    const [x, y] = [from[i], to[i]];
+    if (x === undefined || y === undefined) return false;
+    if (x !== y) return y < x;
+  }
+  return false;
+}
+
+/** The date or range of dates that opens `text`, and the words after it. */
+function leadingDate(text: string): { from: string; when: string; rest: string } | null {
+  const from = text.match(LEADING_DATE)?.[0];
+  if (!from) return null;
+  const end = text.slice(from.length).match(RANGE_END);
+  // "1969 – 1200 people" and "2019 – 2500 people" open with a year and a count, not a range.
+  const to = end && /\d/u.test(end[1] ?? '') ? end[1]! : undefined;
+  const isRange = !!end && !(to && (runsBackward(from, to) || dateParts(to)[0]! >= 2200));
+  const when = isRange ? from + end[0] : from;
+  return {
+    from,
+    when,
+    rest: text
+      .slice(when.length)
+      .replace(/^[\s,:;—–-]+/u, '')
+      .trim(),
+  };
+}
 
 /**
  * The stages of a process as a timeline's stations, when every one opens with
@@ -185,17 +231,13 @@ const LEADING_DATE = new RegExp(
  */
 export function timelineItems(items: readonly ConceptItem[]): DatedItem[] | undefined {
   if (items.length < 2) return undefined;
-  let last = -Infinity;
+  let last = '';
   const dated: DatedItem[] = [];
   for (const item of items) {
-    const match = (item.label || item.detail).match(LEADING_DATE);
-    if (!match) return undefined;
-    const when = match[1]!;
-    const year = Number(when.match(/\d{1,4}(?=s?\s?(?:BCE?|AD|CE)?$)/u)?.[0] ?? NaN);
-    const signed = /BCE?$/u.test(when) ? -year : year;
-    if (!Number.isFinite(signed) || signed < last) return undefined;
-    last = signed;
-    const rest = match[2]!.trim();
+    const date = leadingDate(item.label || item.detail);
+    if (!date || (last && runsBackward(last, date.from))) return undefined;
+    last = date.from;
+    const { when, rest } = date;
     dated.push(
       item.label ? { when, label: rest, detail: item.detail } : { when, label: '', detail: rest },
     );
@@ -320,9 +362,4 @@ export function labelPair(a: string, b: string): LabelPair | null {
     if (left.test(y) && right.test(x)) return { relation, reversed: true };
   }
   return null;
-}
-
-/** Whether two labels are a known pair of opposites, in either order. */
-export function oppositeLabels(a: string, b: string): boolean {
-  return labelPair(a, b) !== null;
 }

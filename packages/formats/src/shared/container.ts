@@ -1,10 +1,5 @@
 /**
  * Shared tail for the container-producing importers.
- *
- * `docxToContainer`, `pptxToContainer`, and `pdfToContainer` all end the same
- * way: create a `MemoryContentContainer`, write the primary markdown document,
- * then write each extracted image under its path with its MIME type. This
- * factors that identical epilogue into one place.
  */
 
 import { MemoryContentContainer } from '@bendyline/squisq/storage';

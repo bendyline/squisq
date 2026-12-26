@@ -1,8 +1,8 @@
 /**
  * Drawing layout — shared, pure derivation of shapes + connectors from a
  * drawing block's child headings. Same children always produce the same
- * shapes, so SSR previews, exports, and (eventually) the editor stay
- * visually consistent. Mirrors `diagramLayout.ts` for the richer
+ * shapes, so SSR previews, exports, and the editor stay visually
+ * consistent. Mirrors `diagramLayout.ts` for the richer
  * free-form shape vocabulary.
  *
  * Each child heading is one shape. Its `{[shape …]}` annotation names the
@@ -23,11 +23,13 @@ import type { Block, MarkerStyle } from '../../schemas/Doc.js';
 import { extractPlainText } from '../../markdown/utils.js';
 import { isPictureFence } from '../templateInputs.js';
 import { lineStyleDasharray, type ConnectorRouting } from '../utils/shapeGeometry.js';
+import { ownEntry } from '../utils/ownEntry.js';
+import { pathExtent } from '../utils/svgPath.js';
 
 /**
- * The shape kinds a drawing can render. `rect`/`circle`/`line` render as a
- * native `ShapeLayer`; everything else (and `path`/`arrow`) renders as a
- * computed `PathLayer` (see `shapeGeometry.ts`). `text` is a `TextLayer`.
+ * The shape kinds a drawing can render. `rect`/`circle` render as a native
+ * `ShapeLayer` and `text` as a `TextLayer`; everything else renders as a
+ * `PathLayer` (see `shapeGeometry.ts` for the computed outlines).
  */
 export type DrawingShapeKind =
   | 'rect'
@@ -166,7 +168,7 @@ const SHAPE_ALIASES: Readonly<Record<string, DrawingShapeKind>> = {
  */
 export function normalizeShapeKind(name: string | undefined): DrawingShapeKind | null {
   if (!name) return null;
-  return SHAPE_ALIASES[name.toLowerCase()] ?? null;
+  return ownEntry(SHAPE_ALIASES, name.toLowerCase()) ?? null;
 }
 
 /** True when `name` is an accepted shape annotation (any alias). */
@@ -190,7 +192,7 @@ export interface DrawingShape {
   sublabel?: string;
   /** Text content for `text` shapes (`text=` param, else label, else body). */
   text?: string;
-  /** Raw SVG path `d` for `path` shapes. */
+  /** SVG path `d` for `path` shapes, in the same author units as `x`/`y`. */
   d?: string;
   fill?: string;
   stroke?: string;
@@ -273,30 +275,12 @@ export function computeDrawingLayout(
 
   // First pass: turn each child into a shape descriptor (or a pending
   // connector). Track which shapes still need an auto-grid slot.
-  interface Entry {
-    shape: DrawingShape;
-    hasX: boolean;
-    hasY: boolean;
-  }
-  const entries: Entry[] = [];
+  const shapes: DrawingShape[] = [];
   const unpositioned: number[] = [];
 
   // Connectors are resolved after all shape ids are known.
-  interface PendingConnector {
-    id: string;
-    kind: 'line' | 'arrow';
-    from: string;
-    to: string;
-    label?: string;
-    stroke?: string;
-    strokeWidth?: number;
-    dasharray?: string;
-    startMarker: MarkerStyle;
-    endMarker: MarkerStyle;
-    routing: ConnectorRouting;
-    source: string; // child id, for warning messages
-  }
-  const pendingConnectors: PendingConnector[] = [];
+  // `source` is the child id, for warning messages.
+  const pendingConnectors: (DrawingConnector & { source: string })[] = [];
 
   for (const child of children) {
     const kind = normalizeShapeKind(child.template);
@@ -340,12 +324,15 @@ export function computeDrawingLayout(
       });
     }
 
-    const size = defaultSize(kind);
+    const d = kind === 'path' ? strParam(params, 'd') : undefined;
+    // A path's data says where it is and how large, whatever its box leaves out.
+    const own = d ? pathExtent(d) : null;
+    const size = own ? { w: own.width, h: own.height } : defaultSize(kind);
     // Prefer annotation params; fall back to Block.x/Block.y so children
     // authored the diagram way (coordinates on the block itself) place
     // identically here instead of silently dropping into the auto-grid.
-    const x = numParam(params, 'x') ?? (typeof child.x === 'number' ? child.x : undefined);
-    const y = numParam(params, 'y') ?? (typeof child.y === 'number' ? child.y : undefined);
+    const x = numParam(params, 'x') ?? (typeof child.x === 'number' ? child.x : own?.x);
+    const y = numParam(params, 'y') ?? (typeof child.y === 'number' ? child.y : own?.y);
     const shape: DrawingShape = {
       id: child.id,
       kind,
@@ -358,19 +345,16 @@ export function computeDrawingLayout(
       ...(body ? { sublabel: body } : {}),
       ...styleParams(params),
     };
-    if (kind === 'path') {
-      const d = strParam(params, 'd');
-      if (d) shape.d = d;
-    }
+    if (d) shape.d = d;
     if (kind === 'text') {
-      shape.text = strParam(params, 'text') ?? label ?? body ?? '';
+      shape.text = strParam(params, 'text') ?? (label || body);
     }
     if (numParam(params, 'borderRadius') != null) {
       shape.borderRadius = numParam(params, 'borderRadius');
     }
 
-    entries.push({ shape, hasX: x != null, hasY: y != null });
-    if (x == null || y == null) unpositioned.push(entries.length - 1);
+    shapes.push(shape);
+    if (x == null || y == null) unpositioned.push(shapes.length - 1);
   }
 
   // Second pass: auto-place shapes missing a coordinate in a grid below
@@ -379,26 +363,25 @@ export function computeDrawingLayout(
   // their grid neighbors.
   if (unpositioned.length > 0) {
     const cols = Math.max(1, Math.ceil(Math.sqrt(unpositioned.length)));
-    const maxW = Math.max(...unpositioned.map((i) => entries[i].shape.width));
-    const maxH = Math.max(...unpositioned.map((i) => entries[i].shape.height));
+    const maxW = Math.max(...unpositioned.map((i) => shapes[i].width));
+    const maxH = Math.max(...unpositioned.map((i) => shapes[i].height));
     const pitchX = Math.max(opts.gapX, maxW + 60);
     const pitchY = Math.max(opts.gapY, maxH + 50);
     let baseX = opts.gridOriginX;
     let baseY = opts.gridOriginY;
-    const pinned = entries.filter((e) => e.shape.pinned);
+    const pinned = shapes.filter((s) => s.pinned);
     if (pinned.length > 0) {
-      baseX = Math.min(...pinned.map((e) => e.shape.x));
-      baseY = Math.max(...pinned.map((e) => e.shape.y + e.shape.height)) + opts.gridPad;
+      baseX = Math.min(...pinned.map((s) => s.x));
+      baseY = Math.max(...pinned.map((s) => s.y + s.height)) + opts.gridPad;
     }
-    unpositioned.forEach((entryIdx, k) => {
+    unpositioned.forEach((shapeIdx, k) => {
       const col = k % cols;
       const row = Math.floor(k / cols);
-      entries[entryIdx].shape.x = baseX + col * pitchX;
-      entries[entryIdx].shape.y = baseY + row * pitchY;
+      shapes[shapeIdx].x = baseX + col * pitchX;
+      shapes[shapeIdx].y = baseY + row * pitchY;
     });
   }
 
-  const shapes = entries.map((e) => e.shape);
   const shapeIds = new Set(shapes.map((s) => s.id));
 
   // Third pass: resolve connectors against known shape ids, dropping ghosts.
@@ -442,13 +425,11 @@ function numParam(params: Record<string, string>, key: string): number | undefin
   return Number.isFinite(n) ? n : undefined;
 }
 
+type StrokeStyle = Pick<DrawingConnector, 'stroke' | 'strokeWidth' | 'dasharray'>;
+
 /** Stroke style pass-throughs shared by shapes and connectors. */
-function connectorStyle(params: Record<string, string>): {
-  stroke?: string;
-  strokeWidth?: number;
-  dasharray?: string;
-} {
-  const out: { stroke?: string; strokeWidth?: number; dasharray?: string } = {};
+function connectorStyle(params: Record<string, string>): StrokeStyle {
+  const out: StrokeStyle = {};
   const stroke = strParam(params, 'stroke');
   const strokeWidth = numParam(params, 'strokeWidth');
   const dasharray = strParam(params, 'dasharray');
@@ -459,12 +440,7 @@ function connectorStyle(params: Record<string, string>): {
 }
 
 /** Style pass-throughs for a fillable shape — connector stroke set plus `fill`. */
-function styleParams(params: Record<string, string>): {
-  fill?: string;
-  stroke?: string;
-  strokeWidth?: number;
-  dasharray?: string;
-} {
+function styleParams(params: Record<string, string>): StrokeStyle & { fill?: string } {
   const fill = strParam(params, 'fill');
   return { ...connectorStyle(params), ...(fill ? { fill } : {}) };
 }
@@ -511,14 +487,7 @@ function parseRouting(raw: string | undefined): ConnectorRouting | undefined {
 function connectorSemantics(
   params: Record<string, string>,
   kind: 'line' | 'arrow',
-): {
-  stroke?: string;
-  strokeWidth?: number;
-  dasharray?: string;
-  startMarker: MarkerStyle;
-  endMarker: MarkerStyle;
-  routing: ConnectorRouting;
-} {
+): StrokeStyle & Pick<DrawingConnector, 'startMarker' | 'endMarker' | 'routing'> {
   const out = connectorStyle(params);
   const dasharray = out.dasharray ?? lineStyleDasharray(strParam(params, 'lineStyle'));
   return {

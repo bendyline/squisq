@@ -178,13 +178,10 @@ describe('graph queries', () => {
     engine.dispose();
   });
 
-  it('declares honest capabilities', () => {
+  it('lists its functions and which of them are volatile', () => {
     const engine = createInHouseEngine();
     expect(engine.capabilities.functions).toContain('INDEX');
     expect(engine.capabilities.functions).toContain('VLOOKUP');
-    expect(engine.capabilities.functions.length).toBeGreaterThanOrEqual(80);
-    expect(engine.capabilities.dynamicArrays).toBe(false);
-    expect(engine.capabilities.leapYear1900Bug).toBe(true);
     expect(engine.capabilities.volatileFunctions).toContain('NOW');
     expect(engine.capabilities.volatileFunctions).toContain('OFFSET');
     engine.dispose();

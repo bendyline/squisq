@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import type { VideoExportResult } from '../hooks/useVideoExport';
-import type { Doc } from '@bendyline/squisq/schemas';
+import { exportResult, minimalDoc } from './videoExportFixtures';
 
 const useVideoExportMock = vi.hoisted(() => vi.fn());
 
@@ -11,38 +11,19 @@ vi.mock('../hooks/useVideoExport', () => ({
 
 import { drawVideoExportPreview, VideoExportModal } from '../VideoExportModal';
 
-const doc: Doc = {
-  articleId: 'export-progress-theme-test',
-  duration: 5,
-  blocks: [{ id: 'b1', startTime: 0, duration: 5, audioSegment: 0, layers: [] }],
-  audio: { segments: [] },
-};
+const doc = minimalDoc();
 
 let currentResult: VideoExportResult;
 
 describe('VideoExportModal progress palette', () => {
   beforeEach(() => {
-    currentResult = {
-      state: 'encoding',
+    currentResult = exportResult({
       progress: 37,
       phase: 'Encoding',
       currentFrameTime: 16.5,
       processingFps: 0.625,
-      duration: 5,
-      outputFormat: 'mp4',
-      backend: 'webcodecs',
-      downloadUrl: null,
-      outputBlob: null,
-      fileSize: 0,
-      audioIncluded: false,
-      audioSkippedReason: null,
-      error: null,
-      elapsed: 2,
       estimatedRemaining: 3,
-      startExport: vi.fn(async () => {}),
-      cancel: vi.fn(),
-      reset: vi.fn(),
-    };
+    });
     useVideoExportMock.mockReturnValue(currentResult);
   });
 

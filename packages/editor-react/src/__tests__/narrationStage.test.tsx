@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * NarrationStage extraction regression: the component renders the full
  * prompter stage — surface, control rail, record slot, review bar — from a
  * NarrationStageHandle alone, and the host-facing knobs (`showSelfView`,
@@ -8,38 +6,33 @@
  * media dialog replaces with its own.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { buildNarrationScript } from '@bendyline/squisq/narration';
-import { DEFAULT_THEME, type MediaProvider } from '@bendyline/squisq/schemas';
+import { DEFAULT_THEME } from '@bendyline/squisq/schemas';
 import { NarrationStage } from '../teleprompter/NarrationStage';
 import { EditorProvider } from '../EditorContext';
-import type {
-  NarrationStageHandle,
-  TeleprompterRecordingDeps,
+import {
+  useNarrationStage,
+  type NarrationStageHandle,
+  type TeleprompterRecordingDeps,
 } from '../teleprompter/useNarrationStage';
 import type { TeleprompterController } from '../teleprompter/useTeleprompter';
 import type { FloatingWindowHandle } from '../teleprompter/useFloatingWindow';
 import type {
   NarrationRecorderController,
   NarrationRecorderState,
+  NarrationTake,
 } from '../teleprompter/recording/useNarrationRecorder';
 import { DEFAULT_TELEPROMPTER_PREFS } from '../teleprompter/types';
+import { FakeAudioContext, fakeMediaProvider, stubRecorderGlobals } from './fakeMediaRecorder';
 
 const doc = markdownToDoc(parseMarkdown('# Section\n\nOne two three four.\n'));
 const script = buildNarrationScript(doc);
 
-const mediaProvider: MediaProvider = {
-  resolveUrl: vi.fn(async (path: string) => path),
-  listMedia: vi.fn(async () => []),
-  addMedia: vi.fn(async (name: string) => name),
-  removeMedia: vi.fn(async () => undefined),
-  dispose: vi.fn(),
-};
-
 const recording: TeleprompterRecordingDeps = {
-  mediaProvider,
+  mediaProvider: fakeMediaProvider(),
   container: null,
   markdownSource: '# Section\n\nOne two three four.\n',
   setMarkdownSource: vi.fn(),
@@ -106,6 +99,23 @@ function stubRecorder(state: NarrationRecorderState): NarrationRecorderControlle
     discard: vi.fn(),
     beginSave: vi.fn(),
     finishSave: vi.fn(),
+  };
+}
+
+function stubTake(overrides: Partial<NarrationTake> = {}): NarrationTake {
+  return {
+    audioBlob: new Blob(['audio']),
+    audioMime: 'audio/webm',
+    audioExt: '.webm',
+    cameraBlob: null,
+    cameraMime: null,
+    cameraExt: null,
+    durationSec: 30,
+    cameraOffsetSec: undefined,
+    trace: { samples: [] },
+    alignment: null,
+    script,
+    ...overrides,
   };
 }
 
@@ -233,23 +243,17 @@ describe('NarrationStage', () => {
     expect(screen.getByText('Bring back')).toBeTruthy();
   });
 
+  it('says when the prompter window could not be opened', () => {
+    const stage = stubHandle({ float: { ...stubFloat(), openFailed: true } });
+    render(<NarrationStage stage={stage} theme={DEFAULT_THEME} />);
+    expect(screen.getByRole('alert').textContent).toContain('Allow pop-ups and try again');
+  });
+
   it('renders the review bar with save/retake/discard from the handle', () => {
     const handle = stubHandle();
     handle.recorder = {
       ...stubRecorder('review'),
-      take: {
-        audioBlob: new Blob(['a']),
-        audioMime: 'audio/webm',
-        audioExt: '.webm',
-        cameraBlob: null,
-        cameraMime: null,
-        cameraExt: null,
-        durationSec: 4.2,
-        cameraOffsetSec: undefined,
-        trace: { samples: [] },
-        alignment: null,
-        script,
-      },
+      take: stubTake({ durationSec: 4.2 }),
     };
     render(<NarrationStage stage={handle} theme={DEFAULT_THEME} />);
 
@@ -271,19 +275,12 @@ describe('NarrationStage', () => {
       ...stubRecorder('review'),
       error: new Error('Filesystem payload exceeds the limit'),
       limitReached: true,
-      take: {
-        audioBlob: new Blob(['audio']),
-        audioMime: 'audio/webm',
-        audioExt: '.webm',
+      take: stubTake({
         cameraBlob: new Blob(['camera']),
         cameraMime: 'video/webm',
         cameraExt: '.webm',
-        durationSec: 30,
         cameraOffsetSec: 0.2,
-        trace: { samples: [] },
-        alignment: null,
-        script,
-      },
+      }),
     };
     const { unmount } = render(<NarrationStage stage={handle} theme={DEFAULT_THEME} />);
     expect(screen.getByRole('alert').textContent).toContain('Download a backup before leaving');
@@ -300,19 +297,7 @@ describe('NarrationStage', () => {
     const handle = stubHandle();
     handle.recorder = {
       ...stubRecorder('review'),
-      take: {
-        audioBlob: new Blob(['a']),
-        audioMime: 'audio/webm',
-        audioExt: '.webm',
-        cameraBlob: null,
-        cameraMime: null,
-        cameraExt: null,
-        durationSec: 4.2,
-        cameraOffsetSec: undefined,
-        trace: { samples: [] },
-        alignment: null,
-        script,
-      },
+      take: stubTake({ durationSec: 4.2 }),
     };
     render(<NarrationStage stage={handle} theme={DEFAULT_THEME} showReviewActions={false} />);
 
@@ -325,5 +310,72 @@ describe('NarrationStage', () => {
     expect(screen.queryByRole('button', { name: 'Save narration' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retake' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+  });
+});
+
+describe('useNarrationStage — leaving while a take is being saved', () => {
+  beforeEach(() => {
+    stubRecorderGlobals();
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    window.localStorage.setItem(
+      'squisq:teleprompter-prefs',
+      JSON.stringify({ countdownSec: 0, voiceTracking: false }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.removeItem('squisq:teleprompter-prefs');
+  });
+
+  /** Record a take, start saving it, and leave before the audio is written. */
+  async function leaveDuringSave(deps: Partial<TeleprompterRecordingDeps>) {
+    let finishWrite!: () => void;
+    const written = new Promise<void>((resolve) => {
+      finishWrite = resolve;
+    });
+    const provider = {
+      ...fakeMediaProvider(),
+      addMedia: vi.fn(async (name: string) => {
+        await written;
+        return name;
+      }),
+    };
+    const setMarkdownSource = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useNarrationStage({
+        doc,
+        recording: { ...recording, mediaProvider: provider, setMarkdownSource, ...deps },
+      }),
+    );
+    await act(async () => result.current.recorder.start());
+    await act(async () => result.current.recorder.stop());
+    expect(result.current.recorder.state).toBe('review');
+    let saving!: Promise<void>;
+    await act(async () => {
+      saving = result.current.handleSave();
+    });
+    unmount();
+    finishWrite();
+    await saving;
+    return { provider, setMarkdownSource };
+  }
+
+  it('adds the narration to the document as it is when the save finishes', async () => {
+    const { setMarkdownSource } = await leaveDuringSave({
+      getMarkdownSource: () => '# Section\n\nTyped while saving.\n',
+    });
+    expect(setMarkdownSource).toHaveBeenCalledTimes(1);
+    expect(setMarkdownSource.mock.calls[0][0]).toMatch(
+      /^\{\[audio src=\S+ anchor=document\]\}\n\n# Section\n\nTyped while saving\.\n$/,
+    );
+  });
+
+  it('keeps the files and leaves the document alone when it cannot read the current text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { provider, setMarkdownSource } = await leaveDuringSave({});
+    expect(setMarkdownSource).not.toHaveBeenCalled();
+    expect(provider.removeMedia).not.toHaveBeenCalled();
+    expect(warn.mock.calls.flat().join('\n')).toContain('audio/narration-');
   });
 });

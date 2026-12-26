@@ -1,22 +1,21 @@
 /**
- * @vitest-environment jsdom
- *
- * Prop-contract tests for the v1.5 naming renames:
- *   - `<EditorShell>`'s light/dark chrome prop is `colorScheme` (was
- *     `theme`), and it drives the `data-theme` attribute on the shell root.
- *   - `<RawEditor>`'s Monaco theme-string prop is `monacoTheme` (was
- *     `theme`); the shell maps `colorScheme` → `monacoTheme` (`'dark'` →
- *     `'vs-dark'`, `'light'` → `'vs'`).
+ * Prop-contract tests for `<EditorShell>`: chrome and Monaco themes, link delegation,
+ * host modes, toolbar position, the Files badge, the Insert menu and link safety.
  *
  * The heavy editing surfaces are stubbed so the shell mounts under jsdom
  * without dragging in monaco-editor or Tiptap. The RawEditor stub records
  * the props it receives so we can assert `monacoTheme` reaches it.
  */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { RawEditorProps } from '../RawEditor';
 import type { WysiwygEditorProps } from '../WysiwygEditor';
 import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
+import {
+  MemoryContentContainer,
+  createMediaProviderFromContainer,
+} from '@bendyline/squisq/storage';
 import { useMediaProvider } from '@bendyline/squisq-react';
 
 // Records the props the shell passes to RawEditor on each render.
@@ -38,10 +37,42 @@ vi.mock('../WysiwygEditor', () => ({
 vi.mock('../PreviewPanel', () => ({
   PreviewPanel: () => <div data-testid="preview-stub" />,
 }));
+vi.mock('@bendyline/squisq-formats/docx', () => ({
+  docxToMarkdownDoc: async () => ({
+    type: 'document',
+    children: [
+      {
+        type: 'paragraph',
+        children: [{ type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', alt: 'A chart' }],
+      },
+    ],
+  }),
+}));
+
+const disposedMediaEditManagers = vi.hoisted((): unknown[] => []);
+vi.mock('@bendyline/squisq-video-react/media-edit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@bendyline/squisq-video-react/media-edit')>();
+  return {
+    ...actual,
+    createMediaEditRenderManager: (
+      ...args: Parameters<typeof actual.createMediaEditRenderManager>
+    ) => {
+      const manager = actual.createMediaEditRenderManager(...args);
+      const dispose = manager.dispose;
+      manager.dispose = () => {
+        disposedMediaEditManagers.push(manager);
+        dispose();
+      };
+      return manager;
+    },
+  };
+});
 
 import { EditorShell } from '../EditorShell';
-import { EditorProvider, useEditorContext } from '../EditorContext';
+import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
 import { Toolbar } from '../Toolbar';
+import { fakeMediaProvider } from './fakeMediaRecorder';
+import './resizeObserverStub';
 
 // The Record media dialog is lazy (RecorderPanel imports it on first open),
 // and that first import compiles the whole recorder graph. On a loaded CI
@@ -57,6 +88,11 @@ function MarkdownSourceProbe() {
   return <pre data-testid="markdown-source">{markdownSource}</pre>;
 }
 
+function ContextProbe({ live }: { live: { ctx: EditorContextValue | null } }) {
+  live.ctx = useEditorContext();
+  return null;
+}
+
 function MediaProviderProbe({ expected }: { expected: MediaProvider }) {
   const provider = useMediaProvider();
   return (
@@ -64,40 +100,10 @@ function MediaProviderProbe({ expected }: { expected: MediaProvider }) {
   );
 }
 
-function mediaProviderWith(count: number): MediaProvider {
-  const entries: MediaEntry[] = Array.from({ length: count }, (_, i) => ({
-    name: `file-${i + 1}.png`,
-    mimeType: 'image/png',
-    size: i + 1,
-  }));
-  return {
-    async addMedia(name: string) {
-      return name;
-    },
-    async resolveUrl(relPath: string) {
-      return relPath;
-    },
-    async listMedia() {
-      return entries;
-    },
-    async removeMedia() {
-      /* no-op */
-    },
-    dispose() {
-      /* no-op */
-    },
-  };
-}
-
+/** A provider that lists `counts[i]` files on its i-th listing, and the last count from then on. */
 function mediaProviderWithCounts(counts: number[]): MediaProvider {
   let callCount = 0;
-  return {
-    async addMedia(name: string) {
-      return name;
-    },
-    async resolveUrl(relPath: string) {
-      return relPath;
-    },
+  return fakeMediaProvider({
     async listMedia() {
       const count = counts[Math.min(callCount, counts.length - 1)] ?? 0;
       callCount += 1;
@@ -107,14 +113,10 @@ function mediaProviderWithCounts(counts: number[]): MediaProvider {
         size: i + 1,
       }));
     },
-    async removeMedia() {
-      /* no-op */
-    },
-    dispose() {
-      /* no-op */
-    },
-  };
+  });
 }
+
+const mediaProviderWith = (count: number) => mediaProviderWithCounts([count]);
 
 function mutableMediaProviderWith(entries: MediaEntry[]): {
   provider: MediaProvider;
@@ -124,13 +126,7 @@ function mutableMediaProviderWith(entries: MediaEntry[]): {
   const removed: string[] = [];
   return {
     removed,
-    provider: {
-      async addMedia(name: string) {
-        return name;
-      },
-      async resolveUrl(relPath: string) {
-        return relPath;
-      },
+    provider: fakeMediaProvider({
       async listMedia() {
         return current;
       },
@@ -138,41 +134,13 @@ function mutableMediaProviderWith(entries: MediaEntry[]): {
         removed.push(relPath);
         current = current.filter((entry) => entry.name !== relPath);
       },
-      dispose() {
-        /* no-op */
-      },
-    },
+    }),
   };
 }
 
 beforeEach(() => {
   rawEditorProps.length = 0;
   wysiwygEditorProps.length = 0;
-  // jsdom lacks matchMedia / ResizeObserver, which the Toolbar uses.
-  if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: (query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(() => false),
-      }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
 });
 
 describe('<EditorShell> colorScheme prop', () => {
@@ -189,6 +157,20 @@ describe('<EditorShell> colorScheme prop', () => {
     const shell = container.querySelector('.squisq-editor-shell');
     expect(shell?.getAttribute('data-theme')).toBe('light');
   });
+});
+
+it('gives the menus and dialogs on <body> the uxFont of the shells on the page', () => {
+  const onBody = () => document.body.style.getPropertyValue('--squisq-ux-font');
+  const shell = (uxFont: string) => (
+    <EditorShell initialMarkdown="# hi" initialView="raw" uxFont={uxFont} />
+  );
+  const first = render(shell('Hanken Grotesk'));
+  const second = render(shell('Georgia'));
+  expect(onBody()).toBe('Georgia');
+  second.unmount();
+  expect(onBody()).toBe('Hanken Grotesk');
+  first.unmount();
+  expect(onBody()).toBe('');
 });
 
 describe('<EditorShell> link delegation', () => {
@@ -445,6 +427,24 @@ describe('RawEditor monacoTheme prop', () => {
 });
 
 describe('<EditorShell> instance boundaries', () => {
+  it('keeps a working media-edit manager under StrictMode', async () => {
+    const live: { ctx: EditorContextValue | null } = { ctx: null };
+    const provider = mediaProviderWith(0);
+    render(
+      <StrictMode>
+        <EditorShell
+          initialMarkdown="# hi"
+          initialView="raw"
+          mediaProvider={provider}
+          toolbarSlotRight={<ContextProbe live={live} />}
+        />
+      </StrictMode>,
+    );
+    await screen.findByTestId('raw-editor-stub');
+    expect(live.ctx!.mediaEditRenders).not.toBeNull();
+    expect(disposedMediaEditManagers).not.toContain(live.ctx!.mediaEditRenders);
+  });
+
   it('provides its mediaProvider to React preview/layer consumers', async () => {
     const provider = mediaProviderWith(0);
     await act(async () => {
@@ -526,18 +526,13 @@ describe('<EditorShell> instance boundaries', () => {
     expect(onHostKeyDown).not.toHaveBeenCalled();
   });
 
-  it('ignores file drops in readOnly mode', async () => {
+  it('offers no drop zone in readOnly mode', async () => {
     const { container } = render(
-      <EditorShell
-        initialMarkdown="# original"
-        initialView="raw"
-        readOnly
-        toolbarSlotRight={<MarkdownSourceProbe />}
-      />,
+      <EditorShell initialMarkdown="# original" initialView="raw" readOnly />,
     );
     const shell = container.querySelector<HTMLElement>('.squisq-editor-shell')!;
     const file = new File(['# replacement'], 'replacement.md', { type: 'text/markdown' });
-    fireEvent.drop(shell, {
+    fireEvent.dragEnter(shell, {
       dataTransfer: {
         types: ['Files'],
         files: [file],
@@ -545,7 +540,7 @@ describe('<EditorShell> instance boundaries', () => {
       },
     });
     await act(async () => Promise.resolve());
-    expect(screen.getByTestId('markdown-source').textContent).toBe('# original');
+    expect(container.querySelector('.squisq-drop-zone')).toBeNull();
   });
 
   it('leaves out the commands that rewrite the document in readOnly mode', async () => {
@@ -614,6 +609,43 @@ describe('<EditorShell> instance boundaries', () => {
       ),
     );
   });
+
+  it.each([
+    ['insert', '# original\n\n![A chart](Q3-image1.png)'],
+    ['replace', '![A chart](Q3-image1.png)'],
+  ])('stores the pictures of a Word file dropped on %s', async (zone, expected) => {
+    const container = new MemoryContentContainer();
+    const { container: dom } = render(
+      <EditorShell
+        initialMarkdown="# original"
+        initialView="raw"
+        mediaProvider={createMediaProviderFromContainer(container)}
+        toolbarSlotRight={<MarkdownSourceProbe />}
+      />,
+    );
+    const shell = dom.querySelector<HTMLElement>('.squisq-editor-shell')!;
+    const file = new File(['word'], 'Q3.docx');
+    // jsdom's File lacks arrayBuffer().
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(4) });
+    const dataTransfer = {
+      types: ['Files'],
+      files: [file],
+      items: [{ kind: 'file', type: '', getAsFile: () => file }],
+    };
+    fireEvent.dragEnter(shell, { dataTransfer });
+    const target = await waitFor(() => {
+      const found = dom.querySelector<HTMLElement>(`.squisq-drop-zone--${zone}`);
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    fireEvent.drop(target, { dataTransfer });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('markdown-source').textContent!.trim()).toBe(expected),
+    );
+    expect((await container.readFile('Q3-image1.png'))?.byteLength).toBe(8);
+    expect(await screen.findByLabelText('Attachments, 1 file')).toBeTruthy();
+  });
 });
 
 describe('<EditorShell> hostMode', () => {
@@ -630,8 +662,6 @@ describe('<EditorShell> hostMode', () => {
     const shell = container.querySelector<HTMLElement>('.squisq-editor-shell')!;
     expect(shell.dataset.hostMode).toBe('chat');
     expect(within(shell).getByTestId('wysiwyg-editor-stub')).toBeTruthy();
-    expect(within(shell).queryByRole('tab', { name: /Write/ })).toBeNull();
-    expect(within(shell).queryByRole('tab', { name: /Source/ })).toBeNull();
     expect(within(shell).queryByRole('button', { name: 'Custom layouts' })).toBeNull();
     expect(within(shell).queryByRole('button', { name: 'Transform document' })).toBeNull();
     expect(within(shell).queryByRole('button', { name: /^View/ })).toBeNull();
@@ -645,8 +675,10 @@ describe('<EditorShell> hostMode', () => {
     expect(await screen.findByRole('menu')).toBeTruthy();
 
     fireEvent.keyDown(within(shell).getByTestId('wysiwyg-editor-stub'), {
-      key: '2',
+      key: '@',
+      code: 'Digit2',
       ctrlKey: true,
+      shiftKey: true,
     });
     expect(within(shell).getByTestId('wysiwyg-editor-stub')).toBeTruthy();
     expect(within(shell).queryByTestId('raw-editor-stub')).toBeNull();
@@ -677,8 +709,7 @@ describe('<EditorShell> hostMode', () => {
 
     const shell = container.querySelector<HTMLElement>('.squisq-editor-shell')!;
     expect(shell.dataset.hostMode).toBe('document');
-    expect(within(shell).queryByRole('tablist', { name: 'Editor view' })).toBeNull();
-    expect(within(shell).queryByRole('tab', { name: /Source/ })).toBeNull();
+    expect(within(shell).queryByRole('button', { name: /^View: / })).toBeNull();
     expect(within(shell).getByRole('button', { name: /^Bold/ })).toBeTruthy();
     expect(within(shell).getByRole('button', { name: 'Insert' })).toBeTruthy();
 
@@ -767,7 +798,7 @@ describe('<EditorShell> toolbarPosition', () => {
     const order = childClasses(shell);
     expect(order[0]).toMatch(/squisq-editor-content/);
     expect(order[1]).toMatch(/squisq-editor-header/);
-    if (order[2] !== undefined) expect(order[2]).toMatch(/squisq-status-bar/);
+    expect(order[2]).toMatch(/squisq-status-bar/);
 
     // Focus moves from the draft to the keys in the order they are seen.
     const editor = within(shell).getByTestId('wysiwyg-editor-stub');
@@ -959,6 +990,70 @@ describe('<EditorShell> Files badge', () => {
     });
   });
 
+  it('keeps text typed while a removed file is still being deleted', async () => {
+    const { provider } = mutableMediaProviderWith([
+      { name: 'pic.png', mimeType: 'image/png', size: 10 },
+    ]);
+    let finishDeleting = () => {};
+    const removeMedia = provider.removeMedia.bind(provider);
+    provider.removeMedia = async (path) => {
+      await new Promise<void>((resolve) => (finishDeleting = resolve));
+      await removeMedia(path);
+    };
+    const live: { ctx: EditorContextValue | null } = { ctx: null };
+    render(
+      <EditorShell
+        initialMarkdown={'![Pic](pic.png)\n\nAfter'}
+        initialView="raw"
+        mediaProvider={provider}
+        toolbarSlotRight={<ContextProbe live={live} />}
+      />,
+    );
+    fireEvent.click(await screen.findByLabelText('Attachments, 1 file'));
+    fireEvent.contextMenu(await screen.findByText('pic.png'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove image' }));
+
+    act(() => live.ctx!.setMarkdownSource('![Pic](pic.png)\n\nAfter, and more'));
+    await act(async () => finishDeleting());
+
+    await waitFor(() => expect(live.ctx!.markdownSource).not.toContain('pic.png'));
+    expect(live.ctx!.markdownSource).toContain('After, and more');
+  });
+
+  it('lists the files of a read-only document without changing them or the document', async () => {
+    const { provider, removed } = mutableMediaProviderWith([
+      { name: 'pic.png', mimeType: 'image/png', size: 10 },
+    ]);
+    const live: { ctx: EditorContextValue | null } = { ctx: null };
+    const source = '![Pic](pic.png)\n\nAfter';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(
+      <EditorShell
+        readOnly
+        initialMarkdown={source}
+        initialView="raw"
+        mediaProvider={provider}
+        toolbarSlotRight={<ContextProbe live={live} />}
+      />,
+    );
+    fireEvent.click(await screen.findByLabelText('Attachments, 1 file'));
+    fireEvent.contextMenu(await screen.findByText('pic.png'));
+    expect(screen.queryByRole('menuitem', { name: 'Remove image' })).toBeNull();
+
+    expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Record/ })).toBeNull();
+    // Everything in the shell that stores a file goes through this provider.
+    const { mediaProvider } = live.ctx!;
+    await expect(mediaProvider!.addMedia('new.png', new Uint8Array(), 'image/png')).rejects.toThrow(
+      'read-only',
+    );
+    await mediaProvider!.removeMedia('pic.png');
+    expect(removed).toEqual([]);
+    expect(live.ctx!.markdownSource).toBe(source);
+    await expect(mediaProvider!.resolveUrl('pic.png')).resolves.toBe('pic.png');
+    warn.mockRestore();
+  });
+
   it('marks files as unused when the document does not reference them', async () => {
     const { container } = render(
       <EditorShell
@@ -1116,18 +1211,7 @@ describe('<Toolbar> Insert menu', () => {
       );
 
       const trigger = screen.getByLabelText('Insert');
-      trigger.getBoundingClientRect = () =>
-        ({
-          x: 24,
-          y: 700,
-          top: 700,
-          right: 64,
-          bottom: 740,
-          left: 24,
-          width: 40,
-          height: 40,
-          toJSON: () => ({}),
-        }) as DOMRect;
+      trigger.getBoundingClientRect = () => new DOMRect(24, 700, 40, 40);
 
       fireEvent.click(trigger);
       const menu = await screen.findByRole('menu');

@@ -13,7 +13,6 @@ import {
   drawingLayerFollows,
   shapeIdFromLayerId,
   isPrimaryShapeLayer,
-  primaryLayerId,
 } from '../layers/shapeLayers';
 
 function shapeBlock(
@@ -58,9 +57,15 @@ describe('shapeLayers read transform', () => {
     const byId = new Map(shapesToSceneLayers(layout.shapes).map((l) => [l.id, l]));
     expect(byId.get('dshape-r')?.type).toBe('shape');
     expect(byId.get('dshape-c')?.type).toBe('shape');
-    expect(byId.get('dshape-l')?.type).toBe('shape'); // plain line → bbox shape
+    expect(byId.get('dshape-l')?.type).toBe('path'); // plain line → a path without a marker
     expect(byId.get('dshape-p')?.type).toBe('path');
     expect(byId.get('dshape-t')?.type).toBe('text');
+  });
+
+  it.each(['line', 'arrow', 'star', 'path'])('dashes a %s', (kind) => {
+    const box = { x: '0', y: '0', width: '100', height: '40', dasharray: '8 6' };
+    const [layer] = shapesToSceneLayers(computeDrawingLayout([shapeBlock('s', kind, box)]).shapes);
+    expect(layer.content).toMatchObject({ dasharray: '8 6' });
   });
 
   it('does not emit a label layer for a text shape', () => {
@@ -85,7 +90,6 @@ describe('shapeLayers read transform', () => {
     expect(shapeIdFromLayerId('whatever')).toBeNull();
     expect(isPrimaryShapeLayer('dshape-ceo')).toBe(true);
     expect(isPrimaryShapeLayer('dlabel-ceo')).toBe(false);
-    expect(primaryLayerId('ceo')).toBe('dshape-ceo');
   });
 
   it('connectors (line/arrow with from/to) are edges, not shapes', () => {

@@ -154,12 +154,7 @@ jobs:
           fi
           npx multi-semantic-release "${args[@]}"
 
-      # `@semantic-release/git` is deliberately absent from .releaserc.cjs, so
-      # nothing above pushes to `main`. It used to commit and push once per
-      # released package, and GitHub intermittently applied one of those ref
-      # updates while still reporting it rejected, which aborted the run
-      # mid-publish and stranded tagged-but-unpublished packages.
-      #
+      # Nothing above pushes to `main`; the NOTE in .releaserc.cjs says why.
       # Everything the release wrote is committed and pushed here instead, in
       # one commit, after every package has published. This runs even when the
       # release step failed, so the repository still records whatever did
@@ -181,6 +176,14 @@ jobs:
           if git diff --cached --quiet; then
             echo "No version or changelog changes to commit."
             exit 0
+          fi
+
+          # The lockfile records the same versions. A failure here must not keep
+          # the metadata itself from being recorded.
+          if node scripts/sync-lockfile-versions.mjs; then
+            git add -- package-lock.json
+          else
+            echo "::warning::package-lock.json was not updated; run npm run install:safe and commit it."
           fi
 
           git tag --list | sort > "$RUNNER_TEMP/tags-after.txt"

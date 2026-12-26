@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
-  PROOF_DIALECTS,
   LINT_KIND_CATEGORIES,
   categorizeLintKind,
   blankProtectedSpans,
@@ -11,7 +10,6 @@ import {
   buildJoinedText,
   mapJoinedSpanToSegment,
   PROOF_FRONTMATTER_KEYS,
-  DEFAULT_PROOF_SETTINGS,
   resolveProofDialect,
   parseProofDictionary,
   formatProofDictionary,
@@ -140,6 +138,26 @@ describe('blankProtectedSpans — markdownCode', () => {
     const { text: blanked } = blankProtectedSpans(text, opts);
     expect(blanked).toBe('a\n     \n              \n   \nb');
     expect(blanked).toHaveLength(text.length);
+  });
+
+  it('reads a line that opens with inline triple-backtick code as prose', () => {
+    const text = '```npm install``` first.\n\nThis are prose.\n';
+    expect(blankProtectedSpans(text, opts).text).toBe(
+      ' '.repeat(17) + ' first.\n\nThis are prose.\n',
+    );
+  });
+
+  it('finds code behind an unmatched run of another length', () => {
+    expect(blankProtectedSpans('a ` b ``code`` c', opts).text).toBe('a ` b          c');
+  });
+
+  it.each([
+    '~~~js\nconst a = 1;\n\nlet b;\n~~~\nprose\n',
+    'a stray ` tick\n\nand prose with ` another\n',
+    '```\nlet a;\n```\nprose `b`\n',
+  ])('blanks CRLF text as it blanks LF text: %j', (text) => {
+    const crlf = blankProtectedSpans(text.replace(/\n/g, '\r\n'), opts).text;
+    expect(crlf).toBe(blankProtectedSpans(text, opts).text.replace(/\n/g, '\r\n'));
   });
 
   it('does not treat backticks inside a fence as inline spans', () => {
@@ -295,10 +313,7 @@ describe('proofing frontmatter settings', () => {
     expect(readProofingSettings(undefined).dictionary).toEqual([]);
   });
 
-  it('exposes defaults and the dialect list', () => {
-    expect(DEFAULT_PROOF_SETTINGS.enabled).toBe(true);
-    expect(DEFAULT_PROOF_SETTINGS.dialect).toBe('American');
-    expect(PROOF_DIALECTS).toContain('Canadian');
+  it('resolves a dialect in any case and refuses an unknown one', () => {
     expect(resolveProofDialect(' AUSTRALIAN ')).toBe('Australian');
     expect(resolveProofDialect('klingon')).toBeUndefined();
   });

@@ -39,9 +39,14 @@ import { VIEWPORT_PRESETS, calculateFontScale } from '../schemas/Viewport.js';
 import { withAlpha } from '../schemas/colorUtils.js';
 import { cloneData } from '../internal/immutable.js';
 import { applyRenderStyleToLayers } from './utils/applyRenderStyle.js';
+import { ownEntry } from './utils/ownEntry.js';
 import { coerceTemplateParams } from './templates/inputDescriptors.js';
 import { fallbackBlockLayers } from './templates/fallbackBlock.js';
-import { expandPersistentLayers, wrapWithPersistentLayers } from './templates/persistentLayers.js';
+import {
+  expandPersistentLayers,
+  wrapWithPersistentLayers,
+  type PersistentLayerSlide,
+} from './templates/persistentLayers.js';
 import { withSlideChrome, type SlideHeaderFooter } from './headerFooter/slideChrome.js';
 import { resolveTemplateName, TABLE_FED_TEMPLATES } from './templates/templateNames.js';
 import { extractTableData, type ExtractedTableData } from './structuredData.js';
@@ -51,6 +56,7 @@ import {
   extractEmbeddedVideos,
   extractHostedVideos,
   extractImages,
+  type EmbeddedVideo,
 } from './templateInputs.js';
 import { parseVideoEmbedUrl } from '../markdown/videoEmbed.js';
 import { normalizeMediaCuts, type MediaEdits } from '../mediaEdit/recipe.js';
@@ -177,11 +183,10 @@ export interface ExpandedPersistentLayerSet {
   topLayers: Layer[];
 }
 
-/** Internal dependencies and compatibility switches supplied by orchestrators. */
+/** Internal dependencies supplied by orchestrators. */
 export interface MaterializationRuntime {
   registry: RuntimeTemplateRegistry;
   templateContext?: TemplateContext;
-  applyRenderStyle?: boolean;
   expandedPersistentLayers?: ExpandedPersistentLayerSet;
 }
 
@@ -224,6 +229,8 @@ export function materializeBlockLayersWithRuntime(
       theme,
       effectivePersistentLayers,
       runtime.expandedPersistentLayers,
+      // Without a total the block is drawn on its own and has no place in a deck.
+      options.totalBlocks === undefined ? undefined : { index: blockIndex, total: totalBlocks },
     );
 
   const existingLayers = (block as Block).layers;
@@ -257,13 +264,18 @@ export function materializeBlockLayersWithRuntime(
     };
   }
 
-  const context = runtime.templateContext
-    ? cloneData(runtime.templateContext)
-    : createTemplateContext(theme, blockIndex, totalBlocks, viewport, { motion: options.motion });
-  context.block = cloneData(block as Block);
+  const context: TemplateContext = {
+    ...(runtime.templateContext ??
+      createTemplateContext(theme, blockIndex, totalBlocks, viewport, { motion: options.motion })),
+    block: block as Block,
+  };
 
   const execution = executeTemplateMaterialization(block, context, runtime.registry);
-  if (execution.status === 'ok' && drawsNothing(execution.layers) && hasContentToShow(block)) {
+  if (
+    execution.status === 'ok' &&
+    (drawsNothing(execution.layers) || captionsNothing(execution.layers, block)) &&
+    hasContentToShow(block)
+  ) {
     // A template that cannot draw its picture (two columns with no columns, a
     // photo grid or captioned image with no picture) draws the block as
     // content, so the heading and body the author wrote are never a blank slide.
@@ -282,10 +294,7 @@ export function materializeBlockLayersWithRuntime(
     };
   }
   if (execution.status === 'ok') {
-    const styledLayers =
-      runtime.applyRenderStyle !== false
-        ? applyRenderStyleToLayers(execution.layers, block as Block, theme)
-        : execution.layers;
+    const styledLayers = applyRenderStyleToLayers(execution.layers, block as Block, theme);
     const layers = appendRichContentLayers(
       styledLayers,
       block as Block,
@@ -339,8 +348,22 @@ export function materializeBlockLayersWithRuntime(
  * layers that name no file (a captioned image whose block has no image).
  */
 function drawsNothing(layers: readonly Layer[]): boolean {
-  return layers.every(
-    (layer) => (layer.type === 'image' || layer.type === 'video') && !layer.content.src,
+  return layers.every(isEmptyMedia);
+}
+
+function isEmptyMedia(layer: Layer): boolean {
+  return (layer.type === 'image' || layer.type === 'video') && !layer.content.src;
+}
+
+/** Templates that are one picture or clip, and a caption over it. */
+const CAPTIONED_MEDIA_TEMPLATES = new Set(['imageWithCaption', 'videoWithCaption']);
+
+/** Whether a template's output is a caption over an empty frame, with no picture in the body. */
+function captionsNothing(layers: readonly Layer[], block: TemplateBlock): boolean {
+  return (
+    CAPTIONED_MEDIA_TEMPLATES.has(resolveTemplateName(block.template)) &&
+    layers.some(isEmptyMedia) &&
+    extractImages((block as Block).contents).length === 0
   );
 }
 
@@ -382,16 +405,7 @@ function svgIslandAspectRatio(source: string): number {
 
 type RichMediaItem =
   | { kind: 'image'; src: string; alt: string; aspectRatio?: number }
-  | {
-      kind: 'video';
-      src: string;
-      posterSrc?: string;
-      alt: string;
-      aspectRatio: number;
-      startAt?: number;
-      clipStart?: number;
-      clipEnd?: number;
-    }
+  | { kind: 'video'; clip: EmbeddedVideo; aspectRatio: number }
   | { kind: 'videoEmbed'; url: string; title: string | null; aspectRatio: number }
   | { kind: 'mermaid'; source: string; aspectRatio: number }
   | { kind: 'svg'; source: string; aspectRatio: number }
@@ -475,11 +489,6 @@ function collectRichMediaItems(layers: readonly Layer[], block: Block): RichMedi
       .filter((layer): layer is ImageLayer => layer.type === 'image')
       .map((layer) => layer.content.src),
   );
-  const existingVideos = new Set(
-    layers
-      .filter((layer): layer is VideoLayer => layer.type === 'video')
-      .map((layer) => layer.content.src),
-  );
   const existingMermaid = new Set(
     layers
       .filter((layer): layer is MermaidLayer => layer.type === 'mermaid')
@@ -499,7 +508,15 @@ function collectRichMediaItems(layers: readonly Layer[], block: Block): RichMedi
   );
 
   const embeddedVideos = extractEmbeddedVideos(block.contents);
-  const videos = embeddedVideos.filter((video) => !existingVideos.has(video.src));
+  // A template's clip is the first its file has in the body; another part of
+  // the same file is still to be shown.
+  const drawnVideos = new Set(
+    layers.map(
+      (layer) =>
+        layer.type === 'video' && embeddedVideos.find(({ src }) => src === layer.content.src),
+    ),
+  );
+  const videos = embeddedVideos.filter((video) => !drawnVideos.has(video));
   const videoSources = new Set(embeddedVideos.map((video) => video.src));
   const seenImages = new Set(existingImages);
   const images = extractImages(block.contents).filter((image) => {
@@ -520,16 +537,7 @@ function collectRichMediaItems(layers: readonly Layer[], block: Block): RichMedi
       alt: image.alt,
       ...(image.width && image.height ? { aspectRatio: image.width / image.height } : {}),
     })),
-    ...videos.map((video): RichMediaItem => ({
-      kind: 'video',
-      src: video.src,
-      ...(video.posterSrc ? { posterSrc: video.posterSrc } : {}),
-      alt: video.alt,
-      aspectRatio: 16 / 9,
-      ...(video.startAt != null ? { startAt: video.startAt } : {}),
-      ...(video.clipStart != null ? { clipStart: video.clipStart } : {}),
-      ...(video.clipEnd != null ? { clipEnd: video.clipEnd } : {}),
-    })),
+    ...videos.map((clip): RichMediaItem => ({ kind: 'video', clip, aspectRatio: 16 / 9 })),
     ...hosted.map((video): RichMediaItem => ({
       kind: 'videoEmbed',
       url: video.url,
@@ -588,7 +596,6 @@ function embeddedBlockLayers(
       };
   // A block drawn inside another never carries blocks of its own.
   const { featureBlocks: _nested, ...own } = embedded;
-  void _nested;
   const result = materializeBlockLayersWithRuntime(
     own as DocBlock,
     { theme, viewport: localViewport, persistentLayers: false },
@@ -663,8 +670,6 @@ function drawnBounds(layers: readonly Layer[], viewport: ViewportConfig): LayerR
 /** A layer without its entrance or build step; text keeps its size. */
 function holdStill(layer: Layer): Layer {
   const { animation: _animation, buildStep: _buildStep, ...rest } = layer;
-  void _animation;
-  void _buildStep;
   if (rest.type !== 'text') return rest as Layer;
   return {
     ...rest,
@@ -728,7 +733,10 @@ function gridCells(
 }
 
 function effectiveImageTreatment(theme: Theme, block: Block): ImageTreatment | undefined {
-  const override = (block as Block & { imageTreatment?: ImageTreatment['type'] }).imageTreatment;
+  const override = (block.templateOverrides?.imageTreatment ??
+    block.templateData?.imageTreatment ??
+    (block as Block & { imageTreatment?: unknown }).imageTreatment) as
+    ImageTreatment['type'] | undefined;
   if (override === 'none') return undefined;
   const base = override
     ? { type: override, strength: theme.style.imageTreatment?.strength }
@@ -762,23 +770,23 @@ function richMediaLayers(
     ];
   }
   if (item.kind === 'video') {
-    const clipStart = Math.max(0, item.clipStart ?? 0);
-    return [
-      {
-        id: `${block.id}-embedded-video-${kindIndex}`,
-        type: 'video',
-        position,
-        content: {
-          src: item.src,
-          ...(item.posterSrc ? { posterSrc: item.posterSrc } : {}),
-          alt: item.alt || block.title || 'Embedded video',
-          fit: 'contain',
-          clipStart,
-          clipEnd: Math.max(clipStart, item.clipEnd ?? clipStart + Math.max(0, block.duration)),
-          ...(item.startAt != null ? { startAt: Math.max(0, item.startAt) } : {}),
-        },
+    const { clip } = item;
+    const clipStart = Math.max(0, clip.clipStart ?? 0);
+    const layer: VideoLayer = {
+      id: `${block.id}-embedded-video-${kindIndex}`,
+      type: 'video',
+      position,
+      content: {
+        src: clip.src,
+        ...(clip.posterSrc ? { posterSrc: clip.posterSrc } : {}),
+        alt: clip.alt || block.title || 'Embedded video',
+        fit: 'contain',
+        clipStart,
+        clipEnd: Math.max(clipStart, clip.clipEnd ?? clipStart + Math.max(0, block.duration)),
+        ...(clip.startAt != null ? { startAt: Math.max(0, clip.startAt) } : {}),
       },
-    ];
+    };
+    return [withClipEdits(layer, clip)];
   }
   if (item.kind === 'videoEmbed') {
     const title = item.title || block.title;
@@ -884,35 +892,32 @@ function keepTextSize(layer: Layer): Layer {
   };
 }
 
-/** Apply inline-video timing attributes to a template-produced video layer. */
-function applyEmbeddedVideoTiming(layers: Layer[], block: Block): Layer[] {
-  const timedBySrc = new Map(
-    extractEmbeddedVideos(block.contents)
-      .filter((video) => video.startAt != null || video.clipStart != null || video.clipEnd != null)
-      .map((video) => [video.src, video]),
-  );
-  if (timedBySrc.size === 0) return layers;
+/** Apply a body clip's timing attributes and edit recipe to the template layer that plays it. */
+function applyEmbeddedVideos(layers: Layer[], block: Block): Layer[] {
+  const videos = extractEmbeddedVideos(block.contents);
+  if (videos.length === 0) return layers;
 
   return layers.map((layer) => {
     if (layer.type !== 'video') return layer;
-    const video = timedBySrc.get(layer.content.src);
+    const video = videos.find(({ src }) => src === layer.content.src);
     if (!video) return layer;
+    if (video.startAt == null && video.clipStart == null && video.clipEnd == null) {
+      return withClipEdits(layer, video);
+    }
     const clipStart = Math.max(0, video.clipStart ?? layer.content.clipStart);
-    return {
-      ...layer,
-      content: {
-        ...layer.content,
+    const content = {
+      ...layer.content,
+      clipStart,
+      clipEnd: Math.max(
         clipStart,
-        clipEnd: Math.max(
-          clipStart,
-          video.clipEnd ??
-            (video.clipStart != null
-              ? clipStart + Math.max(0, block.duration)
-              : layer.content.clipEnd),
-        ),
-        ...(video.startAt != null ? { startAt: Math.max(0, video.startAt) } : {}),
-      },
+        video.clipEnd ??
+          (video.clipStart != null
+            ? clipStart + Math.max(0, block.duration)
+            : layer.content.clipEnd),
+      ),
+      ...(video.startAt != null ? { startAt: Math.max(0, video.startAt) } : {}),
     };
+    return withClipEdits({ ...layer, content }, video);
   });
 }
 
@@ -930,50 +935,39 @@ function applyEmbeddedVideoTiming(layers: Layer[], block: Block): Layer[] {
  * far enough into the source to fill that length once they are skipped.
  * Without this a cut clip played its uncut opening for the cut clip's length.
  */
-function applyEmbeddedVideoEdits(layers: Layer[], block: Block): Layer[] {
-  const editedBySrc = new Map(
-    extractEmbeddedVideos(block.contents)
-      .filter((video) => video.edits)
-      .map((video) => [video.src, video]),
-  );
-  if (editedBySrc.size === 0) return layers;
-
-  return layers.map((layer) => {
-    if (layer.type !== 'video') return layer;
-    const video = editedBySrc.get(layer.content.src);
-    if (!video?.edits) return layer;
-    // Everything but the cuts (carried apart, clamped to the layer's window)
-    // and the group (an editor concern).
-    const { fx, gain, fadeIn, fadeOut, crop } = video.edits;
-    const edits: MediaEdits = {
-      ...(fx ? { fx } : {}),
-      ...(gain ? { gain } : {}),
-      ...(fadeIn ? { fadeIn } : {}),
-      ...(fadeOut ? { fadeOut } : {}),
-      ...(crop ? { crop } : {}),
-    };
-    // The layer with `content` (which may already carry cuts) plus the recipe.
-    const hasEdits = Object.keys(edits).length > 0;
-    const withEdits = (content: typeof layer.content) =>
-      hasEdits
-        ? { ...layer, content: { ...content, edits } }
-        : content === layer.content
-          ? layer
-          : { ...layer, content };
-    if (!video.cuts?.length) return withEdits(layer.content);
-    const { clipStart } = layer.content;
-    // An authored out-point is a source time and stands. A derived one is the
-    // in-point plus a played length, which the cuts stretch across the source.
-    const clipEnd =
-      video.clipEnd != null
-        ? layer.content.clipEnd
-        : createMediaTimeMap({ clipStart, cuts: video.cuts }).playedToSource(
-            Math.max(0, layer.content.clipEnd - clipStart),
-          );
-    const cuts = normalizeMediaCuts(video.cuts, clipStart, clipEnd);
-    if (cuts.length === 0) return withEdits(layer.content);
-    return withEdits({ ...layer.content, clipEnd, cuts });
-  });
+function withClipEdits(layer: VideoLayer, video: EmbeddedVideo): VideoLayer {
+  if (!video.edits) return layer;
+  // Everything but the cuts (carried apart, clamped to the layer's window)
+  // and the group (an editor concern).
+  const { fx, gain, fadeIn, fadeOut, crop } = video.edits;
+  const edits: MediaEdits = {
+    ...(fx ? { fx } : {}),
+    ...(gain ? { gain } : {}),
+    ...(fadeIn ? { fadeIn } : {}),
+    ...(fadeOut ? { fadeOut } : {}),
+    ...(crop ? { crop } : {}),
+  };
+  // The layer with `content` (which may already carry cuts) plus the recipe.
+  const hasEdits = Object.keys(edits).length > 0;
+  const withEdits = (content: typeof layer.content) =>
+    hasEdits
+      ? { ...layer, content: { ...content, edits } }
+      : content === layer.content
+        ? layer
+        : { ...layer, content };
+  if (!video.cuts?.length) return withEdits(layer.content);
+  const { clipStart } = layer.content;
+  // An authored out-point is a source time and stands. A derived one is the
+  // in-point plus a played length, which the cuts stretch across the source.
+  const clipEnd =
+    video.clipEnd != null
+      ? layer.content.clipEnd
+      : createMediaTimeMap({ clipStart, cuts: video.cuts }).playedToSource(
+          Math.max(0, layer.content.clipEnd - clipStart),
+        );
+  const cuts = normalizeMediaCuts(video.cuts, clipStart, clipEnd);
+  if (cuts.length === 0) return withEdits(layer.content);
+  return withEdits({ ...layer.content, clipEnd, cuts });
 }
 
 /**
@@ -988,21 +982,7 @@ function appendRichContentLayers(
   mediaAspectRatios?: Readonly<Record<string, number>>,
   runtime?: MaterializationRuntime,
 ): Layer[] {
-  return applyEmbeddedVideoEdits(
-    placeRichContentLayers(layers, block, theme, viewport, mediaAspectRatios, runtime),
-    block,
-  );
-}
-
-function placeRichContentLayers(
-  layers: Layer[],
-  block: Block,
-  theme: Theme,
-  viewport: ViewportConfig,
-  mediaAspectRatios?: Readonly<Record<string, number>>,
-  runtime?: MaterializationRuntime,
-): Layer[] {
-  const timedLayers = applyEmbeddedVideoTiming(layers, block);
+  const timedLayers = applyEmbeddedVideos(layers, block);
   const items = collectRichMediaItems(timedLayers, block);
   if (items.length === 0) return timedLayers;
 
@@ -1010,11 +990,13 @@ function placeRichContentLayers(
   // clip's 16:9 is a guess until its metadata has been measured.
   const knownAspects = items.map((item) => {
     const key =
-      item.kind === 'image' || item.kind === 'video'
+      item.kind === 'image'
         ? item.src
-        : item.kind === 'mermaid'
-          ? item.source
-          : undefined;
+        : item.kind === 'video'
+          ? item.clip.src
+          : item.kind === 'mermaid'
+            ? item.source
+            : undefined;
     const intrinsic = key ? mediaAspectRatios?.[key] : undefined;
     if (intrinsic && Number.isFinite(intrinsic) && intrinsic > 0) return intrinsic;
     // A table, or a block drawn for the box it is given, has no shape of its own.
@@ -1107,7 +1089,7 @@ function executeTemplateMaterialization(
     safeContext.children = maybeChildren;
   }
 
-  const templateFn = registry[resolveTemplateName(safeTemplateBlock.template)];
+  const templateFn = ownEntry(registry, resolveTemplateName(safeTemplateBlock.template));
   if (!templateFn) return { status: 'unknown-template', layers: [] };
 
   const { templateData, templateOverrides } = safeTemplateBlock as Block;
@@ -1157,6 +1139,15 @@ function executeTemplateMaterialization(
       // the author explicitly supplied a distinct template title.
       delete quoteInput.title;
     }
+  }
+
+  // A slide's title is its heading, which is also the quote when there is no body.
+  const quoted = input as unknown as { title?: unknown; quote?: unknown };
+  if (
+    resolveTemplateName(safeTemplateBlock.template) === 'quote' &&
+    quoted.title === quoted.quote
+  ) {
+    delete quoted.title;
   }
 
   try {
@@ -1233,11 +1224,12 @@ function injectPersistentLayers(
   theme: Theme,
   persistentLayers?: PersistentLayerConfig,
   expanded?: ExpandedPersistentLayerSet,
+  slide?: PersistentLayerSlide,
 ): Layer[] {
   if (!persistentLayers) return layers;
   const bottomLayers =
-    expanded?.bottomLayers ?? expandPersistentLayers(persistentLayers.bottomLayers, theme);
+    expanded?.bottomLayers ?? expandPersistentLayers(persistentLayers.bottomLayers, theme, slide);
   const topLayers =
-    expanded?.topLayers ?? expandPersistentLayers(persistentLayers.topLayers, theme);
+    expanded?.topLayers ?? expandPersistentLayers(persistentLayers.topLayers, theme, slide);
   return wrapWithPersistentLayers(layers, block as TemplateBlock, bottomLayers, topLayers);
 }

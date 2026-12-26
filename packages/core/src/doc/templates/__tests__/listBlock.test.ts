@@ -5,8 +5,8 @@ import type { TextLayer } from '../../../schemas/Doc.js';
 import { DEFAULT_THEME } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
-import { estimateWrappedLineCount, listBlock } from '../listBlock.js';
-import { estimateProseLineCount } from '../captionUtils.js';
+import { listBlock } from '../listBlock.js';
+import { estimateProseLineCount, estimateWrappedLineCount } from '../captionUtils.js';
 
 /** A layer coordinate in viewport percent, whether authored as `'34%'` or in px. */
 function pct(value: number | string | undefined, span: number): number {
@@ -243,13 +243,18 @@ describe('listBlock', () => {
 
     it('steps the item type down when even the condensed layout overflows', () => {
       const dense = [...LONG_ITEMS, ...LONG_ITEMS.slice(0, 4)];
-      const { itemLayers, baseFontSize, minFontSize, fontSize, lastBottomPct } = render(dense);
+      const { layers, itemLayers, baseFontSize, minFontSize, fontSize, lastBottomPct } =
+        render(dense);
 
       expect(itemLayers).toHaveLength(dense.length);
       expect(fontSize).toBeLessThan(baseFontSize);
       expect(fontSize).toBeGreaterThan(minFontSize);
       // Every marker and body shares the one shrunken size.
-      for (const layer of itemLayers) expect(layer.content.style.fontSize).toBe(fontSize);
+      const typed = layers.filter(
+        (layer): layer is TextLayer => layer.type === 'text' && layer.id.startsWith('item-'),
+      );
+      expect(typed).toHaveLength(dense.length * 2);
+      for (const layer of typed) expect(layer.content.style.fontSize).toBe(fontSize);
       expect(lastBottomPct).toBeLessThanOrEqual(90);
 
       // Sanity: at the base size the same list would have run off the slide,

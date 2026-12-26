@@ -6,6 +6,8 @@ import {
   createTransformStyleRegistry,
 } from '../transform/index.js';
 import type { TransformStyleConfig } from '../transform/index.js';
+import { buildPreviewDoc, docToMarkdown, markdownToDoc } from '../doc/index.js';
+import { parseMarkdown, stringifyMarkdown } from '../markdown/index.js';
 import type { Doc, Block } from '../schemas/Doc.js';
 import { isTemplateBlock } from '../schemas/BlockTemplates.js';
 
@@ -47,6 +49,87 @@ function sampleDoc(): Doc {
   };
 }
 
+describe('sections with sub-headings', () => {
+  const STYLES = ['documentary', 'magazine', 'data-driven', 'narrative'];
+  const slidesOf = (markdown: string, style: string): Block[] =>
+    buildPreviewDoc(applyTransform(markdownToDoc(parseMarkdown(markdown)), style).doc).blocks;
+
+  it("keeps a section's own text when it has sub-headings", () => {
+    const markdown = [
+      '# Harbor report',
+      '',
+      'The lamps are lit at dusk by the keeper.',
+      '',
+      '## Upkeep',
+      '',
+      'Masons repair the wall every spring.',
+      '',
+      '### Tools',
+      '',
+      'The tools hang in the shed by the gate.',
+      '',
+    ].join('\n');
+    for (const style of STYLES) {
+      const { doc } = applyTransform(markdownToDoc(parseMarkdown(markdown)), style);
+      const shown = JSON.stringify(buildPreviewDoc(doc).blocks);
+      const written = stringifyMarkdown(docToMarkdown(doc));
+      for (const words of ['lit at dusk', 'repair the wall', 'hang in the shed']) {
+        expect(shown, style).toContain(words);
+        // Once in the document too: the parent does not bring its sections along again.
+        expect(written.split(words), style).toHaveLength(2);
+      }
+    }
+  });
+
+  it('shows each section once under a heading with no text of its own', () => {
+    const markdown = [
+      '# Trends',
+      '',
+      '## Alpha',
+      '',
+      'The company grew 45% in the last year, more than any rival did.',
+      '',
+      '## Beta',
+      '',
+      'The tools hang in the shed by the gate.',
+      '',
+    ].join('\n');
+    for (const style of STYLES) {
+      const titles = slidesOf(markdown, style).map((slide) => slide.title);
+      expect(
+        titles.filter((title) => title === 'Beta'),
+        style,
+      ).toHaveLength(1);
+      expect(
+        titles.filter((title) => title === '45%'),
+        style,
+      ).toHaveLength(1);
+      expect(titles.filter((title) => title === 'Alpha').length, style).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('keeps a drawing whole: its sub-headings are its shapes', () => {
+    const markdown = [
+      '## Flow {[diagram]}',
+      '',
+      'The company grew 45% in the last year, more than any rival did.',
+      '',
+      '### Client {#client connectsTo=server}',
+      '',
+      '### Server {#server}',
+      '',
+    ].join('\n');
+    for (const style of [...STYLES, 'minimal']) {
+      const slides = slidesOf(markdown, style).filter((slide) => slide.template === 'diagram');
+      expect(slides, style).toHaveLength(1);
+      expect(
+        slides[0]!.children?.map((child) => child.id),
+        style,
+      ).toEqual(['client', 'server']);
+    }
+  });
+});
+
 describe('transform style contract v2', () => {
   it('suggestedThemeId applies only when the doc declares no theme', () => {
     const { doc } = applyTransform(sampleDoc(), 'magazine');
@@ -57,6 +140,34 @@ describe('transform style contract v2', () => {
 
     const viaOption = applyTransform(sampleDoc(), 'magazine', { themeId: 'bold' });
     expect(viaOption.doc.themeId).toBe('bold');
+  });
+
+  it('embeds the requested theme when there is nothing to transform', () => {
+    const themed = (doc: Doc, style: string) =>
+      applyTransform(doc, style, { themeId: 'cinematic' }).doc.themeId;
+    const short = markdownToDoc(parseMarkdown('# Hi\n\nTwo words\n'));
+    expect(themed(short, 'documentary')).toBe('cinematic');
+    expect(themed({ ...short, themeId: 'bold' }, 'documentary')).toBe('cinematic');
+    expect(themed(sampleDoc(), 'dynamic-slides')).toBe('cinematic');
+    const planned = { ...sampleDoc(), frontmatter: { 'squisq-presentation': '{}' } };
+    expect(themed(planned, 'documentary')).toBe('cinematic');
+  });
+
+  it.each(['constructor', 'toString', '__proto__', 'nope'])(
+    'falls back to the default style for the unknown id %s',
+    (id) => {
+      expect(resolveTransformStyle(id).id).toBe('documentary');
+    },
+  );
+
+  it('gives consecutive slides of one kind different colors in a two-color style', () => {
+    const body = (i: number) => `The harbor served ${40 + i}% more ships that year than before.`;
+    const markdown = Array.from({ length: 30 }, (_, i) => `# Year ${i}\n\n${body(i)}`).join('\n\n');
+    const colors = applyTransform(markdownToDoc(parseMarkdown(markdown)), 'minimal')
+      .doc.blocks.filter((block) => block.template === 'statHighlight')
+      .map((block) => (block as unknown as { colorScheme: string }).colorScheme);
+    expect(colors.length).toBeGreaterThan(3);
+    colors.forEach((color, i) => expect(color).toBe(i % 2 ? 'green' : 'blue'));
   });
 
   it('templateMap remaps quote extractions (magazine → pullQuote with accent image as background)', () => {
@@ -81,7 +192,7 @@ describe('transform style contract v2', () => {
     const first = doc.blocks[0];
     const last = doc.blocks[doc.blocks.length - 1];
     expect(first.template).toBe('title');
-    expect(first.title ?? (first as { title?: string }).title).toBeDefined();
+    expect(first.title).toBe('The Mountain');
     expect(last.template).toBe('sectionHeader');
   });
 

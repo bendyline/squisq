@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '../markdown/index.js';
 import { coerceAnnotationValues } from '../markdown/annotationCoercion.js';
 import { markdownToDoc } from '../doc/markdownToDoc.js';
-import { FEATURE_BLOCK_TEMPLATES, isFeatureBlockTemplate } from '../doc/templates/templateNames.js';
+import { isFeatureBlockTemplate } from '../doc/templates/templateNames.js';
 import {
   createPresentationPlan,
   createPresentationPlanReport,
@@ -19,7 +19,6 @@ import { presentationSlidesToWord } from '../transform/presentationAuthor.js';
 import { buildPreviewDoc } from '../doc/buildPreviewDoc.js';
 import { validateMarkdownSource } from '../doc/validate.js';
 import { materializeBlockLayers } from '../doc/materializeBlockLayers.js';
-import type { Doc } from '../schemas/Doc.js';
 import type { DocBlock } from '../schemas/BlockTemplates.js';
 import {
   FEATURE_PRESENTATION_LAYOUT,
@@ -35,7 +34,6 @@ import {
   defaultPresentationHints,
   parsePresentationHints,
   presentationPassageKey,
-  type PresentationHints,
 } from '../transform/presentationHints.js';
 import { readPresentationHints } from '../transform/presentationHintsDoc.js';
 import { writePresentationHints } from '../transform/presentationHintsSource.js';
@@ -104,7 +102,6 @@ describe('the feature layout', () => {
     for (const name of ['sectionHeader', 'quote', 'cards', 'list', 'statHighlight'])
       expect(isFeatureBlockTemplate(name), name).toBe(false);
     expect(isFeatureBlockTemplate('diagramBlock')).toBe(true);
-    expect(FEATURE_BLOCK_TEMPLATES.has('diagram')).toBe(true);
   });
 
   it('says which beats are slides and which are worded', () => {
@@ -163,7 +160,8 @@ describe('a block shown on the slide before it', () => {
     expect(plan.sourceText).toBe(before.sourceText);
     expect(authored.plan.sourceText).toBe(before.sourceText);
     expect(keysOf(plan)).toEqual(keysOf(authored.plan));
-    expect(createPresentationPlan(parse(REPORT))).toEqual(before);
+    const off = writePresentationHints(ROLLED, defaultPresentationHints()).result;
+    expect(createPresentationPlan(parse(off))).toEqual(before);
   });
 
   it('goes on the last slide only, leaving the section’s other slides as they are', () => {
@@ -228,8 +226,6 @@ describe('a block shown on the slide before it', () => {
   });
 
   it('has a slide of its own, exactly as authored, when it cannot be carried, and says why', () => {
-    const authored = (text: string) =>
-      createPresentationPlan(...(Object.values(plainOf(text)) as [Doc, PresentationHints]));
     const cases: Array<[string, string, string]> = [
       [
         'not-eligible',
@@ -262,7 +258,7 @@ describe('a block shown on the slide before it', () => {
         result.rollups.map((rollup) => rollup.problem),
         problem,
       ).toEqual([problem]);
-      expect(result.plan, problem).toEqual(authored(asAuthored));
+      expect(result.plan, problem).toEqual(report(asAuthored).plan);
     }
   });
 
@@ -328,7 +324,7 @@ describe('a deck carrying a block', () => {
     expect(
       parsePresentationPlan({
         ...plan,
-        beats: [{ ...plan.beats[0]!, layout: 'feature', points: [] }, chart],
+        beats: [{ ...chart, sourceStart: 0, sourceEnd: plan.sourceText.length }],
       }),
     ).toBeNull();
   });

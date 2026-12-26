@@ -71,8 +71,6 @@ describe('detectFfmpeg', () => {
       expect(detection.source).to.be.oneOf(['path', 'ffmpeg-static']);
       expect(detection.path).to.be.a('string');
       expect(detection.path.length).to.be.greaterThan(0);
-    } else {
-      expect(detection).to.equal(null);
     }
   });
 

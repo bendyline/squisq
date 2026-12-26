@@ -30,8 +30,7 @@ its poster frame, the still a video displays before it plays:
 - **Video** — the first video file in the body: a `<video>` tag (what the editor's recorder and
   Insert → Image/Media write) or a link to an `.mp4`, `.webm`, `.mov`, `.m4v`, or `.ogv` file.
   Its `poster` image shows until the clip starts.
-- **Attribution** — the `attribution=` parameter only. A `— Name` line inside the quote is read
-  as part of the quote.
+- **Attribution** — the `attribution=` parameter, or a closing `— Name` line in the quote.
 - **Heading** — not drawn when there's a quote. It names the section in the outline and in
   exports.
 

@@ -35,20 +35,32 @@ export function normalizeDocfxMarkdown(source: string, options: DocfxMarkdownOpt
   return output;
 }
 
+/** Tells whether an offset lies in a comment or in code, where syntax is literal. */
+function literalSpans(source: string): (offset: number) => boolean {
+  const code: Array<[number, number]> = [];
+  walkMarkdownTree(parseMarkdown(source, { frontmatter: false, directive: false }), (node) => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if ((node.type === 'code' || node.type === 'inlineCode') && start !== undefined && end)
+      code.push([start, end]);
+  });
+  const within = (spans: Array<[number, number]>, offset: number): boolean =>
+    spans.some(([start, end]) => offset >= start && offset < end);
+  const comments: Array<[number, number]> = [];
+  const opener = /<!--/g;
+  for (let match = opener.exec(source); match; match = opener.exec(source)) {
+    if (within(code, match.index)) continue;
+    const close = source.indexOf('-->', match.index + 4);
+    opener.lastIndex = close < 0 ? source.length : close + 3;
+    comments.push([match.index, opener.lastIndex]);
+  }
+  return (offset) => within(code, offset) || within(comments, offset);
+}
+
 function normalizeDocfxMarkdownPass(source: string, options: DocfxMarkdownOptions = {}): string {
   const { frontmatter, body: originalBody } = splitFrontmatterBlock(source);
   const body = flattenDocfxLayout(originalBody);
-  const protectedSpans: Array<[number, number]> = [];
-  for (const comment of body.matchAll(/<!--[\s\S]*?(?:-->|$)/g))
-    protectedSpans.push([comment.index, comment.index + comment[0].length]);
-  walkMarkdownTree(parseMarkdown(body, { frontmatter: false, directive: false }), (node) => {
-    if (
-      (node.type === 'code' || node.type === 'inlineCode') &&
-      node.position?.start.offset !== undefined &&
-      node.position.end.offset !== undefined
-    )
-      protectedSpans.push([node.position.start.offset, node.position.end.offset]);
-  });
+  const isLiteral = literalSpans(body);
   const escape = (text: string): string =>
     stringifyMarkdown({
       type: 'document',
@@ -68,7 +80,7 @@ function normalizeDocfxMarkdownPass(source: string, options: DocfxMarkdownOption
       inlineRaw: string | undefined,
       offset: number,
     ) => {
-      if (protectedSpans.some(([start, end]) => offset >= start && offset < end)) return match;
+      if (isLiteral(offset)) return match;
       if (admonition)
         return admonition.toLowerCase() === 'div'
           ? (quote ?? '')
@@ -93,8 +105,7 @@ function normalizeDocfxMarkdownPass(source: string, options: DocfxMarkdownOption
         case 'code':
           if (options.reference && attributes.has('source'))
             return (
-              (prefix ?? '') +
-              options.reference('code', attributes.get('source')!, raw?.trim() ?? 'Code example')
+              (prefix ?? '') + options.reference('code', attributes.get('source')!, 'Code example')
             );
           throw new Error('Unsupported DocFX code without a source reference resolver');
         case 'no-loc':
@@ -133,13 +144,7 @@ function normalizeDocfxMarkdownPass(source: string, options: DocfxMarkdownOption
   if (options.reference) {
     // Directive conversion changes offsets. Recompute spans before rewriting
     // references so literal examples and comments always remain untouched.
-    const spans: Array<[number, number]> = [];
-    for (const comment of output.matchAll(/<!--[\s\S]*?(?:-->|$)/g))
-      spans.push([comment.index!, comment.index! + comment[0].length]);
-    walkMarkdownTree(parseMarkdown(output, { frontmatter: false, directive: false }), (node) => {
-      if ((node.type === 'code' || node.type === 'inlineCode') && node.position)
-        spans.push([node.position.start.offset!, node.position.end.offset!]);
-    });
+    const isLiteral = literalSpans(output);
     output = output.replace(
       /\[!code-[\w-]+\s*\[([^\]]*)\]\(([^)\n]+)\)\]|<xref:([^>\n]+)>/gi,
       (
@@ -149,7 +154,7 @@ function normalizeDocfxMarkdownPass(source: string, options: DocfxMarkdownOption
         uid: string | undefined,
         offset: number,
       ) => {
-        if (spans.some(([start, end]) => offset >= start && offset < end)) return match;
+        if (isLiteral(offset)) return match;
         return uid
           ? options.reference!('xref', uid, uid.split('?')[0])
           : options.reference!('code', target!, label || 'Code example');
@@ -157,17 +162,11 @@ function normalizeDocfxMarkdownPass(source: string, options: DocfxMarkdownOption
     );
   }
   if (options.unknownDirectives === 'preserve' && /\[!code-|\[!INCLUDE\b|<xref:/i.test(output)) {
-    const spans: Array<[number, number]> = [];
-    for (const comment of output.matchAll(/<!--[\s\S]*?(?:-->|$)/g))
-      spans.push([comment.index!, comment.index! + comment[0].length]);
-    walkMarkdownTree(parseMarkdown(output, { frontmatter: false, directive: false }), (node) => {
-      if ((node.type === 'code' || node.type === 'inlineCode') && node.position)
-        spans.push([node.position.start.offset!, node.position.end.offset!]);
-    });
+    const isLiteral = literalSpans(output);
     output = output.replace(
       /\[!code-[^\n]*|\[!INCLUDE[^\n]*|<xref:[^\n]*/gi,
       (match, offset: number) => {
-        if (spans.some(([start, end]) => offset >= start && offset < end)) return match;
+        if (isLiteral(offset)) return match;
         options.onPreservedReference?.(match);
         const fence = String.fromCharCode(96).repeat(
           Math.max(1, ...Array.from(match.matchAll(/\x60+/g), (m) => m[0].length + 1)),
@@ -219,9 +218,11 @@ function flattenDocfxLayout(source: string): string {
           fence = undefined;
         return content;
       }
-      const commented = comment || line.includes('<!--');
-      const opening = line.lastIndexOf('<!--');
-      const closing = line.lastIndexOf('-->');
+      // A `<!--` in a code span opens nothing, but in a comment there are no spans.
+      const prose = comment ? line : line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, '');
+      const commented = comment || prose.includes('<!--');
+      const opening = prose.lastIndexOf('<!--');
+      const closing = prose.lastIndexOf('-->');
       if (opening > closing) comment = true;
       else if (closing >= 0) comment = false;
       if (commented) return content;

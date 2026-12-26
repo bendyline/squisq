@@ -30,6 +30,15 @@ describe('concept reveals', () => {
     expect(matchPointsToSentences(['Coral'], narration, 0, narration.length)).toBeUndefined();
   });
 
+  it('matches on what a point is about, not on common words', () => {
+    const homes =
+      'Many homes that struggle with costs look for help. Solar panels pair well beside a 9.5 kWh battery.';
+    const place = (point: string) => matchPointsToSentences([point], homes, 0, homes.length);
+    expect(place('Panels that pair with storage')).toEqual([homes.indexOf(' Solar')]);
+    expect(place('A battery of 9.5 kWh beside the panels')).toEqual([homes.indexOf(' Solar')]);
+    expect(place('Roofs that come with light')).toBeUndefined();
+  });
+
   it.each([
     [
       'process',

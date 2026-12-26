@@ -7,16 +7,11 @@ import {
   estimateNarrationDuration,
   estimateReadingTime,
   estimateNarrationTime,
-  DEFAULT_WORDS_PER_SECOND,
 } from '../timing/index.js';
 
 // ── narrationTiming ────────────────────────────────────────────────
 
 describe('estimateSpokenWordCount', () => {
-  it('counts a regular word as 1', () => {
-    expect(estimateSpokenWordCount('hello')).toBe(1);
-  });
-
   it('expands a small number (50 → "fifty" → 1 word × 1.3)', () => {
     expect(estimateSpokenWordCount('50')).toBeCloseTo(1.3);
   });
@@ -33,6 +28,13 @@ describe('estimateSpokenWordCount', () => {
   it('handles 2024 as a year', () => {
     // "twenty twenty-four" → 3 words × 1.3
     expect(estimateSpokenWordCount('2024')).toBeCloseTo(3.9);
+  });
+
+  it.each(['1900', '1910', '2000', '2024', '3000', '12.5'])('says "minus" before -%s', (number) => {
+    expect(estimateSpokenWordCount(`-${number}`)).toBeCloseTo(
+      estimateSpokenWordCount(number) + 1.3,
+      5,
+    );
   });
 
   it('handles zero', () => {
@@ -148,20 +150,12 @@ describe('estimateReadingTime', () => {
 
 describe('estimateNarrationTime', () => {
   it('accounts for number expansion', () => {
-    const plain = estimateNarrationTime('five words in this text');
-    const withNum = estimateNarrationTime('In 1910 there were 50 houses');
-    // Numbers add more spoken-word equivalents
-    expect(withNum.spokenWords).toBeGreaterThan(plain.spokenWords);
+    // Four plain words, 1910 as 2.6 and 50 as 1.3.
+    expect(estimateNarrationTime('In 1910 there were 50 houses').spokenWords).toBeCloseTo(7.9);
   });
 
   it('returns reasonable seconds', () => {
     const result = estimateNarrationTime('one two three four five');
     expect(result.seconds).toBe(2); // 5 words / 2.5 wps = 2s
-  });
-});
-
-describe('DEFAULT_WORDS_PER_SECOND', () => {
-  it('is 2.5', () => {
-    expect(DEFAULT_WORDS_PER_SECOND).toBe(2.5);
   });
 });

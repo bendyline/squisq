@@ -7,6 +7,7 @@ import {
   splitStatItem,
   vennOverlapIndex,
   splitConceptItem,
+  timelineItems,
 } from '../doc/templates/conceptItems.js';
 import { blockBuildSteps } from '../doc/builds.js';
 import { VIEWPORT_PRESETS, type ViewportConfig } from '../schemas/Viewport.js';
@@ -111,9 +112,46 @@ describe('concept items', () => {
     });
   });
 
+  it.each([
+    ['1914–1918: World War I', '1914–1918', 'World War I'],
+    ['1914 – 1918: World War I', '1914 – 1918', 'World War I'],
+    ['1939-45: World War II', '1939-45', 'World War II'],
+    ['1950–53 Korean War', '1950–53', 'Korean War'],
+    ['Jan 2020 – Mar 2021: Lockdowns', 'Jan 2020 – Mar 2021', 'Lockdowns'],
+    ['2021–present: Acme', '2021–present', 'Acme'],
+    ['2024-05-01: Kickoff', '2024-05-01', 'Kickoff'],
+    ['2024-02 – 2024-05: Pilot', '2024-02 – 2024-05', 'Pilot'],
+    ['2024 – 200 people joined', '2024', '200 people joined'],
+    ['2024 – 2500 people joined', '2024', '2500 people joined'],
+    ['2024 - Launch', '2024', 'Launch'],
+  ])('reads the date that opens %s', (text, when, detail) => {
+    const later = splitConceptItem('2025: The end');
+    const [item] = timelineItems([splitConceptItem(text), later]) ?? [];
+    expect(item).toEqual({ when, label: '', detail });
+  });
+
+  it('takes dated items as a timeline only when no date runs backward', () => {
+    const dated = (...items: string[]) => !!timelineItems(items.map(splitConceptItem));
+    expect(dated('January 1969: a', 'July 1969: b', '1969: c', 'Dec 5, 1969: d')).toBe(true);
+    expect(dated('2024-05-01: a', '2024-05-20: b', '2024-06-02: c')).toBe(true);
+    expect(dated('300 BC: a', '44 BC: b', '70 AD: c')).toBe(true);
+    expect(dated('December 1969: a', 'July 1969: b')).toBe(false);
+    expect(dated('July 20, 1969: a', 'July 16, 1969: b')).toBe(false);
+    expect(dated('2024-05-20: a', '2024-05-01: b')).toBe(false);
+  });
+
   it('finds the item that names what two sets share', () => {
     expect(vennOverlapIndex(sets.map(splitConceptItem))).toBe(2);
     expect(vennOverlapIndex(ideas.map(splitConceptItem))).toBe(-1);
+  });
+});
+
+describe('venn overlap', () => {
+  it('draws the shared text given as an input like an item labelled Both', () => {
+    const given = layersOf(block('venn', sets.slice(0, 2), { overlap: 'lay eggs in water' }));
+    const listed = layersOf(block('venn', [...sets.slice(0, 2), 'Both: lay eggs in water']));
+    expect(given.map((layer) => layer.id)).toContain('overlap-detail');
+    expect(given).toEqual(listed);
   });
 });
 

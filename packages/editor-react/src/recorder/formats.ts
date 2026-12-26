@@ -95,7 +95,7 @@ function probeMimeType(candidates: readonly string[]): string | null {
  */
 export function resolveFormat(kind: CaptureKind, preferred?: string): ResolvedFormat {
   const candidates = kind === 'audio' ? AUDIO_CANDIDATES : VIDEO_CANDIDATES;
-  const probed = (preferred && probeMimeType([preferred])) ?? probeMimeType(candidates) ?? '';
+  const probed = (preferred ? probeMimeType([preferred]) : null) ?? probeMimeType(candidates) ?? '';
   const directory = kind === 'audio' ? 'audio' : 'video';
   const extension = probed ? extensionForMime(probed) : '.webm';
   return { mimeType: probed, extension, directory };
@@ -190,6 +190,8 @@ export function supportsSystemAudioCapture(): boolean {
   return /(?:Chrome|Chromium|Edg|OPR)\//.test(userAgent);
 }
 
+export type RecordingFilenameSeed = 'audio' | 'camera' | 'camera-audio' | 'screen' | 'screen-audio';
+
 /**
  * Build a default filename for a recording. `basename` is a hint
  * (e.g. user-typed name); when omitted, a sortable timestamp is used so
@@ -197,8 +199,6 @@ export function supportsSystemAudioCapture(): boolean {
  * source-aware `seed`; dedicated narration callers omit it and retain the
  * historical `narration-*` default.
  */
-export type RecordingFilenameSeed = 'audio' | 'camera' | 'camera-audio' | 'screen' | 'screen-audio';
-
 export function buildFilename(
   kind: CaptureKind,
   extension: string,
@@ -221,9 +221,6 @@ export function buildFilename(
     now.getHours().toString().padStart(2, '0') +
     now.getMinutes().toString().padStart(2, '0') +
     now.getSeconds().toString().padStart(2, '0');
-  // Dedicated narration saves retain their historical `narration-*` default.
-  // The general recorder passes a source-aware seed so its files describe the
-  // tracks they actually contain instead of all collapsing to `recording-*`.
   const prefix = seed ?? (kind === 'audio' ? 'narration' : 'recording');
   return `${prefix}-${stamp}${extension}`;
 }
@@ -239,9 +236,7 @@ export function recordingFilenameSeed(
   audioRequested: boolean,
 ): RecordingFilenameSeed {
   if (source === 'mic') return 'audio';
-  // Before preview, make the filename hint reflect the selected sources. Once
-  // acquired, the stream is authoritative because browsers may omit requested
-  // display audio.
+  // Before preview there is no stream, so the hint follows the selected sources.
   const hasAudio = stream ? stream.getAudioTracks().length > 0 : audioRequested;
   if (source === 'camera') return hasAudio ? 'camera-audio' : 'camera';
   return hasAudio ? 'screen-audio' : 'screen';

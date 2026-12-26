@@ -9,31 +9,18 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SlotMeta } from './slotStorage';
 import { SLOT_COUNT, getAllSlotMeta, saveSlot, loadSlot, clearSlot } from './slotStorage';
 
-// ============================================
-// Types
-// ============================================
-
 interface StorageToolbarProps {
   /** Current markdown source to save */
   currentSource: string;
   /** Called when a slot is loaded */
   onLoad: (markdown: string) => void;
-  /** Whether the site is in dark mode */
-  isDark: boolean;
   /** Currently active slot (lifted to parent for MediaProvider) */
   activeSlot: number | null;
   /** Called when user selects a slot */
   onSlotChange: (slot: number | null) => void;
 }
 
-// ============================================
-// Styles
-// ============================================
-
-function btnStyle(
-  _isDark: boolean,
-  variant: 'default' | 'primary' | 'danger' = 'default',
-): React.CSSProperties {
+function btnStyle(variant: 'default' | 'primary' | 'danger' = 'default'): React.CSSProperties {
   const base: React.CSSProperties = {
     fontSize: 12,
     fontFamily: 'system-ui, -apple-system, sans-serif',
@@ -67,14 +54,9 @@ function btnStyle(
   }
 }
 
-// ============================================
-// Component
-// ============================================
-
 export function StorageToolbar({
   currentSource,
   onLoad,
-  isDark,
   activeSlot,
   onSlotChange,
 }: StorageToolbarProps) {
@@ -150,13 +132,14 @@ export function StorageToolbar({
     }
   }
 
-  // Build dropdown options
   const slotOptions = Array.from({ length: SLOT_COUNT }, (_, i) => {
     const meta = slotMetas?.[i];
-    const label = meta?.lastModified
-      ? `${meta.name} (${new Date(meta.lastModified).toLocaleDateString()})`
-      : (meta?.name ?? `Slot ${i + 1}${meta === null ? ' — empty' : ''}`);
-    return { value: i, label };
+    const state = meta?.lastModified
+      ? ` (${new Date(meta.lastModified).toLocaleDateString()})`
+      : meta === null
+        ? ' — empty'
+        : '';
+    return { value: i, label: `Slot ${i + 1}${state}` };
   });
 
   const slotIsEmpty = activeSlot !== null && slotMetas?.[activeSlot] === null;
@@ -201,7 +184,7 @@ export function StorageToolbar({
       {activeSlot !== null && (
         <>
           <button
-            style={btnStyle(isDark, 'primary')}
+            style={btnStyle('primary')}
             onClick={() => handleAction('Save')}
             disabled={busy}
             title="Save current document to this slot"
@@ -209,7 +192,7 @@ export function StorageToolbar({
             Save
           </button>
           <button
-            style={btnStyle(isDark)}
+            style={btnStyle()}
             onClick={() => handleAction('Load')}
             disabled={busy || slotIsEmpty}
             title={slotIsEmpty ? 'Slot is empty' : 'Load document from this slot'}
@@ -217,7 +200,7 @@ export function StorageToolbar({
             Load
           </button>
           <button
-            style={btnStyle(isDark, 'danger')}
+            style={btnStyle('danger')}
             onClick={() => handleAction('Clear')}
             disabled={busy || slotIsEmpty || slotMetas === null}
             title={slotIsEmpty ? 'Slot is empty' : 'Clear this slot'}

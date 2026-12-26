@@ -54,6 +54,56 @@ describe('rich table cells', () => {
     expect(extractPlainText(cell)).toBe('1. One\n2. Two\n• Dot\na\nb');
   });
 
+  it.each([
+    [
+      '<ul data-type="taskList"><li data-checked="false"><p></p></li><li data-checked="true"><p>B</p></li></ul>',
+      '☐ \n☑ B',
+    ],
+    ['<ul><li><p>A</p></li><li><p></p></li><li><p>C</p></li></ul>', '• A\n• \n• C'],
+    ['<ul><li><p>A</p></li><li><p></p></li></ul><p>after</p>', '• A\n• \nafter'],
+    ['<ul><li><p></p><ul><li><p>B</p></li></ul></li></ul>', '• \n  • B'],
+  ])('give an empty item a line of its own: %s', (html, expected) => {
+    const cell = firstCell(`| <div data-squisq-table-cell="">${html}</div> |\n| --- |\n`);
+    expect(extractPlainText(cell)).toBe(expected);
+  });
+
+  it.each([
+    ['0', '0. A\n1. B'],
+    ['3', '3. A\n4. B'],
+    ['', '1. A\n2. B'],
+  ])('start an ordered list at start="%s"', (start, expected) => {
+    const cell = firstCell(
+      `| <div data-squisq-table-cell=""><ol start="${start}"><li><p>A</p></li><li><p>B</p></li></ol></div> |\n| --- |\n`,
+    );
+    expect(extractPlainText(cell)).toBe(expected);
+  });
+
+  it.each([
+    ['See https://example.com now', 'See https://example.com now'],
+    ['mail a@b.com or ratio a:b', 'mail a@b.com or ratio a:b'],
+    ['*x* _y_ ~~z~~ \\*w', '*x* _y_ ~~z~~ \\*w'],
+    ['cost $5$ &amp; `code` [[page]]', 'cost $5$ & `code` [[page]]'],
+    ['a \\| b &#124; c', 'a | b | c'],
+    ['bad &#1114112; <a href="&#xFFFFFFFF;">link</a>', 'bad \uFFFD link'],
+  ])('read the cell as HTML, not as Markdown: %s', (text, expected) => {
+    const html = `<div data-squisq-table-cell=""><ul><li><p>${text}</p></li></ul></div>`;
+    // The same row at the top, after a byte order mark, and inside a quote.
+    for (const [before, quote] of [
+      ['', ''],
+      ['\uFEFF', ''],
+      ['\u{1F600}\n\n', '> '],
+    ]) {
+      const source = `${before}${quote}| H |\n${quote}| --- |\n${quote}| ${html} |\n`;
+      const doc = parseMarkdown(source);
+      const holder = doc.children.find((node) => node.type === 'blockquote') ?? doc;
+      const table = holder.children.find((node): node is MarkdownTable => node.type === 'table');
+      const cell = table?.children[1].children[0];
+      expect(cell && extractPlainText(cell)).toBe(`• ${expected}`);
+      expect(cell?.richHtml).toBe(html);
+      expect(stringifyMarkdown(doc)).toContain(html);
+    }
+  });
+
   it('reach the slideshow as readable text', () => {
     const preview = buildPreviewDoc(markdownToDoc(parseMarkdown(MARKDOWN)));
     // What templates draw: the table's header/row text and the cells' inline

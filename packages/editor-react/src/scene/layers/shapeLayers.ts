@@ -13,6 +13,7 @@
 
 import type { Layer, ShapeLayer, TextLayer, PathLayer } from '@bendyline/squisq/schemas';
 import { shapePath, type DrawingShape } from '@bendyline/squisq/doc';
+import { uprightBox } from '../paths/placeShape';
 
 /** Prefix for a shape's primary (geometry) layer id. */
 const SHAPE_PREFIX = 'dshape-';
@@ -92,16 +93,7 @@ export function shapeToLayers(shape: DrawingShape): Layer[] {
       },
     };
     primary = layer;
-  } else if (shape.kind === 'line') {
-    // Plain line → a bounding-box line (editable via resize handles).
-    const layer: ShapeLayer = {
-      id: `${SHAPE_PREFIX}${id}`,
-      type: 'shape',
-      position: { x, y, width, height },
-      content: { shape: 'line', stroke, strokeWidth },
-    };
-    primary = layer;
-  } else if (shape.kind === 'arrow') {
+  } else if (shape.kind === 'line' || shape.kind === 'arrow') {
     const layer: PathLayer = {
       id: `${SHAPE_PREFIX}${id}`,
       type: 'path',
@@ -111,7 +103,8 @@ export function shapeToLayers(shape: DrawingShape): Layer[] {
         stroke,
         strokeWidth,
         fill: 'none',
-        endMarker: 'arrow',
+        ...(shape.dasharray ? { dasharray: shape.dasharray } : {}),
+        ...(shape.kind === 'arrow' ? { endMarker: 'arrow' as const } : {}),
       },
     };
     primary = layer;
@@ -139,7 +132,7 @@ export function shapeToLayers(shape: DrawingShape): Layer[] {
     out.push({
       id: `${LABEL_PREFIX}${id}`,
       type: 'text',
-      position: { x: x + width / 2, y: y + height / 2, width, anchor: 'center' },
+      position: { x: x + width / 2, y: y + height / 2, width: Math.abs(width), anchor: 'center' },
       content: {
         text: shape.label,
         style: {
@@ -168,7 +161,7 @@ export function shapesToSceneLayers(shapes: readonly DrawingShape[]): Layer[] {
 
 /** `{id,x,y,width,height}` boxes for the connector renderer. */
 export function shapeBoxes(shapes: readonly DrawingShape[]): ShapeBox[] {
-  return shapes.map((s) => ({ id: s.id, x: s.x, y: s.y, width: s.width, height: s.height }));
+  return shapes.map((s) => ({ id: s.id, ...uprightBox(s) }));
 }
 
 /** A label layer follows its primary shape during drag/resize previews. */
@@ -189,11 +182,6 @@ export function shapeIdFromLayerId(layerId: string): string | null {
 /** True for a primary shape layer id (not a label). */
 export function isPrimaryShapeLayer(layerId: string): boolean {
   return layerId.startsWith(SHAPE_PREFIX);
-}
-
-/** The primary layer id for a shape (heading) id. */
-export function primaryLayerId(shapeId: string): string {
-  return `${SHAPE_PREFIX}${shapeId}`;
 }
 
 function labelFontSize(height: number): number {

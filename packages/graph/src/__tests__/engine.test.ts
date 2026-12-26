@@ -39,18 +39,22 @@ describe('layout engines', () => {
   });
 
   it('runs requests one at a time, in order', async () => {
-    let posted = 0;
+    const log: string[] = [];
     const engine = createWorkerLayoutEngine({
       transport: () => {
         const inner = createLocalLayoutTransport();
-        return { ...inner, post: (m) => (posted++, inner.post(m)) };
+        return {
+          ...inner,
+          post: (m) => (log.push(String(m.options?.direction)), inner.post(m)),
+          onMessage: (handler) => inner.onMessage((m) => (log.push('answer'), handler(m))),
+        };
       },
     });
     const results = await Promise.all([
       engine.layout(graph, { direction: 'right' }),
       engine.layout(graph, { direction: 'down' }),
     ]);
-    expect(posted).toBe(2);
+    expect(log).toEqual(['right', 'answer', 'down', 'answer']);
     expect(results[0]).toEqual(layoutGraph(graph, { direction: 'right' }));
     expect(results[1]).toEqual(layoutGraph(graph, { direction: 'down' }));
     engine.dispose();

@@ -126,6 +126,7 @@ export function createHarperProofingProvider(config: HarperProofingConfig = {}):
     // App-level additions only persist if the host gave us somewhere to
     // put them; without a callback the editor hides that menu item.
     hasAppDictionary: config.onDictionaryWord != null,
+    defaultDialect: config.dialect ?? 'American',
 
     async setup(): Promise<void> {
       await ensure();
@@ -202,7 +203,14 @@ export function createHarperProofingProvider(config: HarperProofingConfig = {}):
 
     async setDialect(dialect): Promise<void> {
       const { harper, linter } = await ensure();
+      // For another dialect harper starts a new engine, without the rule
+      // settings, ignored findings and words of the old one.
+      const lintConfig = await linter.getLintConfig();
+      const ignored = await linter.exportIgnoredLints();
       await linter.setDialect(harper.Dialect[dialect]);
+      await linter.setLintConfig(lintConfig);
+      await linter.importIgnoredLints(ignored);
+      if (words.size > 0) await linter.importWords([...words]);
     },
 
     dispose(): void {

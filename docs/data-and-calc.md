@@ -91,10 +91,13 @@ Contract points worth knowing:
   are apostrophe-neutralized; a backup lands in `.versions/data/` (pruned
   to 3) when a container is present.
 - XLSX edits save through `patchXlsxCellValues`: only touched worksheet
-  parts rewrite, everything else in the archive survives byte-for-byte, and
-  refusals (shared-formula masters, date-styled cells) are all-or-nothing.
+  parts rewrite, everything else in the archive survives byte-for-byte (the
+  calculation chain goes when a formula does), and refusals (shared-formula
+  masters, date-styled cells, one cell of an array formula's range) are
+  all-or-nothing.
 - The grid supports paste (TSV from Excel/Sheets, anchored at the
-  selection, one undo step) and copy (TSV + HTML table).
+  selection, one undo step) and copy (TSV + HTML table). Undo and redo cover
+  formula edits as well as values.
 - Each filter input carries an operator dropdown (text/comparison ops,
   case toggle, Is empty / Is not empty, a Clear-filter item) and a
   distinct-values picker — powered by the provider's optional `distinct`
@@ -103,7 +106,7 @@ Contract points worth knowing:
 Standalone (no editor): `new TableStoreClient(ingestTable)` implements
 `TableQueryProvider` over a Blob-URL worker (or in-process with
 `{ forceLocal: true }`), and `<DataGrid provider={client} …/>` renders it.
-Theming: every grid color is a `--squisq-grid-*` token with a literal
+Theming: every grid color and shadow is a `--squisq-grid-*` token with a literal
 fallback; bind the tokens to your palette (editor-react's chrome.css shows
 the full alias set).
 
@@ -112,13 +115,14 @@ the full alias set).
 XLSX sidecars get live formula editing: formula cells render italic with
 the source as tooltip, edit as `=source`, recalculate dependents on every
 commit AND on plain value edits, and save as formula+cached-value patches.
-Only date-styled cells and shared-formula masters stay locked.
+Only date-styled cells, shared-formula masters, and the cells of array
+formulas and data tables stay locked.
 
 Every backend implements one contract — `CalcEngine` from
 `@bendyline/squisq-calc` (batch `evaluateAll` with mandatory budgets,
 `Staleness`, async cell reads). Three implementations ship:
 
-1. **In-house tier** (`createInHouseEngine`) — pure TS, zero deps, ~90
+1. **In-house tier** (`createInHouseEngine`) — pure TS, zero deps, ~120
    functions prioritized by a real-world corpus (lookup, aggregates
    including the `-IFS` family, logical, text, date). Passes 100% of the
    11k-pair cached-value oracle, in values-context and whole-graph recalc.
@@ -129,7 +133,19 @@ Every backend implements one contract — `CalcEngine` from
    `@bendyline/squisq-calc/ironcalc`) — the full-fidelity wasm engine
    (~462 functions incl. XLOOKUP, LET/LAMBDA, dynamic arrays).
    `@ironcalc/wasm` is an optional peer loaded via dynamic import; nothing
-   downloads until an engine is created.
+   downloads until an engine is created. It refuses workbooks it would
+   calculate wrongly: those on the 1904 date system, and any locale other
+   than English. It uses the system clock and always reports a circular
+   reference as an error. Numbers that come out of a formula have 15
+   significant digits.
+
+The in-house tier gives the results of desktop Excel in US English, down to
+its oddities: rounding works on 15 significant digits, a blank cell is the
+date 1900-01-00, `COUNTIF(A:A,"<>done")` counts blank cells, and text such as
+`"1,000"` or `"50%"` works as a number. What it does not support is an error,
+never a guess: an unknown function gives `#NAME?`, and a `TEXT` pattern with
+fractions, exponents, elapsed time (`[h]`), currency codes (`[$€-407]`) or
+conditions gives `#NUM!`.
 
 Hosts swap the backend with one `EditorShell` prop; a factory that fails to
 boot falls back to the in-house tier automatically:
@@ -164,7 +180,8 @@ Budget discipline: `evaluateAll(budgets)` stops honestly at
 `maxWorkUnits`/`maxEvalTimeMs` and reports `dirtyRemaining` — a workbook
 that blows the interactive budget degrades to value-only editing rather
 than hanging. Note the IronCalc caveat: a wasm `evaluate()` in flight
-cannot be interrupted, so its budgets are enforced pre-flight.
+cannot be interrupted, so its budgets are enforced pre-flight. Loading and
+editing a workbook only store the input; `evaluateAll` does all the work.
 
 ## Bundler + CSP checklist
 

@@ -5,14 +5,14 @@
  * the in-place patcher — then re-ingest and see the new formula.
  */
 
-import { describe, expect, it } from 'vitest';
-import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
+import { describe, expect, it, vi } from 'vitest';
 import { markdownDocToXlsx, patchXlsxCellValues } from '@bendyline/squisq-formats/xlsx';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { EditJournal } from '@bendyline/squisq-grid-react';
 import { ingestSidecarBytes } from '../dataCard/ingestAdapters';
 import { createXlsxFormulaSession } from '../dataCard/formulaSupport';
 import { saveXlsxEdits } from '../dataCard/gridSave';
+import { savingMediaProvider } from './savingMediaProvider';
 
 /** Values workbook + one real formula cell (B4 = B2+B3, cached 350). */
 async function workbookBytes(): Promise<ArrayBuffer> {
@@ -29,30 +29,6 @@ async function workbookBytes(): Promise<ArrayBuffer> {
   return patchXlsxCellValues(values, [
     { sheet: 'Sales', ref: 'B4', formula: 'B2+B3', cachedValue: 350 },
   ]);
-}
-
-function makeProvider(): MediaProvider & { saved: ArrayBuffer[] } {
-  const saved: ArrayBuffer[] = [];
-  return {
-    saved,
-    async resolveUrl(p: string) {
-      return p;
-    },
-    async listMedia(): Promise<MediaEntry[]> {
-      return [];
-    },
-    async addMedia(name: string, data: ArrayBuffer | Blob | Uint8Array) {
-      const bytes: ArrayBuffer = ArrayBuffer.isView(data)
-        ? (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
-        : 'byteLength' in data
-          ? (data as ArrayBuffer)
-          : await (data as Blob).arrayBuffer();
-      saved.push(bytes);
-      return name;
-    },
-    async removeMedia() {},
-    dispose() {},
-  };
 }
 
 describe('XLSX formula session', () => {
@@ -92,7 +68,7 @@ describe('XLSX formula session', () => {
     // Save: value edit via the journal, formula via the session.
     const journal = new EditJournal();
     journal.commit([{ rowId: 0, col: 1, prev: 100, next: 200 }]);
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveXlsxEdits({
       path: 'r_files/data/book.xlsx',
       originalBytes: bytes,
@@ -104,7 +80,7 @@ describe('XLSX formula session', () => {
     });
     expect(result.ok).toBe(true);
 
-    const reingested = await ingestSidecarBytes(provider.saved[0]!, 'xlsx', {});
+    const reingested = await ingestSidecarBytes(provider.saved[0]!.bytes, 'xlsx', {});
     expect(reingested.xlsx!.formulas.get('2:1')).toBe('SUM(B2:B3)');
     expect(reingested.ingest.cells[0]![1]).toBe(200);
     expect(reingested.ingest.cells[2]![1]).toBe(450); // the saved cachedValue
@@ -125,6 +101,53 @@ describe('XLSX formula session', () => {
     expect(session.dirtyCount).toBe(0);
     expect(session.getFormula(2, 1)).toBe('B2+B3');
     expect(updates).toContainEqual({ rowId: 2, col: 1, value: 350 });
+    session.dispose();
+  });
+
+  it('has nothing to save once undo gives a cell its own formula back', async () => {
+    const bytes = await workbookBytes();
+    const ingested = await ingestSidecarBytes(bytes, 'xlsx', {});
+    const session = (await createXlsxFormulaSession(ingested.xlsx!))!;
+
+    await session.noteValueEdit(2, 1, 5);
+    expect(session.formulaEdits().get('2:1')).toEqual({ formula: null, value: 5 });
+    const restored = await session.commitFormula(2, 1, 'B2+B3');
+    expect(restored).toMatchObject({ ok: true, updates: [{ rowId: 2, col: 1, value: 350 }] });
+    expect(session.dirtyCount).toBe(0);
+
+    // The formula is live again, and its new result is saved with it.
+    await session.noteValueEdit(0, 1, 111);
+    expect(session.formulaEdits().get('2:1')).toEqual({ formula: 'B2+B3', cachedValue: 361 });
+    await session.noteValueEdit(0, 1, 100);
+    expect(session.dirtyCount).toBe(0);
+    session.dispose();
+  });
+
+  it('restores a formula only the file understands, with the result the file holds', async () => {
+    const bytes = await patchXlsxCellValues(await workbookBytes(), [
+      { sheet: 'Sales', ref: 'B4', formula: 'NOSUCHFN(B2)', cachedValue: 42 },
+    ]);
+    const ingested = await ingestSidecarBytes(bytes, 'xlsx', {});
+    const session = (await createXlsxFormulaSession(ingested.xlsx!))!;
+
+    await session.noteValueEdit(2, 1, 5);
+    const restored = await session.commitFormula(2, 1, 'NOSUCHFN(B2)');
+    expect(restored).toEqual({ ok: true, updates: [{ rowId: 2, col: 1, value: 42 }] });
+    expect(session.dirtyCount).toBe(0);
+    session.dispose();
+  });
+
+  it('keeps an undo made while the replaced formula was being saved', async () => {
+    const bytes = await workbookBytes();
+    const ingested = await ingestSidecarBytes(bytes, 'xlsx', {});
+    const session = (await createXlsxFormulaSession(ingested.xlsx!))!;
+
+    await session.noteValueEdit(2, 1, 5);
+    const saving = session.formulaEdits();
+    await session.commitFormula(2, 1, 'B2+B3');
+    session.markSaved(saving);
+    // The file now holds the constant, so the formula is an edit again.
+    expect(session.formulaEdits().get('2:1')).toEqual({ formula: 'B2+B3', cachedValue: 350 });
     session.dispose();
   });
 
@@ -151,15 +174,14 @@ describe('XLSX formula session', () => {
     const { createInHouseEngine } = await import('@bendyline/squisq-calc');
 
     // Injected factory: same contract, provenance tracked.
-    let factoryCalls = 0;
+    const configs: Parameters<typeof createInHouseEngine>[0][] = [];
     const session = (await createXlsxFormulaSession(ingested.xlsx!, {
       engineFactory: async (config) => {
-        factoryCalls++;
-        expect(config.date1904).toBe(false);
+        configs.push(config);
         return createInHouseEngine(config);
       },
     }))!;
-    expect(factoryCalls).toBe(1);
+    expect(configs).toMatchObject([{ date1904: false }]);
     const commit = await session.commitFormula(2, 1, 'B2*2');
     expect(commit.ok).toBe(true);
     expect(commit.updates).toContainEqual({ rowId: 2, col: 1, value: 200 });
@@ -182,44 +204,20 @@ describe('XLSX formula session', () => {
     const ingested = await ingestSidecarBytes(bytes, 'xlsx', {});
     const { createInHouseEngine } = await import('@bendyline/squisq-calc');
 
-    // Wrapper engine: evaluateAll reports budget-exceeded exactly once,
-    // on the commit's own evaluation (boot + revert evaluate normally).
-    let failNext = false;
+    const engine = createInHouseEngine();
     const session = (await createXlsxFormulaSession(ingested.xlsx!, {
-      engineFactory: async (config) => {
-        const inner = createInHouseEngine(config);
-        return {
-          ...inner,
-          capabilities: inner.capabilities,
-          setCellValue: inner.setCellValue.bind(inner),
-          setCellFormula: inner.setCellFormula.bind(inner),
-          clearCell: inner.clearCell.bind(inner),
-          getCell: inner.getCell.bind(inner),
-          getCells: inner.getCells.bind(inner),
-          loadWorkbook: inner.loadWorkbook.bind(inner),
-          evaluateFormula: inner.evaluateFormula.bind(inner),
-          precedentsOf: inner.precedentsOf.bind(inner),
-          dependentsOf: inner.dependentsOf.bind(inner),
-          dispose: inner.dispose.bind(inner),
-          evaluateAll: async (budgets) => {
-            if (failNext) {
-              failNext = false;
-              return {
-                status: 'budget-exceeded' as const,
-                evaluatedCells: 0,
-                dirtyRemaining: [],
-                workUnits: 0,
-                elapsedMs: 0,
-                cycleCells: [],
-              };
-            }
-            return inner.evaluateAll(budgets);
-          },
-        };
-      },
+      engineFactory: async () => engine,
     }))!;
 
-    failNext = true;
+    // Only the commit's own evaluation runs out; the revert after it evaluates normally.
+    vi.spyOn(engine, 'evaluateAll').mockResolvedValueOnce({
+      status: 'budget-exceeded',
+      evaluatedCells: 0,
+      dirtyRemaining: [],
+      workUnits: 0,
+      elapsedMs: 0,
+      cycleCells: [],
+    });
     const commit = await session.commitFormula(2, 1, 'B2*B3');
     expect(commit.ok).toBe(false);
     expect(commit.error).toMatch(/budget/);
@@ -258,7 +256,7 @@ describe('XLSX formula session', () => {
     // surface as an error result — all-or-nothing, nothing written.
     const journal = new EditJournal();
     journal.commit([{ rowId: 2, col: 1, prev: 350, next: 999 }]);
-    const provider = makeProvider();
+    const provider = savingMediaProvider();
     const result = await saveXlsxEdits({
       path: 'r_files/data/book.xlsx',
       originalBytes: bytes,

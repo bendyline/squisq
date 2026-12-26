@@ -26,7 +26,7 @@
  * Doc never collide (the transform itself numbers from `transform-0`).
  */
 
-import type { Doc } from '../schemas/Doc.js';
+import type { AudioTrack, Doc } from '../schemas/Doc.js';
 import type {
   ImageWithCaptionInput,
   TemplateBlock,
@@ -147,21 +147,18 @@ export function transformNarratedSegment(
     articleId: `${input.articleId}:${input.segmentId}`,
     defaultDuration: Math.max(3, input.duration),
   });
-  const sourceDoc: Doc = {
-    ...source,
-    articleId: input.articleId,
-    duration: input.duration,
-    audio: {
-      segments: [
-        {
-          src: input.audioSrc,
-          name: input.audioName ?? input.segmentId,
-          duration: input.duration,
-          startTime: 0,
-        },
-      ],
-    },
+  const audio: AudioTrack = {
+    segments: [
+      {
+        src: input.audioSrc,
+        name: input.audioName ?? input.segmentId,
+        duration: input.duration,
+        startTime: 0,
+      },
+    ],
   };
+  // The slides are paced below, so the transform gets no audio to place them in.
+  const sourceDoc: Doc = { ...source, articleId: input.articleId, duration: input.duration };
 
   const transformed = applyTransform(sourceDoc, options.style ?? 'documentary', {
     seed,
@@ -225,7 +222,7 @@ export function transformNarratedSegment(
       ...transformed.doc,
       articleId: input.articleId,
       duration: input.duration,
-      audio: sourceDoc.audio,
+      audio,
       blocks: timedBlocks,
     },
   };
@@ -432,8 +429,7 @@ function standaloneImagePool(
 /**
  * Split narration into up to `count` runs of whole sentences with roughly
  * equal word counts. A boundary is terminal punctuation followed by
- * whitespace, so decimals like "13.75" never split. (No regex lookbehind:
- * core also runs in older embedded engines.)
+ * whitespace, so decimals like "13.75" never split.
  */
 function chunkNarration(text: string, count: number): string[] {
   if (count <= 1) return [text];

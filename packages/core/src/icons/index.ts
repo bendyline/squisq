@@ -1,9 +1,5 @@
 /**
  * Icons barrel — subpath `@bendyline/squisq/icons`.
- *
- * Exposes the FontAwesome Free catalog (`ICONS`, `IconEntry`,
- * `IconFamily`) and the lookup helpers (`resolveIcon`,
- * `canonicalIconToken`, `looksLikeIconToken`).
  */
 
 export { ICONS } from './iconData.js';

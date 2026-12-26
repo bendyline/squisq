@@ -23,12 +23,14 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { editor as MonacoEditorNs } from 'monaco-editor';
+import { NodeSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import type { Editor as TiptapEditor } from '@tiptap/core';
 import type { ProofFinding } from '@bendyline/squisq/proof';
 import { useEditorContext, type EditorView } from './EditorContext';
 import { indentListItem, listNesting, outdentListItem } from './toolbar/tiptapToolbar';
 import { copyMediaCommand, mediaNodePosAt, type ClipboardMediaKind } from './mediaClipboard';
+import { computeMenuStyle } from './menuStyle';
 import { proofMessageText, proofSuggestionLabel } from './proofing/findingText';
 import { useProofingState } from './proofing/proofingStateContext';
 import type { ProofingState } from './proofing/useProofing';
@@ -491,34 +493,36 @@ function shortcutModifier(): string {
   return /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 }
 
-function computeMenuStyle(point: MenuPoint, element?: HTMLElement | null): CSSProperties {
-  const width = element?.getBoundingClientRect().width ?? 220;
-  // The natural height: scrollHeight ignores the max-height an earlier pass set.
-  const height = element ? element.scrollHeight + element.offsetHeight - element.clientHeight : 150;
-  const margin = 8;
-  const gap = 4;
-  let top = point.y + gap;
-  if (top + height + margin > window.innerHeight) {
-    // Open upward where that fits. Otherwise slide up just far enough to fit,
-    // as a native menu does; only a menu taller than the window scrolls.
-    top =
-      point.y - height - gap >= margin
-        ? point.y - height - gap
-        : Math.max(margin, window.innerHeight - height - margin);
+/**
+ * Where the menu key opens the menu: under the caret of the editor that has
+ * the focus, for the element that holds the caret.
+ */
+function keyboardMenuSpot(
+  focused: Element,
+  monacoEditor: MonacoEditorNs.IStandaloneCodeEditor | null,
+  tiptapEditor: TiptapEditor | null,
+): MenuPoint & { target: Element } {
+  const monacoDom = monacoEditor?.getDomNode();
+  if (monacoEditor && monacoDom?.contains(focused)) {
+    const position = monacoEditor.getPosition();
+    const caret = position && monacoEditor.getScrolledVisiblePosition(position);
+    if (caret) {
+      const { left, top } = monacoDom.getBoundingClientRect();
+      return { target: focused, x: left + caret.left, y: top + caret.top + caret.height };
+    }
+  } else if (tiptapEditor && focused === tiptapEditor.view.dom) {
+    const { view } = tiptapEditor;
+    const { selection } = view.state;
+    const holder =
+      selection instanceof NodeSelection
+        ? view.nodeDOM(selection.from)
+        : view.domAtPos(selection.head).node;
+    const { left, bottom } = view.coordsAtPos(selection.head);
+    const target = holder instanceof Element ? holder : holder?.parentElement;
+    return { target: target ?? focused, x: left, y: bottom };
   }
-  const left = Math.min(
-    Math.max(margin, point.x),
-    Math.max(margin, window.innerWidth - width - margin),
-  );
-  return {
-    position: 'fixed',
-    top,
-    left,
-    zIndex: 9999,
-    boxSizing: 'border-box',
-    maxHeight: Math.max(0, window.innerHeight - top - margin),
-    overflowY: 'auto',
-  };
+  const { left, top } = focused.getBoundingClientRect();
+  return { target: focused, x: left + 12, y: top + 20 };
 }
 
 function rectContains(rect: DOMRect, point: MenuPoint): boolean {
@@ -589,7 +593,12 @@ export function EditorContextMenuProvider({
   const registry = useMemo<ItemRegistry>(() => ({ register }), [register]);
 
   const buildInteraction = useCallback(
-    (target: Element, clientX: number, clientY: number): SelectionInteraction | null => {
+    (
+      target: Element,
+      clientX: number,
+      clientY: number,
+      fromPointer: boolean,
+    ): SelectionInteraction | null => {
       const content = target.closest<HTMLElement>('.squisq-editor-content');
       if (!content || !rootRef.current?.contains(content) || editorMode === 'image') return null;
       if (target.closest(OWN_CONTEXT_MENU_SELECTOR)) return null;
@@ -607,7 +616,9 @@ export function EditorContextMenuProvider({
       if (monacoEditor && monacoDom?.contains(target)) {
         const model = monacoEditor.getModel();
         let selection = monacoEditor.getSelection();
-        const clickPosition = monacoEditor.getTargetAtClientPoint(clientX, clientY)?.position;
+        const clickPosition = fromPointer
+          ? monacoEditor.getTargetAtClientPoint(clientX, clientY)?.position
+          : null;
         if (
           model &&
           selection &&
@@ -632,10 +643,12 @@ export function EditorContextMenuProvider({
         pasteText = async (text: string) => {
           if (!model || !capturedSelection) return;
           const startOffset = model.getOffsetAt(capturedSelection.getStartPosition());
+          // Monaco inserts every line ending as the document's own.
+          const inserted = text.replace(/\r\n?|\n/g, model.getEOL());
           monacoEditor.executeEdits('squisq-context-menu', [
-            { range: capturedSelection, text, forceMoveMarkers: true },
+            { range: capturedSelection, text: inserted, forceMoveMarkers: true },
           ]);
-          const end = model.getPositionAt(startOffset + text.length);
+          const end = model.getPositionAt(startOffset + inserted.length);
           monacoEditor.setPosition(end);
           monacoEditor.focus();
         };
@@ -666,7 +679,7 @@ export function EditorContextMenuProvider({
               .run();
           };
         } else {
-          const hit = view.posAtCoords({ left: clientX, top: clientY });
+          const hit = fromPointer ? view.posAtCoords({ left: clientX, top: clientY }) : null;
           let { from, to, empty } = tiptapEditor.state.selection;
           if (hit && ((!empty && (hit.pos < from || hit.pos > to)) || empty)) {
             tiptapEditor.commands.setTextSelection(hit.pos);
@@ -758,7 +771,7 @@ export function EditorContextMenuProvider({
 
   const openAt = useCallback(
     (target: Element, clientX: number, clientY: number, fromPointer: boolean): boolean => {
-      const interaction = buildInteraction(target, clientX, clientY);
+      const interaction = buildInteraction(target, clientX, clientY, fromPointer);
       if (!interaction) return false;
       const { context } = interaction;
       // The menu key opens at the caret, where proofing answers it itself.
@@ -832,18 +845,23 @@ export function EditorContextMenuProvider({
       if (event.defaultPrevented) return;
       if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
       if (!(event.target instanceof Element)) return;
-      const rect = event.target.getBoundingClientRect();
-      if (!openAt(event.target, rect.left + 12, rect.top + 20, false)) return;
+      const { target, x, y } = keyboardMenuSpot(event.target, monacoEditor, tiptapEditor);
+      if (!openAt(target, x, y, false)) return;
       event.preventDefault();
       event.stopPropagation();
     };
     root.addEventListener('contextmenu', onContextMenu);
     root.addEventListener('keydown', onKeyDown);
+    // Monaco binds Shift+F10 to its own menu, which is off here, and stops the
+    // key at its container.
+    const monacoDom = monacoEditor?.getDomNode();
+    monacoDom?.addEventListener('keydown', onKeyDown);
     return () => {
       root.removeEventListener('contextmenu', onContextMenu);
       root.removeEventListener('keydown', onKeyDown);
+      monacoDom?.removeEventListener('keydown', onKeyDown);
     };
-  }, [openAt, rootRef]);
+  }, [monacoEditor, openAt, rootRef, tiptapEditor]);
 
   useEffect(() => {
     if (!menu) return;
@@ -858,10 +876,9 @@ export function EditorContextMenuProvider({
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       setMenu(null);
     };
-    // The menu stays with the spot it was opened on rather than closing on
-    // the first scroll. The gesture that opens it can scroll the content a
-    // few pixels (a trackpad's two-finger click settling, the caret being
-    // revealed), and that used to close the menu the moment it appeared.
+    // The menu follows its spot rather than closing on the first scroll: the
+    // gesture that opens it can scroll the content a few pixels (a trackpad's
+    // two-finger click settling, the caret being revealed).
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       const next = followScrollAnchor(menu.anchor, menu);

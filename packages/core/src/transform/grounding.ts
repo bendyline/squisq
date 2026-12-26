@@ -45,7 +45,8 @@ export function normalizeGroundingText(text: string): string {
 
 /** The numbers a value shows, commas dropped: "1,500 to 2,500 feet" → ["1500", "2500"]. */
 export function numbersIn(value: string | number): string[] {
-  if (typeof value === 'number') return Number.isFinite(value) ? [String(value)] : [];
+  // Without its sign, as a number in text is read.
+  if (typeof value === 'number') return Number.isFinite(value) ? [String(Math.abs(value))] : [];
   return (value.match(NUMBER) ?? []).map((number) => number.replace(/,/gu, ''));
 }
 
@@ -106,9 +107,11 @@ export function ungroundedNumber(
   return undefined;
 }
 
-/** Sentences of a text, split after ., ! or ? and at line breaks. */
+/** Sentences of a text, split after ., ! or ? (not inside "3.5") and at line breaks. */
 export function groundingSentences(text: string): string[] {
-  return (text.match(/[^.!?\n]+[.!?]*/gu) ?? []).map((sentence) => sentence.trim()).filter(Boolean);
+  return (text.match(/(?:[^.!?\n]|\.(?=[\p{L}\p{N}]))+[.!?]*/gu) ?? [])
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
 }
 
 export interface VerbatimQuoteOptions {
@@ -249,17 +252,34 @@ export interface StatedRange {
   index: number;
 }
 
-const RANGE =
-  /(?:\bbetween\s+(\d[\d,]*(?:\.\d+)?)\s+and\s+(\d[\d,]*(?:\.\d+)?))|(?:(\d[\d,]*(?:\.\d+)?)\s*(?:[-–—]|\bto\b)\s*(\d[\d,]*(?:\.\d+)?))/giu;
+/** One end of a range: a number, its currency sign, and the unit that may follow the lower one. */
+const RANGE_END = '(?:[A-Z]{0,3}[$€£¥]\\s?)?(\\d[\\d,]*(?:\\.\\d+)?)';
+const RANGE_UNIT = '(?:\\s?(%|‰|°[CF]?|\\p{L}+))?';
+const RANGE = new RegExp(
+  `\\bbetween\\s+${RANGE_END}${RANGE_UNIT}\\s+and\\s+${RANGE_END}|` +
+    `${RANGE_END}${RANGE_UNIT}\\s*(?:[-–—]|\\bto\\b)\\s*${RANGE_END}`,
+  'giu',
+);
+const MAGNITUDE = /^(?:percent|hundred|thousand|million|billion|trillion|bn|[kmb])$/iu;
 
 /** Every range the source states, in order. */
 export function statedRanges(source: string): StatedRange[] {
-  return [...source.matchAll(RANGE)].map((match) => ({
-    low: (match[1] ?? match[3]!).replace(/,/gu, ''),
-    high: (match[2] ?? match[4]!).replace(/,/gu, ''),
-    text: match[0],
-    index: match.index,
-  }));
+  return [...source.matchAll(RANGE)].flatMap((match) => {
+    const unit = match[2] ?? match[5] ?? '';
+    // "3 miles to 7 miles" is a range; "from 3 villages to 40 towns" names two things.
+    const after = source
+      .slice(match.index + match[0].length)
+      .trimStart()
+      .toLowerCase();
+    if (/^\p{L}/u.test(unit) && !MAGNITUDE.test(unit) && !after.startsWith(unit.toLowerCase()))
+      return [];
+    return {
+      low: (match[1] ?? match[4]!).replace(/,/gu, ''),
+      high: (match[3] ?? match[6]!).replace(/,/gu, ''),
+      text: match[0],
+      index: match.index,
+    };
+  });
 }
 
 /**

@@ -16,9 +16,7 @@
  *   • A pane docked beside the editor surface (the outline pane, the inline
  *     block-preview rail) — the shell's own flex column doesn't clip, so an
  *     overhanging toolbar isn't cut off, it's *covered*: the rail is a later
- *     sibling, so it paints on top and swallows the toolbar whole. Measuring
- *     only the clip edge misses this entirely, which is what left the toolbar
- *     hidden underneath the preview rail.
+ *     sibling, so it paints on top.
  * Either way:
  *   • Fits  — render the column as-is (the common, wider case).
  *   • Clips — render the toolbar as a compact horizontal bar in normal flow
@@ -26,7 +24,7 @@
  *     is never clipped; it just costs a small strip of vertical space.
  *
  * A normal-flow bar is used rather than an on-demand overlay popover because
- * absolutely-positioned content overlapping the React Flow canvas fails to
+ * absolutely-positioned content overlapping the Scene canvas fails to
  * paint in some hosts (the diagram's own maximize overlay hits the same wall),
  * whereas in-flow content always renders.
  *
@@ -54,12 +52,7 @@ export function SceneSideToolbar({ children }: SceneSideToolbarProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [collapsed, setCollapsed] = useState(false);
 
-  // Measure whether the right gutter can host the column. The column is
-  // absolutely positioned at the shell's right edge, so the room it has is the
-  // distance from that edge to the nearest boundary above — either an ancestor
-  // that clips horizontally, or a pane docked to the right of the editor
-  // surface, which would paint over the column rather than cut it off.
-  // Recomputed whenever the editor body resizes (window resize, outline or
+  // The gutter is re-measured whenever the editor body resizes (window resize, outline or
   // preview-gutter toggle, etc.). Switching to the in-flow bar changes shell
   // *height*, not `shellRight`, so there's no measure↔collapse loop.
   useLayoutEffect(() => {
@@ -115,5 +108,3 @@ export function SceneSideToolbar({ children }: SceneSideToolbarProps) {
     </div>
   );
 }
-
-export default SceneSideToolbar;

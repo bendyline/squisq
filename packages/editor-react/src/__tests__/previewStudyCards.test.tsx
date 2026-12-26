@@ -1,26 +1,15 @@
 /**
- * @vitest-environment jsdom
- *
  * Use › Flashcards studies a document's study cards even under a summary
  * style, whose projection leaves every accessory block out, and tells the
  * host how each card went.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import { PreviewSettingsProvider } from '../PreviewControls';
-import { PreviewPanel, type FlashcardStudyCallbacks } from '../PreviewPanel';
+import { EditorProvider } from '../EditorContext';
+import { PreviewPanel } from '../PreviewPanel';
+import { DocPreviewSettings } from './DocPreviewSettings';
 
 afterEach(cleanup);
-
-function Shell({ study }: { study?: FlashcardStudyCallbacks }) {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <PreviewPanel flashcardStudy={study} />
-    </PreviewSettingsProvider>
-  );
-}
 
 const MARKDOWN = [
   '---',
@@ -46,7 +35,9 @@ describe('studying a document’s study cards in the preview', () => {
     const onRate = vi.fn();
     render(
       <EditorProvider initialMarkdown={MARKDOWN} initialView="preview">
-        <Shell study={{ onRate }} />
+        <DocPreviewSettings>
+          <PreviewPanel flashcardStudy={{ onRate }} />
+        </DocPreviewSettings>
       </EditorProvider>,
     );
     expect(await screen.findByText('What do plants make from light?')).toBeTruthy();

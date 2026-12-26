@@ -33,9 +33,10 @@ import {
   type ProofDialect,
   type ProofFinding,
 } from '@bendyline/squisq/proof';
-import { setFrontmatterValues } from '@bendyline/squisq/markdown';
+import { parseFrontmatter, setFrontmatterValues } from '@bendyline/squisq/markdown';
 import { PROOF_FRONTMATTER_KEYS } from '@bendyline/squisq/proof';
 import { useEditorContext, type EditorView } from '../EditorContext';
+import { FRONTMATTER_RE } from '../frontmatter';
 import { sourceWikiLink } from '../wikiLinkEditing';
 import type { ProofingDocumentRef, ProofingProvider } from './types';
 import {
@@ -77,6 +78,32 @@ const HOVER_CLOSE_DELAY_MS = 260;
  * no engine calls.
  */
 const engineIgnoreOwner = new WeakMap<ProofingProvider, string>();
+
+/** One lint call. Finding ids are only valid for an engine's latest one. */
+interface LintCall {
+  text: string;
+  language: 'plaintext' | 'markdown';
+}
+const engineLastLint = new WeakMap<ProofingProvider, LintCall>();
+
+/** The dialect a document last gave an engine, which a shared engine keeps. */
+const engineDialect = new WeakMap<ProofingProvider, ProofDialect>();
+
+const engineQueue = new WeakMap<ProofingProvider, Promise<unknown>>();
+
+/**
+ * Run engine work that needs one document's ignore set throughout, after the
+ * work already waiting. Without this, a shell sharing the engine could load
+ * its own set between another's ignoring a finding and exporting the result.
+ */
+function withEngine<T>(provider: ProofingProvider, work: () => Promise<T>): Promise<T> {
+  const result = (engineQueue.get(provider) ?? Promise.resolve()).then(work);
+  engineQueue.set(
+    provider,
+    result.catch(() => undefined),
+  );
+  return result;
+}
 
 /** Host preference for which finding tiers are surfaced. */
 interface ProofingCategoryFilter {
@@ -175,8 +202,6 @@ export interface ProofingState {
   setPanelVisible: (visible: boolean) => void;
   /** Findings of the most recent pass, in document order. */
   findings: ProofFinding[];
-  /** Which view the findings belong to. */
-  findingsView: EditorView;
   activeFindingId: string | null;
   /** Jump the editor to a finding and mark it active. */
   selectFinding: (findingId: string) => void;
@@ -244,6 +269,7 @@ export function useProofing({
     markdownSource,
     setMarkdownSource,
     markdownDoc,
+    readOnly,
     activeView,
     editorMode,
     tiptapEditor,
@@ -274,6 +300,8 @@ export function useProofing({
   const dirtyRef = useRef(false);
   const collectionRef = useRef<MonacoEditorNs.IEditorDecorationsCollection | null>(null);
   const sourceOrderRef = useRef<string[]>([]);
+  /** The lint call the findings on show came from. */
+  const shownLintRef = useRef<LintCall | null>(null);
   const lastWriteDecorationsRef = useRef<TiptapProofDecoration[]>([]);
 
   // Hover-card lifecycle. Held at hook scope rather than inside the
@@ -291,8 +319,10 @@ export function useProofing({
   const canOpenLinksRef = useRef(canOpenLinks);
   canOpenLinksRef.current = canOpenLinks;
   // Set once the card lifecycle exists below; the lint pass above it calls
-  // through here to keep a card that is up attached to its squiggle.
-  const carryHoverRef = useRef<(successorId: string | null) => void>(() => undefined);
+  // through here to keep a card or menu that is up attached to its squiggle.
+  const carryFindingsRef = useRef<(successorOf: (id: string) => string | null) => void>(
+    () => undefined,
+  );
 
   // ── Settings & effective enable ─────────────────────────────────────
   const settings = useMemo(() => readProofingSettings(markdownDoc?.frontmatter), [markdownDoc]);
@@ -312,6 +342,8 @@ export function useProofing({
     setSessionEnabled(null);
   }, [frontmatterEnabled]);
 
+  const markdownSourceRef = useRef(markdownSource);
+  markdownSourceRef.current = markdownSource;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
   // Read inside the pass (which holds no reactive deps of its own), so a
@@ -330,14 +362,15 @@ export function useProofing({
 
   const resolveProvider = useCallback((): ProofingProvider | null => {
     if (!proofing) return null;
-    if (!providerRef.current) {
-      if (typeof proofing === 'function') {
-        providerRef.current = proofing();
-        ownedRef.current = true;
-      } else {
-        providerRef.current = proofing;
-        ownedRef.current = false;
-      }
+    // A factory makes one provider for the whole mount, so hosts may pass it
+    // inline. An instance is the host's own, and the host may replace it.
+    const replaced =
+      typeof proofing === 'function' ? !ownedRef.current : providerRef.current !== proofing;
+    if (!providerRef.current || replaced) {
+      if (ownedRef.current) providerRef.current?.dispose();
+      passIdRef.current += 1; // orphan any pass the previous provider has in flight
+      ownedRef.current = typeof proofing === 'function';
+      providerRef.current = typeof proofing === 'function' ? proofing() : proofing;
     }
     return providerRef.current;
   }, [proofing]);
@@ -347,11 +380,13 @@ export function useProofing({
     () => ({ articleId, fileName }),
     [articleId, fileName],
   );
-  const documentKey = `${articleId} ${fileName ?? ''}`;
+  const documentKey = `${articleId}\u0000${fileName ?? ''}`;
   const documentRefRef = useRef(documentRef);
   documentRefRef.current = documentRef;
   const documentKeyRef = useRef(documentKey);
   documentKeyRef.current = documentKey;
+  const dialectRef = useRef(settings.dialect);
+  dialectRef.current = settings.dialect;
   const ignoreStoreRef = useRef(proofingIgnoreStore);
   ignoreStoreRef.current = proofingIgnoreStore;
 
@@ -405,10 +440,22 @@ export function useProofing({
     inFlightRef.current = true;
     const passId = ++passIdRef.current;
 
+    /** Lint with this document's ignores and dialect — cheap when they are already set. */
+    const lint = (call: LintCall): Promise<ProofFinding[]> =>
+      withEngine(provider, async () => {
+        await syncIgnoredStateRef.current();
+        const previous = engineDialect.get(provider);
+        // Without one of its own, a document only undoes what another one set.
+        const dialect = dialectRef.current ?? (previous && (provider.defaultDialect ?? 'American'));
+        if (dialect && dialect !== previous) {
+          await provider.setDialect(dialect);
+          engineDialect.set(provider, dialect);
+        }
+        engineLastLint.set(provider, call);
+        return provider.lint(call.text, { language: call.language });
+      });
+
     try {
-      // Cheap when the engine already holds this document's ignores.
-      await syncIgnoredStateRef.current();
-      if (passId !== passIdRef.current) return;
       const view = activeViewRef.current;
       if (view === 'wysiwyg') {
         const editor = tiptapRef.current;
@@ -417,7 +464,8 @@ export function useProofing({
         const runs = collectTextblockRuns(docSnapshot);
         const blankedRuns = runs.map((run) => blankProtectedSpans(run.text));
         const joined = buildJoinedText(blankedRuns.map((blanked) => blanked.text));
-        const results = await provider.lint(joined.text, { language: 'plaintext' });
+        const call: LintCall = { text: joined.text, language: 'plaintext' };
+        const results = await lint(call);
         if (passId !== passIdRef.current) return;
         if (editor.isDestroyed) return;
         if (editor.state.doc !== docSnapshot) {
@@ -443,27 +491,27 @@ export function useProofing({
           });
           kept.push(finding);
         }
-        // The engine issues finding ids per pass, so a card that is up (or
-        // dwelling) names a finding this pass has just retired. Find where
-        // its squiggle is before the decorations are replaced, and re-point
-        // the card at whatever this pass flagged in the same place.
-        const openId = hoveredFindingRef.current;
-        const openRange = openId === null ? null : proofingDecorationById(editor.state, openId);
+        // The engine issues finding ids per pass, so a card or menu that is up
+        // names a finding this pass has just retired. Find where its squiggle
+        // was before the decorations were replaced, and re-point it at
+        // whatever this pass flagged in the same place.
+        const before = editor.state;
         lastWriteDecorationsRef.current = decorated;
         updateTiptapProofingDecorations(editor, decorated);
+        shownLintRef.current = call;
+        setErrorMessage(null);
         setFindings(kept);
         setFindingsView('wysiwyg');
-        if (openId !== null) {
-          const successor = openRange
-            ? decorated.find(
-                (decoration) =>
-                  decoration.from === openRange.from &&
-                  decoration.to === openRange.to &&
-                  decoration.category === openRange.category,
-              )
-            : undefined;
-          carryHoverRef.current(successor?.findingId ?? null);
-        }
+        carryFindingsRef.current((id) => {
+          const was = proofingDecorationById(before, id);
+          const successor = decorated.find(
+            (decoration) =>
+              decoration.from === was?.from &&
+              decoration.to === was.to &&
+              decoration.category === was.category,
+          );
+          return successor?.findingId ?? null;
+        });
       } else if (view === 'raw') {
         const editor = monacoRef.current;
         const model = editor?.getModel();
@@ -476,7 +524,8 @@ export function useProofing({
         const { text: blankedText, blanked } = blankProtectedSpans(source, {
           markdownCode: true,
         });
-        const results = await provider.lint(blankedText, { language: 'markdown' });
+        const call: LintCall = { text: blankedText, language: 'markdown' };
+        const results = await lint(call);
         if (passId !== passIdRef.current) return;
         if (monacoRef.current !== editor || editor.getModel() !== model) return;
         if (model.getVersionId() !== versionId) {
@@ -491,28 +540,31 @@ export function useProofing({
         if (!collectionRef.current) {
           collectionRef.current = editor.createDecorationsCollection([]);
         }
-        // As in the Write pass: a tapped card names a finding this pass
-        // retires, so find its squiggle before the decorations are replaced
-        // and re-point the card at whatever this pass flags in its place.
-        const openId = hoveredFindingRef.current;
-        const openIndex = openId === null ? -1 : sourceOrderRef.current.indexOf(openId);
-        const openRange = openIndex >= 0 ? collectionRef.current.getRange(openIndex) : null;
-        const openStart = openRange ? model.getOffsetAt(openRange.getStartPosition()) : -1;
-        const openEnd = openRange ? model.getOffsetAt(openRange.getEndPosition()) : -1;
-        collectionRef.current.set(buildMonacoProofDecorations(model, kept));
+        // As in the Write pass: where the squiggles were before this pass
+        // replaces them.
+        const collection = collectionRef.current;
+        const before = new Map(
+          sourceOrderRef.current.map((id, index) => [id, collection.getRange(index)]),
+        );
+        collection.set(buildMonacoProofDecorations(model, kept));
         sourceOrderRef.current = kept.map((finding) => finding.id);
+        shownLintRef.current = call;
+        setErrorMessage(null);
         setFindings(kept);
         setFindingsView('raw');
-        if (openId !== null) {
-          const successor = kept.find(
-            (finding) => finding.start === openStart && finding.end === openEnd,
-          );
-          carryHoverRef.current(successor?.id ?? null);
-        }
+        carryFindingsRef.current((id) => {
+          const was = before.get(id);
+          if (!was) return null;
+          const start = model.getOffsetAt(was.getStartPosition());
+          const end = model.getOffsetAt(was.getEndPosition());
+          return kept.find((finding) => finding.start === start && finding.end === end)?.id ?? null;
+        });
       }
     } catch (err: unknown) {
       if (passId === passIdRef.current) {
-        console.warn('squisq proofing: lint pass failed', err instanceof Error ? err.message : err);
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn('squisq proofing: lint pass failed', message);
+        setErrorMessage(message);
       }
     } finally {
       inFlightRef.current = false;
@@ -544,9 +596,9 @@ export function useProofing({
   const settingsKnown = markdownDoc != null;
   useEffect(() => {
     if (!enabled || !settingsKnown) return;
-    if (statusRef.current === 'ready') return;
+    const previous = providerRef.current;
     const provider = resolveProvider();
-    if (!provider) return;
+    if (!provider || (statusRef.current === 'ready' && provider === previous)) return;
     let cancelled = false;
     setStatus('loading');
     setErrorMessage(null);
@@ -555,13 +607,15 @@ export function useProofing({
       .then(async () => {
         if (cancelled) return;
         if (settings.dictionary.length > 0) await provider.addWords(settings.dictionary);
-        if (settings.dialect) await provider.setDialect(settings.dialect);
         // Ignored findings come from the host store, keyed by document —
         // never from the doc itself. `syncIgnoredState` handles the load
         // (and the re-load when the engine is shared with another doc).
-        await syncIgnoredStateRef.current();
+        await withEngine(provider, () => syncIgnoredStateRef.current());
         if (cancelled) return;
         setStatus('ready');
+        // A replacement that was already loaded: the status never showed
+        // 'loading', so the effect below does not see it become ready.
+        schedule('immediate');
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -575,7 +629,7 @@ export function useProofing({
     // whatever the doc says at load time; later changes are synced by the
     // dedicated effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, settingsKnown, resolveProvider, retryNonce]);
+  }, [enabled, settingsKnown, resolveProvider, retryNonce, schedule]);
 
   // First pass the moment the engine becomes ready.
   useEffect(() => {
@@ -655,14 +709,8 @@ export function useProofing({
   useEffect(() => {
     if (status !== 'ready' || settings.dialect === syncedDialectRef.current) return;
     syncedDialectRef.current = settings.dialect;
-    const provider = providerRef.current;
-    if (!provider || !settings.dialect) return;
-    void provider
-      .setDialect(settings.dialect)
-      .then(() => schedule('immediate'))
-      .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.dialect, status]);
+    schedule('immediate');
+  }, [settings.dialect, status, schedule]);
 
   // ── Disable / teardown ──────────────────────────────────────────────
   useEffect(() => {
@@ -752,11 +800,6 @@ export function useProofing({
   // which snaps to the NEAREST position and would pop a card for a word
   // the pointer is merely beside.
   //
-  // The card is interactive, so leaving the squiggle only ARMS a close:
-  // the pointer needs time to cross the gap, and `holdHover` (fired by
-  // the card's own pointer-enter) cancels the pending close when it
-  // lands. Only a click in the text or a scroll dismisses immediately.
-  //
   // A finger cannot hover, so its TAP on a squiggle raises the same card
   // at once. That card answers to presses rather than to pointer travel:
   // it stays until the reader presses anywhere outside it (the same word
@@ -777,14 +820,21 @@ export function useProofing({
     setHoverAnchor(null);
   }, [cancelHoverTimers]);
 
-  // A lint pass landed while a card was up or dwelling. Its squiggle now
-  // answers to `successorId`, or (null) the pass no longer flags it.
-  carryHoverRef.current = (successorId) => {
+  // A lint pass landed. What names a finding now names its successor, or
+  // closes when the pass no longer flags that text.
+  carryFindingsRef.current = (successorOf) => {
+    setActiveFindingId((current) => current && successorOf(current));
+    setMenuAnchor((current) => {
+      const findingId = current && successorOf(current.findingId);
+      return findingId ? { ...current, findingId } : null;
+    });
+    const retired = hoveredFindingRef.current;
+    if (retired === null) return;
+    const successorId = successorOf(retired);
     if (successorId === null) {
       closeHover();
       return;
     }
-    const retired = hoveredFindingRef.current;
     hoveredFindingRef.current = successorId;
     if (tapCardRef.current !== null) tapCardRef.current = successorId;
     setHoverAnchor((current) =>
@@ -1280,7 +1330,7 @@ export function useProofing({
     (findingId: string, suggestionIndex: number) => {
       const finding = findingById(findingId);
       const suggestion = finding?.suggestions[suggestionIndex];
-      if (!finding || !suggestion) return;
+      if (!finding || !suggestion || readOnly) return;
       snapshotVersion();
 
       if (findingsView === 'wysiwyg') {
@@ -1350,27 +1400,45 @@ export function useProofing({
         removeFindingLocally(findingId);
       }
     },
-    [findingById, findingsView, snapshotVersion, schedule, removeFindingLocally],
+    [findingById, findingsView, readOnly, snapshotVersion, schedule, removeFindingLocally],
   );
 
   const ignoreFinding = useCallback(
     (findingId: string) => {
       const provider = providerRef.current;
-      if (!provider || !findingById(findingId)) return;
-      void provider
-        .ignoreFinding(findingId)
-        .then(() => provider.exportIgnored())
-        .then(async (json) => {
-          removeFindingLocally(findingId);
-          // The engine now holds THIS document's ignore set — record
-          // that so a later pass doesn't needlessly re-sync.
-          engineIgnoreOwner.set(provider, documentKeyRef.current);
-          // Nothing is written to the document: a dismissal is one
-          // person's preference, so it goes to the host's storage
-          // scoped by document ref, or nowhere at all.
-          await ignoreStoreRef.current?.save(documentRefRef.current, json);
-          schedule('immediate');
-        })
+      const finding = findingById(findingId);
+      const shown = shownLintRef.current;
+      if (!provider || !finding || !shown) return;
+      const key = documentKeyRef.current;
+      const documentRef = documentRefRef.current;
+      void withEngine(provider, async () => {
+        if (documentKeyRef.current !== key) return;
+        await syncIgnoredStateRef.current();
+        // Another document linted since, or this one did and dropped the
+        // result, has retired the id: the same text gives the same findings.
+        let engineId: string | undefined = findingId;
+        if (engineLastLint.get(provider) !== shown) {
+          engineLastLint.set(provider, shown);
+          const current = await provider.lint(shown.text, { language: shown.language });
+          engineId = current.find(
+            (candidate) =>
+              candidate.start === finding.start &&
+              candidate.end === finding.end &&
+              candidate.kind === finding.kind,
+          )?.id;
+        }
+        if (engineId !== undefined) await provider.ignoreFinding(engineId);
+        removeFindingLocally(findingId);
+        // Nothing is written to the document: a dismissal is one
+        // person's preference, so it goes to the host's storage
+        // scoped by document ref, or nowhere at all. An engine that could not
+        // load the saved dismissals has an incomplete set, which would
+        // replace them.
+        if (engineIgnoreOwner.get(provider) === key) {
+          await ignoreStoreRef.current?.save(documentRef, await provider.exportIgnored());
+        }
+      })
+        .then(() => schedule('immediate'))
         .catch((err: unknown) => {
           console.warn('squisq proofing: ignore failed', err instanceof Error ? err.message : err);
         });
@@ -1414,7 +1482,7 @@ export function useProofing({
     (findingId: string) => {
       const provider = providerRef.current;
       const word = findingWord(findingId);
-      if (!provider || !word) return;
+      if (!provider || !word || readOnly) return;
       // `addWords` accepts the word for this session WITHOUT notifying
       // the host — the document's frontmatter is the store of record,
       // and the dictionary-sync effect re-imports it after the reparse.
@@ -1422,14 +1490,19 @@ export function useProofing({
         .addWords([word])
         .then(() => {
           removeFindingLocally(findingId);
-          setMarkdownSource(
-            setFrontmatterValues(markdownSource, {
-              [PROOF_FRONTMATTER_KEYS.dictionary.canonical]: formatProofDictionary([
-                ...settings.dictionary,
-                word,
-              ]),
-            }),
-          );
+          // The document may have changed while the engine answered.
+          const source = markdownSourceRef.current;
+          const yaml = FRONTMATTER_RE.exec(source)?.[1] ?? '';
+          const { dictionary } = readProofingSettings(parseFrontmatter(yaml) ?? undefined);
+          const next = setFrontmatterValues(source, {
+            [PROOF_FRONTMATTER_KEYS.dictionary.canonical]: formatProofDictionary([
+              ...dictionary,
+              word,
+            ]),
+          });
+          // A second word can be answered before React renders this one.
+          markdownSourceRef.current = next;
+          setMarkdownSource(next);
           schedule('immediate');
         })
         .catch((err: unknown) => {
@@ -1439,14 +1512,7 @@ export function useProofing({
           );
         });
     },
-    [
-      findingWord,
-      removeFindingLocally,
-      setMarkdownSource,
-      markdownSource,
-      settings.dictionary,
-      schedule,
-    ],
+    [findingWord, readOnly, removeFindingLocally, setMarkdownSource, schedule],
   );
 
   const selectFinding = useCallback(
@@ -1478,19 +1544,39 @@ export function useProofing({
     [findingsView],
   );
 
+  /** Whether a finding starts at or after the caret, in the view showing it. */
+  const isPastCaret = useCallback(
+    (findingId: string): boolean => {
+      if (findingsView === 'raw') {
+        const caret = monacoRef.current?.getPosition();
+        const index = sourceOrderRef.current.indexOf(findingId);
+        const start = collectionRef.current?.getRange(index)?.getStartPosition();
+        return caret != null && start != null && !start.isBefore(caret);
+      }
+      const state = tiptapRef.current?.state;
+      if (!state) return false;
+      const live = proofingDecorationById(state, findingId);
+      return live !== null && live.from >= state.selection.to;
+    },
+    [findingsView],
+  );
+
   const step = useCallback(
     (direction: 1 | -1) => {
-      if (findings.length === 0) return;
-      const currentIndex = findings.findIndex((finding) => finding.id === activeFindingId);
-      const nextIndex =
-        currentIndex < 0
-          ? direction === 1
-            ? 0
-            : findings.length - 1
-          : (currentIndex + direction + findings.length) % findings.length;
-      selectFinding(findings[nextIndex].id);
+      const { length } = findings;
+      if (length === 0) return;
+      let index = findings.findIndex((finding) => finding.id === activeFindingId);
+      if (index >= 0) {
+        index += direction;
+      } else {
+        // The one last visited is gone, corrected perhaps: go on from the caret.
+        index = findings.findIndex((finding) => isPastCaret(finding.id));
+        if (index < 0) index = length;
+        if (direction < 0) index -= 1;
+      }
+      selectFinding(findings[(index + length) % length].id);
     },
-    [findings, activeFindingId, selectFinding],
+    [findings, activeFindingId, selectFinding, isPastCaret],
   );
 
   const setEnabled = useCallback((next: boolean) => setSessionEnabled(next), []);
@@ -1531,7 +1617,6 @@ export function useProofing({
       panelVisible,
       setPanelVisible,
       findings,
-      findingsView,
       activeFindingId,
       selectFinding,
       nextFinding: () => step(1),
@@ -1560,7 +1645,6 @@ export function useProofing({
     setEnabled,
     panelVisible,
     findings,
-    findingsView,
     activeFindingId,
     selectFinding,
     step,

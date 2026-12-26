@@ -5,14 +5,17 @@ import {
   type ImageEditDoc,
   type MediaProvider,
 } from '@bendyline/squisq/schemas';
+import { rewriteMarkdownReferences } from '@bendyline/squisq/markdown';
 import {
   MemoryContentContainer,
   scopeContainer,
   type ContentContainer,
 } from '@bendyline/squisq/storage';
+import { useEditorContextOptional } from '../EditorContext';
 import { ImageEditor, type ImageEditorHandle } from '../ImageEditor';
 import { useModalDialog } from '../modal/useModalDialog';
 import {
+  digestBytes,
   imageEditSignature,
   imageSaveFormatForPath,
   needsWriteBack,
@@ -42,12 +45,57 @@ interface ImageEditModalProps {
 }
 
 /**
+ * The layers of the image at `relativePath`: `.imageEdits/<sanitized>-<hash>/`
+ * under the document's container. The hash keeps `a/b.png` and `a_b.png` apart.
+ */
+function imageEditSidecar(parent: ContentContainer, relativePath: string): ContentContainer {
+  const sanitized = relativePath.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  let hash = 2166136261;
+  for (let i = 0; i < relativePath.length; i++) {
+    hash ^= relativePath.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return scopeContainer(parent, `.imageEdits/${sanitized}-${(hash >>> 0).toString(36)}`);
+}
+
+/** Move every file, removing the originals once all of them are copied. */
+async function moveFiles(from: ContentContainer, to: ContentContainer): Promise<void> {
+  const entries = await from.listFiles();
+  for (const entry of entries) {
+    const data = await from.readFile(entry.path);
+    if (data) await to.writeFile(entry.path, data, entry.mimeType);
+  }
+  for (const entry of entries) await from.removeFile(entry.path);
+}
+
+/** Whether a reference to `path` now shows exactly `picture`. */
+async function resolvesTo(
+  mediaProvider: MediaProvider,
+  path: string,
+  picture: Blob,
+): Promise<boolean> {
+  try {
+    const url = await mediaProvider.resolveUrl(path);
+    if (url === path) return false;
+    const response = await fetch(url);
+    if (!response.ok) return false;
+    const [shown, saved] = await Promise.all([response.arrayBuffer(), picture.arrayBuffer()]);
+    return digestBytes(shown) === digestBytes(saved);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Modal overlay that mounts a full `<ImageEditor>` against a sidecar
  * container scoped under `.imageEdits/<sanitized-path>/` of the document's
  * `ContentContainer`. Opens when a user clicks the "Edit" affordance on an
  * image in the WYSIWYG view; on Export, rewrites the original image bytes
  * via `mediaProvider.addMedia(relativePath, blob, mime)` and bumps
- * `mediaRevision` so live `<img>` nodes pick up the new content.
+ * `mediaRevision` so live `<img>` nodes pick up the new content. A host that
+ * stores the picture under another path gets the document's image references
+ * and the layers moved to that path; when no reference can be updated the
+ * save fails visibly.
  *
  * Closing (×, Escape, backdrop) saves too: the layers persist to the
  * sidecar as the user works, so a close that left the picture behind them
@@ -68,22 +116,19 @@ export function ImageEditModal({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<ImageEditorHandle>(null);
   const saveFormat = imageSaveFormatForPath(relativePath);
+  const editorContext = useEditorContextOptional();
+  const editorContextRef = useRef(editorContext);
+  editorContextRef.current = editorContext;
   // Each unique image path gets its own sidecar so multiple images in the
   // same doc can be edited independently without colliding state. When the
   // host didn't supply a `container`, fall back to a fresh in-memory one
   // — the edit session is transient anyway and the final raster is what
   // gets written back through `mediaProvider`.
-  const sidecar = useMemo(() => {
-    const sanitized = relativePath.replace(/[^a-zA-Z0-9._-]+/g, '_');
-    let hash = 2166136261;
-    for (let i = 0; i < relativePath.length; i++) {
-      hash ^= relativePath.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    const scopedName = `${sanitized}-${(hash >>> 0).toString(36)}`;
-    const parent: ContentContainer = container ?? new MemoryContentContainer();
-    return scopeContainer(parent, `.imageEdits/${scopedName}`);
-  }, [container, relativePath]);
+  const parent = useMemo<ContentContainer>(
+    () => container ?? new MemoryContentContainer(),
+    [container],
+  );
+  const sidecar = useMemo(() => imageEditSidecar(parent, relativePath), [parent, relativePath]);
 
   const [initialSrc, setInitialSrc] = useState<string | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
@@ -108,14 +153,48 @@ export function ImageEditModal({
 
   // Signature of the layer state the picture was last written from: the
   // sidecar's record until this session writes back, then what it wrote.
-  const recordedSignature = useMemo(() => readWriteBackSignature(sidecar), [sidecar]);
+  const recordedSignature = useMemo(
+    () =>
+      readWriteBackSignature(sidecar).catch((err: unknown) => {
+        // Without the record, closing at most saves an unchanged picture again.
+        console.warn(
+          '[squisq-editor] image write-back record could not be read:',
+          err instanceof Error ? err.message : err,
+        );
+        return null;
+      }),
+    [sidecar],
+  );
   const writtenSignatureRef = useRef<{ sidecar: ContentContainer; signature: string } | null>(null);
+
+  /** Point the document at the path the host stored the picture under. */
+  const adoptStoredPath = useCallback(
+    (stored: string) => {
+      const context = editorContextRef.current;
+      const source = context?.markdownSource ?? '';
+      const updated = rewriteMarkdownReferences(source, {
+        rewriteUrl: (url, kind) => (kind === 'image' && url === relativePath ? stored : undefined),
+      });
+      if (!context || updated === source) {
+        throw new Error(
+          `the picture was stored as "${stored}", but the document has no reference to "${relativePath}" to update`,
+        );
+      }
+      context.replaceAll(updated);
+    },
+    [relativePath],
+  );
 
   const handleExport = useCallback(
     async (blob: Blob, format: 'png' | 'jpeg' | 'webp', doc: ImageEditDoc) => {
-      const mime = `image/${format}`;
+      const mime = blob.type || `image/${format}`;
+      let moved: string | null = null;
       try {
-        await mediaProvider.addMedia(relativePath, blob, mime);
+        const stored = await mediaProvider.addMedia(relativePath, blob, mime);
+        if (stored !== relativePath && !(await resolvesTo(mediaProvider, relativePath, blob))) {
+          adoptStoredPath(stored);
+          moved = stored;
+        }
       } catch (err: unknown) {
         console.error('Failed to write image back:', err instanceof Error ? err.message : err);
         // Rethrow so the editor shows the failure and stays open.
@@ -133,9 +212,20 @@ export function ImageEditModal({
           err instanceof Error ? err.message : err,
         );
       }
+      if (moved !== null) {
+        try {
+          await moveFiles(sidecar, imageEditSidecar(parent, moved));
+        } catch (err: unknown) {
+          // The picture is saved; only its separate layers stay behind.
+          console.warn(
+            '[squisq-editor] image layers could not follow the picture to its new path:',
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
       onSaved();
     },
-    [mediaProvider, relativePath, sidecar, onSaved],
+    [adoptStoredPath, mediaProvider, parent, relativePath, sidecar, onSaved],
   );
 
   // 'saving' while a close-triggered save runs; 'failed' after it failed,
@@ -183,8 +273,9 @@ export function ImageEditModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Edit ${relativePath}`}
-      onClick={(e) => {
-        // Click on the dim backdrop (but not on the surface) → close.
+      onMouseDown={(e) => {
+        // A press on the dim backdrop closes. Not a click: a drag that starts
+        // in the editor and ends out here counts as one on the backdrop.
         if (e.target === e.currentTarget) handleCloseRequest();
       }}
     >

@@ -1,18 +1,10 @@
-/** @vitest-environment jsdom */
-
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { ScheduledClip } from '@bendyline/squisq/schemas';
 import { TimelineVideoPanel } from '../TimelineVideoPanel';
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
-
 describe('TimelineVideoPanel', () => {
   it('shows the active video and follows paused playhead seeks', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'recording',
       kind: 'video',
@@ -46,7 +38,6 @@ describe('TimelineVideoPanel', () => {
   });
 
   it('keeps the panel mounted between clips and explains the empty frame', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'later',
       kind: 'video',

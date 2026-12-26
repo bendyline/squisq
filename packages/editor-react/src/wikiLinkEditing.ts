@@ -1,5 +1,26 @@
 import type { Editor } from '@tiptap/core';
-import { parseMarkdown, parseWikiLink, type MarkdownNode } from '@bendyline/squisq/markdown';
+import {
+  parseMarkdown,
+  parseWikiLink,
+  resolveWikiLinks,
+  type MarkdownDocument,
+  type MarkdownNode,
+  type WikiLinkSupport,
+} from '@bendyline/squisq/markdown';
+
+/** The document with every wiki link the host can resolve; one it cannot read stays plain text. */
+export function resolveReadableWikiLinks(
+  document: MarkdownDocument,
+  support: WikiLinkSupport,
+): Promise<MarkdownDocument> {
+  return resolveWikiLinks(document, async (target) => {
+    try {
+      return await (support.resolve ? support.resolve(target) : support.exists(target));
+    } catch {
+      return null;
+    }
+  });
+}
 
 export interface WikiLinkEdit {
   from: number;

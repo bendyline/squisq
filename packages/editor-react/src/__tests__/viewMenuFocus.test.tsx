@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Where focus goes once a view is chosen from the View menu. In a keyboard
  * flow (opened or picked with the keyboard), back to the view button, as a
  * menu button does. Opened and picked with the pointer, not there: focus left

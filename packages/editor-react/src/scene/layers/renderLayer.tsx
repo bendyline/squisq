@@ -27,44 +27,27 @@ import type { Layer } from '@bendyline/squisq/schemas';
 interface RenderLayerProps {
   layer: Layer;
   viewport: { width: number; height: number };
-  /**
-   * Layer renderers accept a `blockTime` to drive Ken Burns / animations.
-   * In editor mode we always pin to t=0 so static positions are shown
-   * (no Ken Burns drift) and selection outlines stay aligned.
-   */
-  blockTime?: number;
-  /**
-   * Base path for resolving media URLs (image / video / map tile cache).
-   * Defaults to empty — the host should pass the same value used by the
-   * preview renderer so editor and preview show identical content.
-   */
-  basePath?: string;
 }
 
-export function RenderLayer({ layer, viewport, blockTime = 0, basePath = '' }: RenderLayerProps) {
+/** Pinned to t=0: no Ken Burns drift, so selection outlines stay aligned. */
+export function RenderLayer({ layer, viewport }: RenderLayerProps) {
   switch (layer.type) {
     case 'image':
-      return (
-        <ImageLayer layer={layer} viewport={viewport} blockTime={blockTime} basePath={basePath} />
-      );
+      return <ImageLayer layer={layer} viewport={viewport} blockTime={0} basePath="" />;
     case 'text':
-      return <TextLayer layer={layer} viewport={viewport} blockTime={blockTime} />;
+      return <TextLayer layer={layer} viewport={viewport} blockTime={0} />;
     case 'shape':
-      return <ShapeLayer layer={layer} viewport={viewport} blockTime={blockTime} />;
+      return <ShapeLayer layer={layer} viewport={viewport} blockTime={0} />;
     case 'path':
-      return <PathLayer layer={layer} viewport={viewport} blockTime={blockTime} />;
+      return <PathLayer layer={layer} viewport={viewport} blockTime={0} />;
     case 'video':
-      return (
-        <VideoLayer layer={layer} viewport={viewport} blockTime={blockTime} basePath={basePath} />
-      );
+      return <VideoLayer layer={layer} viewport={viewport} blockTime={0} basePath="" />;
     case 'map':
-      return (
-        <MapLayer layer={layer} viewport={viewport} blockTime={blockTime} basePath={basePath} />
-      );
+      return <MapLayer layer={layer} viewport={viewport} blockTime={0} basePath="" />;
     case 'table':
-      return <TableLayer layer={layer} viewport={viewport} blockTime={blockTime} />;
+      return <TableLayer layer={layer} viewport={viewport} blockTime={0} />;
     default:
-      // Exhaustiveness check — TypeScript will flag any unhandled types.
+      // The other layer types (hosted video, tree, Mermaid, SVG) draw nothing on the canvas.
       return null;
   }
 }

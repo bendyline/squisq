@@ -1,7 +1,5 @@
-/** @vitest-environment jsdom */
-
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import type { AudioController } from '@bendyline/squisq-react';
@@ -63,11 +61,6 @@ vi.mock('../usePreviewProjection', () => ({
 vi.mock('../EditorContext', () => ({
   useEditorContext: () => ({ fileName: 'composition.md' }),
 }));
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 describe('TimelineCompositionPanel', () => {
   it('renders Video mode from the shared timeline clock', () => {

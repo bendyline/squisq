@@ -30,6 +30,7 @@ import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
 import { mediaMimeType } from './mediaDragMime';
 import { caretAfterSelectedMedia } from './caretAfterInsert';
 import { normalizeMalformedAssetUrl } from './utils/normalizeMalformedAssetUrl';
+import { reportUnstoredFile } from './utils/unstoredFiles';
 import {
   insertImageWhileStoring,
   insertTopLevelNodes,
@@ -308,17 +309,18 @@ export function pasteCopiedMedia(
     Array.from(clipboard.items ?? [])
       .find((item) => item.kind === 'file' && item.type.startsWith('image/'))
       ?.getAsFile() ?? null;
-  const store = () => storeCopy(provider, path, copy.file, clipboardImage);
+  const store = () =>
+    storeCopy(provider, path, copy.file, clipboardImage).catch((err: unknown) => {
+      reportUnstoredFile(provider, path.split('/').pop() ?? path, err);
+      return null;
+    });
   if (node.type.name === 'image') {
     void insertImageWhileStoring(view, node, store, onMediaUploaded);
   } else {
-    void store().then(
-      (stored) => {
-        insertPastedMedia(view, stored ? node.type.create({ ...node.attrs, src: stored }) : node);
-        if (stored) onMediaUploaded?.();
-      },
-      (err: unknown) => console.error('Failed to store pasted media:', err),
-    );
+    void store().then((stored) => {
+      insertPastedMedia(view, stored ? node.type.create({ ...node.attrs, src: stored }) : node);
+      if (stored) onMediaUploaded?.();
+    });
   }
   return true;
 }
@@ -392,17 +394,21 @@ async function sameBytes(a: Blob, b: Blob): Promise<boolean> {
   return true;
 }
 
-/** `name`, or `name-2`, `name-3`… — whichever no stored file already uses. */
+/**
+ * `name`, or `name-2`, `name-3`… — whichever no stored file already uses. When
+ * the stored files cannot be listed, a name none of them can have: `addMedia`
+ * may replace a file of the same name.
+ */
 async function unusedName(provider: MediaProvider, name: string): Promise<string> {
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const extension = dot > 0 ? name.slice(dot) : '';
   let taken: Set<string>;
   try {
     taken = new Set((await provider.listMedia()).map((entry) => entry.name.split('/').pop() ?? ''));
   } catch {
-    return name;
+    return `${stem}-${uniquePasteToken()}${extension}`;
   }
-  const dot = name.lastIndexOf('.');
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const extension = dot > 0 ? name.slice(dot) : '';
   let candidate = name;
   for (let suffix = 2; taken.has(candidate); suffix += 1)
     candidate = `${stem}-${suffix}${extension}`;

@@ -24,6 +24,12 @@ import { markdownDocToXlsx } from '../xlsx/export';
 
 const enc = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer;
 
+function fixtureBytes(): ArrayBuffer {
+  const path = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'data-sample.parquet');
+  const buf = readFileSync(path);
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+}
+
 describe('csvDataReader', () => {
   it('reads a bounded window with header and totals', async () => {
     const lines = ['Region,Revenue'];
@@ -53,6 +59,14 @@ describe('csvDataReader', () => {
 
     expect(table.headers).toEqual(['Name', 'Qty']);
     expect(table.rows).toEqual([['Widget', '3']]);
+  });
+
+  it('splits a .tsv on tabs when its header holds a comma', async () => {
+    const reader = defaultDataReaders().find((r) => r.extensions.includes('tsv'))!;
+    const table = await reader.read(enc('City, State\tPop\nAustin, TX\t1\n'), { maxRows: 10 });
+
+    expect(table.headers).toEqual(['City, State', 'Pop']);
+    expect(table.rows).toEqual([['Austin, TX', '1']]);
   });
 
   it('pads ragged rows to the widest width', async () => {
@@ -218,7 +232,7 @@ describe('view-state application (sort/filter before windowing)', () => {
     const ends = await csvDataReader.read(csv, { maxRows: 10, filter: 'Name$~west' });
     expect(ends.rows.map((r) => r[0])).toEqual(['Northwest']);
 
-    // `*` = case-sensitive: equals now distinguishes 'North' from 'north…'.
+    // `*` makes starts-with case-sensitive, so 'northern' drops out.
     const cs = await csvDataReader.read(csv, { maxRows: 10, filter: 'Name^~*No' });
     expect(cs.rows.map((r) => r[0])).toEqual(['North', 'Northwest']);
 
@@ -282,15 +296,10 @@ describe('view-state application (sort/filter before windowing)', () => {
   });
 
   it('applies view state to parquet (full read when view active)', async () => {
-    const path = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      'fixtures',
-      'data-sample.parquet',
-    );
-    const buf = readFileSync(path);
-    const bytes = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-
-    const table = await parquetDataReader.read(bytes, { maxRows: 2, sort: 'revenue:desc' });
+    const table = await parquetDataReader.read(fixtureBytes(), {
+      maxRows: 2,
+      sort: 'revenue:desc',
+    });
 
     expect(table.rows.map((r) => r[0])).toEqual(['East', 'North']);
     expect(table.totalRows).toBe(6);
@@ -328,21 +337,18 @@ describe('view-state application (sort/filter before windowing)', () => {
   });
 
   it('summarizes parquet from a full read', async () => {
-    const path = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      'fixtures',
-      'data-sample.parquet',
-    );
-    const buf = readFileSync(path);
-    const bytes = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-    const table = await parquetDataReader.read(bytes, {
-      maxRows: 1,
-      summarize: { aggregate: 'count', groupBy: 'active' },
-    });
+    const summarize = { aggregate: 'count', groupBy: 'active' } as const;
+    const table = await parquetDataReader.read(fixtureBytes(), { maxRows: 5, summarize });
     expect(table.headers).toEqual(['active', 'Count']);
     // Every row was read: the counts add up to the file's six rows.
-    expect(table.totalRows).toBeGreaterThan(1);
-    expect(table.rows).toHaveLength(1);
+    expect(table.rows).toEqual([
+      ['true', '3'],
+      ['false', '2'],
+      ['(blank)', '1'],
+    ]);
+    const window = await parquetDataReader.read(fixtureBytes(), { maxRows: 1, summarize });
+    expect(window.rows).toHaveLength(1);
+    expect(window.totalRows).toBe(3);
   });
 
   it('embeds the summary a chart shows when materializing for export', async () => {
@@ -371,16 +377,6 @@ describe('view-state application (sort/filter before windowing)', () => {
 });
 
 describe('parquetDataReader', () => {
-  function fixtureBytes(): ArrayBuffer {
-    const path = resolve(
-      dirname(fileURLToPath(import.meta.url)),
-      'fixtures',
-      'data-sample.parquet',
-    );
-    const buf = readFileSync(path);
-    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-  }
-
   it('reads headers, typed values, and totals from a real file', async () => {
     const table = await parquetDataReader.read(fixtureBytes(), { maxRows: 50 });
 
@@ -402,7 +398,7 @@ describe('parquetDataReader', () => {
   it('rejects non-parquet bytes with a parse error', async () => {
     await expect(
       parquetDataReader.read(enc('not parquet at all'), { maxRows: 10 }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/parquet file invalid/);
   });
 });
 

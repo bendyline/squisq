@@ -7,6 +7,10 @@ describe('frameClock', () => {
     expect(frameTimeSeconds(90, 30)).toBe(3);
   });
 
+  it('rounds to a microsecond', () => {
+    expect(frameTimeSeconds(1, 3)).toBe(0.333333);
+  });
+
   it('is monotonic and exact at block boundaries', () => {
     let previous = -1;
     for (let i = 0; i < 3000; i++) {

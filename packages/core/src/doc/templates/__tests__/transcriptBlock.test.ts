@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createTemplateContext } from '../../../schemas/BlockTemplates.js';
-import type { ImageLayer, TextLayer } from '../../../schemas/Doc.js';
+import type { ImageLayer, PathLayer, TextLayer } from '../../../schemas/Doc.js';
 import { DEFAULT_THEME } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { estimateProseLineCount } from '../captionUtils.js';
@@ -89,6 +89,31 @@ describe('transcriptBlock', () => {
     expect(ids).toContain('message');
     const meta = layers.find((layer): layer is TextLayer => layer.id === 'meta');
     expect(meta?.content.text).toBe('t+45s');
+  });
+
+  it.each(['landscape', 'portrait'] as const)(
+    'draws the handoff arrow between the two avatars in %s',
+    (orientation) => {
+      const { width: W, height: H } = VIEWPORT_PRESETS[orientation];
+      const layers = transcriptBlock(
+        { ...base, speaker: 'Ada', counterpartName: 'Rex', text: 'Over to you.' },
+        createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS[orientation]),
+      );
+      // A path's data is in viewport pixels, whatever its position says.
+      const { d } = layers.find((l): l is PathLayer => l.id === 'handoff-arrow')!.content;
+      const [x1, y1, x2, y2] = d.match(/[\d.]+/g)!.map(Number);
+      expect([y1, y2]).toEqual([0.28 * H, 0.28 * H]);
+      // Clear of the avatars, 9% wide at 26% and 74%, and centred between them.
+      expect(x1).toBeGreaterThan(0.305 * W);
+      expect(x2).toBeGreaterThan(x1!);
+      expect(x1! + x2!).toBeCloseTo(W, 3);
+    },
+  );
+
+  it('takes whole characters as initials', () => {
+    const layers = transcriptBlock({ ...base, speaker: '🦊 émile', text: 'Hello.' }, context());
+    const initials = layers.find((l): l is TextLayer => l.id === 'speaker-avatar-initials');
+    expect(initials?.content.text).toBe('🦊É');
   });
 
   it('sizes the bubble taller for longer text', () => {

@@ -18,16 +18,10 @@
  * definition's measured bottom. The group is centred on the frame's
  * optical centre so a one-line definition still reads as one composed
  * entry.
- *
- * Each text layer is a centre-anchored box (the column-centre `x`
- * convention shared by the other prose lockups) with an explicit height
- * and `verticalAlign: 'top'`, so the renderer resolves the text top to
- * the box top and the wrapped block grows downward from a known edge.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer, Position } from '../../schemas/Doc.js';
+import { withAlpha } from '../../schemas/colorUtils.js';
 import type { DefinitionCardInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import {
   resolveColorScheme,
@@ -40,9 +34,8 @@ import {
 } from '../utils/themeUtils.js';
 import {
   createAccentLayers,
-  getAccentLayout,
+  textColumn,
   ACCENT_STRIP_SIZE,
-  DEFAULT_LAYOUT,
   accentForViewport,
 } from './accentImage.js';
 import { createBackgroundLayer, estimateProseLineCount, fitProse } from './captionUtils.js';
@@ -75,8 +68,7 @@ export function definitionCard(input: DefinitionCardInput, context: TemplateCont
   const accentImage = accentForViewport(input.accentImage, viewport);
   const colors = resolveColorScheme(context, colorScheme);
 
-  // Get layout adjustments if accent image is present
-  const accentLayout = accentImage ? getAccentLayout(accentImage.position) : DEFAULT_LAYOUT;
+  const accentLayout = textColumn(accentImage, context);
   // Left edge of the text column — the separator rule hangs from it so it
   // lines up with the left-aligned text above and below.
   const columnWidthPct = parseFloat(accentLayout.textWidth);
@@ -153,7 +145,8 @@ export function definitionCard(input: DefinitionCardInput, context: TemplateCont
   const originTop = defTop + defH + originGap;
 
   const pct = (px: number) => `${((px / viewport.height) * 100).toFixed(3)}%`;
-  // Centre-anchored box whose top edge is `topPx` (paired with verticalAlign 'top').
+  // Centre-anchored box whose top edge is `topPx`: the explicit height plus
+  // verticalAlign 'top' makes wrapped text grow downward from that edge.
   const box = (topPx: number, heightPx: number): Position => {
     const height = Math.round(heightPx);
     return {
@@ -167,7 +160,6 @@ export function definitionCard(input: DefinitionCardInput, context: TemplateCont
 
   const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 145))];
 
-  // Add accent image layers
   if (accentImage) {
     layers.push(
       ...createAccentLayers(
@@ -178,7 +170,6 @@ export function definitionCard(input: DefinitionCardInput, context: TemplateCont
     );
   }
 
-  // Term — large, accent-colored
   layers.push({
     type: 'text',
     id: 'term',
@@ -207,7 +198,7 @@ export function definitionCard(input: DefinitionCardInput, context: TemplateCont
     id: 'separator',
     content: {
       shape: 'rect',
-      fill: `${colors.text}33`, // accent color at 20% opacity
+      fill: withAlpha(colors.text, 0.2),
     },
     position: {
       x: columnLeft,

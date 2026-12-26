@@ -1,6 +1,6 @@
 /**
  * End-to-end sanity check: the kind of doc a user might compose by
- * hand (or via the upcoming TemplateDesigner) renders through the
+ * hand (or via the TemplateDesigner) renders through the
  * markdown → Doc → expanded layers pipeline with tokens substituted.
  *
  * Build-the-payload-here so the test doesn't depend on the site

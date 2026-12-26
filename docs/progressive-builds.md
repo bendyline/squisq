@@ -20,7 +20,9 @@ children. `chunks` reveals each top-level prose block, list, or table together.
 `off` shows the completed content. Omitting `build` preserves the template's
 existing behavior, including its decorative entrance animations.
 
-Builds currently target the `list` and `content` templates. A template without
+Builds target the `list` and `content` templates and the ones that draw a list's
+items: `cards`, `process`, `cycle`, `layers`, `stats`, `pyramid`, `funnel`,
+`hub`, `venn`, `matrix`, `compare`, `groups`, and `pairs`. A template without
 supported targets renders its complete content and returns an
 `unsupported-build` materialization diagnostic. Media placed separately from a
 text body remains visible throughout.

@@ -10,7 +10,7 @@
 
 import { mediaKindForUrl } from '../markdown/mediaReference.js';
 import { isVideoEmbedUrl } from '../markdown/videoEmbed.js';
-import { extractPlainText, findNodesByType, walkMarkdownTree } from '../markdown/utils.js';
+import { extractPlainText, findNodesByType } from '../markdown/utils.js';
 import type {
   HtmlElement,
   HtmlNode,
@@ -94,19 +94,6 @@ export interface RecommendationResult {
   rest: string[];
 }
 
-const EMPTY_PROFILE: BlockContentProfile = Object.freeze({
-  hasImage: false,
-  imageCount: 0,
-  hasVideo: false,
-  hasBlockquote: false,
-  hasList: false,
-  hasTable: false,
-  hasDate: false,
-  hasNumberHighlight: false,
-  wordCount: 0,
-  hasCompoundBody: false,
-});
-
 const DATE_PATTERNS: RegExp[] = [
   /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2},?\s+)?\d{4}\b/i,
   /\b\d{1,2}\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}\b/i,
@@ -146,7 +133,7 @@ export function profileBlockContents(
   nodes: MarkdownBlockNode[],
   options: ProfileBlockOptions = {},
 ): BlockContentProfile {
-  if (!nodes || nodes.length === 0) return { ...EMPTY_PROFILE };
+  nodes ??= []; // `Block.contents` is optional, and callers may be plain JavaScript
 
   let imageCount = 0;
   let hasBlockquote = false;
@@ -212,25 +199,11 @@ export function profileBlockContents(
     }
   }
 
-  // Number highlight: a paragraph that's mostly a single prominent figure.
-  let hasNumberHighlight = false;
-  walkMarkdownTree(root, (n) => {
-    if (hasNumberHighlight) return true;
-    // A list item is one of several things, never the block's one key figure
-    // ("1796: the first vaccine" among dated bullets is a timeline's station).
-    if (n.type === 'list') return true;
-    if (n.type !== 'paragraph') return;
-    const text = extractPlainText(n).trim();
-    if (!text) return true;
-    const m = matchNumberHighlight(text);
-    if (!m) return true;
-    // Paragraph qualifies when its word count is small AND a prominent
-    // number occupies a meaningful chunk of it. Keeps "the company grew
-    // 50% last year" from triggering, but accepts "$2.3M raised".
-    const words = text.split(/\s+/).length;
-    if (words <= 8) hasNumberHighlight = true;
-    return true;
-  });
+  // Number highlight: the body opens with a short line built around one figure. A
+  // list item is one of several things, never the block's one key figure ("1796:
+  // the first vaccine" among dated bullets is a timeline's station).
+  const opening = nodes.find((node) => node.type === 'paragraph');
+  const hasNumberHighlight = !!opening && isFigureLine(extractPlainText(opening).trim());
 
   // ASCII diagram: exactly one code fence with an eligible (inert) language
   // whose content detects as box-and-line art, in a body it dominates — no
@@ -327,6 +300,23 @@ export function profileBlockContents(
   };
 }
 
+/** A line that breaks off here still wants the figure: "The mill opened in". */
+const WANTS_FIGURE =
+  /\b(?:a|an|the|in|on|at|by|to|of|for|from|since|until|before|after|with|than|about|around|nearly|almost|over|under|is|are|was|were)\s*$/iu;
+
+/**
+ * Whether a short line is built around one figure. The slide lifts the figure out, so
+ * it has to open the line ("$2.3M raised") or close it ("Revenue grew 50%"): out of the
+ * middle it leaves a hole ("We met for in Oslo").
+ */
+function isFigureLine(text: string): boolean {
+  const figure = matchNumberHighlight(text);
+  if (!figure || text.split(/\s+/).length > 8) return false;
+  const before = text.slice(0, figure.index);
+  if (!/[\p{L}\p{N}]/u.test(before)) return true;
+  return !/[\p{L}\p{N}]/u.test(text.slice(figure.end)) && !WANTS_FIGURE.test(before);
+}
+
 // ── Recommendation rules ───────────────────────────────────────────
 
 const UNIVERSAL_DEFAULTS = ['title', 'sectionHeader', 'content', 'factCard', 'twoColumn'];
@@ -358,27 +348,22 @@ function recommendedNamesForProfile(profile: BlockContentProfile): string[] {
   }
 
   const names = new Set<string>(whole);
-  let anyContentSignal = whole.length > 0;
   // An alert is not a quotation, a list or a number: it is a callout.
   if (profile.bodyTemplate?.template === 'callout') return [...whole, 'content'];
 
   if (profile.hasAsciiDiagram) {
-    anyContentSignal = true;
     names.add('diagram');
   }
 
   if (profile.hasTimeline) {
-    anyContentSignal = true;
     names.add('timeline');
   }
 
   if (profile.hasTree) {
-    anyContentSignal = true;
     names.add('tree');
   }
 
   if (profile.hasImage) {
-    anyContentSignal = true;
     names.add('imageWithCaption');
     names.add('leftFeature');
     names.add('rightFeature');
@@ -389,7 +374,6 @@ function recommendedNamesForProfile(profile: BlockContentProfile): string[] {
   }
 
   if (profile.hasVideo) {
-    anyContentSignal = true;
     names.add('videoWithCaption');
     names.add('topFeature');
     names.add('bottomFeature');
@@ -398,14 +382,12 @@ function recommendedNamesForProfile(profile: BlockContentProfile): string[] {
   }
 
   if (profile.hasBlockquote) {
-    anyContentSignal = true;
     names.add('quote');
     names.add('pullQuote');
     names.add('fullBleedQuote');
   }
 
   if (profile.hasList) {
-    anyContentSignal = true;
     names.add('list');
     // What the list is a picture of, then the two drawings any list can take.
     if (profile.listShape && profile.listShape.shape !== 'plain') {
@@ -416,7 +398,6 @@ function recommendedNamesForProfile(profile: BlockContentProfile): string[] {
   }
 
   if (profile.hasTable) {
-    anyContentSignal = true;
     names.add('dataTable');
     names.add('comparisonBar');
     // Chart family: recommend the four primary kinds (donut/area/scatter
@@ -428,16 +409,14 @@ function recommendedNamesForProfile(profile: BlockContentProfile): string[] {
   }
 
   if (profile.hasDate) {
-    anyContentSignal = true;
     names.add('dateEvent');
   }
 
   if (profile.hasNumberHighlight) {
-    anyContentSignal = true;
     names.add('statHighlight');
   }
 
-  if (anyContentSignal) {
+  if (names.size > 0) {
     // Content is always the loss-averse option beside specialized suggestions.
     names.add('title');
     names.add('sectionHeader');

@@ -29,17 +29,12 @@ export const EXPORT_AUDIO_SAMPLE_RATE = 48_000;
 /** Channel count the export renders + encodes audio at (stereo). */
 export const EXPORT_AUDIO_CHANNELS = 2;
 
-/** Tier-3 reason used when AAC encoding is impossible and no ffmpeg fallback. */
-export const REASON_NO_AAC_NO_SAB =
-  'This browser cannot encode AAC audio (WebCodecs AudioEncoder unavailable) ' +
-  'and the ffmpeg.wasm fallback requires cross-origin isolation (SharedArrayBuffer).';
-
 // ── Capability probe ───────────────────────────────────────────────
 
 /**
  * Whether the browser can encode AAC (`mp4a.40.2`) via WebCodecs.
- * Returns false when `AudioEncoder` is undefined (e.g. Node/jsdom, Safari,
- * older Chromium) or the config is unsupported.
+ * Returns false when `AudioEncoder` is undefined (e.g. Node/jsdom, older
+ * Safari or Chromium) or the config is unsupported.
  */
 export async function supportsWebCodecsAac(
   sampleRate: number = EXPORT_AUDIO_SAMPLE_RATE,
@@ -66,8 +61,8 @@ export interface AudioTierInputs {
   hasClips: boolean;
   /** Whether WebCodecs AAC encoding is available. */
   aacSupported: boolean;
-  /** Whether `SharedArrayBuffer` (ffmpeg.wasm path) is available. */
-  sharedArrayBufferAvailable: boolean;
+  /** Why the ffmpeg.wasm path cannot run (`ffmpegWasmProblem`), or null when it can. */
+  ffmpegProblem: string | null;
   /** Whether the main-thread WebCodecs H.264 encoder is in use (tier-1 host). */
   canUseMainThreadWebCodecs: boolean;
 }
@@ -99,10 +94,10 @@ export function selectAudioTier(inputs: AudioTierInputs): AudioTierDecision {
   if (inputs.aacSupported && inputs.canUseMainThreadWebCodecs) {
     return { tier: 1, reason: null };
   }
-  if (inputs.sharedArrayBufferAvailable) {
+  if (inputs.ffmpegProblem === null) {
     return { tier: 2, reason: null };
   }
-  return { tier: 3, reason: REASON_NO_AAC_NO_SAB };
+  return { tier: 3, reason: `This browser cannot encode AAC audio. ${inputs.ffmpegProblem}` };
 }
 
 // ── OfflineAudioContext rendering ──────────────────────────────────
@@ -161,6 +156,10 @@ export function clipGainEnvelope(
   return points;
 }
 
+export function undecodableAudioMessage(sources: readonly string[]): string {
+  return `No decodable audio track was found in: ${sources.join(', ')}`;
+}
+
 /**
  * Mix a list of timeline clips into one `AudioBuffer`.
  *
@@ -170,12 +169,16 @@ export function clipGainEnvelope(
  * Video sources are optional because a valid video can be silent: each is
  * decoded independently, silent ones are skipped, and every audible video is
  * connected to the same destination so overlapping tracks are mixed.
+ *
+ * With `onUndecodable`, an authored source that does not decode is left out of
+ * the mix and reported to it instead of failing the whole mix.
  */
 export async function renderAudioTimeline(
   clips: AudioTimelineClip[],
   buffers: Map<string, ArrayBuffer>,
   totalDurationSec: number,
   sampleRate: number = EXPORT_AUDIO_SAMPLE_RATE,
+  onUndecodable?: (src: string) => void,
 ): Promise<AudioBuffer | null> {
   const Ctor = resolveOfflineAudioContext();
   const channels = EXPORT_AUDIO_CHANNELS;
@@ -196,9 +199,10 @@ export async function renderAudioTimeline(
   const requiredFailures = decodeFailures.filter((src) =>
     clips.some((clip) => clip.src === src && clip.sourceKind !== 'video'),
   );
-  if (requiredFailures.length > 0) {
-    throw new Error(`No decodable audio track was found in: ${requiredFailures.join(', ')}`);
+  if (requiredFailures.length > 0 && !onUndecodable) {
+    throw new Error(undecodableAudioMessage(requiredFailures));
   }
+  for (const src of requiredFailures) onUndecodable?.(src);
 
   const scheduledNodes: AudioBufferSourceNode[] = [];
   try {
@@ -207,7 +211,7 @@ export async function renderAudioTimeline(
       if (!buffer) {
         // A video can legitimately have no audio stream. Its visual frames
         // still export; this source simply contributes silence to the mix.
-        if (clip.sourceKind === 'video') continue;
+        if (clip.sourceKind === 'video' || requiredFailures.includes(clip.src)) continue;
         throw new Error(`Audio source was not decoded: ${clip.src}`);
       }
       const node = ctx.createBufferSource();
@@ -257,9 +261,9 @@ export interface AudioChunkSink {
 
 /**
  * Encode an `AudioBuffer` to AAC via WebCodecs and feed the chunks to `sink`.
- * Resolves once every chunk has been flushed to the muxer. Throws only if the
- * `AudioEncoder` errors — the caller wraps this so audio failure never aborts
- * the video export.
+ * Resolves once every chunk has been flushed to the muxer. Throws when WebCodecs
+ * audio is missing, the encoder fails or `sink` rejects a chunk; the export's
+ * `audioPolicy` decides whether that fails the export (the default) or drops the sound.
  */
 export async function encodeAacTrack(
   audioBuffer: AudioBuffer,
@@ -402,14 +406,15 @@ export function audioBufferToWav(buffer: AudioBuffer): Uint8Array {
 
 /**
  * Mux a pre-encoded video-only MP4 with a WAV audio track in a single
- * ffmpeg.wasm pass (`-c:v copy -c:a aac -af apad -shortest`). Requires
- * `SharedArrayBuffer` (cross-origin isolation). Returns the muxed MP4 bytes.
+ * ffmpeg.wasm pass (`-c:v copy -c:a aac -af apad -shortest`). Returns the
+ * muxed MP4 bytes; aborting `signal` stops ffmpeg.wasm and rejects.
  */
 export async function muxAudioWithFfmpegWasm(
   videoMp4: Uint8Array,
   wav: Uint8Array,
   audioBitrate: number,
   loadConfig?: FfmpegWasmLoadConfig,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   // Validate runtime assets first: an unconfigured core must fail with an
   // actionable message rather than silently fetching the unpkg CDN default.
@@ -418,7 +423,10 @@ export async function muxAudioWithFfmpegWasm(
   });
 
   const { FFmpeg } = await import('@ffmpeg/ffmpeg');
+  signal?.throwIfAborted();
   const ffmpeg = new FFmpeg();
+  const terminate = () => ffmpeg.terminate();
+  signal?.addEventListener('abort', terminate, { once: true });
   try {
     await ffmpeg.load(load);
     await ffmpeg.writeFile('video.mp4', videoMp4);
@@ -439,6 +447,7 @@ export async function muxAudioWithFfmpegWasm(
     const data = await ffmpeg.readFile('out.mp4');
     return data instanceof Uint8Array ? data : new TextEncoder().encode(data as string);
   } finally {
-    ffmpeg.terminate();
+    signal?.removeEventListener('abort', terminate);
+    terminate();
   }
 }

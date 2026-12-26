@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { condenseMarkdownSource } from '../markdown/condenseMarkdown.js';
+import { parseMarkdown } from '../markdown/parse.js';
 import { applyMarkdownSourceTransform } from '../markdown/sourceTransforms.js';
 
 describe('condenseMarkdownSource', () => {
+  it.each([
+    ['Foo\n- - -\n\nbar\n', 'Foo\n***\n\nbar\n'],
+    ['> Foo\n> - - -\n', '> Foo\n> ***\n'],
+    ['Foo\n\n- - -\n', 'Foo\n\n---\n'],
+    ['Foo\n* * *\n', 'Foo\n***\n'],
+  ])('keeps a break under a paragraph line a break: %s', (source, expected) => {
+    expect(condenseMarkdownSource(source)).toBe(expected);
+  });
+
   it('removes pathological table padding without truncating the long cell', () => {
     const long = 'Article text. '.repeat(2000).trimEnd();
     const source = `| Title${' '.repeat(180027)} |\n| ${'-'.repeat(180027)} |\n| ${long} |\n`;
@@ -49,6 +59,19 @@ describe('condenseMarkdownSource', () => {
     expect(condenseMarkdownSource(source)).toBe(
       '# Heading\n\n***\n\nTitle\n=====\n\nText\n\n___\n\n> ---\n',
     );
+  });
+
+  it.each([
+    '----------\n\nText\n\n----------\n\nMore\n',
+    '- - -\n\nText\n\n- - -\n\nMore\n',
+    '---\n\nText\n\n----------\n\nMore\n',
+  ])('does not turn an opening rule into a frontmatter fence: %j', (source) => {
+    const output = condenseMarkdownSource(source);
+    expect(output).toBe('***\n\nText\n\n---\n\nMore\n');
+    expect(parseMarkdown(output).children.map((node) => node.type)).toEqual(
+      parseMarkdown(source).children.map((node) => node.type),
+    );
+    expect(condenseMarkdownSource(output)).toBe(output);
   });
 
   it('leaves a document without padding or long dividers unchanged', () => {

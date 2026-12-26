@@ -18,7 +18,7 @@ async function openImageEditor(page: Page) {
 
 test('Shape tool opens the full drawing palette', async ({ page }) => {
   await openImageEditor(page);
-  await page.locator('[data-testid="image-editor-toolbar"] [aria-label="Add shape (S)"]').click();
+  await page.locator('[data-testid="image-editor-toolbar"] [aria-label="Add shape"]').click();
 
   const palette = page.locator('.squisq-shape-palette');
   await expect(palette).toBeVisible();
@@ -29,7 +29,7 @@ test('Shape tool opens the full drawing palette', async ({ page }) => {
 
 test('picking a named shape drops a path layer on the canvas', async ({ page }) => {
   await openImageEditor(page);
-  await page.locator('[data-testid="image-editor-toolbar"] [aria-label="Add shape (S)"]').click();
+  await page.locator('[data-testid="image-editor-toolbar"] [aria-label="Add shape"]').click();
   await page.locator('.squisq-shape-palette-item[aria-label="Diamond"]').click();
 
   const canvas = page.locator('.squisq-image-editor-canvas');

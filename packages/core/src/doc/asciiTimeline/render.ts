@@ -19,6 +19,7 @@
 
 import type {
   AsciiTimeline,
+  AsciiTimelineLink,
   AsciiTimelineMarker,
   AsciiTimelineSide,
   AsciiTimelineStyle,
@@ -53,12 +54,6 @@ interface PreparedTrack {
   startColumn: number;
   endColumn: number;
   events: PreparedEvent[];
-}
-
-interface PreparedLink {
-  source: string;
-  target: string;
-  label?: string;
 }
 
 const UNICODE_VOCAB: TimelineVocab = {
@@ -227,7 +222,7 @@ function displayWidth(value: string): number {
   return Array.from(value).length;
 }
 
-function renderLink(link: PreparedLink, style: AsciiTimelineStyle): string {
+function renderLink(link: AsciiTimelineLink, style: AsciiTimelineStyle): string {
   const arrow = style === 'ascii' ? '->' : '\u2192';
   return `branch: ${link.source} ${arrow} ${link.target}${link.label ? ` : ${link.label}` : ''}`;
 }
@@ -235,7 +230,7 @@ function renderLink(link: PreparedLink, style: AsciiTimelineStyle): string {
 function prepareTimeline(
   timeline: AsciiTimeline,
   style: AsciiTimelineStyle,
-): { tracks: PreparedTrack[]; links: PreparedLink[] } {
+): { tracks: PreparedTrack[]; links: AsciiTimelineLink[] } {
   const sourceTracks = timeline.tracks
     .map((track, index) => ({ track, index }))
     .filter(({ track }) => Array.isArray(track.events) && track.events.length > 0)
@@ -308,7 +303,7 @@ function prepareTimeline(
       // are always unique and are also valid branch endpoints.
       if (event.id && !endpointIds.has(event.id)) endpointIds.set(event.id, id);
       endpointIds.set(id, id);
-      labelIds.set(slug(label), id);
+      if (!labelIds.has(slug(label))) labelIds.set(slug(label), id);
     }
 
     const eventColumns = events.map((event) => event.column);
@@ -326,14 +321,14 @@ function prepareTimeline(
 
   const resolveEndpoint = (value: string): string | undefined =>
     endpointIds.get(value) ?? labelIds.get(slug(value));
-  const links: PreparedLink[] = [];
+  const links: AsciiTimelineLink[] = [];
   for (const link of Array.isArray(timeline.links) ? timeline.links : []) {
     const source = resolveEndpoint(link.source);
     const target = resolveEndpoint(link.target);
     // Unresolved declarations would be dropped by the parser anyway. Drop
     // them before the first render so the emitted form is already a fixpoint.
     if (!source || !target) continue;
-    const label = canonicalBranchText(link.label);
+    const label = canonicalInlineText(link.label);
     links.push({ source, target, ...(label ? { label } : {}) });
   }
   links.sort(
@@ -377,10 +372,6 @@ function canonicalInlineText(value: string | undefined): string {
   return normalized.replace(/^[\u2500\u2501\u2550\u254c\u254d\u2504\u2505\u2508\u2509-]+/u, (run) =>
     Array.from(run, (character) => (character === '-' ? '\u2212' : '\u2013')).join(''),
   );
-}
-
-function canonicalBranchText(value: string | undefined): string {
-  return canonicalInlineText(value).replace(/\s+/g, ' ').trim();
 }
 
 function canonicalId(value: string | undefined, fallback: string): string {

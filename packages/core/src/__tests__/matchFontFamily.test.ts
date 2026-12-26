@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { matchFontFamily, guessFontFallback } from '../schemas/fontStacks.js';
+import {
+  getFontStack,
+  guessFontFallback,
+  matchFontFamily,
+  resolveFontFamily,
+} from '../schemas/fontStacks.js';
 import { accentToColorScheme } from '../schemas/themeCompile.js';
 import { deriveScale, isHex } from '../schemas/colorUtils.js';
 
@@ -58,6 +63,12 @@ describe('matchFontFamily', () => {
     expect(matchFontFamily('')).toEqual({ stackId: 'system-sans' });
     expect(matchFontFamily('   ')).toEqual({ stackId: 'system-sans' });
   });
+});
+
+it.each(['constructor', '__proto__'])('knows no font called %s', (name) => {
+  expect(matchFontFamily(name)).toEqual({ custom: { name, fallback: 'sans-serif' } });
+  expect(getFontStack(name)).toBeUndefined();
+  expect(resolveFontFamily({ stackId: name }, 'serif')).toBe('serif');
 });
 
 describe('guessFontFallback', () => {

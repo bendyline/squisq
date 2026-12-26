@@ -1,5 +1,5 @@
 /**
- * TiptapAudio — inline atom Tiptap node for HTML5 `<audio>` elements.
+ * TiptapAudio — block-level atom Tiptap node for HTML5 `<audio>` elements.
  *
  * Lets the WYSIWYG editor preserve `<audio>` tags that the recorder
  * drops into the markdown for narration / voice recordings, and render
@@ -9,6 +9,7 @@
  */
 import { Node, mergeAttributes } from '@tiptap/core';
 import { mediaEditNodeAttributes } from './mediaEditAttributes.js';
+import { mediaSourceAttributes } from './mediaSourceAttributes.js';
 import { MediaEditButton } from '../mediaEdit/MediaEditButton';
 import { usePlaybackSrc } from '../mediaEdit/usePlaybackSrc';
 import { useMemo, useRef } from 'react';
@@ -17,27 +18,14 @@ import { useCutTimeMap, useSkipCuts } from '@bendyline/squisq-react';
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import type { NodeViewProps } from '@tiptap/react';
 import { useResolvedMediaSrc } from './useResolvedMediaSrc.js';
+import { useEditorEditable } from '../codeSnippet/fenceEditorHooks';
 import { isDocumentTrayDecoration } from '../documentTray/DocumentTrayExtension';
 
 export interface TiptapAudioOptions {
   HTMLAttributes: Record<string, unknown>;
 }
 
-declare module '@tiptap/core' {
-  interface Commands<ReturnType> {
-    audio: {
-      setAudio: (attrs: {
-        src: string;
-        controls?: boolean;
-        startAt?: number | string | null;
-        clipStart?: number | string | null;
-        clipEnd?: number | string | null;
-      }) => ReturnType;
-    };
-  }
-}
-
-/** Shared player for the inline node and the document tray. */
+/** Shared player for the node in the text and the document tray. */
 export function AudioMedia({
   attrs,
   readOnly = false,
@@ -79,10 +67,11 @@ export function AudioMedia({
 }
 
 function AudioNodeView({ node, decorations, editor }: NodeViewProps) {
+  const editable = useEditorEditable(editor);
   return (
     <NodeViewWrapper>
       {!isDocumentTrayDecoration(decorations) && (
-        <AudioMedia attrs={node.attrs} readOnly={!editor.isEditable} />
+        <AudioMedia attrs={node.attrs} readOnly={!editable} />
       )}
     </NodeViewWrapper>
   );
@@ -105,7 +94,7 @@ export const TiptapAudio = Node.create<TiptapAudioOptions>({
 
   addAttributes() {
     return {
-      src: { default: null },
+      ...mediaSourceAttributes(),
       controls: {
         default: true,
         parseHTML: (el) => el.hasAttribute('controls'),
@@ -147,15 +136,4 @@ export const TiptapAudio = Node.create<TiptapAudioOptions>({
   addNodeView() {
     return ReactNodeViewRenderer(AudioNodeView);
   },
-
-  addCommands() {
-    return {
-      setAudio:
-        (attrs) =>
-        ({ commands }) =>
-          commands.insertContent({ type: this.name, attrs }),
-    };
-  },
 });
-
-export default TiptapAudio;

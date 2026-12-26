@@ -18,6 +18,7 @@
  * floats are render targets only.
  */
 
+import { copyDocumentStyles } from '../presentation/copyDocumentStyles';
 import type { FloatTier } from './types';
 
 interface DocumentPictureInPictureApi {
@@ -151,25 +152,9 @@ export function createFloatingWindowManager(deps: { styleCss: string }): Floatin
     const api = (window as WindowWithDocPip).documentPictureInPicture;
     if (!api) throw new Error('Document PiP unavailable');
     const pip = await api.requestWindow({ width: opts.width, height: opts.height });
-    // Copy same-origin stylesheets so editor chrome vars resolve; the
-    // injected styleCss below is what the surface actually depends on.
-    for (const sheet of Array.from(document.styleSheets)) {
-      try {
-        const rules = Array.from(sheet.cssRules)
-          .map((rule) => rule.cssText)
-          .join('\n');
-        const style = pip.document.createElement('style');
-        style.textContent = rules;
-        pip.document.head.appendChild(style);
-      } catch {
-        if (sheet.href) {
-          const link = pip.document.createElement('link');
-          link.rel = 'stylesheet';
-          link.href = sheet.href;
-          pip.document.head.appendChild(link);
-        }
-      }
-    }
+    // For the editor chrome's variables and the theme fonts; the styleCss
+    // injected below is what the surface actually depends on.
+    copyDocumentStyles(document, pip.document);
     const root = writeFloatDocument(pip.document, opts.title);
     pip.addEventListener('pagehide', handleExternalClose);
     return {

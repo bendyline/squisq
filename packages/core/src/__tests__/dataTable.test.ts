@@ -4,12 +4,10 @@ import { materializeLayers } from './materializeTestUtils.js';
 import { DEFAULT_THEME } from '../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
 import { createTemplateContext, type TemplateBlock } from '../schemas/BlockTemplates.js';
+import { pickContrastingText, withAlpha } from '../schemas/colorUtils.js';
 import { themedFontSize } from '../doc/utils/themeUtils.js';
-import type { TableLayer } from '../schemas/Doc.js';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+import { parseMarkdown } from '../markdown/index.js';
+import type { TableLayer, TextLayer } from '../schemas/Doc.js';
 
 function makeDataTableBlock(overrides: Record<string, unknown> = {}): TemplateBlock {
   return {
@@ -33,19 +31,7 @@ const defaultContext: MaterializeBlockLayersOptions = {
   totalBlocks: 5,
 };
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe('dataTable template', () => {
-  it('produces layers including a table layer', () => {
-    const layers = materializeLayers(makeDataTableBlock(), defaultContext);
-    expect(layers.length).toBeGreaterThan(0);
-
-    const tableLayer = layers.find((l) => l.type === 'table');
-    expect(tableLayer).toBeDefined();
-  });
-
   it('table layer contains the correct headers', () => {
     const layers = materializeLayers(makeDataTableBlock(), defaultContext);
     const tableLayer = layers.find((l) => l.type === 'table') as TableLayer;
@@ -82,8 +68,7 @@ describe('dataTable template', () => {
 
   it('includes a background layer', () => {
     const layers = materializeLayers(makeDataTableBlock(), defaultContext);
-    // Background is the first layer (shape with gradient fill)
-    expect(['shape', 'image']).toContain(layers[0].type);
+    expect(layers[0]).toMatchObject({ type: 'shape', id: 'bg' });
   });
 
   it('passes column alignment to the table layer', () => {
@@ -99,15 +84,15 @@ describe('dataTable template', () => {
   it('applies theme colors to table styling', () => {
     const layers = materializeLayers(makeDataTableBlock(), defaultContext);
     const tableLayer = layers.find((l) => l.type === 'table') as TableLayer;
-    const style = tableLayer.content.style;
+    const { text } = DEFAULT_THEME.colors;
+    const [{ accent }] = Object.values(DEFAULT_THEME.colorSchemes);
 
-    // Style fields should be populated strings/numbers
-    expect(style.headerBackground).toBeTruthy();
-    expect(style.headerColor).toBeTruthy();
-    expect(style.cellColor).toBeTruthy();
-    expect(style.borderColor).toBeTruthy();
-    expect(typeof style.fontSize).toBe('number');
-    expect(style.fontSize).toBeGreaterThan(0);
+    expect(tableLayer.content.style).toMatchObject({
+      headerBackground: accent,
+      headerColor: pickContrastingText(accent),
+      cellColor: text,
+      borderColor: withAlpha(text, 0.15),
+    });
   });
 
   it('adjusts table position when title is present vs absent', () => {
@@ -120,19 +105,8 @@ describe('dataTable template', () => {
     const tableWithTitle = withTitle.find((l) => l.type === 'table') as TableLayer;
     const tableWithoutTitle = withoutTitle.find((l) => l.type === 'table') as TableLayer;
 
-    // Table should be positioned lower when a title is present
-    expect(tableWithTitle.position.y).not.toBe(tableWithoutTitle.position.y);
-  });
-
-  it('works with portrait viewport', () => {
-    const portraitContext: MaterializeBlockLayersOptions = {
-      ...defaultContext,
-      viewport: VIEWPORT_PRESETS.portrait,
-    };
-    const layers = materializeLayers(makeDataTableBlock(), portraitContext);
-    expect(layers.length).toBeGreaterThan(0);
-    const tableLayer = layers.find((l) => l.type === 'table');
-    expect(tableLayer).toBeDefined();
+    // Under a title it starts near the headline; alone it is centred in the frame.
+    expect(Number(tableWithTitle.position.y)).toBeLessThan(Number(tableWithoutTitle.position.y));
   });
 
   it('handles empty rows gracefully', () => {
@@ -153,6 +127,16 @@ describe('dataTable template', () => {
 
     expect(tableLayer.content.headers).toEqual([]);
     expect(tableLayer.content.rows).toEqual([]);
+  });
+
+  it('draws the body instead of an empty grid when it holds no table', () => {
+    const contents = parseMarkdown('The figures arrive **next week**.').children;
+    const layers = materializeLayers(
+      makeDataTableBlock({ title: 'Results', headers: undefined, rows: undefined, contents }),
+      defaultContext,
+    );
+    expect(layers.some((l) => l.type === 'table')).toBe(false);
+    expect(JSON.stringify(layers)).toContain('next week');
   });
 
   it('sizes large tables for ten visible body rows while retaining the scroll data', () => {
@@ -232,14 +216,17 @@ describe('dataTable growth', () => {
   it('grows a short, narrow table, never past its title', () => {
     const layers = materializeLayers(makeDataTableBlock(), defaultContext);
     const tableLayer = layers.find((l) => l.type === 'table') as TableLayer;
-    const titleLayer = layers.find((l) => l.id === 'title');
     const context = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
     expect(tableLayer.content.style.fontSize).toBeGreaterThan(themedFontSize(28, context, false));
-    if (titleLayer?.type === 'text') {
-      expect(tableLayer.content.style.fontSize).toBeLessThanOrEqual(
-        titleLayer.content.style.fontSize * 0.8,
-      );
-    }
     expect(tableLayer.content.wrap).toBeUndefined();
+
+    // In portrait the title is what stops the growth.
+    const titled = materializeLayers(makeDataTableBlock({ title: 'My Table' }), {
+      ...defaultContext,
+      viewport: VIEWPORT_PRESETS.portrait,
+    });
+    const title = titled.find((l) => l.id === 'title') as TextLayer;
+    const capped = titled.find((l) => l.type === 'table') as TableLayer;
+    expect(capped.content.style.fontSize).toBe(Math.floor(title.content.style.fontSize * 0.8));
   });
 });

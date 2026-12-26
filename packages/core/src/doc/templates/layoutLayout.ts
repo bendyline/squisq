@@ -86,8 +86,7 @@ export function computeLayoutLayers(
         position: {
           x,
           y,
-          width: numParam(params, 'width') ?? DEFAULT_IMAGE.w,
-          height: numParam(params, 'height') ?? DEFAULT_IMAGE.h,
+          ...sizeFromParams(params, DEFAULT_IMAGE),
         },
         content: {
           src,
@@ -117,8 +116,7 @@ export function computeLayoutLayers(
         position: {
           x,
           y,
-          width: numParam(params, 'width') ?? DEFAULT_TEXT.w,
-          height: numParam(params, 'height') ?? DEFAULT_TEXT.h,
+          ...sizeFromParams(params, DEFAULT_TEXT),
         },
         content: { text, style: textStyleFromParams(params, ink) },
       };
@@ -126,8 +124,7 @@ export function computeLayoutLayers(
       continue;
     }
 
-    const width = numParam(params, 'width') ?? numParam(params, 'w') ?? DEFAULT_SHAPE.w;
-    const height = numParam(params, 'height') ?? numParam(params, 'h') ?? DEFAULT_SHAPE.h;
+    const { width, height } = sizeFromParams(params, DEFAULT_SHAPE);
 
     if (kind === 'rect' || kind === 'circle') {
       const shape: ShapeLayer = {
@@ -220,6 +217,17 @@ function strParam(params: Record<string, string>, key: string): string | undefin
   if (raw == null) return undefined;
   const v = raw.replace(/,\s*$/, '').trim();
   return v.length > 0 ? v : undefined;
+}
+
+/** A layer's size, as `width`/`height` or the drawing shorthand `w`/`h`. */
+function sizeFromParams(
+  params: Record<string, string>,
+  fallback: { w: number; h: number },
+): { width: number; height: number } {
+  return {
+    width: numParam(params, 'width') ?? numParam(params, 'w') ?? fallback.w,
+    height: numParam(params, 'height') ?? numParam(params, 'h') ?? fallback.h,
+  };
 }
 
 /** Coerce a numeric param, tolerating a trailing comma. Undefined on failure. */

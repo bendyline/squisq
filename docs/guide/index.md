@@ -50,7 +50,7 @@ dashboard it's a cell.
 ### A tag picks the block's template
 
 Add a tag such as `{[quote]}` or `{[statHighlight]}` to the end of a heading and that block is
-drawn with the matching **template** — there are 38 built in, from title slides and quotes to
+drawn with the matching **template** — there are dozens built in, from title slides and quotes to
 charts, maps, and diagrams. The tag changes only the presentation; delete it and your text is
 untouched. Leave tags off and a table, list, quote, or picture still gets a fitting design
 [automatically](markup.md#automatic-templates). See [Tags](tags.md) and the
@@ -85,7 +85,7 @@ video, and images. See [Display modes](display-modes.md) and
 - [Tags](tags.md) — every tag form, the settings every block accepts, and inline icons.
 - [Frontmatter](frontmatter.md) — every document-level setting.
 - [Cheat sheet](cheatsheet.md) — the whole format on one page.
-- [Format specification](../SquigglySquare.md) — the exhaustive reference.
+- [Format specification](../SquigglySquare.md) — the syntax in full detail.
 
 **Presenting**
 

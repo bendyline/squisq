@@ -24,21 +24,8 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
-  external: [
-    'react',
-    'react-dom',
-    '@bendyline/squisq',
-    '@bendyline/squisq-react',
-    '@bendyline/squisq-video',
-    '@ffmpeg/ffmpeg',
-    '@ffmpeg/util',
-    'html2canvas',
-  ],
   // mp4-muxer and mediabunny (export-time demux/decode) depend on declaration
   // packages that install conflicting global WebCodecs types. Bundle their
   // runtimes so those types never enter a consumer dependency tree.
   noExternal: ['@ffmpeg/ffmpeg/worker', 'mp4-muxer', 'mediabunny'],
-  esbuildOptions(options) {
-    options.jsx = 'automatic';
-  },
 });

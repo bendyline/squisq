@@ -3,10 +3,10 @@
  *
  * This is the single source of truth for the human-readable label and the
  * one-sentence description of each template id in {@link templateRegistry}.
- * The editor's `TemplatePicker` renders its gallery from this map (joining
- * each id with a locally-defined SVG icon, which can't live in this
- * framework-free package), so a template only has to be added here and to
- * `templateRegistry` for it to surface in the editor.
+ * The editor's `TemplatePicker` keeps its own entries, with the SVG icons that
+ * can't live in this framework-free package, and a test holds them equal to
+ * this map. `docs/agents/adding-a-template.md` lists every registry a new
+ * template needs.
  *
  * `templateMetadata.test.ts` asserts this map and `templateRegistry` stay
  * exactly 1:1 — adding a template to one without the other fails the build.

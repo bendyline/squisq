@@ -5,12 +5,12 @@ export const SQUISQ_E2E_PORT = 5299;
 
 const MIN_USER_PORT = 1024;
 const MAX_PORT = 65_535;
+const HOST = '127.0.0.1';
+const MAX_ATTEMPTS = 100;
 
 export interface FindAvailablePortOptions {
   preferredPort: number;
   excludedPorts?: readonly number[];
-  host?: string;
-  maxAttempts?: number;
 }
 
 function assertPort(port: number, label: string): void {
@@ -19,12 +19,12 @@ function assertPort(port: number, label: string): void {
   }
 }
 
-function canListen(host: string, port: number): Promise<boolean> {
+function canListen(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer();
 
     server.once('error', () => resolve(false));
-    server.listen({ host, port, exclusive: true }, () => {
+    server.listen({ host: HOST, port, exclusive: true }, () => {
       server.close((error) => resolve(error === undefined));
     });
   });
@@ -35,22 +35,18 @@ function canListen(host: string, port: number): Promise<boolean> {
  * forward. The scan wraps within the non-privileged port range.
  */
 export async function findAvailablePort(options: FindAvailablePortOptions): Promise<number> {
-  const { preferredPort, excludedPorts = [], host = '127.0.0.1', maxAttempts = 100 } = options;
+  const { preferredPort, excludedPorts = [] } = options;
 
   assertPort(preferredPort, 'preferredPort');
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
-    throw new Error('maxAttempts must be a positive integer.');
-  }
-
   const excluded = new Set(excludedPorts);
   for (const port of excluded) assertPort(port, 'excluded port');
 
   const portRange = MAX_PORT - MIN_USER_PORT + 1;
-  for (let offset = 0; offset < Math.min(maxAttempts, portRange); offset += 1) {
+  for (let offset = 0; offset < MAX_ATTEMPTS; offset += 1) {
     const candidate = MIN_USER_PORT + ((preferredPort - MIN_USER_PORT + offset) % portRange);
     if (excluded.has(candidate)) continue;
-    if (await canListen(host, candidate)) return candidate;
+    if (await canListen(candidate)) return candidate;
   }
 
-  throw new Error(`Could not find a free port after ${maxAttempts} attempts.`);
+  throw new Error(`Could not find a free port after ${MAX_ATTEMPTS} attempts.`);
 }

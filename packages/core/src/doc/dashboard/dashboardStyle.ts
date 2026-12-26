@@ -4,8 +4,8 @@
  *
  * A layout answers how many cells there are and what shape they take; a
  * style answers what a cell LOOKS like: whether the block simply fills its
- * rect (`basic`, the historical behavior), sits on a raised card, sits in a
- * flat outlined panel, or on an accent-tinted card. Every style derives its
+ * rect (`basic`), sits on a raised card, in a flat outlined panel, or on an
+ * accent-tinted card. Every style derives its
  * colors, radius, and accents from the ACTIVE THEME (`colors`,
  * `style.borderRadius`, `colorSchemes`), so a gezellig dashboard reads as
  * gezellig and a tech-dark one reads as tech-dark — a style never carries
@@ -175,17 +175,13 @@ export interface DashboardCellChrome {
 
 /**
  * Build one cell's chrome. Returns null for `basic`, which paints nothing
- * and leaves the block filling the layout's rect exactly as before.
+ * and leaves the block filling the layout's rect.
  *
  * The block fills the CARD, rather than sitting in a padded well inside it:
  * templates already carry their own internal padding, and many paint an
  * opaque surface or gradient of their own. Letting that surface BE the card
  * face is what keeps a card from reading as a box inside a box; the chrome
  * contributes the elevation behind it and the border/accent over it.
- *
- * Elevation is drawn as stacked translucent rects rather than an SVG blur
- * filter: it stays vector-pure, rasterizes identically in the player and in
- * headless capture, and costs three shapes.
  */
 export function buildDashboardCellChrome(
   style: DashboardStyleId,
@@ -287,9 +283,7 @@ export function buildDashboardCellChrome(
       position: { x: 0, y: 0, width: '100%', height: barHeight },
     });
   }
-  // The border rides on top for the same reason: an opaque template
-  // surface would otherwise bury a stroke drawn on the card face. Inset by
-  // half the stroke so the whole line stays inside the clip box.
+  // Inset by half the stroke so the whole line stays inside the clip box.
   const strokeWidth = style === 'panel' ? hairline : Math.max(1, hairline * 0.6);
   overlayLayers.push({
     type: 'shape',
@@ -311,8 +305,6 @@ export function buildDashboardCellChrome(
 
   const chrome: DashboardCellChrome = {
     cardRect,
-    // The block fills the card: templates bring their own padding, and a
-    // padded well inside the card reads as a box inside a box.
     contentRect: cardRect,
     layers,
     overlayLayers,

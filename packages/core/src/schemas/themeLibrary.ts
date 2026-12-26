@@ -38,7 +38,7 @@ export const DEFAULT_THEME: Theme = THEMES[DEFAULT_THEME_ID];
 export function resolveTheme(id: string | undefined, registry?: ThemeRegistry): Theme {
   const registered = id ? registry?.get(id) : undefined;
   if (registered) return registered;
-  if (id && id in THEMES) return THEMES[id];
+  if (id && Object.prototype.hasOwnProperty.call(THEMES, id)) return THEMES[id];
   return DEFAULT_THEME;
 }
 

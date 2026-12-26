@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '../markdown/parse.js';
 import {
+  autoTemplatePreservesContent,
   deriveTemplateInputs,
   extractBlockquote,
+  extractEmbeddedVideos,
+  extractImages,
   renderMarkdownBlocksHtml,
 } from '../doc/templateInputs.js';
 
@@ -66,6 +69,15 @@ describe('statHighlight template input derivation', () => {
       stat: '42%',
       description: 'of teams reached their goal',
     });
+  });
+
+  it('leaves players and drawings beside the metric out of the description', () => {
+    const video = 'https://youtu.be/dQw4w9WgXcQ';
+    for (const beside of ['```mermaid\ngraph TD\nA-->B\n```', video]) {
+      const inputs = { stat: '42%', description: 'of teams' };
+      expect(statInputs('A', `**42%** of teams\n\n${beside}`)).toEqual(inputs);
+      expect(statInputs('A', `${beside}\n\n**42%** of teams`)).toEqual(inputs);
+    }
   });
 
   it('retains the historical fallback when no metric can be found', () => {
@@ -190,7 +202,70 @@ describe('transcript template input derivation', () => {
   });
 });
 
+describe('clips in a body', () => {
+  const clips = (body: string) => extractEmbeddedVideos(parseMarkdown(body).children);
+
+  it('keeps each part of a file that is cut twice, and one of an exact repeat', () => {
+    const part = (start: number, end: number) =>
+      `<video src="a.mp4" data-squisq-video-clip-start="${start}" data-squisq-video-clip-end="${end}"></video>`;
+    expect(clips([part(0, 5), part(60, 120), part(0, 5)].join('\n\n'))).toEqual([
+      { src: 'a.mp4', alt: '', clipStart: 0, clipEnd: 5 },
+      { src: 'a.mp4', alt: '', clipStart: 60, clipEnd: 120 },
+    ]);
+  });
+
+  it('finds the source of a video written on one line', () => {
+    const oneLine = (src: string) => `<video controls><source src="${src}"></video>`;
+    expect(clips(oneLine('a.webm')).map(({ src }) => src)).toEqual(['a.webm']);
+    expect(clips(`Two: ${oneLine('a.webm')} ${oneLine('b.webm')}`).map(({ src }) => src)).toEqual([
+      'a.webm',
+      'b.webm',
+    ]);
+    expect(clips('<video controls></video> <source src="b.webm">')).toEqual([]);
+  });
+
+  it.each([
+    ['[Guide](https://host/guide#intro.mp4)', 0, 0],
+    ['![Chart](https://host/get?file=clip.mp4)', 0, 1],
+    ['![Voice note](audio/note.webm)', 0, 0],
+    ['![Tour](https://host/tour.mp4?v=2)', 1, 0],
+  ])('reads what a reference plays from its path: %s', (body, videos, images) => {
+    expect(clips(body)).toHaveLength(videos);
+    expect(extractImages(parseMarkdown(body).children)).toHaveLength(images);
+  });
+});
+
+describe('what an automatic template keeps', () => {
+  it.each([
+    ['photoGrid', '![Front](a.jpg) ![Back](b.jpg)', true],
+    ['photoGrid', '![Front](a.jpg) Front\n\n![Back](b.jpg) Back', false],
+    ['photoGrid', '![Front](a.jpg) ![Back](b.jpg)\n\n![Clip](c.mp4)', false],
+    ['photoGrid', '![Front](a.jpg) ![Back](b.jpg)\n\n![Talk](c.mp3)', false],
+    ['photoGrid', '![Front](a.jpg) ![Back](b.jpg)\n\n<audio src="c.mp3"></audio>', false],
+    ['videoWithCaption', '<video src="c.mp4"></video>', true],
+    ['videoWithCaption', '![Front](a.jpg)\n\n<video src="c.mp4"></video>', false],
+    ['videoWithCaption', '<video src="c.mp4"></video>\n\n<audio src="c.mp3"></audio>', false],
+  ])('%s over %j: %s', (template, body, keeps) => {
+    expect(autoTemplatePreservesContent(template, parseMarkdown(body).children)).toBe(keeps);
+  });
+});
+
 describe('markdown-authored quote, list, column and card derivation', () => {
+  it('carries the trim of a captioned clip', () => {
+    const body =
+      '<video src="a.mp4" data-squisq-video-clip-start="2" data-squisq-video-clip-end="5"></video>';
+    expect(
+      deriveTemplateInputs('videoWithCaption', 'Clip', parseMarkdown(body).children),
+    ).toMatchObject({ videoSrc: 'a.mp4', clipStart: 2, clipEnd: 5 });
+  });
+
+  it('makes no card of a video link among paragraphs', () => {
+    const body = 'First: one\n\nSecond: two\n\nhttps://youtu.be/dQw4w9WgXcQ';
+    expect(deriveTemplateInputs('cards', 'A', parseMarkdown(body).children)).toMatchObject({
+      items: ['First: one', 'Second: two'],
+    });
+  });
+
   const derive = (template: string, heading: string, body: string) =>
     deriveTemplateInputs(template, heading, parseMarkdown(body).children);
 

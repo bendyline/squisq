@@ -133,14 +133,9 @@ export function useAudioSync(
   mode: AudioSyncMode = 'media',
   syntheticDuration: number = 0,
 ): AudioController {
-  // A synthetic clock is asked for precisely when the document has no audio
-  // asset, yet every timing path here — `totalDuration`, the fallback timer's
-  // arming condition, the scrubber — reads the segment list. With none, the
-  // clock length is 0 and `play()` flips `isPlaying` on a timeline that never
-  // advances: the player shows a pause button frozen at 0:00 / 0:00 on the
-  // first block. Standing in one segment spanning the caller's document
-  // duration keeps that single source of timing truth. The srcless segment is
-  // never fetched — every media path below returns early in synthetic mode.
+  // Every timing path here reads the segment list, which a document without
+  // audio leaves empty, so one segment spanning the caller's duration stands
+  // in. Its empty `src` is never fetched: media paths return early in synthetic mode.
   const audioTrack = useMemo(() => {
     if (mode !== 'synthetic' || track?.segments?.length || syntheticDuration <= 0) return track;
     return {
@@ -163,7 +158,6 @@ export function useAudioSync(
   // so the gap between the two is the time spent buffering.
   const [isAudioFlowing, setIsAudioFlowing] = useState(false);
 
-  // Calculate segment start times
   const segmentStarts = useRef<number[]>([]);
 
   // Pending seek time (used when switching segments)
@@ -207,6 +201,9 @@ export function useAudioSync(
   // consumes, hanging the returned promise.
   const currentSegmentRef = useRef(0);
   currentSegmentRef.current = currentSegment;
+  // Read by `play`, which must keep its identity while the clock runs.
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
 
   // Fallback timer: when audio.play() is blocked (e.g., autoplay policy),
   // advance currentTime synthetically so blocks still progress without audio.
@@ -251,7 +248,6 @@ export function useAudioSync(
       const audioUrl = resolveAudioUrl(src, basePath);
       if (!isResourceUrlAllowed(audioUrl, resourcePolicy)) return '';
 
-      // Return cached blob URL if available
       if (blobUrls.current.has(src)) {
         const cached = blobUrls.current.get(src)!;
         // Refresh insertion order so the bounded cache behaves as an LRU.
@@ -260,12 +256,10 @@ export function useAudioSync(
         return cached;
       }
 
-      // Return existing loading promise if in progress
       if (loadingPromises.current.has(src)) {
         return loadingPromises.current.get(src)!;
       }
 
-      // Start loading
       const controller = new AbortController();
       abortControllers.current.add(controller);
       const generation = loadGeneration.current;
@@ -319,7 +313,6 @@ export function useAudioSync(
   useEffect(() => {
     if (!enabled || !audioTrack?.segments) return;
 
-    // Cleanup blob URLs on unmount
     const currentBlobUrls = blobUrls.current;
     const currentAbortControllers = abortControllers.current;
     const currentLoadingPromises = loadingPromises.current;
@@ -343,7 +336,6 @@ export function useAudioSync(
     if (segment) void preloadAudio(segment.src);
   }, [audioTrack, currentSegment, enabled, mode, preloadAudio]);
 
-  // Handle audio time updates
   useEffect(() => {
     if (!enabled || mode === 'synthetic') return;
     const audio = audioRef.current;
@@ -360,7 +352,6 @@ export function useAudioSync(
       // seek) would otherwise clobber the just-seeked position with the empty
       // element's unreliable `currentTime`, snapping the scrubber back.
       if (fallbackMode.current) return;
-      // Calculate overall timeline position
       const segmentStart = segmentStarts.current[currentSegment] || 0;
       const overallTime = segmentStart + audio.currentTime;
       setCurrentTime(overallTime);
@@ -414,9 +405,7 @@ export function useAudioSync(
       pendingSeekCompletion.current = null;
     };
     const handleEnded = () => {
-      // Move to next segment or end
       if (audioTrack && currentSegment < audioTrack.segments.length - 1) {
-        // Auto-advance to next segment
         // Set shouldPlayAfterLoad so the next segment auto-plays after loading
         shouldPlayAfterLoad.current = true;
         setCurrentSegment((prev) => prev + 1);
@@ -463,7 +452,6 @@ export function useAudioSync(
     const segment = audioTrack.segments[currentSegment];
     if (!segment) return;
 
-    // Apply pending seek and play state
     const applyPendingSeek = () => {
       // This load stays armed until the next render's cleanup, so a seek may
       // already have moved on to another segment. Its time and resume belong
@@ -515,7 +503,6 @@ export function useAudioSync(
     const retryAbort = new AbortController();
 
     if (!isSameSource) {
-      // Need to load new source - use preloaded blob URL
       const loadAndPlay = async () => {
         loadingSegment.current = segment.src;
         let blobUrl = await preloadAudio(segment.src);
@@ -639,7 +626,9 @@ export function useAudioSync(
         starts,
       );
 
-      const wasPlaying = mode === 'synthetic' ? isPlaying : !audio?.paused;
+      // A play() still waiting for its segment counts as playing.
+      const wasPlaying =
+        mode === 'synthetic' ? isPlaying : !audio?.paused || shouldPlayAfterLoad.current;
       setIsEnded(false);
 
       if (!audio && mode === 'media') {
@@ -648,7 +637,6 @@ export function useAudioSync(
         return;
       }
 
-      // Check if we need to switch segments
       if (segmentIndex !== currentSegmentRef.current) {
         // Store pending seek time - will be applied after segment loads
         pendingSeekTime.current = clampedTime;
@@ -694,7 +682,6 @@ export function useAudioSync(
         setCurrentTime(clampedTime);
         await pendingSeekPromise.current;
       } else {
-        // Same segment - seek directly
         const segmentTime = clampedTime - segmentStart;
         if (audio && mode === 'media') audio.currentTime = Math.max(0, segmentTime);
         setCurrentTime(clampedTime);
@@ -707,6 +694,8 @@ export function useAudioSync(
   // it (see below), and the dependency array is evaluated during render.
   const play = useCallback(async () => {
     if (mode === 'synthetic') {
+      // Moving the clock to its end does not end it, but leaves nothing to play.
+      if (isEnded || currentTimeRef.current >= totalDuration) await seekTo(0);
       fallbackMode.current = true;
       setIsPlaying(true);
       return;
@@ -719,8 +708,7 @@ export function useAudioSync(
         // not re-rendered yet — so playing here would blip the LAST segment,
         // and the load effect would then swap the src with no pending seek and
         // no play-after-load flag, stalling with `isPlaying` stuck true.
-        // `seekTo` owns the src swap, the seek, and the resume. This mirrors
-        // `restart`, which has always been correct for exactly this reason.
+        // `seekTo` owns the src swap, the seek, and the resume.
         await seekTo(0);
       }
 
@@ -760,9 +748,9 @@ export function useAudioSync(
         }
       }
     }
-  }, [audioRef, audioTrack, isEnded, isBoundTo, mode, seekTo]);
+  }, [audioRef, audioTrack, isEnded, isBoundTo, mode, seekTo, totalDuration]);
 
-  const pause = useCallback(() => {
+  const pause = useCallback(async () => {
     // Cancel a start still waiting on a download as well as live playback.
     shouldPlayAfterLoad.current = false;
     const audio = audioRef.current;
@@ -774,31 +762,26 @@ export function useAudioSync(
     setIsPlaying(false);
   }, [audioRef]);
 
-  const toggle = useCallback(() => {
+  const toggle = useCallback(async () => {
     const audio = audioRef.current;
     if (!audio && mode === 'media') return;
 
     // Use component state instead of audio.paused to handle cases where
     // audio source isn't loaded (audio.paused is always true without a source)
-    if (!isPlaying) {
-      play();
-    } else {
-      pause();
-    }
+    void (isPlaying ? pause() : play());
   }, [audioRef, isPlaying, mode, play, pause]);
 
   const skipToSegment = useCallback(
-    (index: number) => {
+    async (index: number) => {
       if (!audioTrack?.segments || index < 0 || index >= audioTrack.segments.length) {
         return;
       }
-      setCurrentSegment(index);
-      setIsEnded(false);
+      // Not awaited: a play() that follows waits for the segment itself.
+      void seekTo(calculateSegmentTiming(audioTrack.segments).segmentStarts[index]);
     },
-    [audioTrack],
+    [audioTrack, seekTo],
   );
 
-  // Restart from beginning
   const restart = useCallback(async () => {
     await seekTo(0);
     await play();
@@ -838,7 +821,6 @@ export function useAudioSync(
   }, [isPlaying, totalDuration]);
 
   return {
-    // State
     currentTime,
     isPlaying,
     currentSegment,
@@ -848,14 +830,11 @@ export function useAudioSync(
     isBuffering: mode === 'media' && isPlaying && !isAudioFlowing,
     isAvailable,
     unavailableMessage,
-    // Actions
     play,
-    pause: async () => pause(),
-    toggle: async () => toggle(),
+    pause,
+    toggle,
     seekTo,
-    skipToSegment: async (index: number) => skipToSegment(index),
+    skipToSegment,
     restart,
   };
 }
-
-export default useAudioSync;

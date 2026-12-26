@@ -95,17 +95,14 @@ export function resizeNodeOp(
   const labelLines = node.label.length > 0 ? node.label.split('\n') : [];
   const minW = Math.max(3, labelLines.reduce((w, l) => Math.max(w, l.length), 0) + 4);
   const minH = Math.max(3, labelLines.length + 2);
+  const size = {
+    wCols: Math.max(minW, Math.round(wCols)),
+    hRows: Math.max(minH, Math.round(hRows)),
+  };
+  if (size.wCols === node.wCols && size.hRows === node.hRows) return diagram;
   return {
     ...diagram,
-    nodes: diagram.nodes.map((n) =>
-      n.id === nodeId
-        ? {
-            ...n,
-            wCols: Math.max(minW, Math.round(wCols)),
-            hRows: Math.max(minH, Math.round(hRows)),
-          }
-        : n,
-    ),
+    nodes: diagram.nodes.map((n) => (n.id === nodeId ? { ...n, ...size } : n)),
   };
 }
 
@@ -159,9 +156,9 @@ export function removeEdgeOp(
 }
 
 /**
- * Rename a node. The label drives the node's parse-derived id, so edges
- * and containment references are rewritten to the id the next parse will
- * produce. (Selection in the canvas drops after a rename — documented.)
+ * Rename a node: only its label changes here. The label drives the node's
+ * parse-derived id, so the next parse of the rewritten fence gives it a new
+ * one, and the canvas selection drops.
  *
  * A longer label widens the box; when that would crowd a sibling on the
  * same rows, everything to the right shifts over so the renderer never has

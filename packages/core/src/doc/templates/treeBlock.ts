@@ -21,6 +21,7 @@ import {
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { createBackgroundLayer } from './captionUtils.js';
 import { frame } from './conceptBlocks.js';
+import { PADDING } from './diagramBlock.js';
 import { wideGlyphCount } from './featureBlock.js';
 
 /** Defensive coercion of untyped `templateData.items` into valid tree items. */
@@ -81,14 +82,18 @@ function treeExtent(
 /** TreeLayer's row line height, and its indent per level, in em. */
 const TREE_ROW_EM = 1.7;
 const TREE_INDENT_EM = 1.4;
+/** TreeLayer's padding above and below each row together, in px. */
+const TREE_ROW_PAD = 2;
+/** Small print, but a tree at a larger size loses its root and its last rows to the box's edges. */
+const TREE_MIN_FONT_PX = 6;
 /** TreeLayer's padding inside its box, in px. */
 const TREE_PAD_X = 32;
 const TREE_PAD_Y = 24;
 /**
  * How far a small tree's rows may grow past their base size: the slideshow
- * cannot grow them (a tree is geometry-bound), so a five-row tree sat small
- * at the frame's left edge. Rows grow while the tree fills no more than this
- * share of its box's height, and never past this share of the title.
+ * cannot grow them (a tree is geometry-bound). Rows grow while the tree fills
+ * no more than this share of its box's height, and never past this share of
+ * the title.
  */
 const TREE_GROWN_FONT_PX = 44;
 const TREE_FILL_SHARE = 0.85;
@@ -101,9 +106,9 @@ interface TreeFit {
 }
 
 /**
- * The row size: a long tree shrinks only as far as it needs to fit its box —
- * rows at 1.7em, each level indented 1.4em, a label after an icon — or it
- * ran off the panel's bottom; a small one grows (see TREE_GROWN_FONT_PX).
+ * The row size: a long tree shrinks only as far as it needs to fit its box
+ * (rows at 1.7em, each level indented 1.4em, a label after an icon); a small
+ * one grows (see TREE_GROWN_FONT_PX).
  */
 function fitTreeRows(
   items: readonly TreeLayerItem[],
@@ -114,15 +119,14 @@ function fitTreeRows(
   const extent = treeExtent(items);
   const rowsEm = Math.max(1, extent.rows) * TREE_ROW_EM;
   const widthEm = extent.chars * 0.6 + extent.depth * TREE_INDENT_EM + 2.5;
-  const shrunk = Math.max(10, Math.round(Math.min(base, box.height / rowsEm, box.width / widthEm)));
-  if (shrunk < base) return { fontSize: shrunk, widthEm };
-  const roomy = Math.floor(
-    Math.min(
-      grown,
-      ((box.height - TREE_PAD_Y * 2) * TREE_FILL_SHARE) / rowsEm,
-      (box.width - TREE_PAD_X * 2) / widthEm,
-    ),
+  const width = box.width - TREE_PAD_X * 2;
+  const height = box.height - TREE_PAD_Y * 2 - extent.rows * TREE_ROW_PAD;
+  const shrunk = Math.max(
+    TREE_MIN_FONT_PX,
+    Math.floor(Math.min(base, height / rowsEm, width / widthEm)),
   );
+  if (shrunk < base) return { fontSize: shrunk, widthEm };
+  const roomy = Math.floor(Math.min(grown, (height * TREE_FILL_SHARE) / rowsEm, width / widthEm));
   return { fontSize: Math.max(shrunk, roomy), widthEm };
 }
 
@@ -173,9 +177,12 @@ export function treeBlock(input: TreeBlockInput, context: TemplateContext): Laye
           fontFamily: getThemeFont(context, 'title'),
           color: theme.colors.textMuted,
           textAlign: 'center',
+          maxLines: 3,
+          shrinkToFit: true,
         },
       },
-      position: { x: '50%', y: '50%', anchor: 'center' },
+      // Wrapped within the frame so a long heading cannot run off the slide.
+      position: { x: '50%', y: '50%', anchor: 'center', width: viewport.width - PADDING * 2 },
     });
     return layers;
   }

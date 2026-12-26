@@ -7,6 +7,7 @@
  */
 
 import type { ImageEditDoc, ImageEditLayer } from '@bendyline/squisq/schemas';
+import { layerBox, moveLayerTo } from './layerGeometry.js';
 import {
   addLayer,
   removeLayer,
@@ -52,7 +53,7 @@ export interface ImageEditorState {
   shapeKind: string;
   /**
    * Dirty flag — true when the in-memory doc has unsaved changes
-   * relative to the last `markClean()` call. The hook uses this to
+   * since the last `load` or `mark-clean` action. The hook uses this to
    * debounce writes back to `state.json`.
    */
   dirty: boolean;
@@ -152,19 +153,16 @@ export function imageEditorReducer(
 
     case 'crop': {
       const { rect } = action;
+      const { canvas } = state.doc;
       const newCanvas = {
-        ...state.doc.canvas,
+        ...canvas,
         width: Math.max(1, Math.round(rect.width)),
         height: Math.max(1, Math.round(rect.height)),
       };
-      // Translate every layer by (-rect.x, -rect.y). Only handles numeric
-      // positions; percentage strings are left alone (rare for image-edit
-      // layers, which the editor produces with numeric coords).
-      const translated: ImageEditLayer[] = state.doc.layers.map((layer) => {
-        const { position } = layer;
-        const x = typeof position.x === 'number' ? position.x - rect.x : position.x;
-        const y = typeof position.y === 'number' ? position.y - rect.y : position.y;
-        return { ...layer, position: { ...position, x, y } } as ImageEditLayer;
+      const translated = state.doc.layers.map((layer) => {
+        const box = layerBox(layer, canvas);
+        const moved = { ...box, x: box.x - rect.x, y: box.y - rect.y };
+        return { ...layer, ...moveLayerTo(layer, canvas, moved) } as ImageEditLayer;
       });
       const next = touch({ ...state.doc, canvas: newCanvas, layers: translated });
       return { ...state, doc: next, dirty: true };

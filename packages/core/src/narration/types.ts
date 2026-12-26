@@ -184,8 +184,8 @@ export interface PacingConfig {
    * the user's set pace, in [0, 1]. The speaking-cruise velocity is
    * `voiceBlend·voiceRate + (1 − voiceBlend)·baseRate`, so the WPM slider
    * is ALWAYS felt (it never fully cancels) and an under-counting detector
-   * can't drag the prompter to a crawl. 1 = pure voice-follow (the old
-   * behavior, where WPM only mattered at the clamps); 0 = ignore the voice.
+   * can't drag the prompter to a crawl. 1 = pure voice-follow, where WPM
+   * matters only at the clamps; 0 = ignore the voice.
    */
   voiceBlend: number;
   /** Clamp on the cruise velocity as a fraction of the set pace. */

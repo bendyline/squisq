@@ -1,15 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import { markdownDocsToHtmlBundle } from '../html/docsHtmlBundle';
-
-async function blobToUint8Array(blob: Blob): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
-}
 
 function makeContainer(docs: Record<string, string>, binaries: Record<string, ArrayBuffer> = {}) {
   return {
@@ -19,7 +10,7 @@ function makeContainer(docs: Record<string, string>, binaries: Record<string, Ar
 }
 
 async function openZip(blob: Blob): Promise<JSZip> {
-  return JSZip.loadAsync(await blobToUint8Array(blob));
+  return JSZip.loadAsync(blob);
 }
 
 async function readZipPath(zip: JSZip, path: string): Promise<string | null> {
@@ -94,6 +85,49 @@ describe('markdownDocsToHtmlBundle', () => {
     expect(resume).not.toContain('home.md');
   });
 
+  it('rewrites links in headings, and follows reference-style links', async () => {
+    const blob = await markdownDocsToHtmlBundle({
+      entryPath: 'home.md',
+      ...makeContainer({
+        'home.md':
+          '# Home\n\nHi [notes][n]\n\n## See [other](other.md) and <a href="other.md">it</a>\n\n[n]: notes.md\n',
+        'other.md': '# Other',
+        'notes.md': '# Notes',
+      }),
+      playerScript: 'player();',
+    });
+    const zip = await openZip(blob);
+    expect(listZipPaths(zip)).toEqual([
+      'home.html',
+      'notes.html',
+      'other.html',
+      'squisq-player.js',
+    ]);
+    const home = JSON.stringify(readEmbeddedDoc((await readZipPath(zip, 'home.html'))!));
+    expect(home).toContain('"url":"other.html"');
+    expect(home).toContain('"href":"other.html"');
+    expect(home).toContain('"url":"notes.html"');
+    expect(home).not.toMatch(/"(url|href)":"other\.md"/);
+  });
+
+  it('warns when it leaves out an SVG it cannot use', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await markdownDocsToHtmlBundle({
+        entryPath: 'home.md',
+        ...makeContainer(
+          { 'home.md': '# Home\n\n![Art](art.svg)' },
+          { 'art.svg': new TextEncoder().encode('not an svg').buffer as ArrayBuffer },
+        ),
+        playerScript: 'player();',
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain('art.svg');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('supports an index entry in a subdirectory with correct relative paths', async () => {
     const blob = await markdownDocsToHtmlBundle({
       entryPath: 'docs/home.md',
@@ -120,7 +154,7 @@ describe('markdownDocsToHtmlBundle', () => {
       maxDepth: 1,
       ...makeContainer({
         'docs/home.md': '# Home\n\n[One](chapters/one.md)\n\n[Outside](../outside.md)',
-        'docs/chapters/one.md': '# One\n\n[Two](two.md)',
+        'docs/chapters/one.md': '# One\n\n[Two](two.md) [Home](../home.md)',
         'docs/chapters/two.md': '# Two',
         'outside.md': '# Outside',
       }),
@@ -135,6 +169,12 @@ describe('markdownDocsToHtmlBundle', () => {
       'squisq-player.js',
     ]);
     expect(home).toContain('../outside.md');
+    // A page that was not produced keeps its link as written.
+    const one = JSON.stringify(
+      readEmbeddedDoc((await readZipPath(zip, 'docs/chapters/one.html'))!),
+    );
+    expect(one).toContain('"url":"two.md"');
+    expect(one).toContain('"url":"../home.html"');
   });
 
   it('bundles markdown and raw-HTML images while ignoring remote and missing assets', async () => {
@@ -178,5 +218,81 @@ describe('markdownDocsToHtmlBundle', () => {
     await expect(
       markdownDocsToHtmlBundle({ entryPath: 'missing.md', ...c, playerScript: 'player();' }),
     ).rejects.toThrow(/failed to read "missing\.md"/);
+  });
+
+  it('carries audio, video and poster files, and pictures a heading tag names', async () => {
+    const bytes = new Uint8Array(4).buffer;
+    const files = ['clip.mp4', 'still.png', 'take.mp3', 'intro.mp3', 'hero.jpg'];
+    const blob = await markdownDocsToHtmlBundle({
+      entryPath: 'docs/home.md',
+      ...makeContainer(
+        {
+          'docs/home.md': [
+            '# Home',
+            '<video src="clip.mp4" poster="still.png" controls></video>',
+            '<audio controls><source src="take.mp3"></audio>',
+            '{[audio src=intro.mp3 anchor=document]}',
+            '### Photo {[imageWithCaption imageSrc=hero.jpg caption=Hi]}',
+            '',
+          ].join('\n\n'),
+        },
+        Object.fromEntries(files.map((name) => [`docs/${name}`, bytes])),
+      ),
+      playerScript: 'player();',
+    });
+    expect(listZipPaths(await openZip(blob))).toEqual(
+      [...files.map((name) => `docs/${name}`), 'docs/home.html', 'squisq-player.js'].sort(),
+    );
+  });
+
+  it('finds linked documents and images by their decoded names', async () => {
+    const asked: string[] = [];
+    const c = makeContainer(
+      {
+        'home.md':
+          '# Home\n\n[notes](my%20notes.md) ![pic](my%20pic.png) ![out](%2e%2e/secret.png)\n\n' +
+          '[spec](HTTPS://example.com/README.md)',
+        'my notes.md': '# Notes',
+      },
+      { 'my pic.png': new Uint8Array(4).buffer },
+    );
+    const blob = await markdownDocsToHtmlBundle({
+      entryPath: 'home.md',
+      ...c,
+      readBinary: async (path) => {
+        asked.push(path);
+        return c.readBinary(path);
+      },
+      playerScript: 'player();',
+    });
+    const zip = await openZip(blob);
+    expect(listZipPaths(zip)).toEqual([
+      'home.html',
+      'my notes.html',
+      'my pic.png',
+      'squisq-player.js',
+    ]);
+    expect(asked).toEqual(['my pic.png']);
+    const home = (await readZipPath(zip, 'home.html'))!;
+    expect(JSON.stringify(readEmbeddedDoc(home))).toContain('"url":"my%20notes.html"');
+    expect(home).toMatch(/my%20pic\.png[\\"]+:[\\"]+my%20pic\.png/);
+  });
+
+  it('carries the pictures of a header or footer and points its links at the pages', async () => {
+    const page = (title: string) =>
+      `---\nsquisq-header: '![Logo](logo.png) | [About](about.md)'\n---\n\n# ${title}\n`;
+    const blob = await markdownDocsToHtmlBundle({
+      entryPath: 'home.md',
+      ...makeContainer(
+        { 'home.md': page('Home'), 'about.md': page('About') },
+        { 'logo.png': new Uint8Array(4).buffer },
+      ),
+      playerScript: 'player();',
+    });
+    const zip = await openZip(blob);
+    expect(listZipPaths(zip)).toEqual(['about.html', 'home.html', 'logo.png', 'squisq-player.js']);
+    expect(readEmbeddedDoc((await readZipPath(zip, 'home.html'))!)).toMatchObject({
+      frontmatter: { 'squisq-header': '![Logo](logo.png) | [About](about.html)' },
+    });
   });
 });

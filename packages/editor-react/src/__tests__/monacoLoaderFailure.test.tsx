@@ -8,8 +8,8 @@
  * invisible in a passing run, which is exactly why it needs a test.
  */
 
-import { render, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const loadState = vi.hoisted(() => ({
   attempts: 0,
@@ -18,10 +18,17 @@ const loadState = vi.hoisted(() => ({
 }));
 
 vi.mock('@monaco-editor/react', () => ({
+  default: ({ value }: { value: string }) => <pre data-testid="monaco">{value}</pre>,
   loader: { config: () => undefined },
 }));
 
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   // The loader caches its promise in module scope; each test needs its own.
   vi.resetModules();
   loadState.attempts = 0;
@@ -76,6 +83,31 @@ describe('Monaco loader failure handling', () => {
     });
 
     expect(unhandled).toEqual([]);
+  });
+
+  it('shows a code block as plain text until Monaco can be loaded', async () => {
+    const { FenceMonacoEditor } = await import('../codeSnippet/FenceMonacoEditor');
+    const onChange = vi.fn();
+    const view = render(
+      <FenceMonacoEditor
+        modelPath="inmemory://test/a.ts"
+        language="typescript"
+        source="const a = 1;"
+        editable
+        colorScheme="light"
+        onChange={onChange}
+        ariaLabel="TypeScript code editor"
+      />,
+    );
+
+    const text = (await view.findByRole('textbox')) as HTMLTextAreaElement;
+    expect(text.value).toBe('const a = 1;');
+    fireEvent.change(text, { target: { value: 'const a = 2;' } });
+    expect(onChange).toHaveBeenCalledWith('const a = 2;');
+    expect(console.warn).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(view.getByRole('button', { name: 'Try again' }));
+    expect((await view.findByTestId('monaco')).textContent).toBe('const a = 1;');
   });
 
   it('does not expose a ready profile until completion controllers are registered', async () => {

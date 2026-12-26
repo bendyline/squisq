@@ -3,7 +3,6 @@ import { DEFAULT_THEME, markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
 import {
-  resolveTemplateContentPreview,
   resolveTemplateContentPreviewResult,
   type TemplatePreviewSource,
 } from '../templateContentPreviewResolver';
@@ -21,21 +20,6 @@ function previewSource(markdown: string): TemplatePreviewSource {
 }
 
 describe('template content previews', () => {
-  it('renders a candidate preview from the active block content', () => {
-    const visual = resolveTemplateContentPreview(
-      'list',
-      previewSource(`## Launch Steps
-
-- Draft the outline
-- Review the visuals
-- Publish the page
-`),
-    );
-
-    expect(visual).toBeTruthy();
-    expect(JSON.stringify(visual?.layers)).toContain('Draft the outline');
-  });
-
   it('previews alternative treatments of mixed prose and lists without a blanket warning', () => {
     const source = previewSource(`### What's in a model name
 
@@ -64,12 +48,6 @@ Dense vs Mixture of Experts (MoE)
     expect(JSON.stringify(list.visual?.layers)).toContain('All parameters');
   });
 
-  it('falls back for content-specific templates when the block is too sparse', () => {
-    const visual = resolveTemplateContentPreview('list', previewSource('## About Squisq'));
-
-    expect(visual).toBeNull();
-  });
-
   it('reports why stat and date previews cannot be derived', () => {
     expect(
       resolveTemplateContentPreviewResult('statHighlight', previewSource('## About Squisq')),
@@ -84,6 +62,44 @@ Dense vs Mixture of Experts (MoE)
       visual: null,
       warning: 'No date found in this block',
     });
+  });
+
+  it.each([
+    ['statHighlight', '**42** countries joined the program.', '42'],
+    ['statHighlight', 'Sales grew 3 times in a year.', '3 times'],
+    ['dateEvent', 'Founded in March 2019.', 'Launch'],
+    ['dateEvent', 'Built in the 19th century.', 'Launch'],
+    ['dateEvent', 'Opened on 4 Sept 2021.', 'Launch'],
+  ])('previews %s for "%s", as the slide draws it', (template, body, shown) => {
+    const result = resolveTemplateContentPreviewResult(
+      template,
+      previewSource(`## Launch\n\n${body}`),
+    );
+    expect(result.warning).toBeUndefined();
+    const texts = result.visual?.layers?.map((layer) =>
+      layer.type === 'text' ? layer.content.text : '',
+    );
+    expect(texts).toContain(shown);
+  });
+
+  it('takes no stat from the sides of a dimension', () => {
+    const source = previewSource('## Orbit\n\nThe orbit was 62 by 70 miles.');
+    expect(resolveTemplateContentPreviewResult('statHighlight', source)).toEqual({
+      visual: null,
+      warning: 'No stat found in this block',
+    });
+  });
+
+  it('previews a pull quote with its attribution once', () => {
+    const source = previewSource(
+      '## Words\n\n![Loom](loom.jpg)\n\n> It changed everything.\n>\n> — Ada Lovelace',
+    );
+    const { visual } = resolveTemplateContentPreviewResult('pullQuote', source);
+    const texts = visual?.layers?.flatMap((layer) =>
+      layer.type === 'text' ? [layer.content.text] : [],
+    );
+    expect(texts?.filter((text) => text.includes('Ada Lovelace'))).toEqual(['— Ada Lovelace']);
+    expect(texts?.some((text) => text.includes('It changed everything.'))).toBe(true);
   });
 
   it('reports why image previews cannot be derived', () => {
@@ -356,11 +372,15 @@ describe('media-led template previews', () => {
     expect(warningFor('matrix', previewSource('## Empty'))).toBe('No list found in this block');
   });
 
-  it('does not take a plain list for the picture a feature template needs', () => {
+  it('does not take a plain list or code for the picture a feature template needs', () => {
     const list = previewSource('## Options\n\n- Speed\n- Trust\n- Reach');
+    const code = previewSource(
+      "## Policy\n\n```text\nimg-src 'self'\n  data:\nfont-src 'self'\n```",
+    );
     const tree = previewSource('## Files\n\n```tree\nsrc/\n├── a.ts\n└── b.ts\n```');
     for (const templateName of ['leftFeature', 'topFeature', 'mediaOnly']) {
       expect(resolveTemplateContentPreviewResult(templateName, list).visual).toBeNull();
+      expect(resolveTemplateContentPreviewResult(templateName, code).visual).toBeNull();
       expect(resolveTemplateContentPreviewResult(templateName, tree).visual).not.toBeNull();
     }
   });

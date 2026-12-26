@@ -349,10 +349,8 @@ export { MarkdownEscape } from './MarkdownEscape.js';
 // Diagram editor — ASCII fences are the authored diagram format. The
 // AsciiDiagramExtension turns code fences containing box-and-line art
 // into interactive canvases; edits re-render the art (the fence stays the
-// source of truth). Legacy `{[diagram]}` heading sections still RENDER in
-// preview/player via core, but heading-based canvas editing was removed
-// (BREAKING: DiagramExtension / DiagramWidget / useDiagramData / the
-// heading command helpers are gone).
+// source of truth). Legacy `{[diagram]}` heading sections only render, in
+// preview/player via core.
 export { DiagramCanvas } from './diagram/DiagramCanvas.js';
 export type { DiagramCommand } from './diagram/DiagramCanvas.js';
 export type { DiagramData, DiagramNode, DiagramEdge } from './diagram/types.js';
@@ -427,9 +425,9 @@ export type { SvgIslandWidgetProps } from './svgIsland/SvgIslandWidget.js';
 export { shouldPasteAsSvgFence } from './svgIsland/svgPaste.js';
 
 // Complex diagram editor — every explicit `mermaid` fence is rendered through
-// Mermaid's public renderer inside the shared diagram chrome. Flowcharts add
-// source-backed node/edge gestures and the full Mermaid shape catalog; every
-// other diagram family remains lossless render + source editing.
+// Mermaid's public renderer inside the shared diagram chrome. Flowcharts and
+// the grammars in mermaidSourceAdapters add source-backed gestures, flowcharts
+// also the full shape catalog; any other grammar is render + source editing.
 export {
   MermaidDiagramExtension,
   MERMAID_DIAGRAM_KEY,
@@ -588,8 +586,9 @@ export {
 
 // Data cards — the Write-view "rectangle" for `{[dataTable src=…]}` sidecar
 // references: a paragraph that is entirely one link to a relative data file
-// (csv/tsv/xlsx/parquet) renders as a read-only summary card. The paragraph
-// stays the source of truth, so markdown round-trips untouched.
+// (csv/tsv/xlsx/parquet) mounts the data grid, whose CSV/TSV/XLSX edits save
+// into that file. The paragraph stays the source of truth, so markdown
+// round-trips untouched.
 export {
   DataCardExtension,
   DATA_CARD_KEY,
@@ -708,8 +707,7 @@ export type { JsonEditorProps } from './jsonEditor/index.js';
 // Recorder — browser-based audio/camera/screen capture. Components and
 // hooks for capturing media via `MediaRecorder` and persisting the
 // resulting blob into a `ContentContainer` through the host's
-// `MediaProvider`. Previously published as `@bendyline/squisq-recorder-react`;
-// folded into editor-react so it ships with the editor it's wired into.
+// `MediaProvider`.
 export { RecorderModal } from './recorder/RecorderModal.js';
 export type {
   RecorderColorScheme,

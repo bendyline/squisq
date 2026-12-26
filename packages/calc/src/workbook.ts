@@ -23,6 +23,8 @@ export interface CellSlot {
   parseFailed?: boolean;
   staleness: Staleness;
   volatile: boolean;
+  /** The formula calls SUBTOTAL or AGGREGATE, so other SUBTOTALs leave the cell out. */
+  subtotal?: boolean;
   /** Ranges this formula reads (dependency edges), own-sheet resolved. */
   refs?: CalcRangeAddress[];
 }

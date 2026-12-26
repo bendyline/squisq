@@ -233,6 +233,14 @@ describe('parseVideoEmbedInput', () => {
       ).toBeNull();
     }
 
+    for (const authored of ['How to build a music player', 'Meet our star player']) {
+      expect(
+        parseVideoEmbedInput(
+          `<iframe src="https://vimeo.com/76979871" title="${authored}"></iframe>`,
+        )?.title,
+      ).toBe(authored);
+    }
+
     const vimeo =
       '<div style="padding:56.25% 0 0 0;position:relative;"><iframe src="https://player.vimeo.com/video/76979871?h=a1b2c3d4e5&amp;badge=0" style="position:absolute;top:0;left:0;width:100%;height:100%;" title="Product tour"></iframe></div><script src="https://player.vimeo.com/api/player.js"></script>';
     expect(parseVideoEmbedInput(vimeo)).toMatchObject({

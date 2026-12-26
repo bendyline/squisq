@@ -4,19 +4,17 @@
  *
  *   fence text → parseTree → op → renderTree → fence text
  *
- * Every op returns a NEW Tree (inputs untouched). These are the genuinely
- * new operations with no diagram analog: indent / outdent (re-parent a node
- * carrying its subtree), move-up / move-down (reorder siblings), plus
- * add / rename / remove / toggle-directory. Connector rails re-derive in
+ * No op mutates its input; one that changes nothing returns the input tree
+ * itself, which `applyTreeCommand` checks for. Connector rails re-derive in
  * render, so ops only touch structure + labels.
  */
 
 import type { Tree, TreeNode } from '@bendyline/squisq/doc';
 
-/** Make an arbitrary rename safe as a tree label: no connector glyphs / newlines. */
+/** Make an arbitrary rename safe as a tree label: no box-drawing glyphs / newlines. */
 export function sanitizeTreeLabel(label: string): string {
   return label
-    .replace(/[├└│─┃┏┓┗┛┣┫┳┻╋╰╭╮╯|`]/gu, ' ')
+    .replace(/[\u2500-\u257F|`]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -44,7 +42,7 @@ interface Loc {
 export type TreeDropPosition = 'before' | 'child' | 'after';
 
 /** Locate a node by id in a (cloned) tree, returning its sibling array + index + parent. */
-function locate(roots: TreeNode[], id: string, parent: TreeNode | null = null): Loc | null {
+export function locate(roots: TreeNode[], id: string, parent: TreeNode | null = null): Loc | null {
   for (let i = 0; i < roots.length; i++) {
     if (roots[i].id === id) return { siblings: roots, index: i, node: roots[i], parent };
     const inner = locate(roots[i].children, id, roots[i]);
@@ -57,7 +55,7 @@ function markDir(n: TreeNode): void {
   n.isDir = n.label.endsWith('/') || n.children.length > 0;
 }
 
-function containsNode(node: TreeNode, id: string): boolean {
+export function containsNode(node: TreeNode, id: string): boolean {
   return node.id === id || node.children.some((child) => containsNode(child, id));
 }
 

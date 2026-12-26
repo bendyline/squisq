@@ -102,4 +102,29 @@ describe('narration recording byte limits', () => {
     expect(result.current.recordedBytes).toBe(0);
     expect(result.current.limitReached).toBe(false);
   });
+
+  it('names the camera format the browser chose when none of the known ones is supported', async () => {
+    vi.spyOn(Recorder, 'isTypeSupported').mockReturnValue(false);
+    const audio = new FakeStream();
+    const mic = { stream: audio, start: async () => audio } as unknown as MicAnalysisHandle;
+    const { result } = renderHook(() =>
+      useNarrationRecorder({
+        mic,
+        getScript: () => null,
+        getWordPos: () => 0,
+        getMicDeviceId: () => null,
+      }),
+    );
+    act(() => result.current.setWithCamera(true));
+    await act(async () => result.current.start());
+    const [primary, camera] = Recorder.instances;
+    camera.mimeType = 'video/x-matroska';
+    await act(async () => {
+      void result.current.stop();
+      primary.finish();
+      camera.finish();
+    });
+    expect(result.current.take?.cameraBlob?.size).toBe(4);
+    expect(result.current.take?.cameraMime).toBe('video/x-matroska');
+  });
 });

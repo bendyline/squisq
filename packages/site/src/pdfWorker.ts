@@ -1,10 +1,8 @@
 /**
  * pdfWorker — one-time pdfjs worker registration for the dev site.
  *
- * Both the download path (`markdownDocToPdf`) and the upload path
- * (`pdfToContainer`) need the worker configured before pdfjs runs, and both can
- * be the first to touch PDF in a session — so the registration lives here
- * rather than in either caller.
+ * pdfjs needs its worker registered before the first PDF import. PDF export
+ * writes with pdf-lib and never loads pdfjs.
  *
  * Vite's `?url` suffix returns a resolved asset URL at build time. The URL
  * string is tiny and doesn't pull pdfjs-dist code into the main chunk; the

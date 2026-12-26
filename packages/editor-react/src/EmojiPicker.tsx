@@ -9,8 +9,6 @@
  *
  * Keeps the data flat and the rendering simple: there's no fuzzy
  * search, no recently-used persistence, no skin-tone modifiers — just
- * a fast, predictable picker. We can layer those on later without
- * changing the public surface.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -29,7 +27,7 @@ export interface EmojiPickerProps {
    * responsible for closing the popover.
    */
   onSelect: (entry: PickerEntry) => void;
-  /** Fired on Escape, click-outside, or selection so the caller can close. */
+  /** Fired on Escape or click-outside so the caller can close. */
   onClose: () => void;
   /** Optional anchor element — used for click-outside detection. When the
    *  popover is rendered inside the same container as the trigger, pointer
@@ -46,6 +44,8 @@ export interface EmojiPickerProps {
    * the shell don't cascade to portal targets. Defaults to `'light'`.
    */
   theme?: 'light' | 'dark';
+  /** Offer no Font Awesome icons, for text that cannot hold one. */
+  emojiOnly?: boolean;
 }
 
 interface PickerPalette {
@@ -114,6 +114,7 @@ export function EmojiPicker({
   className,
   style,
   theme = 'light',
+  emojiOnly = false,
 }: EmojiPickerProps) {
   const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
   const [activeCategory, setActiveCategory] = useState<string>(PICKER_CATEGORIES[0].id);
@@ -136,29 +137,36 @@ export function EmojiPicker({
     return undefined;
   }, [open]);
 
-  // Close on outside click. Escape is shared with the other toolbar popovers.
+  // Close on an outside press (see the toolbar overflow menu for the event).
+  // Escape is shared with the other toolbar popovers.
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (popoverRef.current?.contains(target)) return;
       if (anchorRef?.current?.contains(target)) return;
       onClose();
     };
-    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown, true);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, [open, onClose, anchorRef]);
 
   const visibleEntries = useMemo<PickerEntry[]>(() => {
-    if (query.trim()) return searchPickerEntries(query);
+    if (query.trim()) {
+      return emojiOnly
+        ? searchPickerEntries(query, Infinity).filter((entry) => entry.kind === 'emoji')
+        : searchPickerEntries(query);
+    }
     const cat = PICKER_CATEGORIES.find((c) => c.id === activeCategory);
     return cat ? cat.entries : [];
-  }, [query, activeCategory]);
+  }, [query, activeCategory, emojiOnly]);
 
   if (!open) return null;
+
+  const contents = emojiOnly ? 'emoji' : 'emoji & icons';
 
   return (
     <div
@@ -182,8 +190,8 @@ export function EmojiPicker({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search emoji & icons…"
-          aria-label="Search emoji & icons"
+          placeholder={`Search ${contents}…`}
+          aria-label={`Search ${contents}`}
           style={{
             width: '100%',
             padding: '6px 8px',
@@ -219,6 +227,7 @@ export function EmojiPicker({
           }}
         >
           {PICKER_CATEGORIES.map((cat) => {
+            if (emojiOnly && cat.tab.kind === 'icon') return null;
             const active = cat.id === activeCategory;
             return (
               <button

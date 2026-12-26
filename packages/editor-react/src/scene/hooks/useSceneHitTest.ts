@@ -2,9 +2,8 @@
  * useSceneHitTest — point→layer lookup.
  *
  * Each layer's bounding rectangle is derived from its `position` field;
- * the topmost layer (last in the array) under the point wins. Path
- * layers also get a thicker stroke-aware hit area so users can grab a
- * 2-pixel edge without pixel-perfect aim.
+ * the topmost layer (last in the array) under the point wins. A rectangle
+ * thinner than the pointer's `reach`, such as a level line, is hit within it.
  *
  * Pure function for now (no state) — wrapped in a hook so consumers can
  * cache the lookup table later without changing the call site.
@@ -12,26 +11,26 @@
 
 import { useCallback } from 'react';
 import type { Layer } from '@bendyline/squisq/schemas';
+import { uprightBox } from '../paths/placeShape';
 
 export interface HitTestable {
   id: string;
-  layer: Layer;
   /** Bounding rect in viewport units. */
   bounds: { x: number; y: number; width: number; height: number };
 }
 
 export interface UseSceneHitTestResult {
-  /** Topmost layer id at the given viewport-unit point, or null. */
-  hit: (point: { x: number; y: number }, items: HitTestable[]) => string | null;
+  /** Topmost layer id at the given viewport-unit point, or null. `reach` is in viewport units. */
+  hit: (point: { x: number; y: number }, items: HitTestable[], reach?: number) => string | null;
 }
 
 export function useSceneHitTest(): UseSceneHitTestResult {
   const hit = useCallback(
-    (point: { x: number; y: number }, items: HitTestable[]): string | null => {
+    (point: { x: number; y: number }, items: HitTestable[], reach = 0): string | null => {
       // Walk from last (topmost) to first so the visually-on-top layer wins.
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i];
-        if (pointInRect(point, it.bounds)) return it.id;
+        if (pointInRect(point, it.bounds, reach)) return it.id;
       }
       return null;
     },
@@ -50,25 +49,32 @@ export function useSceneHitTest(): UseSceneHitTestResult {
 export function layerBounds(
   layer: Layer,
   viewport: { width: number; height: number },
-  defaults: { width?: number; height?: number } = {},
 ): { x: number; y: number; width: number; height: number } | null {
   const pos = layer.position;
   if (!pos) return null;
-  const w = resolveLen(pos.width, viewport.width, defaults.width);
-  const h = resolveLen(pos.height, viewport.height, defaults.height);
+  const w = resolveLen(pos.width, viewport.width);
+  const h = resolveLen(pos.height, viewport.height);
   if (w == null || h == null) return null;
   const cx = resolveLen(pos.x, viewport.width, 0) ?? 0;
   const cy = resolveLen(pos.y, viewport.height, 0) ?? 0;
   const anchor = pos.anchor ?? 'top-left';
   const { ax, ay } = anchorOffsets(anchor, w, h);
-  return { x: cx - ax, y: cy - ay, width: w, height: h };
+  return uprightBox({ x: cx - ax, y: cy - ay, width: w, height: h });
 }
 
 function pointInRect(
   p: { x: number; y: number },
   r: { x: number; y: number; width: number; height: number },
+  reach: number,
 ): boolean {
-  return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+  const padX = Math.max(0, reach - r.width / 2);
+  const padY = Math.max(0, reach - r.height / 2);
+  return (
+    p.x >= r.x - padX &&
+    p.x <= r.x + r.width + padX &&
+    p.y >= r.y - padY &&
+    p.y <= r.y + r.height + padY
+  );
 }
 
 function resolveLen(

@@ -15,9 +15,17 @@
  * classifies as a coverage gap rather than a wrong answer.
  */
 
-import type { BinaryOp, Expr, RangeExpr, RefExpr } from './ast.js';
+import {
+  visitExpr,
+  type BinaryOp,
+  type CallExpr,
+  type Expr,
+  type RangeExpr,
+  type RefExpr,
+} from './ast.js';
+import { NAME_ERROR, parseErrorLiteral } from './errors.js';
 import { CalcParseError, tokenize, type Token } from './lexer.js';
-import type { CalcErrorCode, CalcRangeAddress } from './types.js';
+import type { CalcRangeAddress } from './types.js';
 import { MAX_COL_INDEX, MAX_ROW_INDEX, parseA1, parseColOnly, parseRowOnly } from './refs.js';
 
 const BINARY_BP: Readonly<Record<string, number>> = {
@@ -105,26 +113,8 @@ class Parser {
         if (!Number.isFinite(value)) {
           throw new CalcParseError(`Invalid number "${token.text}"`, token.pos);
         }
-        // Whole-row range: `1:3` (both sides integer row numbers).
-        if (this.isPunct(':') && /^\d+$/.test(token.text)) {
-          const startRow = parseRowOnly(token.text);
-          const after = this.peek(1);
-          if (startRow !== null && after.kind === 'number' && /^\d+$/.test(after.text)) {
-            const endRow = parseRowOnly(after.text);
-            if (endRow !== null) {
-              this.next();
-              this.next();
-              return this.rangeNode(null, false, {
-                startRow: Math.min(startRow, endRow),
-                endRow: Math.max(startRow, endRow),
-                startCol: 0,
-                endCol: MAX_COL_INDEX,
-                wholeRows: true,
-                wholeCols: false,
-              });
-            }
-          }
-        }
+        const rows = this.parseRowRange(token, null, false);
+        if (rows) return rows;
         return { type: 'number', value };
       }
 
@@ -132,7 +122,7 @@ class Parser {
         return { type: 'string', value: token.text };
 
       case 'error':
-        return { type: 'error', code: token.text as CalcErrorCode };
+        return { type: 'error', code: (parseErrorLiteral(token.text) ?? NAME_ERROR).code };
 
       case 'sheet-quoted': {
         this.expectPunct('!');
@@ -254,24 +244,8 @@ class Parser {
       throw new CalcParseError('Expected a cell reference after sheet name', token.pos);
     }
     if (token.kind === 'number') {
-      // Sheet-qualified whole-row range `Sheet!1:3`.
-      const startRow = parseRowOnly(token.text);
-      if (startRow !== null && this.isPunct(':')) {
-        const after = this.peek(1);
-        const endRow = after.kind === 'number' ? parseRowOnly(after.text) : null;
-        if (endRow !== null) {
-          this.next();
-          this.next();
-          return this.rangeNode(sheet, external, {
-            startRow: Math.min(startRow, endRow),
-            endRow: Math.max(startRow, endRow),
-            startCol: 0,
-            endCol: MAX_COL_INDEX,
-            wholeRows: true,
-            wholeCols: false,
-          });
-        }
-      }
+      const rows = this.parseRowRange(token, sheet, external);
+      if (rows) return rows;
       throw new CalcParseError('Expected a cell reference after sheet name', token.pos);
     }
     const expr = this.parseRefOrName(token, sheet, external);
@@ -279,6 +253,25 @@ class Parser {
       throw new CalcParseError('Sheet-qualified names are not supported', pos);
     }
     return expr;
+  }
+
+  /** The rest of a whole-row range: `1:3`, `$1:$3` or `1:$3`. Null when `first` starts none. */
+  private parseRowRange(first: Token, sheet: string | null, external: boolean): RangeExpr | null {
+    const startRow = parseRowOnly(first.text);
+    if (startRow === null || !this.isPunct(':')) return null;
+    const last = this.peek(1);
+    const endRow = last.kind === 'number' || last.kind === 'ident' ? parseRowOnly(last.text) : null;
+    if (endRow === null) return null;
+    this.next();
+    this.next();
+    return this.rangeNode(sheet, external, {
+      startRow: Math.min(startRow, endRow),
+      endRow: Math.max(startRow, endRow),
+      startCol: 0,
+      endCol: MAX_COL_INDEX,
+      wholeRows: true,
+      wholeCols: false,
+    });
   }
 
   private parseRefOrName(token: Token, sheet: string | null, external: boolean): Expr {
@@ -312,6 +305,9 @@ class Parser {
       };
       return ref;
     }
+
+    const rows = this.parseRowRange(token, sheet, external);
+    if (rows) return rows;
 
     // Whole-column range `A:C`.
     const colOnly = parseColOnly(token.text.replace(/^\$/, ''));
@@ -360,7 +356,54 @@ export function parseFormula(source: string): Expr {
   const trimmed = source.trim();
   const body = trimmed.startsWith('=') ? trimmed.slice(1) : trimmed;
   if (body.trim() === '') throw new CalcParseError('Empty formula', 0);
-  return new Parser(body).parse();
+  try {
+    return new Parser(body).parse();
+  } catch (err: unknown) {
+    // Hundreds of nested parentheses run out of stack.
+    if (err instanceof RangeError) throw new CalcParseError('Formula is nested too deeply', 0);
+    throw err;
+  }
+}
+
+const rectOf = (node: RefExpr | RangeExpr): Omit<CalcRangeAddress, 'sheet'> =>
+  node.type === 'ref'
+    ? { startRow: node.row, startCol: node.col, endRow: node.row, endCol: node.col }
+    : {
+        startRow: node.startRow,
+        startCol: node.startCol,
+        endRow: node.endRow,
+        endCol: node.endCol,
+      };
+
+/**
+ * SUMIF, AVERAGEIF and LOOKUP read their last range in the size of the range
+ * they search, whatever size is written: `SUMIF(A1:A9,">1",B1)` reads B1:B9.
+ * Null when that is not more than what is written.
+ */
+function impliedRange(call: CallExpr, defaultSheet: string): CalcRangeAddress | null {
+  const [first, second, third] = call.args;
+  const searched = call.name === 'LOOKUP' ? second : first;
+  if (!searched || (searched.type !== 'ref' && searched.type !== 'range')) return null;
+  if (!third || (third.type !== 'ref' && third.type !== 'range') || third.external) return null;
+  const size = rectOf(searched);
+  const read = rectOf(third);
+  let rows = size.endRow - size.startRow;
+  let cols = size.endCol - size.startCol;
+  if (call.name === 'LOOKUP') {
+    const length = Math.max(rows, cols);
+    rows = read.startCol === read.endCol ? length : 0;
+    cols = rows === 0 ? length : 0;
+  }
+  const endRow = Math.min(MAX_ROW_INDEX, read.startRow + rows);
+  const endCol = Math.min(MAX_COL_INDEX, read.startCol + cols);
+  if (endRow <= read.endRow && endCol <= read.endCol) return null;
+  return {
+    sheet: third.sheet ?? defaultSheet,
+    startRow: read.startRow,
+    startCol: read.startCol,
+    endRow,
+    endCol,
+  };
 }
 
 /**
@@ -375,54 +418,16 @@ export function collectReferences(
   const ranges: CalcRangeAddress[] = [];
   const names: string[] = [];
 
-  const walk = (node: Expr): void => {
-    switch (node.type) {
-      case 'ref':
-        if (!node.external) {
-          ranges.push({
-            sheet: node.sheet ?? defaultSheet,
-            startRow: node.row,
-            startCol: node.col,
-            endRow: node.row,
-            endCol: node.col,
-          });
-        }
-        return;
-      case 'range':
-        if (!node.external) {
-          ranges.push({
-            sheet: node.sheet ?? defaultSheet,
-            startRow: node.startRow,
-            startCol: node.startCol,
-            endRow: node.endRow,
-            endCol: node.endCol,
-          });
-        }
-        return;
-      case 'name':
-        names.push(node.name);
-        return;
-      case 'call':
-        for (const arg of node.args) walk(arg);
-        return;
-      case 'binary':
-        walk(node.left);
-        walk(node.right);
-        return;
-      case 'unary':
-      case 'percent':
-        walk(node.operand);
-        return;
-      case 'array':
-        for (const row of node.rows) for (const cell of row) walk(cell);
-        return;
-      default:
-        return;
+  visitExpr(expr, (node) => {
+    if (node.type === 'name') {
+      names.push(node.name);
+    } else if (node.type === 'ref' || node.type === 'range') {
+      if (!node.external) ranges.push({ sheet: node.sheet ?? defaultSheet, ...rectOf(node) });
+    } else if (node.type === 'call' && /^(SUMIF|AVERAGEIF|LOOKUP)$/.test(node.name)) {
+      const implied = impliedRange(node, defaultSheet);
+      if (implied) ranges.push(implied);
     }
-  };
+  });
 
-  walk(expr);
   return { ranges, names };
 }
-
-export { CalcParseError };

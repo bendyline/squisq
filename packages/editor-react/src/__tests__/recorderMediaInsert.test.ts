@@ -16,13 +16,10 @@ import { TiptapVideo } from '../tiptap/TiptapVideo';
 import { TiptapAudio } from '../tiptap/TiptapAudio';
 
 /**
- * Regression: a recorded clip used to vanish from the markdown source
- * (and therefore the timeline) when the editor caret sat inside a list
- * item. The recorder inserts a block-level `<video>` atom; a plain
- * `insertContent` nests it inside the `<li>`, and `tiptapToMarkdown`'s
- * list serializer emits only the item's inline text — silently dropping
- * the nested media. `insertMediaBlock` lifts the insertion to the
- * top level so the tag round-trips.
+ * The recorder inserts a block-level `<video>` atom; with the caret in a
+ * list item, a plain `insertContent` nests it inside the `<li>`.
+ * `insertMediaBlock` lifts the insertion to the top level so the tag is a
+ * block of its own.
  */
 function makeEditor() {
   return new Editor({
@@ -48,9 +45,7 @@ describe('recorder media insertion (caret inside a list)', () => {
       .run();
     const md = tiptapToMarkdown(editor.getHTML());
     editor.destroy();
-    // The hardened serializer no longer drops it, but it lands nested
-    // inside the list item (indented continuation) rather than as its
-    // own block — which is why the recorder uses `insertMediaBlock`.
+    // Which is why the recorder uses `insertMediaBlock`.
     expect(md).toMatch(/\n {2,}<video/);
   });
 

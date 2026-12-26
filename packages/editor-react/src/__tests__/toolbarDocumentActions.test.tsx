@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -20,20 +17,10 @@ const GROUP_OPEN = 3 * BUTTON_WIDTH;
 const GROUP_FOLDED = 45;
 
 function rect(left: number, right: number, row = 0): DOMRect {
-  return {
-    x: left,
-    y: row * ROW_HEIGHT,
-    left,
-    right,
-    top: row * ROW_HEIGHT,
-    bottom: (row + 1) * ROW_HEIGHT,
-    width: right - left,
-    height: ROW_HEIGHT,
-    toJSON: () => ({}),
-  } as DOMRect;
+  return new DOMRect(left, row * ROW_HEIGHT, right - left, ROW_HEIGHT);
 }
 
-const EMPTY_RECT = { ...rect(0, 0), bottom: 0, height: 0 } as DOMRect;
+const EMPTY_RECT = new DOMRect();
 
 function laneButtons(element: Element): HTMLElement[] {
   const container = element.closest('.squisq-toolbar-actions');

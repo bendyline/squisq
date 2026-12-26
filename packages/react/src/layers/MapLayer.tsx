@@ -18,7 +18,7 @@ import { ResourcePolicyError } from '@bendyline/squisq/markdown';
 import { getAnimationStyle } from '../utils/animationUtils';
 import { resolveValue, getAnchorOffset } from '../utils/layerUtils';
 import { composeMapImage } from '../utils/mapTileUtils';
-import { useMediaUrl, useResourcePolicy } from '../hooks/MediaContext';
+import { useMediaUrlState, useResourcePolicy } from '../hooks/MediaContext';
 
 interface MapLayerProps {
   layer: MapLayerType;
@@ -33,16 +33,18 @@ interface MapLayerProps {
 export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps) {
   const { content, position, animation } = layer;
   const clipId = `map-clip-${useId().replace(/:/g, '')}-${layer.id}`;
+  const staticMap = useMediaUrlState(content.staticSrc ?? '', basePath);
+  // Null while the tiles load; without a `url` they did not.
+  const [tileMap, setTileMap] = useState<{ url?: string; blocked?: boolean } | null>(null);
   // A pre-rendered static map is known on first paint, so it is shown on
   // first paint: offline capture and the first live frame never show the
-  // "Loading map…" placeholder for a map that needs no tiles.
-  const staticSrc = useMediaUrl(content.staticSrc ?? '', basePath);
-  const [mapImageUrl, setMapImageUrl] = useState<string | null>(() =>
-    content.staticSrc ? staticSrc || null : null,
-  );
-  const [isLoading, setIsLoading] = useState(!content.staticSrc);
-  const [error, setError] = useState<string | null>(null);
-  const [blockedByPolicy, setBlockedByPolicy] = useState(false);
+  // "Loading map…" placeholder for a map that needs no tiles. One that resolved
+  // to nothing is a failure, never a reason to compose live tiles.
+  const map = !content.staticSrc
+    ? tileMap
+    : staticMap.pending
+      ? null
+      : { url: staticMap.url, blocked: false };
 
   // Resolve position values to pixels
   const x = resolveValue(position.x, viewport.width);
@@ -67,20 +69,9 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
 
   // Use static image if provided, otherwise fetch and compose tiles
   useEffect(() => {
+    if (content.staticSrc) return;
     let cancelled = false;
-
-    if (content.staticSrc) {
-      // An empty resolution means the policy blocked the URL; surface it as a
-      // load failure rather than falling through to composing live tiles.
-      setMapImageUrl(staticSrc || null);
-      setIsLoading(false);
-      return;
-    }
-
-    // Compose map from tiles
-    setIsLoading(true);
-    setError(null);
-    setBlockedByPolicy(false);
+    setTileMap(null);
 
     composeMapImage({
       center: content.center,
@@ -93,10 +84,7 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
       policy: resourcePolicy,
     })
       .then((dataUrl) => {
-        if (!cancelled) {
-          setMapImageUrl(dataUrl);
-          setIsLoading(false);
-        }
+        if (!cancelled) setTileMap({ url: dataUrl });
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -105,9 +93,7 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
           // exactly as the deployer intended.
           const blocked = err instanceof ResourcePolicyError;
           if (!blocked) console.error('Failed to compose map:', err);
-          setError(err instanceof Error ? err.message : String(err));
-          setBlockedByPolicy(blocked);
-          setIsLoading(false);
+          setTileMap({ blocked });
         }
       });
 
@@ -119,20 +105,16 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
     content.zoom,
     content.style,
     content.staticSrc,
-    staticSrc,
     content.markers,
     content.showAttribution,
     width,
     height,
-    basePath,
     resourcePolicy,
   ]);
 
-  // Get animation styles
   const animStyle = getAnimationStyle(animation, blockTime);
 
-  // Render loading state
-  if (isLoading) {
+  if (!map) {
     return (
       <g
         className={`block-layer block-layer--map ${animStyle.className}`}
@@ -155,8 +137,7 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
     );
   }
 
-  // Render error state
-  if (error || !mapImageUrl) {
+  if (!map.url) {
     return (
       <g
         className={`block-layer block-layer--map ${animStyle.className}`}
@@ -168,18 +149,18 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
           y={finalY}
           width={width}
           height={height}
-          fill={blockedByPolicy ? '#f3f4f6' : '#fef2f2'}
+          fill={map.blocked ? '#f3f4f6' : '#fef2f2'}
         />
         <text
           x={finalX + width / 2}
           y={finalY + height / 2}
           textAnchor="middle"
           dominantBaseline="middle"
-          fill={blockedByPolicy ? '#6b7280' : '#dc2626'}
+          fill={map.blocked ? '#6b7280' : '#dc2626'}
           fontSize="18"
           fontFamily="system-ui, sans-serif"
         >
-          {blockedByPolicy ? 'Map unavailable offline' : 'Map failed to load'}
+          {map.blocked ? 'Map unavailable offline' : 'Map failed to load'}
         </text>
       </g>
     );
@@ -191,17 +172,15 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
       style={animStyle.style}
       data-layer-id={layer.id}
     >
-      {/* Clip path for overflow handling */}
       <defs>
         <clipPath id={clipId}>
           <rect x={finalX} y={finalY} width={width} height={height} />
         </clipPath>
       </defs>
 
-      {/* Map image */}
       <g clipPath={`url(#${clipId})`}>
         <image
-          href={mapImageUrl}
+          href={map.url}
           x={finalX}
           y={finalY}
           width={width}
@@ -213,5 +192,3 @@ export function MapLayer({ layer, basePath, viewport, blockTime }: MapLayerProps
     </g>
   );
 }
-
-export default MapLayer;

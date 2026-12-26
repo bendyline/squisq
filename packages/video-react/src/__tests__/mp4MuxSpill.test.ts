@@ -43,7 +43,7 @@ function blobBytes(blob: Blob): Promise<Uint8Array> {
 }
 
 /** Feed the muxer an export-shaped sequence: all audio first, then video. */
-function feed(muxer: Mp4MuxerHandle): void {
+function feed(muxer: Pick<Mp4MuxerHandle, 'addAudioChunkRaw' | 'addVideoChunkRaw'>): void {
   for (let i = 0; i < 120; i++) {
     muxer.addAudioChunkRaw(payload(1000 + i, 256), 'key', i * 21_333, 21_333);
   }
@@ -86,20 +86,7 @@ describe('mp4-muxer write pattern (spill-safety evidence)', () => {
 
     // WebCodecs chunk classes are unavailable in the test environment; the
     // raw methods produce the same target writes.
-    for (let i = 0; i < 120; i++) {
-      muxer.addAudioChunkRaw(payload(1000 + i, 256), 'key', i * 21_333, 21_333);
-    }
-    for (let i = 0; i < 90; i++) {
-      muxer.addVideoChunkRaw(
-        payload(i, 2_048),
-        i % 30 === 0 ? 'key' : 'delta',
-        i * 33_333,
-        33_333,
-        i === 0
-          ? { decoderConfig: { codec: 'avc1.640028', description: AVC_DESCRIPTION } }
-          : undefined,
-      );
-    }
+    feed(muxer);
 
     const encodeWrites = writes.length;
     phase = 'finalize';
@@ -160,13 +147,5 @@ describe('createMp4Muxer Blob spilling', () => {
     });
     feed(spilling);
     expect(() => spilling.finalize()).toThrow('Spilled MP4 output can only finalize to a Blob');
-  });
-
-  it('keeps finalize() unchanged when spilling is off', () => {
-    const muxer = createMp4Muxer({ width: 320, height: 240, fps: 30 });
-    muxer.addVideoChunkRaw(payload(7, 512), 'key', 0, 33_333, {
-      decoderConfig: { codec: 'avc1.640028', description: AVC_DESCRIPTION },
-    });
-    expect(muxer.finalize().byteLength).toBeGreaterThan(0);
   });
 });

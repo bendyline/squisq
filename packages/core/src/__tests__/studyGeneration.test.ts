@@ -100,6 +100,27 @@ describe('making study cards', () => {
     expect(fake.calls[0]!.responseFormat.name).toBe('study_flashcards');
   });
 
+  it.each([
+    ['Japanese', '根は土から水を吸い上げて葉まで運ぶ。', ''],
+    ['Hindi', 'जड़ें मिट्टी से पानी लेती हैं।', ' '],
+    ['a list with no full stops', 'roots drink water from the soil', ' '],
+    ['text with no spaces at all', '根は土から水を吸い上げて葉まで運ぶ', ''],
+  ])('sends all of a long section in %s', async (_name, sentence, gap) => {
+    const text = Array.from({ length: 700 }, (_, i) => `${i}${sentence}`).join(gap);
+    const fake = scripted(() => '{"cards":[]}');
+    await generateStudyCards(
+      [{ blockId: 'long', text, key: 'k', questions: { flashcard: [], quiz: [] } }],
+      fake.model,
+      { kinds: ['flashcard'], countFor: () => 8 },
+    );
+    const sent = fake.calls.map((call) => call.user).join('\n');
+    const missing = Array.from({ length: 700 }, (_, i) => `${i}${sentence.slice(0, 4)}`).filter(
+      (start) => !sent.includes(start),
+    );
+    expect(text.length).toBeGreaterThan(9000);
+    expect(missing).toEqual([]);
+  });
+
   it('repairs a reply it cannot read once, quoting what was wrong', async () => {
     const fake = scripted((_request, call) =>
       call === 1 ? 'Here are some cards about plants!' : FLASHCARDS.plants!,
@@ -128,6 +149,27 @@ describe('making study cards', () => {
     expect(fake.calls[1]!.user).toContain('Write up to 2 flashcards.');
     expect(result.cards).toEqual([]);
     expect(result.sections[0]).toMatchObject({ asked: 4, accepted: 0 });
+  });
+
+  it('goes on to the cards a shortened repair left out', async () => {
+    const about = ['roots', 'soil', 'oak', 'leaves', 'water', 'day', 'litres', 'release'];
+    const fake = scripted((request, call) => {
+      if (call === 1) return { text: '{"cards":[{"question":"What do ro', truncated: true };
+      const count = Number(/Write up to (\d+)/u.exec(request.user)![1]);
+      const cards = about.splice(0, count).map((word) => ({
+        question: `What do roots and water have to do with ${word}?`,
+        answer: 'Roots drink water from the soil.',
+      }));
+      return JSON.stringify({ cards });
+    });
+    const water = studySectionsOf(convert(DOC)).find((section) => section.blockId === 'water')!;
+    const result = await generateStudyCards([water], fake.model, {
+      kinds: ['flashcard'],
+      countFor: () => 8,
+    });
+    const asked = fake.calls.map((call) => /Write up to (\d+)/u.exec(call.user)![1]);
+    expect(asked).toEqual(['4', '2', '4', '2']);
+    expect(result.sections[0]).toMatchObject({ asked: 8, accepted: 8 });
   });
 
   it('makes quiz questions with the right answer ticked, in a document-ready draft', async () => {

@@ -36,7 +36,7 @@ describe('renderDocCoverToPng validation', () => {
       );
       expect.fail('Expected invalid dimensions to reject');
     } catch (error) {
-      expect(String(error)).to.contain('dimensions');
+      expect(String(error)).to.contain('dimensions must be integers');
     }
   });
 });

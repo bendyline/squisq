@@ -33,11 +33,8 @@ import {
 export interface DecodedAudioSource extends MediaFxSource {
   /** Frames at 48 kHz this source yields (exact). */
   frames: number;
-  /** Length of the decoded window in seconds. */
-  durationSec: number;
   /** Whole-track duration in seconds. */
   trackDurationSec: number;
-  sourceSampleRate: number;
   /**
    * Length of the whole file in seconds: its longest track. A video can run
    * longer than its sound (or the other way round), and this is how long a
@@ -80,12 +77,19 @@ export async function openMediaAudio(
   options: OpenMediaAudioOptions = {},
 ): Promise<DecodedAudioSource | null> {
   const input = new Input({ source: new BlobSource(blob), formats: MEDIA_INPUT_FORMATS });
-  const track = await input.getPrimaryAudioTrack();
+  let track: Awaited<ReturnType<Input['getPrimaryAudioTrack']>>;
+  let trackDurationSec: number;
+  try {
+    track = await input.getPrimaryAudioTrack();
+    trackDurationSec = (await track?.computeDuration()) ?? 0;
+  } catch (err: unknown) {
+    input.dispose();
+    throw err;
+  }
   if (!track) {
     input.dispose();
     return null;
   }
-  const trackDurationSec = await track.computeDuration();
   const sourceRate = track.sampleRate;
   const channels = Math.min(2, Math.max(1, track.numberOfChannels));
   const startSec = Math.max(0, options.startSec ?? 0);
@@ -158,7 +162,6 @@ export async function openMediaAudio(
         full.set(ch.subarray(0, room));
         return full;
       });
-      emitted += room;
       yield padded;
     }
   }
@@ -167,9 +170,7 @@ export async function openMediaAudio(
     sampleRate: MEDIA_FX_SAMPLE_RATE,
     channels,
     frames,
-    durationSec,
     trackDurationSec,
-    sourceSampleRate: sourceRate,
     open,
     // The same Input has already indexed the file for the audio track.
     mediaDuration: async () => Math.max(trackDurationSec, await input.computeDuration()),

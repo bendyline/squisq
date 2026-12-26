@@ -33,8 +33,8 @@ export interface EndpointHit {
 }
 
 export interface DrawingConnectOptions {
-  /** Endpoint handle (of the selected connector) near `point`, if any. */
-  endpointAt?: (point: { x: number; y: number }) => EndpointHit | null;
+  /** Endpoint handle (of the selected connector) near `point` at this zoom, if any. */
+  endpointAt?: (point: { x: number; y: number }, scale: number) => EndpointHit | null;
   /** Commit an endpoint re-target. */
   onRetarget?: (connectorId: string, end: 'from' | 'to', newTargetId: string) => void;
 }
@@ -136,7 +136,7 @@ export function createDrawingConnectTool(options: DrawingConnectOptions = {}): S
       const v = ctx.screenToViewport(sx, sy);
 
       // Endpoint handle of the selected connector → re-target gesture.
-      const ep = options.endpointAt?.(v);
+      const ep = options.endpointAt?.(v, ctx.transform.scale);
       if (ep) {
         const fixedBox = shapeBox(ctx, ep.fixedShapeId);
         if (!fixedBox) return;
@@ -205,6 +205,16 @@ export function createDrawingConnectTool(options: DrawingConnectOptions = {}): S
       } else {
         options.onRetarget?.(finished.connectorId, finished.end, finished.hovered);
       }
+    },
+
+    onKeyDown(e) {
+      if (e.key !== 'Escape' || !drag) return;
+      drag = null;
+      e.preventDefault();
+    },
+
+    onPointerCancel() {
+      drag = null;
     },
 
     renderOverlay(): JSX.Element | null {

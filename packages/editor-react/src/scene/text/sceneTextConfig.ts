@@ -2,7 +2,7 @@
  * Configuration a Scene host (diagram / drawing / layout widget) supplies
  * so the shared inline text editor knows how to read and write the text of
  * a given layer. The Scene owns the editing UI (overlay + positioning);
- * the host owns persistence (markdown heading vs. layout JSON blob).
+ * the host owns persistence (a label in the source vs. a layout child's body).
  */
 
 import type { TextStyle } from '@bendyline/squisq/schemas';
@@ -48,7 +48,7 @@ export interface SceneTextEditConfig {
   commit: (editableId: string, content: { html: string; text: string }) => void;
   /**
    * Toolbar capability gate: `inline` = marks only; `block` = marks + lists +
-   * blockquote (no headings, for layout textboxes); `rich` = also headings.
+   * blockquote (no headings, for layout textboxes).
    */
-  level: SceneTextLevel;
+  level: Exclude<SceneTextLevel, 'rich'>;
 }

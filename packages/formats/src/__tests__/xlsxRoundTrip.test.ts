@@ -17,7 +17,7 @@ import { validateMarkdownSource } from '@bendyline/squisq/doc';
 import { NS_R, NS_SML, REL_OFFICE_DOCUMENT } from '../ooxml/namespaces';
 import { createPackage } from '../ooxml/writer';
 import { xmlDeclaration } from '../ooxml/xmlUtils';
-import { xlsxToMarkdownDoc } from '../xlsx/import';
+import { xlsxToCellGrids, xlsxToMarkdownDoc } from '../xlsx/import';
 import { markdownDocToXlsx } from '../xlsx/export';
 
 const REL_WORKSHEET =
@@ -133,6 +133,48 @@ describe('XLSX round trip', () => {
 
     const rebuilt = await markdownDocToXlsx(parseMarkdown(stringifyMarkdown(firstDoc)));
     expect(formulasOf(await xlsxToMarkdownDoc(rebuilt))).toEqual(['B', 'C', 'D', '=C5*2', '=C6*2']);
+  });
+
+  it('keeps the formula and the superscript of a caption cell', async () => {
+    const pkg = createPackage();
+    pkg.addPart(
+      'xl/workbook.xml',
+      `${xmlDeclaration()}<workbook xmlns="${NS_SML}" xmlns:r="${NS_R}">` +
+        `<sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      'application/xml',
+    );
+    const table = (left: string, right: string) => [
+      `${str(`${left}2`, 'Region')}${str(`${right}2`, 'Total')}`,
+      `${str(`${left}3`, 'North')}${str(`${right}3`, 'ok')}`,
+    ];
+    const [headA, bodyA] = table('A', 'B');
+    const [headD, bodyD] = table('D', 'E');
+    pkg.addPart(
+      'xl/worksheets/sheet1.xml',
+      `${xmlDeclaration()}<worksheet xmlns="${NS_SML}"><sheetData>` +
+        `<row r="1"><c r="A1" t="str"><f>"Q3 "&amp;"Revenue"</f><v>Q3 Revenue</v></c>` +
+        `<c r="D1" t="inlineStr"><is><r><t>Costs</t></r>` +
+        `<r><rPr><vertAlign val="superscript"/></rPr><t>1</t></r></is></c></row>` +
+        `<row r="2">${headA}${headD}</row><row r="3">${bodyA}${bodyD}</row>` +
+        `</sheetData></worksheet>`,
+      'application/xml',
+    );
+    pkg.addRelationship('xl/workbook.xml', {
+      id: 'rId1',
+      type: REL_WORKSHEET,
+      target: 'worksheets/sheet1.xml',
+    });
+    pkg.addRelationship('', { id: 'rId1', type: REL_OFFICE_DOCUMENT, target: 'xl/workbook.xml' });
+
+    const markdown = stringifyMarkdown(await xlsxToMarkdownDoc(await pkg.toArrayBuffer()));
+    expect(markdown).toContain('## Q3 Revenue {[');
+    expect(markdown).toContain('## Costs<sup>1</sup> {[');
+
+    const rebuilt = await markdownDocToXlsx(parseMarkdown(markdown));
+    const cells = (await xlsxToCellGrids(rebuilt)).sheets[0]!.cells[0]!;
+    expect(cells[0]).toMatchObject({ text: 'Q3 Revenue', formula: '"Q3 "&"Revenue"' });
+    expect(cells[3]!.richText?.map((node) => node.type)).toEqual(['text', 'superscript']);
+    expect(stringifyMarkdown(await xlsxToMarkdownDoc(rebuilt))).toBe(markdown);
   });
 
   it('emits annotations the document validator accepts', async () => {

@@ -1,8 +1,9 @@
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { describe, expect, it } from 'vitest';
-import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
+import { markdownToTiptap } from '../tiptapBridge';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
+import { throughEditor } from './testEditors';
 
 /**
  * Code-fence round-trip through a REAL tiptap editor.
@@ -15,32 +16,20 @@ import { HeadingWithTemplate } from '../TemplateAnnotation';
  * `getHTML()` output so that shape can never regress unnoticed.
  */
 
-function roundTripThroughEditor(md: string): string {
-  const editor = new Editor({
-    extensions: [
-      StarterKit.configure({
-        heading: false,
-        codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
-      }),
-      HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-    ],
-    content: markdownToTiptap(md),
-  });
-  const html = editor.getHTML();
-  editor.destroy();
-  return tiptapToMarkdown(html);
-}
+const EXTENSIONS = [
+  StarterKit.configure({
+    heading: false,
+    codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
+  }),
+  HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
+];
+
+const roundTripThroughEditor = (md: string) => throughEditor(md, EXTENSIONS);
 
 describe('code fences through a real editor (getHTML → markdown)', () => {
   it('emits class="squisq-code-block" on <pre> (the shape the serializer must accept)', () => {
     const editor = new Editor({
-      extensions: [
-        StarterKit.configure({
-          heading: false,
-          codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
-        }),
-        HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      ],
+      extensions: EXTENSIONS,
       content: markdownToTiptap('```js\nconst x = 1;\n```\n'),
     });
     const html = editor.getHTML();

@@ -78,7 +78,6 @@ export interface FlashcardViewProps {
 
 /** How a person rates a basic card once its answer shows. */
 export type FlashcardRating = 'again' | 'got-it';
-type CardRating = FlashcardRating;
 
 /**
  * The card an event is about. `id` lasts: a study card's key stays the same
@@ -247,6 +246,7 @@ function FaceBlock({
       {!visualBlock && block.contents && block.contents.length > 0 && (
         <MarkdownRenderer
           nodes={block.contents}
+          basePath={basePath}
           theme={theme}
           showCodeCopyButton={showCodeCopyButton}
           onCopyCode={onCopyCode}
@@ -308,10 +308,6 @@ function shuffled<T>(values: readonly T[], seed: string): T[] {
   return new SeededRandom(hashString(seed) || 1).shuffled(values);
 }
 
-function ChoiceContent(props: Omit<FaceContentProps, 'face'> & { choice: FlashcardChoice }) {
-  return <FaceContent {...props} face={props.choice.content} />;
-}
-
 /** What a reveal adds to the card, in document order. */
 const REVEALED_PARTS =
   '.squisq-flashcards__answer, .squisq-flashcards__feedback, .squisq-flashcards__explanation';
@@ -336,6 +332,13 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
     target instanceof Element &&
     !!target.closest('button, a, input, select, textarea, [contenteditable="true"]')
   );
+}
+
+/** Whether a key was pressed in an open menu or dialog that is not the deck's own. */
+function isInOtherLayer(target: EventTarget | null, deck: Element | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const layer = target.closest('[role="menu"], [role="dialog"], [aria-modal="true"]');
+  return !!layer && !layer.contains(deck);
 }
 
 export function FlashcardView({
@@ -382,7 +385,7 @@ export function FlashcardView({
   const [cardIndex, setCardIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
-  const [ratings, setRatings] = useState<Record<string, CardRating>>({});
+  const [ratings, setRatings] = useState<Record<string, FlashcardRating>>({});
   const [retryIds, setRetryIds] = useState<string[] | null>(null);
   const cardViewportRef = useRef<HTMLElement>(null);
   const [deckElement, setDeckElement] = useState<HTMLDivElement | null>(null);
@@ -393,15 +396,14 @@ export function FlashcardView({
       shuffleEnabled ? shuffled(deck.cards, `${doc.articleId}:${sessionSeed}`) : [...deck.cards],
     [deck.cards, doc.articleId, sessionSeed, shuffleEnabled],
   );
-  const sessionCards = useMemo(
-    () =>
-      retryIds
-        ? retryIds
-            .map((id) => orderedCards.find((card) => card.id === id))
-            .filter((card): card is Flashcard => !!card)
-        : orderedCards,
-    [orderedCards, retryIds],
-  );
+  const sessionCards = useMemo(() => {
+    const retryCards = (retryIds ?? [])
+      .map((id) => orderedCards.find((card) => card.id === id))
+      .filter((card): card is Flashcard => !!card);
+    // A changed deck renders once before the effect below resets the session,
+    // and may hold none of the missed cards.
+    return retryCards.length > 0 ? retryCards : orderedCards;
+  }, [orderedCards, retryIds]);
   const currentCard = sessionCards[cardIndex];
   const finished = sessionCards.length > 0 && cardIndex >= sessionCards.length;
   // The choices in the order shown: what the number keys pick from.
@@ -412,7 +414,7 @@ export function FlashcardView({
   );
   /** Tell the host the session is over, once, from the handler that ends it. */
   const complete = useCallback(
-    (finalRatings: Record<string, CardRating>) => {
+    (finalRatings: Record<string, FlashcardRating>) => {
       const handler = callbacks.current.onComplete;
       if (!handler) return;
       const results = sessionCards.map((card) => ({
@@ -549,7 +551,7 @@ export function FlashcardView({
   );
 
   const rate = useCallback(
-    (rating: CardRating) => {
+    (rating: FlashcardRating) => {
       if (!currentCard) return;
       const next = { ...ratings, [currentCard.id]: rating };
       setRatings(next);
@@ -569,6 +571,8 @@ export function FlashcardView({
   const handleShortcut = useCallback(
     (event: KeyboardEvent | ReactKeyboardEvent<HTMLDivElement>) => {
       if (event.defaultPrevented || isInteractiveTarget(event.target)) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (globalKeyboardShortcuts && isInOtherLayer(event.target, deckElement)) return;
       if (/^[1-9]$/.test(event.key) && currentCard?.kind === 'multiple-choice' && !revealed) {
         const choice = choices[Number(event.key) - 1];
         if (choice) {
@@ -577,6 +581,8 @@ export function FlashcardView({
         }
         return;
       }
+      // Checked after the digits, which some keyboards type with Shift.
+      if (event.shiftKey) return;
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
         previousCard();
@@ -585,7 +591,16 @@ export function FlashcardView({
         nextCard();
       }
     },
-    [choices, choose, currentCard, nextCard, previousCard, revealed],
+    [
+      choices,
+      choose,
+      currentCard,
+      deckElement,
+      globalKeyboardShortcuts,
+      nextCard,
+      previousCard,
+      revealed,
+    ],
   );
 
   useEffect(() => {
@@ -630,6 +645,7 @@ export function FlashcardView({
     restart();
   };
   const retryMissed = () => {
+    if (missedIds.length === 0) return;
     setRetryIds(missedIds);
     resetPosition();
   };
@@ -750,7 +766,7 @@ export function FlashcardView({
     <button
       type="button"
       className="squisq-flashcards__button"
-      disabled={cardIndex === 0 && !revealed}
+      disabled={!controls.canGoBack}
       onClick={previousCard}
       aria-keyshortcuts="ArrowLeft"
       title="Previous (←)"
@@ -760,9 +776,7 @@ export function FlashcardView({
   );
   const progressBar = (
     <div className="squisq-flashcards__progress" aria-hidden="true">
-      <span
-        style={{ width: `${((cardIndex + (revealed ? 1 : 0)) / sessionCards.length) * 100}%` }}
-      />
+      <span style={{ width: `${controls.progress * 100}%` }} />
     </div>
   );
   const ratingButtons = [
@@ -873,7 +887,7 @@ export function FlashcardView({
                   <span className="squisq-flashcards__choice-key" aria-hidden="true">
                     {index + 1}
                   </span>
-                  <ChoiceContent {...faceProps} choice={choice} />
+                  <FaceContent {...faceProps} face={choice.content} />
                 </button>
               );
             })}

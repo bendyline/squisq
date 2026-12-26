@@ -1,8 +1,8 @@
 /**
  * Materialize `{[dataTable src=…]}` sidecar references into inline markdown
- * tables — the FULL data, not the bounded preview. Used by exports that
- * embed values (XLSX: a src-referenced block would otherwise contribute no
- * table and silently vanish from the workbook).
+ * tables. XLSX and CSV embed every row (a src-referenced block would otherwise
+ * contribute no table and silently vanish from the workbook); documents and
+ * plain pages pass `maxRows` for a bounded preview.
  *
  * Never throws: a missing container, unreadable file, or absent reader
  * degrades to an `onWarning` message and the reference block is left as-is
@@ -24,11 +24,12 @@ import type {
 } from '@bendyline/squisq/markdown';
 import { defaultDataReaders } from './readers.js';
 
-function tableRow(cells: string[]): MarkdownTableRow {
+function tableRow(cells: string[], isHeader = false): MarkdownTableRow {
   return {
     type: 'tableRow',
     children: cells.map((value) => ({
       type: 'tableCell',
+      ...(isHeader ? { isHeader } : {}),
       children: value ? [{ type: 'text', value }] : [],
     })),
   };
@@ -155,7 +156,7 @@ export async function materializeDataReferences(
       const table = await pending;
       const mdTable: MarkdownTable = {
         type: 'table',
-        children: [tableRow(table.headers), ...table.rows.map(tableRow)],
+        children: [tableRow(table.headers, true), ...table.rows.map((row) => tableRow(row))],
       };
       children.push(mdTable);
       if (table.totalRows > table.rows.length) {

@@ -37,8 +37,12 @@
  */
 
 import type { RecorderSaveResult } from './RecorderModal.js';
+import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { buildDualClipInsertion } from './dualClipInsertion.js';
-import { markdownFencedCodeLineMask } from '../markdownCodeFence.js';
+import {
+  isNarrationLine,
+  narrationAnnotationLine,
+} from '../teleprompter/recording/insertPreamble.js';
 
 /** Preview width for the full-frame overlay clip, matching the dual-clip screen tag. */
 const OVERLAY_WIDTH = 480;
@@ -46,10 +50,6 @@ const OVERLAY_WIDTH = 480;
 /** Round seconds to 2 dp for a time attribute (`parseTimeSeconds` takes unsigned decimals). */
 function fmtSeconds(n: number): string {
   return String(Math.round(Math.max(0, n) * 100) / 100);
-}
-
-function quoteSrc(path: string): string {
-  return /[\s"']/.test(path) ? `"${path.replace(/"/g, '\\"')}"` : path;
 }
 
 /**
@@ -69,29 +69,6 @@ export function documentNarrationVideoTag(src: string, duration: number): string
   );
 }
 
-/** The document-anchored annotation for an audio-only take. */
-export function documentNarrationAudioTag(src: string): string {
-  return `{[audio src=${quoteSrc(src)} anchor=document]}`;
-}
-
-/**
- * `TiptapVideo` node attrs equivalent to {@link documentNarrationVideoTag},
- * for inserting into the WYSIWYG surface rather than the raw source.
- */
-export function documentNarrationVideoAttrs(
-  src: string,
-  duration: number,
-): Record<string, unknown> {
-  return {
-    src,
-    controls: true,
-    width: OVERLAY_WIDTH,
-    placement: 'overlay',
-    lockToBlock: false,
-    clipEnd: Number(fmtSeconds(duration)),
-  };
-}
-
 /**
  * The markdown line(s) a save contributes, in emission order. Multiple lines
  * are written blank-separated so each is its own markdown block (which is what
@@ -101,16 +78,12 @@ export function buildDocumentNarrationTags(result: RecorderSaveResult): string[]
   const dual = buildDualClipInsertion(result);
   // Screen first: DOM order is z-order, so the camera bubble sits on top.
   if (dual) return [dual.screenTag, dual.cameraTag];
-  if (result.mediaKind === 'audio') return [documentNarrationAudioTag(result.relativePath)];
+  if (result.mediaKind === 'audio') return [narrationAnnotationLine(result.relativePath)];
   return [documentNarrationVideoTag(result.relativePath, result.duration)];
 }
 
 // ── Source placement ───────────────────────────────────────────────
 
-/** Any media annotation for the `audio` kind, whatever its attributes. */
-const AUDIO_ANNOTATION_LINE = /^\{\[audio\s[^\]]*\]\}\s*$/;
-/** `anchor=document`, tolerating quoted forms and any attribute order. */
-const DOCUMENT_ANCHOR = /\banchor=(?:"document"|'document'|document)(?:\s|\]|$)/;
 /** A standalone `<video …></video>` line carrying an explicit scheduled placement. */
 const SCHEDULED_VIDEO_LINE = /^<video\s[^>]*data-squisq-video-placement="[^"]+"[^>]*><\/video>\s*$/;
 /** The unlock flag that makes a scheduled video document-anchored. */
@@ -123,33 +96,37 @@ const UNLOCKED = /\bdata-squisq-video-lock-to-block="(?:false|0)"/;
  * tag it wrote and let the next take stack a second document track.
  */
 function isDocumentNarrationLine(line: string): boolean {
-  if (AUDIO_ANNOTATION_LINE.test(line)) return DOCUMENT_ANCHOR.test(line);
-  return SCHEDULED_VIDEO_LINE.test(line) && UNLOCKED.test(line);
+  return isNarrationLine(line) || (SCHEDULED_VIDEO_LINE.test(line) && UNLOCKED.test(line));
 }
 
 /**
  * Line index (0-based) where the first block's body begins: just after the
- * document's first heading, skipping frontmatter and fenced code.
- *
- * With no heading at all the whole document is one heading-less preamble
- * block, so its body starts right after the frontmatter.
+ * heading a document opens with. Text before the first heading is a block of
+ * its own, so any other document starts right after the frontmatter.
  */
 export function firstBlockBodyLine(lines: string[]): number {
-  let start = 0;
-  if (lines[0]?.trim() === '---') {
-    for (let i = 1; i < lines.length; i++) {
-      if (lines[i].trim() === '---') {
-        start = i + 1;
-        break;
-      }
-    }
+  const [first] = parseMarkdown(lines.join('\n')).children;
+  return first?.type === 'heading' ? first.position!.end.line : frontmatterEndLine(lines);
+}
+
+function frontmatterEndLine(lines: string[]): number {
+  if (lines[0]?.trim() !== '---') return 0;
+  return lines.findIndex((line, i) => i > 0 && line.trim() === '---') + 1;
+}
+
+/** Drop the run of narration lines at `at`, leaving one blank line before what follows it. */
+function removeNarrationRun(lines: string[], at: number): void {
+  let scan = at;
+  let removeEnd = at;
+  for (;;) {
+    while (scan < lines.length && lines[scan].trim() === '') scan++;
+    if (scan >= lines.length || !isDocumentNarrationLine(lines[scan])) break;
+    scan++;
+    removeEnd = scan;
   }
-  const fenced = markdownFencedCodeLineMask(lines.join('\n'));
-  for (let i = start; i < lines.length; i++) {
-    if (fenced[i]) continue;
-    if (/^#{1,6}\s/.test(lines[i])) return i + 1;
-  }
-  return start;
+  if (removeEnd === at) return;
+  while (removeEnd < lines.length && lines[removeEnd].trim() === '') removeEnd++;
+  lines.splice(at, removeEnd - at, ...(removeEnd < lines.length ? [''] : []));
 }
 
 /**
@@ -163,24 +140,10 @@ export function insertDocumentNarration(source: string, tags: string[]): string 
   if (tags.length === 0) return source;
   const lines = source.split('\n');
   const insertAt = firstBlockBodyLine(lines);
-
-  // Consume the run of narration lines already sitting at the insertion point
-  // (blank lines between them allowed), plus the blank that trails it, so a
-  // retake is byte-idempotent instead of accumulating gaps.
-  let scan = insertAt;
-  let removeEnd = insertAt;
-  for (;;) {
-    while (scan < lines.length && lines[scan].trim() === '') scan++;
-    if (scan >= lines.length || !isDocumentNarrationLine(lines[scan])) break;
-    scan++;
-    removeEnd = scan;
-  }
-  if (removeEnd > insertAt) {
-    // Splice from `insertAt` so leading blanks go too and the re-inserted run
-    // lands with normalized spacing.
-    while (removeEnd < lines.length && lines[removeEnd].trim() === '') removeEnd++;
-    lines.splice(insertAt, removeEnd - insertAt);
-  }
+  // The previous take still follows the first heading when text was added above it.
+  const heading = parseMarkdown(source).children.find((node) => node.type === 'heading');
+  if (heading) removeNarrationRun(lines, heading.position!.end.line);
+  removeNarrationRun(lines, insertAt);
 
   const inserted: string[] = [];
   for (const tag of tags) {

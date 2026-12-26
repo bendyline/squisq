@@ -157,6 +157,10 @@ function hasAuthoredData(block: Block): boolean {
   return provided('headers') || provided('rows');
 }
 
+function errorReason(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function isEligible(block: Block): block is Block & { templateOverrides: Record<string, string> } {
   return (
     !!block.templateOverrides?.src &&
@@ -169,8 +173,8 @@ function isEligible(block: Block): block is Block & { templateOverrides: Record<
  *
  * - Author data wins: blocks that already carry `headers`/`rows` (data fence,
  *   `{[…]}` params) are left untouched.
- * - Failures never throw: a missing file, unknown extension, or reader error
- *   becomes a diagnostic and the block is left as-is — its body link still
+ * - Failures never throw: a missing or unreadable file, unknown extension, or
+ *   reader error becomes a diagnostic and the block is left as-is — its body link still
  *   renders in every projection.
  * - Identity short-circuit: when no block changed, the input doc object is
  *   returned unchanged.
@@ -194,7 +198,7 @@ export async function resolveDataReferences(
   const readCached = (path: string): Promise<ArrayBuffer | null> => {
     let pending = fileCache.get(path);
     if (!pending) {
-      pending = container.readFile(path).catch(() => null);
+      pending = container.readFile(path);
       fileCache.set(path, pending);
     }
     return pending;
@@ -236,7 +240,18 @@ export async function resolveDataReferences(
       });
     }
 
-    const bytes = await readCached(src);
+    let bytes: ArrayBuffer | null;
+    try {
+      bytes = await readCached(src);
+    } catch (err: unknown) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'data-src-parse',
+        message: `Block "${block.id}": could not read "${src}": ${errorReason(err)}`,
+        blockId: block.id,
+      });
+      return null;
+    }
     if (!bytes) {
       diagnostics.push({
         severity: 'warning',
@@ -285,7 +300,7 @@ export async function resolveDataReferences(
       }
       table = await pending;
     } catch (err: unknown) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = errorReason(err);
       const sheetMiss = /sheet|worksheet/i.test(reason) && WORKBOOK_EXTENSIONS.has(ext);
       diagnostics.push({
         severity: sheetMiss ? 'warning' : 'error',

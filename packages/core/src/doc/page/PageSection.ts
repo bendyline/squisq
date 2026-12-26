@@ -107,7 +107,10 @@ export interface PageSection {
   kind: PageSectionKind;
   /** Layout variant within the kind (e.g. quote-band: plain|display|full-bleed|editorial). */
   variant?: string;
-  /** Source block id ('' for the synthesized cover hero). */
+  /**
+   * Source block id; 'cover' for the synthesized cover hero. A heading can
+   * have that id too, so recognize the cover by `source === 'cover'`.
+   */
   blockId: string;
   /** Canonical source template id (post-alias); absent for prose/cover/authored. */
   template?: string;

@@ -28,10 +28,6 @@ export interface ReadingTimeOptions {
 
 /**
  * Estimate silent reading time for a block of text.
- *
- * @param text - The text to estimate
- * @param options - Optional configuration
- * @returns Word count + time estimate
  */
 export function estimateReadingTime(
   text: string,
@@ -71,10 +67,6 @@ export interface NarrationTimeOptions {
  *
  * Unlike silent reading, this accounts for numbers being spoken as
  * multiple words and pauses at commas.
- *
- * @param text - The text to estimate
- * @param options - Optional configuration
- * @returns Spoken word equivalents + time estimate
  */
 export function estimateNarrationTime(
   text: string,

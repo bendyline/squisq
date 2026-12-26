@@ -7,11 +7,11 @@
  * block can be shown in isolation and edits spliced back into the parent.
  *
  * A block runs from its heading line through the character just before the
- * next heading at ANY depth (or EOF). Sub-headings therefore start their own
- * slices — they are NOT folded into their parent — which matches the
- * "don't see child blocks" requirement and the `slicePastHeading` boundary
- * in `blockSlice.ts`. Ranges are half-open `[startOffset, endOffset)` and
- * line-aligned, so trailing blank lines stay with the current block and
+ * next heading that starts a slice (or EOF). Sub-headings start their own
+ * slices; an accessory heading (a slide summary) and the headings under it do
+ * not, and stay in the section above. Ranges are half-open
+ * `[startOffset, endOffset)` and line-aligned, so trailing blank lines stay
+ * with the current block and
  * `spliceBlock(src, range, getBlockSlices(src)[i].text) === src` for every i.
  *
  * These are pure functions over a markdown string — no React, no editor
@@ -53,8 +53,8 @@ function makeSlice(source: string, startOffset: number, endOffset: number): Bloc
  * - With no headings, the entire post-frontmatter body is a single slice
  *   (so an empty or heading-less document still shows one editable card).
  * - With headings, a leading preamble slice is included only when the text
- *   before the first heading has non-whitespace content. Each heading then
- *   yields one slice spanning up to the next heading (any depth) or EOF.
+ *   before the first heading has non-whitespace content. Each heading, except
+ *   accessory headings and those under them, then yields one slice.
  *
  * Frontmatter is never part of any slice — slices start at the body offset.
  */

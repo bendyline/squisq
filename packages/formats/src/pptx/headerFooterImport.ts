@@ -33,7 +33,7 @@ type ChromeShape =
   | { kind: 'placeholder'; type: string };
 
 /** Whether a slide shape is header/footer chrome, and which. */
-export function classifyChromeShape(sp: Element): ChromeShape | null {
+function classifyChromeShape(sp: Element): ChromeShape | null {
   const name = sp.getElementsByTagNameNS(NS_PML, 'cNvPr')[0]?.getAttribute('name') ?? '';
   const zone = SQUISQ_ZONE.exec(name);
   if (zone) {
@@ -57,7 +57,7 @@ function fieldPlaceholder(type: string): string | null {
 }
 
 /** A shape's text as header/footer source: fields as placeholders, text escaped. */
-export function chromeShapeSource(sp: Element): string {
+function chromeShapeSource(sp: Element): string {
   const paragraphs = sp.getElementsByTagNameNS(NS_DRAWINGML, 'p');
   const parts: string[] = [];
   for (let p = 0; p < paragraphs.length; p++) {
@@ -100,8 +100,8 @@ export class SlideChromeCollector {
 
   /**
    * The header and footer source. `numberedSlides` is how many slides the
-   * deck numbers (its slide count, less a cover numbered 0): a literal number
-   * equal to it on every slide is the page count, `{[pages]}`.
+   * deck numbers (its slide count, less a cover numbered 0), by which
+   * {@link withPageCount} finds the page count in Squisq's own zones.
    */
   result(slideCount: number, numberedSlides: number): { header?: string; footer?: string } {
     const squisq = this.records.filter((r) => r.shape.kind === 'squisq');

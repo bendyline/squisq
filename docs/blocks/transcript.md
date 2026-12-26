@@ -19,8 +19,8 @@ back-and-forth, [Quote](quote.md) or [Pull Quote](pullQuote.md) reads better.
 ## How it reads your section
 
 - **Heading** — the speaker's name, unless you set `speaker=`.
-- **`text=`** — the message in the bubble. The bubble grows with the text, up to about seven
-  lines.
+- **`text=`** — the message in the bubble. The bubble grows with the text; a long message steps its
+  type down, and past what the slide holds it ends in an ellipsis.
 - **`speakerImage=`** — the avatar. Without one, the speaker gets a circle with their initials, so
   a transcript never depends on having pictures.
 - **Body** — the message, when `text=` is absent: the block's blockquote, or else its paragraphs.

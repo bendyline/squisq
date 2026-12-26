@@ -9,8 +9,8 @@
  * definition into the doc's `customTemplates` so the doc remains
  * self-sufficient (the markdown file ships with everything it needs).
  *
- * Safe to import in SSR / Node — gracefully no-ops when
- * `localStorage` is unavailable.
+ * Safe to import in SSR / Node — reads return an empty library when
+ * `localStorage` is unavailable, and a save there throws.
  */
 
 import {
@@ -23,7 +23,8 @@ export const LIBRARY_STORAGE_KEY = 'squisq:custom-template-library';
 interface LibraryPayload {
   /** Schema version for forward-compatibility. */
   version: 1;
-  templates: CustomTemplateDefinition[];
+  /** As stored. Entries this version cannot read are kept, and are not listed. */
+  templates: unknown[];
 }
 
 function safeStorage(): Storage | null {
@@ -45,7 +46,7 @@ function readPayload(): LibraryPayload {
     if (!raw) return { version: 1, templates: [] };
     const parsed = JSON.parse(raw) as Partial<LibraryPayload>;
     if (parsed && Array.isArray(parsed.templates)) {
-      return { version: 1, templates: parsed.templates.filter(isCustomTemplateDefinition) };
+      return { version: 1, templates: parsed.templates };
     }
   } catch {
     // Corrupt payload — drop it.
@@ -53,48 +54,72 @@ function readPayload(): LibraryPayload {
   return { version: 1, templates: [] };
 }
 
-function writePayload(payload: LibraryPayload): void {
+/** Whether the payload was stored. Site storage can be full or blocked. */
+function writePayload(payload: LibraryPayload): boolean {
   const storage = safeStorage();
-  if (!storage) return;
+  if (!storage) return false;
   try {
     storage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(payload));
   } catch {
-    // Quota exceeded or storage disabled — best-effort write.
+    return false;
   }
+  for (const listener of listeners) listener();
+  return true;
 }
+
+// A browser sends its `storage` event only to the other tabs.
+const listeners = new Set<() => void>();
+
+/** Call `listener` after the library changes, in this tab or another. Returns the unsubscribe. */
+export function subscribeLibraryTemplates(listener: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === LIBRARY_STORAGE_KEY) listener();
+  };
+  listeners.add(listener);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+/** Whether a stored entry is the readable template of that name. */
+const isNamed = (entry: unknown, name: string) =>
+  isCustomTemplateDefinition(entry) && entry.name === name;
 
 /** Return every template currently in the user's library, sorted by label. */
 export function listLibraryTemplates(): CustomTemplateDefinition[] {
-  const { templates } = readPayload();
-  return templates.slice().sort((a, b) => a.label.localeCompare(b.label));
+  return readPayload()
+    .templates.filter(isCustomTemplateDefinition)
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /**
  * Insert or replace a library template (matched by `name`). Returns
  * the persisted list so callers can update their state without
- * re-reading.
+ * re-reading. Throws, with a message for the user, when the browser does
+ * not store it.
  */
 export function saveLibraryTemplate(def: CustomTemplateDefinition): CustomTemplateDefinition[] {
   const payload = readPayload();
-  const idx = payload.templates.findIndex((t) => t.name === def.name);
+  const idx = payload.templates.findIndex((entry) => isNamed(entry, def.name));
   if (idx >= 0) {
     payload.templates[idx] = def;
   } else {
     payload.templates.push(def);
   }
-  writePayload(payload);
-  return payload.templates.slice().sort((a, b) => a.label.localeCompare(b.label));
+  if (!writePayload(payload)) {
+    throw new Error(
+      'The layout was not saved to your library: browser storage for this site is full or blocked.',
+    );
+  }
+  return listLibraryTemplates();
 }
 
 /** Remove a library template by name. Returns the updated list. */
 export function deleteLibraryTemplate(name: string): CustomTemplateDefinition[] {
   const payload = readPayload();
-  payload.templates = payload.templates.filter((t) => t.name !== name);
+  payload.templates = payload.templates.filter((entry) => !isNamed(entry, name));
   writePayload(payload);
-  return payload.templates.slice().sort((a, b) => a.label.localeCompare(b.label));
-}
-
-/** Wipe the entire library — useful for tests and "reset" affordances. */
-export function clearLibrary(): void {
-  writePayload({ version: 1, templates: [] });
+  return listLibraryTemplates();
 }

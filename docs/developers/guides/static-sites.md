@@ -51,7 +51,8 @@ reads as that section's template.
 | `icons`             | `Map<string, PlainHtmlIcon>`         | Inline icons as SVG outlines, from `prepareMarkdownDocForPlainHtml` (see below)                |
 
 URLs not in `links` or `images` pass through unchanged. Without a theme the page gets a plain
-default stylesheet.
+default stylesheet. A heading written with an id (`## Install {#install}`) keeps it, so a
+`#install` link reaches it, from this page or another.
 
 ## Diagrams, charts, and data tables
 
@@ -155,7 +156,9 @@ const html = applyHtmlPageTemplate(
 `markdownDocToPlainHtmlParts` takes the same options as `markdownDocToPlainHtml` but returns the
 pieces instead of a page: `bodyHtml`, `title`, and `featureHeadHtml` — the CSS the body's own
 constructs need (feature sections, video embeds, SVG pictures, icons) without any theme styling,
-so your stylesheet stays in charge.
+so your stylesheet stays in charge. A document's `squisq-header` and `squisq-footer` come
+separately, as `headerHtml` and `footerHtml` (`''` when it has none). They are not in `bodyHtml`,
+so join them to it, or place them elsewhere in your page, if you want them shown.
 
 `applyHtmlPageTemplate(template, content, options?)` fills the template:
 
@@ -349,7 +352,8 @@ The documentation you're reading is a larger version of this script:
 
 When the pages link to each other, the bundle exporters do the crawling for you. Give one an entry
 document and two read functions; it follows every relative `.md` link, renders each page, rewrites
-the links to `.html`, collects the images, and returns everything as a ZIP `Blob`:
+the links to `.html`, collects the pictures, audio and video, and returns everything as a ZIP
+`Blob`:
 
 ```ts
 import { readFile, writeFile } from 'node:fs/promises';
@@ -375,19 +379,22 @@ await writeFile('site.zip', new Uint8Array(await zip.arrayBuffer()));
 | ------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `entryPath`                           | The first document, relative to your root                                                     |
 | `readDocument`                        | Returns a document's Markdown text, or `null` when it doesn't exist                           |
-| `readBinary`                          | Returns an image's bytes, or `null`                                                           |
+| `readBinary`                          | Returns the bytes of a picture, clip or data file, or `null`                                  |
 | `title`                               | Title for the entry page; other pages use their frontmatter `title`, top heading, or filename |
 | `theme` / `themeId` / `themeRegistry` | One theme for every page                                                                      |
 | `entryAsIndex`                        | Write the entry as `index.html` (and point links to it there)                                 |
-| `maxDepth`                            | How many links deep to follow (default unlimited; cycles are handled)                         |
+| `maxDepth`                            | How many links deep to follow (default unlimited); a link past it keeps its `.md` address     |
+| `icons`                               | Inline icons as SVG outlines for every page, as above                                         |
 
 The crawl stays inside the entry document's folder: links that climb above it aren't followed.
 Images keep their relative paths, SVG images are written as Squisq's sanitized version, and linked
-data files (`.csv`, `.tsv`, `.xlsx`, `.parquet`) are copied so their links still work. A document
-that can't be read stops the export with an error; a missing image doesn't.
+data files (`.csv`, `.tsv`, `.xlsx`, `.parquet`) are copied so their links still work. What a
+running header or footer refers to comes along too. The read functions get file names, not URLs: a
+link to `my%20notes.md` asks for `my notes.md`. A document that can't be read stops the export with
+an error; a missing image doesn't, and a broken or oversized SVG is left out with a console warning.
 
 `markdownDocsToHtmlBundle` is the player-backed sibling. It takes the same options (except
-`theme`; use `themeId`) plus `playerScript` (required), `mode` (`'static'`, the default, or
+`icons`, and `theme`; use `themeId`) plus `playerScript` (required), `mode` (`'static'`, the default, or
 `'slideshow'`), and `showCodeCopyButton`. It writes one shared `squisq-player.js` beside the
 pages.
 

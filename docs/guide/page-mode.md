@@ -53,7 +53,7 @@ Crews started at first light, when the tide was lowest and the stone barges coul
 - Night arrivals radio the harbor office before entering.
 ```
 
-To see it in the editor, open the **Use** view and choose **Page** from the mode menu, or set
+To see it in the editor, choose **Page** in the **View** menu, or set
 `display-mode: page` in the frontmatter. See [Display modes](display-modes.md#page).
 
 ## How blocks become sections
@@ -62,22 +62,22 @@ Every block maps to one kind of section. Tagged blocks follow their tag; untagge
 follow their content — a heading over a list becomes a list section, for example — through
 [automatic templates](markup.md#automatic-templates).
 
-| Section       | What it looks like                                    | Blocks                                                                                                          |
-| ------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Hero          | A large title, often over or beside an image          | The [cover](#the-cover), `title`, `bigText`                                                                     |
-| Banner        | A full-width chapter divider                          | `sectionHeader`                                                                                                 |
-| Prose         | The heading and its body, as written                  | `content` and plain headings, plus `topFeature`, `bottomFeature`, `mediaOnly`, `insight`, `keyPoint`, `callout` |
-| Stat band     | Large numerals with their labels                      | `statHighlight`, `comparisonBar`                                                                                |
-| Quote band    | A pull quote with its attribution                     | `quote`, `pullQuote`, `fullBleedQuote`, `transcript`, `videoPullQuote`                                          |
-| Feature split | An image beside its text                              | `leftFeature`, `rightFeature`                                                                                   |
-| Media figure  | One image or video with its caption                   | `imageWithCaption`, `videoWithCaption`                                                                          |
-| Gallery       | A grid of images                                      | `photoGrid`                                                                                                     |
-| Callout       | A boxed fact or definition                            | `factCard`, `definitionCard`                                                                                    |
-| Card grid     | Cards side by side                                    | `twoColumn`, `compare`, `groups`                                                                                |
-| Item list     | A styled list                                         | `list`                                                                                                          |
-| Timeline rail | A dated milestone                                     | `dateEvent`                                                                                                     |
-| Table         | A full-width table                                    | `dataTable`, `pairs` with labels                                                                                |
-| Canvas        | The block's slide drawing, scaled to the page's width | `diagram`, `tree`, `timeline`, `map`, `drawing`, `layout`, every chart, [custom templates](custom-templates.md) |
+| Section       | What it looks like                                    | Blocks                                                                                                              |
+| ------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Hero          | A large title, often over or beside an image          | The [cover](#the-cover), `title`, `bigText`                                                                         |
+| Banner        | A full-width chapter divider                          | `sectionHeader`                                                                                                     |
+| Prose         | The heading and its body, as written                  | `content` and plain headings, plus `topFeature`, `bottomFeature`, `mediaOnly`, `insight`, `keyPoint`, `callout`     |
+| Stat band     | Large numerals with their labels                      | `statHighlight`, `comparisonBar`, `stats`                                                                           |
+| Quote band    | A pull quote with its attribution                     | `quote`, `pullQuote`, `fullBleedQuote`, `transcript`, `videoPullQuote`                                              |
+| Feature split | An image beside its text                              | `leftFeature`, `rightFeature`                                                                                       |
+| Media figure  | One image or video with its caption                   | `imageWithCaption`, `videoWithCaption`                                                                              |
+| Gallery       | A grid of images                                      | `photoGrid` with two or more images; with fewer, a prose section                                                    |
+| Callout       | A boxed fact or definition                            | `factCard`, `definitionCard`                                                                                        |
+| Card grid     | Cards side by side                                    | `twoColumn`, `compare`, `groups`                                                                                    |
+| Item list     | A styled list                                         | `list`, `cards`, `process`, `cycle`, `layers`, `pyramid`, `funnel`, `hub`, `venn`, `matrix`, `pairs` without labels |
+| Timeline rail | A dated milestone                                     | `dateEvent`                                                                                                         |
+| Table         | A full-width table                                    | `dataTable`, `pairs` with labels                                                                                    |
+| Canvas        | The block's slide drawing, scaled to the page's width | `diagram`, `tree`, `timeline`, `map`, `drawing`, `layout`, every chart, [custom templates](custom-templates.md)     |
 
 A few things to know:
 
@@ -100,8 +100,9 @@ The hero at the top of the page is the document's **cover**, built from its open
   where you put it, so a picture in the third section appears in the hero and again in its
   section.
 
-When the document opens with a heading that only restates the cover — its title and that first
-paragraph — the heading's section is folded into the cover, so nothing appears twice:
+When the document opens with a heading that only restates the cover — its title, and under it
+that first paragraph or just the cover's image — the heading's section is folded into the cover,
+so nothing appears twice:
 
 ```markdown preview=page cover
 # Harbor Survey 2026
@@ -113,7 +114,7 @@ A season of tides, boats, and early mornings at the north breakwater.
 **1,284** vessels passed the breakwater this spring — the busiest season on record.
 ```
 
-The **Cover** switch in the Use view's toolbar turns the cover off (saved as
+The switch in the Use view's **Cover slide** menu turns the cover off (saved as
 `squisq-cover-slide: false`); the same switch controls the slideshow's cover slide.
 
 ## How themes art-direct the page
@@ -134,19 +135,19 @@ it.
 
 The built-in themes each have their own:
 
-| Theme         | Family      | Hero           | Headings                        | Backgrounds   | Accents       | Images         |
-| ------------- | ----------- | -------------- | ------------------------------- | ------------- | ------------- | -------------- |
-| Standard      | clean       | stacked        | kicker                          | alternating   | cycle         | rounded        |
-| Standard Dark | clean       | stacked        | kicker                          | tinted panels | cycle         | rounded        |
-| Documentary   | documentary | letterbox      | numbered, display size          | flat          | primary only  | letterboxed    |
-| Minimalist    | clean       | stacked        | no label, display size          | flat          | primary only  | flush          |
-| Bold          | brutalist   | oversized type | kicker, oversized, uppercase    | accent bands  | cycle         | bordered       |
-| Morning Light | soft        | split          | kicker                          | tinted panels | alternate two | rounded        |
-| Tech Dark     | terminal    | stacked        | mono tag                        | tinted panels | primary only  | bordered       |
-| Magazine      | editorial   | split          | kicker, display size            | flat          | alternate two | flush          |
-| Cinematic     | cinematic   | full-bleed     | kicker, display size, uppercase | flat          | primary only  | letterboxed    |
-| Warm Earth    | organic     | stacked        | kicker, accent underline        | tinted panels | alternate two | polaroid       |
-| Gezellig      | soft        | stacked        | kicker                          | tinted panels | alternate two | round-cornered |
+| Theme          | Family      | Hero           | Headings                        | Backgrounds   | Accents       | Images         |
+| -------------- | ----------- | -------------- | ------------------------------- | ------------- | ------------- | -------------- |
+| Standard Light | clean       | stacked        | kicker                          | alternating   | cycle         | rounded        |
+| Standard Dark  | clean       | stacked        | kicker                          | tinted panels | cycle         | rounded        |
+| Documentary    | documentary | letterbox      | numbered, display size          | flat          | primary only  | letterboxed    |
+| Minimalist     | clean       | stacked        | no label, display size          | flat          | primary only  | flush          |
+| Bold           | brutalist   | oversized type | kicker, oversized, uppercase    | accent bands  | cycle         | bordered       |
+| Morning Light  | soft        | split          | kicker                          | tinted panels | alternate two | rounded        |
+| Tech Dark      | terminal    | stacked        | mono tag                        | tinted panels | primary only  | bordered       |
+| Magazine       | editorial   | split          | kicker, display size            | flat          | alternate two | flush          |
+| Cinematic      | cinematic   | full-bleed     | kicker, display size, uppercase | flat          | primary only  | letterboxed    |
+| Warm Earth     | organic     | stacked        | kicker, accent underline        | tinted panels | alternate two | polaroid       |
+| Gezellig       | soft        | stacked        | kicker                          | tinted panels | alternate two | round-cornered |
 
 Some themes add touches of their own: Magazine gives the first prose section a drop cap and
 alternates the sides of its feature images, Documentary sets quotes in an editorial style, and Tech

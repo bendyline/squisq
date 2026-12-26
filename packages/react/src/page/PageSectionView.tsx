@@ -2,9 +2,8 @@
  * PageSectionView — dispatches one `PageSection` (from core
  * `materializePageSections`) to its HTML section component, and emits the
  * shared `<section>` chrome: kind/background/emphasis/variant classes,
- * data attributes (including the legacy `.squisq-linear-section` hook that
- * hosts and the editor's scroll-sync rely on), and the per-section accent
- * custom properties.
+ * the `.squisq-linear-section` class that the editor's print stylesheet
+ * selects, data attributes, and the per-section accent custom properties.
  */
 
 import type { CSSProperties, ReactNode } from 'react';
@@ -100,6 +99,7 @@ function sectionBody(
 
 export function PageSectionView({ entry, featureFlip, isLeadProse }: PageSectionViewProps) {
   const {
+    markdownBasePath,
     pageStyle,
     theme,
     showCodeCopyButton,
@@ -135,8 +135,12 @@ export function PageSectionView({ entry, featureFlip, isLeadProse }: PageSection
       : undefined;
   if (headingLevel !== undefined) hintAttrs['data-heading-level'] = String(headingLevel);
 
+  // A prose section writes its heading, which carries the id itself.
+  const writesHeading = section.kind === 'prose' && section.slots.title !== undefined;
+
   return (
     <section
+      id={writesHeading ? undefined : entry.block?.sourceHeading?.attributes?.id}
       className={classes.join(' ')}
       data-section-kind={section.kind}
       data-block-id={section.blockId}
@@ -151,6 +155,7 @@ export function PageSectionView({ entry, featureFlip, isLeadProse }: PageSection
           <div className="squisq-page-rich-content">
             <MarkdownRenderer
               nodes={richContent}
+              basePath={markdownBasePath}
               theme={theme}
               showCodeCopyButton={showCodeCopyButton}
               onCopyCode={onCopyCode}

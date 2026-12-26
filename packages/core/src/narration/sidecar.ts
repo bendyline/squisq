@@ -166,14 +166,8 @@ function finiteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-/**
- * A SIGNED finite number. `cameraOffsetSec` is a start *skew*, not a duration:
- * the camera and the mic are independent `MediaRecorder` pipelines whose
- * `onstart` events fire asynchronously, so an already-warm camera can begin
- * before the mic and yield a legitimately negative offset. Validating it as
- * non-negative silently DROPPED those takes' offsets on reload, and the camera
- * video then played with uncorrected skew.
- */
+// Signed: `cameraOffsetSec` is a start skew and may be negative, so do not
+// validate it as a duration; that would drop the offset on reload.
 function finiteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }

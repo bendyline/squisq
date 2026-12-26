@@ -9,6 +9,7 @@ import {
   getGeohashPath,
   geohashOverlapsBounds,
 } from '../spatial/Geohash';
+import { sampleGreatCircle } from '../spatial/GreatCircle';
 
 describe('encodeGeohash / decodeGeohash round-trip', () => {
   it('encodes and decodes Seattle', () => {
@@ -38,17 +39,23 @@ describe('encodeGeohash / decodeGeohash round-trip', () => {
 
 describe('getNeighbors', () => {
   it('returns 8 neighbors', () => {
-    const neighbors = getNeighbors('c23n');
-    expect(neighbors).toHaveLength(8);
-    neighbors.forEach((n) => expect(n).toHaveLength(4));
+    expect(getNeighbors('c23n')).toEqual(
+      ['c23p', 'c23r', 'c23q', 'c23m', 'c23j', 'c22v', 'c22y', 'c22z'], // clockwise from north
+    );
+  });
+
+  it.each(['zzzz', 'bpbp', '0000', 'upbp'])('gives a cell at a pole fewer: %s', (hash) => {
+    const neighbors = getNeighbors(hash);
+    expect(new Set(neighbors).size).toBe(neighbors.length);
+    expect(neighbors).toHaveLength(5);
+    expect(neighbors).not.toContain(hash);
+    expect(getGeohash4Neighbors(hash)).toEqual([hash, ...neighbors]);
   });
 });
 
 describe('getGeohash4Neighbors', () => {
   it('returns center + 8 neighbors (9 total)', () => {
-    const result = getGeohash4Neighbors('c23n');
-    expect(result).toHaveLength(9);
-    expect(result[0]).toBe('c23n');
+    expect(getGeohash4Neighbors('c23n')).toEqual(['c23n', ...getNeighbors('c23n')]);
   });
 
   it('returns empty array for non-4-char input', () => {
@@ -89,6 +96,28 @@ describe('getGeohashPath', () => {
       expect(h).not.toBe('c23n');
       expect(h).not.toBe('c24k');
     });
+  });
+
+  it.each([
+    ['c23nb', 'c23wz', 5, 20],
+    ['c23nbc', 'c23nv9', 6, 16],
+    ['c23nbc', 'c23ng3', 6, 9],
+    ['unpp', 'uqnp', 4, 25],
+    ['c23n', 'dr5r', 4, 177],
+    // Across the antimeridian, over a pole, and between opposite cells.
+    ['xbpb', '80h0', 4, 1],
+    ['upzz', 'bpbp', 4, 1],
+    ['s000', '2pbp', 4, 500],
+    ['f27b', 'nrez', 4, 500],
+  ])('misses no cell from %s to %s at precision %i', (from, to, precision, atLeast) => {
+    const path = getGeohashPath(from, to, precision);
+    expect(path.length).toBeGreaterThanOrEqual(atLeast);
+    expect(new Set(path).size).toBe(path.length);
+    const found = new Set([from, to, ...path]);
+    const missed = sampleGreatCircle(decodeGeohash(from), decodeGeohash(to), 20_000)
+      .map(({ lat, lng }) => encodeGeohash(lat, lng, precision))
+      .filter((cell) => !found.has(cell));
+    expect(missed).toEqual([]);
   });
 });
 

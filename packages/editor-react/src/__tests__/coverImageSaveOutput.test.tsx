@@ -1,10 +1,8 @@
-/**
- * @vitest-environment jsdom
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import { PreviewSettingsProvider, PreviewToolbarControls } from '../PreviewControls';
+import { EditorProvider } from '../EditorContext';
+import { PreviewToolbarControls } from '../PreviewControls';
+import { DocPreviewSettings } from './DocPreviewSettings';
 
 vi.mock('@bendyline/squisq-video-react/cover-image', () => ({
   CoverImageExportModal: ({ saveOutput }: { saveOutput?: unknown }) => (
@@ -15,19 +13,12 @@ vi.mock('@bendyline/squisq-video-react/cover-image', () => ({
   ),
 }));
 
-function PreviewHarness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <PreviewToolbarControls />
-    </PreviewSettingsProvider>
-  );
-}
-
 function Harness({ saveOutput }: { saveOutput?: (blob: Blob, filename: string) => void }) {
   return (
     <EditorProvider initialMarkdown="# Cover" saveCoverImageOutput={saveOutput}>
-      <PreviewHarness />
+      <DocPreviewSettings>
+        <PreviewToolbarControls />
+      </DocPreviewSettings>
     </EditorProvider>
   );
 }

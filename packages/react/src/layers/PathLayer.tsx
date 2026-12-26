@@ -175,5 +175,3 @@ function MarkerDef({
     </marker>
   );
 }
-
-export default PathLayer;

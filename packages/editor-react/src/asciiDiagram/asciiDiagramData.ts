@@ -1,9 +1,8 @@
 /**
  * Read direction of the ASCII diagram loop: fence text → canvas data.
  *
- * `useAsciiDiagramData` re-derives on every editor transaction (mirroring
- * the philosophy of the old heading-based `useDiagramData`: no store, so
- * nothing to invalidate). Parsing is memoized per PMNode instance by the
+ * `useAsciiDiagramData` re-derives on every editor transaction, so there is no
+ * store to invalidate. Parsing is memoized per PMNode instance by the
  * extension's WeakMap caches, so untouched fences cost nothing.
  */
 

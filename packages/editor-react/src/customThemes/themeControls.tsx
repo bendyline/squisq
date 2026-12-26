@@ -4,7 +4,8 @@
  * `squisq-theme-customizer-*` classes so both surfaces style identically.
  */
 
-import { AVAILABLE_FONT_STACKS, isHex } from '@bendyline/squisq/schemas';
+import { AVAILABLE_FONT_STACKS } from '@bendyline/squisq/schemas';
+import { colorInputValue } from '../utils/colorInputValue';
 import {
   type CustomFontInput,
   type FallbackOption,
@@ -40,14 +41,13 @@ export function SeedColorRow({
   value: string;
   onChange: (hex: string) => void;
 }) {
-  const safeValue = isHex(value) ? value : '#000000';
   return (
     <label className="squisq-theme-customizer-row">
       <span className="squisq-theme-customizer-row-label">{label}</span>
       <input
         type="color"
         className="squisq-theme-customizer-color"
-        value={safeValue}
+        value={colorInputValue(value)}
         onChange={(e) => onChange(e.target.value)}
       />
       <input
@@ -194,7 +194,7 @@ export function AccentEditor({
           <input
             type="color"
             className="squisq-theme-customizer-color"
-            value={isHex(a.color) ? a.color : '#000000'}
+            value={colorInputValue(a.color)}
             onChange={(e) => setColor(idx, e.target.value)}
             aria-label={`Accent ${idx + 1}`}
           />

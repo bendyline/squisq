@@ -429,6 +429,14 @@ class V {
         }
         if (cfg.color !== undefined) this.hex(`${path}.config.color`, cfg.color);
       }
+      if (v.template === 'titleCaption' || v.template === 'cornerBranding') {
+        if (!this.isString(cfg.position)) {
+          this.err(
+            `${path}.config.position`,
+            'required: one of bottom-left|bottom-right|top-left|top-right',
+          );
+        }
+      }
       if (v.template === 'vignette') {
         if (cfg.strength !== undefined && !this.isNumber(cfg.strength)) {
           this.err(`${path}.config.strength`, 'expected number (0..1)');
@@ -685,5 +693,3 @@ export function assertTheme(input: unknown, source = 'theme'): Theme {
   }
   return result.theme;
 }
-
-// (Theme types are re-exported from `./Theme.js` via the schemas barrel.)

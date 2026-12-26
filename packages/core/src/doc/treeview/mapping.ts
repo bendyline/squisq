@@ -6,6 +6,7 @@
 
 import type { MarkdownBlockNode, MarkdownList, MarkdownListItem } from '../../markdown/types.js';
 import { extractPlainText } from '../../markdown/utils.js';
+import { uniqueId } from '../uniqueId.js';
 import type { Tree, TreeNode } from './types.js';
 
 /** JSON-serializable tree item carried on `templateData.items` / a `TreeLayer`. */
@@ -58,28 +59,24 @@ function fromItem(item: TreeItem): TreeNode {
  * block whose body is a nested list rather than a fence.
  */
 export function treeFromMarkdownList(list: MarkdownList): Tree {
-  const usedIds = new Map<string, number>();
+  const usedIds = new Set<string>();
   const slugify = (s: string): string =>
     s
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'node';
-  const idFor = (label: string): string => {
-    const base = slugify(label.replace(/\/$/, ''));
-    const count = usedIds.get(base) ?? 0;
-    usedIds.set(base, count + 1);
-    return count === 0 ? base : `${base}-${count + 1}`;
-  };
+  const idFor = (label: string): string => uniqueId(slugify(label.replace(/\/$/, '')), usedIds);
 
   const itemToNode = (item: MarkdownListItem): TreeNode => {
     // The item's own label = its first non-list block's plain text.
     const labelNode = item.children.find((c) => c.type !== 'list');
     const label = labelNode ? extractPlainText(labelNode).trim() : '';
+    const id = idFor(label);
     const childLists = item.children.filter((c): c is MarkdownList => c.type === 'list');
     const children: TreeNode[] = [];
     for (const cl of childLists) for (const ci of cl.children) children.push(itemToNode(ci));
     return {
-      id: idFor(label),
+      id,
       label,
       children,
       isDir: label.endsWith('/') || children.length > 0,

@@ -2,32 +2,29 @@
  * ConnectTool — drag from a diagram node to another to create an edge.
  *
  * Press on a node or near one of its connection points to anchor the start. While
- * dragging, render a dashed preview path from the source node's center
+ * dragging, render a dashed preview path from the source node's nearest port
  * to the pointer. On release over a different node-card layer, dispatch
  * an `addEdge` command. Release elsewhere cancels.
  *
- * The tool reads the node descriptors from `ctx.edges`/`ctx.layers` —
- * not from a parallel data store — so it stays in sync with whatever
- * the DiagramAdapter just produced.
+ * Node boxes come from `ctx.hitItems`, so they are the ones the Scene draws.
  */
 
 import { createElement, type JSX } from 'react';
 import type { SceneTool, SceneToolContext } from './SceneTool';
+import { connectorPath, type ConnectorPort } from '@bendyline/squisq/doc';
 import { nodeIdFromCardLayerId } from '../layers/nodeCard';
-import {
-  curvedPath,
-  edgeEndpoints,
-  snapPointToward,
-  type EdgeNodeBox,
-} from '../layers/edgeGeometry';
+import { edgeEndpoints, snapPointToward, type EdgeNodeBox } from '../layers/edgeGeometry';
+
+/** An end of the preview line; `port` is known where it is attached to a card. */
+type PreviewPoint = { x: number; y: number; port?: ConnectorPort };
 
 interface ConnectState {
   sourceNodeId: string;
   /** Source node/card box in viewport units (cached at drag start). */
   sourceBox: EdgeNodeBox;
   /** Preview start/end in viewport units. */
-  start: { x: number; y: number };
-  end: { x: number; y: number };
+  start: PreviewPoint;
+  end: PreviewPoint;
   /** Currently-hovered target node id, if any (for highlight + drop). */
   hoveredTargetId: string | null;
 }
@@ -125,7 +122,7 @@ function updatePreview(
   sourceBox: EdgeNodeBox,
   current: { x: number; y: number },
   targetBox: EdgeNodeBox | null,
-): { start: { x: number; y: number }; end: { x: number; y: number } } {
+): { start: PreviewPoint; end: PreviewPoint } {
   if (targetBox) {
     return (
       edgeEndpoints([sourceBox, targetBox], sourceBox.id, targetBox.id) ?? {
@@ -221,7 +218,8 @@ export const ConnectTool: SceneTool = {
     }
 
     const { start: a, end: b } = state;
-    const d = curvedPath(a, b);
+    // Diagrams route their connections at right angles.
+    const d = connectorPath('orthogonal', a, b);
     return createElement(
       'g',
       { key: 'connect-preview' },

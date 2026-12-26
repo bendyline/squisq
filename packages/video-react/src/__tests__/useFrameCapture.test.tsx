@@ -9,8 +9,6 @@ import {
   createCaptureMediaResolutionTracker,
   createCaptureSvgRasterCache,
   createInlineProvider,
-  canCompositeScheduledPipVideos,
-  compositeScheduledPipVideos,
   drawScheduledVideosOnto,
   getCaptionLayerStateKey,
   getCaptureCaptionOverlays,
@@ -68,6 +66,145 @@ function stubImageDecode(implementation: (image: HTMLImageElement) => Promise<vo
     value: decode,
   });
   return decode;
+}
+
+/** One 2D context for every canvas; returns its `drawImage`. */
+function stubCanvasContext() {
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    clearRect: vi.fn(),
+    drawImage,
+  } as unknown as CanvasRenderingContext2D);
+  return drawImage;
+}
+
+/** A plain visible box for every element; returns the `drawImage` of `destination`. */
+function stubCompositor(destination: HTMLCanvasElement) {
+  vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+    display: 'block',
+    visibility: 'visible',
+    opacity: '1',
+    objectFit: 'cover',
+    borderLeftWidth: '0px',
+    borderRightWidth: '0px',
+    borderTopWidth: '0px',
+    borderBottomWidth: '0px',
+    borderTopLeftRadius: '0px',
+    borderTopStyle: 'none',
+    borderTopColor: 'rgba(0, 0, 0, 0)',
+    boxShadow: 'none',
+  } as CSSStyleDeclaration);
+  const drawImage = vi.fn();
+  vi.spyOn(destination, 'getContext').mockReturnValue({
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    fill: vi.fn(),
+    clip: vi.fn(),
+    drawImage,
+  } as unknown as CanvasRenderingContext2D);
+  return drawImage;
+}
+
+/**
+ * The timeline of a recorder WebM: its duration stays infinite until a seek far
+ * past the end. With no `source` the element has no data and no size.
+ */
+function stubRecorderTimeline(
+  video: HTMLVideoElement,
+  initial: { source?: string; duration?: number; currentTime?: number } = {},
+  onSeek: () => void = () => undefined,
+) {
+  const state = {
+    source: 'blob:camera-webm',
+    duration: Number.POSITIVE_INFINITY,
+    currentTime: 0,
+    seeking: false,
+    assignments: [] as number[],
+    ...initial,
+  };
+  Object.defineProperties(video, {
+    currentSrc: { configurable: true, get: () => state.source },
+    duration: { configurable: true, get: () => state.duration },
+    currentTime: {
+      configurable: true,
+      get: () => state.currentTime,
+      set: (value: number) => {
+        onSeek();
+        state.assignments.push(value);
+        state.seeking = true;
+        queueMicrotask(() => {
+          if (value > 1e100) {
+            state.duration = 304.534;
+            state.currentTime = state.duration;
+            video.dispatchEvent(new Event('durationchange'));
+          } else {
+            state.currentTime = value;
+          }
+          state.seeking = false;
+          video.dispatchEvent(new Event('seeked'));
+        });
+      },
+    },
+    readyState: {
+      configurable: true,
+      get: () => (state.source ? HTMLMediaElement.HAVE_ENOUGH_DATA : HTMLMediaElement.HAVE_NOTHING),
+    },
+    seeking: { configurable: true, get: () => state.seeking },
+    pause: { configurable: true, value: vi.fn() },
+    videoWidth: { configurable: true, get: () => (state.source ? 640 : 0) },
+    videoHeight: { configurable: true, get: () => (state.source ? 480 : 0) },
+  });
+  return state;
+}
+
+function emptyDoc(duration: number): Doc {
+  return { articleId: 'capture-test', duration, blocks: [], audio: { segments: [] } };
+}
+
+/** A hidden player that publishes its render API as soon as it is rendered. */
+function mockPlayer({
+  duration = 4.5,
+  getRenderedTime = () => 0,
+  seekTo = async () => {},
+  onRender = () => {},
+}: {
+  duration?: number;
+  getRenderedTime?: () => number;
+  seekTo?: (time: number) => Promise<void>;
+  onRender?: () => void;
+} = {}) {
+  const api = {
+    getDuration: vi.fn(() => duration),
+    getRenderedTime: vi.fn(getRenderedTime),
+    seekTo: vi.fn(seekTo),
+    showCover: vi.fn(async () => {}),
+    hideCover: vi.fn(async () => {}),
+  };
+  const renderedProps: Array<Record<string, unknown>> = [];
+  frameCaptureMocks.render.mockImplementation((node: unknown) => {
+    const outer = node as { props: Record<string, unknown> };
+    // With media, the player is rendered inside the media provider.
+    const { props } = (outer.props.children ?? outer) as typeof outer;
+    renderedProps.push(props);
+    onRender();
+    (props.onRenderAPIReady as (value: typeof api) => void)(api);
+  });
+  return { api, renderedProps };
+}
+
+/** An html2canvas that draws nothing; returns the 2D context every canvas gets. */
+function mockRasterizer() {
+  frameCaptureMocks.html2canvas.mockImplementation(
+    async (_root: HTMLElement, options: { canvas: HTMLCanvasElement }) => options.canvas,
+  );
+  const context = {
+    setTransform: vi.fn(),
+    clearRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
+  return context;
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -189,17 +326,21 @@ describe('createInlineProvider', () => {
 });
 
 describe('capture media resolution', () => {
-  it('retains a completed cached-resolution signal until the capture barrier observes it', async () => {
-    const provider: MediaProvider = {
-      resolveUrl: vi.fn(async () => 'blob:cached-hero'),
+  /** Tracker over a read-only provider. */
+  function trackerFor(resolveUrl: MediaProvider['resolveUrl']) {
+    return createCaptureMediaResolutionTracker({
+      resolveUrl,
       listMedia: async () => [],
       addMedia: async () => {
         throw new Error('Read-only');
       },
       removeMedia: async () => undefined,
       dispose: vi.fn(),
-    };
-    const tracker = createCaptureMediaResolutionTracker(provider);
+    });
+  }
+
+  it('retains a completed cached-resolution signal until the capture barrier observes it', async () => {
+    const tracker = trackerFor(async () => 'blob:cached-hero');
 
     await expect(tracker.provider.resolveUrl('hero.png')).resolves.toBe('blob:cached-hero');
 
@@ -258,17 +399,7 @@ describe('capture media resolution', () => {
 
   /** Tracker over a provider that maps `video/recorder.webm` to a blob URL. */
   function recorderTracker() {
-    return createCaptureMediaResolutionTracker({
-      resolveUrl: vi.fn(async (path: string) =>
-        path === 'video/recorder.webm' ? 'blob:recorder' : path,
-      ),
-      listMedia: async () => [],
-      addMedia: async () => {
-        throw new Error('Read-only');
-      },
-      removeMedia: async () => undefined,
-      dispose: vi.fn(),
-    });
+    return trackerFor(async (path) => (path === 'video/recorder.webm' ? 'blob:recorder' : path));
   }
 
   /** Count animation frames, running `onFrame` before each callback. */
@@ -304,15 +435,7 @@ describe('capture media resolution', () => {
   });
 
   it('waits for an image still showing the empty URL useMediaUrl renders while pending', async () => {
-    const tracker = createCaptureMediaResolutionTracker({
-      resolveUrl: vi.fn(async (path: string) => (path === 'hero.png' ? 'blob:hero' : path)),
-      listMedia: async () => [],
-      addMedia: async () => {
-        throw new Error('Read-only');
-      },
-      removeMedia: async () => undefined,
-      dispose: vi.fn(),
-    });
+    const tracker = trackerFor(async (path) => (path === 'hero.png' ? 'blob:hero' : path));
     const root = document.createElement('div');
     root.innerHTML = '<img src="">';
     const image = root.querySelector('img')!;
@@ -398,111 +521,45 @@ describe('primeIndeterminateCaptureVideos', () => {
     const root = document.createElement('div');
     root.innerHTML = '<video src="camera.webm"></video>';
     const video = root.querySelector('video')!;
-    let duration = Number.POSITIVE_INFINITY;
-    let currentTime = 12.5;
-    let seeking = false;
-    const assignments: number[] = [];
-    Object.defineProperties(video, {
-      currentSrc: { configurable: true, get: () => 'blob:camera-webm' },
-      duration: { configurable: true, get: () => duration },
-      currentTime: {
-        configurable: true,
-        get: () => currentTime,
-        set: (value: number) => {
-          assignments.push(value);
-          seeking = true;
-          queueMicrotask(() => {
-            if (value > 1e100) {
-              duration = 304.534;
-              currentTime = duration;
-              video.dispatchEvent(new Event('durationchange'));
-            } else {
-              currentTime = value;
-            }
-            seeking = false;
-            video.dispatchEvent(new Event('seeked'));
-          });
-        },
-      },
-      readyState: { configurable: true, get: () => HTMLMediaElement.HAVE_ENOUGH_DATA },
-      seeking: { configurable: true, get: () => seeking },
-      pause: { configurable: true, value: vi.fn() },
-      videoWidth: { configurable: true, value: 640 },
-      videoHeight: { configurable: true, value: 480 },
-    });
+    const timeline = stubRecorderTimeline(video, { currentTime: 12.5 });
     const primed = new WeakSet<HTMLVideoElement>();
 
     expect(await primeIndeterminateCaptureVideos(root, primed)).toBe(1);
-    expect(assignments).toEqual([1e101, 12.5]);
+    expect(timeline.assignments).toEqual([1e101, 12.5]);
     expect(video.pause).toHaveBeenCalledOnce();
-    expect(currentTime).toBe(12.5);
+    expect(timeline.currentTime).toBe(12.5);
     expect(video.dataset.captureSequential).toBe('true');
 
     // An unchanged primed element remains a no-op.
     expect(await primeIndeterminateCaptureVideos(root, primed)).toBe(0);
-    expect(assignments).toEqual([1e101, 12.5]);
+    expect(timeline.assignments).toEqual([1e101, 12.5]);
 
     // React may keep this element while its src reloads. The new resource
     // starts indeterminate again and must not be skipped because of WeakSet.
-    duration = Number.POSITIVE_INFINITY;
+    timeline.duration = Number.POSITIVE_INFINITY;
     expect(await primeIndeterminateCaptureVideos(root, primed)).toBe(1);
-    expect(assignments).toEqual([1e101, 12.5, 1e101, 12.5]);
+    expect(timeline.assignments).toEqual([1e101, 12.5, 1e101, 12.5]);
   });
 
   it('indexes a scheduled clip whose provider URL resolves after the first pass', async () => {
     const root = document.createElement('div');
     root.innerHTML = '<video></video>';
     const video = root.querySelector('video')!;
-    let source = '';
-    let duration = Number.NaN;
-    let currentTime = 0;
-    let seeking = false;
-    const assignments: number[] = [];
-    Object.defineProperties(video, {
-      currentSrc: { configurable: true, get: () => source },
-      duration: { configurable: true, get: () => duration },
-      currentTime: {
-        configurable: true,
-        get: () => currentTime,
-        set: (value: number) => {
-          assignments.push(value);
-          seeking = true;
-          queueMicrotask(() => {
-            if (value > 1e100) {
-              duration = 304.534;
-              currentTime = duration;
-              video.dispatchEvent(new Event('durationchange'));
-            } else {
-              currentTime = value;
-            }
-            seeking = false;
-            video.dispatchEvent(new Event('seeked'));
-          });
-        },
-      },
-      readyState: {
-        configurable: true,
-        get: () => (source ? HTMLMediaElement.HAVE_ENOUGH_DATA : HTMLMediaElement.HAVE_NOTHING),
-      },
-      seeking: { configurable: true, get: () => seeking },
-      pause: { configurable: true, value: vi.fn() },
-      videoWidth: { configurable: true, get: () => (source ? 640 : 0) },
-      videoHeight: { configurable: true, get: () => (source ? 480 : 0) },
-    });
+    const timeline = stubRecorderTimeline(video, { source: '', duration: Number.NaN });
     const primed = new WeakSet<HTMLVideoElement>();
 
     // MediaClipLayer mounts the element before MediaProvider resolves its URL.
     expect(await primeIndeterminateCaptureVideos(root, primed)).toBe(0);
-    expect(assignments).toEqual([]);
+    expect(timeline.assignments).toEqual([]);
 
     // The recorder WebM lands moments later. Remembering the empty element as
     // primed would leave duration=Infinity, and Chromium clamps every seek on
     // such a source back to zero.
-    source = 'blob:camera-webm';
-    duration = Number.POSITIVE_INFINITY;
+    timeline.source = 'blob:camera-webm';
+    timeline.duration = Number.POSITIVE_INFINITY;
 
     expect(await primeIndeterminateCaptureVideos(root, primed)).toBe(1);
-    expect(assignments).toEqual([1e101, 0]);
+    expect(timeline.assignments).toEqual([1e101, 0]);
     expect(video.dataset.captureSequential).toBe('true');
     expect(await primeIndeterminateCaptureVideos(root, primed)).toBe(0);
   });
@@ -511,42 +568,12 @@ describe('primeIndeterminateCaptureVideos', () => {
     const root = document.createElement('div');
     root.innerHTML = '<video src="camera.webm"></video>';
     const video = root.querySelector('video')!;
-    let duration = Number.POSITIVE_INFINITY;
-    let currentTime = 0;
-    let seeking = false;
+    // A clip layer that re-renders now (DocPlayer re-derives its schedule
+    // when a duration probe lands) seeks every element it still owns back
+    // to its in-point, which cancels this probe. The capture flag is what
+    // tells the layer to keep its hands off.
     const flagAtSeek: Array<string | undefined> = [];
-    Object.defineProperties(video, {
-      currentSrc: { configurable: true, get: () => 'blob:camera-webm' },
-      duration: { configurable: true, get: () => duration },
-      currentTime: {
-        configurable: true,
-        get: () => currentTime,
-        set: (value: number) => {
-          // A clip layer that re-renders now (DocPlayer re-derives its schedule
-          // when a duration probe lands) seeks every element it still owns back
-          // to its in-point, which cancels this probe. The capture flag is what
-          // tells the layer to keep its hands off.
-          flagAtSeek.push(video.dataset.captureSequential);
-          seeking = true;
-          queueMicrotask(() => {
-            if (value > 1e100) {
-              duration = 1556.743;
-              currentTime = duration;
-              video.dispatchEvent(new Event('durationchange'));
-            } else {
-              currentTime = value;
-            }
-            seeking = false;
-            video.dispatchEvent(new Event('seeked'));
-          });
-        },
-      },
-      readyState: { configurable: true, get: () => HTMLMediaElement.HAVE_ENOUGH_DATA },
-      seeking: { configurable: true, get: () => seeking },
-      pause: { configurable: true, value: vi.fn() },
-      videoWidth: { configurable: true, value: 640 },
-      videoHeight: { configurable: true, value: 480 },
-    });
+    stubRecorderTimeline(video, {}, () => flagAtSeek.push(video.dataset.captureSequential));
 
     expect(await primeIndeterminateCaptureVideos(root)).toBe(1);
     expect(flagAtSeek).toEqual(['true', 'true']);
@@ -677,22 +704,8 @@ describe('capture clone raster lifetime', () => {
       '<svg class="block-svg" viewBox="0 0 1920 1080" data-block-id="intro" ' +
       'style="display:block;opacity:0.75"></svg>';
     const originalSvg = originalRoot.querySelector<SVGSVGElement>('svg')!;
-    vi.spyOn(originalSvg, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      right: 800,
-      bottom: 450,
-      left: 0,
-      width: 800,
-      height: 450,
-      toJSON: () => ({}),
-    });
-    const drawImage = vi.fn();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      clearRect: vi.fn(),
-      drawImage,
-    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(originalSvg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 450));
+    const drawImage = stubCanvasContext();
     const decode = stubImageDecode(async () => undefined);
     const bitmap = { close: vi.fn() } as unknown as ImageBitmap;
     let decodedSvgSource = '';
@@ -733,10 +746,7 @@ describe('capture clone raster lifetime', () => {
       '<svg class="block-svg transition-fade-enter" viewBox="0 0 640 360" style="opacity:0.5;animation-name:fadeIn">' +
       '<g class="anim-fadeIn" style="opacity:0.75;transform:translateY(5px);animation-name:fadeIn"><text>Visible title</text></g></svg>';
     const clone = originalRoot.cloneNode(true) as HTMLElement;
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      clearRect: vi.fn(),
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvasContext();
     let serialized = '';
     stubImageDecode(async (image) => {
       serialized = decodeURIComponent(image.src.split(',')[1]);
@@ -774,10 +784,7 @@ describe('capture clone raster lifetime', () => {
       '<table><tr><td style="color: rgb(243, 237, 224)">Cell</td></tr></table>' +
       '</div></foreignObject></svg>';
     const clone = originalRoot.cloneNode(true) as HTMLElement;
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      clearRect: vi.fn(),
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvasContext();
     let serialized = '';
     stubImageDecode(async (image) => {
       serialized = decodeURIComponent(image.src.split(',')[1]);
@@ -797,11 +804,7 @@ describe('capture clone raster lifetime', () => {
       '<text x="20" y="40">Static slide</text></svg>';
     const firstClone = originalRoot.cloneNode(true) as HTMLElement;
     const secondClone = originalRoot.cloneNode(true) as HTMLElement;
-    const drawImage = vi.fn();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      clearRect: vi.fn(),
-      drawImage,
-    } as unknown as CanvasRenderingContext2D);
+    const drawImage = stubCanvasContext();
     const decode = stubImageDecode(async () => undefined);
     const bitmap = { close: vi.fn() } as unknown as ImageBitmap;
     const createBitmap = vi.fn(async (_source: HTMLImageElement) => bitmap);
@@ -856,10 +859,7 @@ describe('capture clone raster lifetime', () => {
       ok: true,
       blob: async () => png,
     } as Response);
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      clearRect: vi.fn(),
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
+    stubCanvasContext();
     let serializedSvg = '';
     stubImageDecode(async (image) => {
       const separator = image.src.indexOf(',');
@@ -882,11 +882,7 @@ describe('capture clone raster lifetime', () => {
     const originalRoot = document.createElement('div');
     originalRoot.innerHTML = '<svg class="block-svg" viewBox="0 0 640 360"></svg>';
     const clonedRoot = originalRoot.cloneNode(true) as HTMLElement;
-    const drawImage = vi.fn();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      clearRect: vi.fn(),
-      drawImage,
-    } as unknown as CanvasRenderingContext2D);
+    const drawImage = stubCanvasContext();
     stubImageDecode(async () => undefined);
     vi.stubGlobal(
       'createImageBitmap',
@@ -958,7 +954,7 @@ describe('scheduled video capture clones', () => {
     });
   });
 
-  it('uses the bounded compositor only when every active visual scheduled video is PIP', () => {
+  it('leaves an active clip without pixels out of the composite plan', () => {
     const root = document.createElement('div');
     root.innerHTML =
       '<div class="doc-player__media-clips" data-presentation="picture-in-picture">' +
@@ -975,88 +971,7 @@ describe('scheduled video capture clones', () => {
       videoHeight: { configurable: true, value: 0 },
     });
 
-    expect(canCompositeScheduledPipVideos(root)).toBe(true);
-    Object.defineProperties(audioOnly, {
-      videoWidth: { configurable: true, value: 1920 },
-      videoHeight: { configurable: true, value: 1080 },
-    });
-    expect(canCompositeScheduledPipVideos(root)).toBe(false);
-  });
-
-  it('draws a cropped scheduled PIP frame over the cached base raster', () => {
-    const root = document.createElement('div');
-    root.innerHTML =
-      '<div class="doc-player__media-clips" data-presentation="picture-in-picture">' +
-      '<video data-clip-id="camera" data-active="true"></video></div>';
-    const video = root.querySelector<HTMLVideoElement>('video')!;
-    Object.defineProperties(video, {
-      videoWidth: { configurable: true, value: 640 },
-      videoHeight: { configurable: true, value: 480 },
-      getBoundingClientRect: {
-        configurable: true,
-        value: () => ({
-          x: 480,
-          y: 260,
-          left: 480,
-          top: 260,
-          right: 630,
-          bottom: 350,
-          width: 150,
-          height: 90,
-          toJSON: () => ({}),
-        }),
-      },
-    });
-    Object.defineProperty(root, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => ({
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 640,
-        bottom: 360,
-        width: 640,
-        height: 360,
-        toJSON: () => ({}),
-      }),
-    });
-    const destination = document.createElement('canvas');
-    destination.width = 640;
-    destination.height = 360;
-    const drawImage = vi.fn();
-    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
-      display: 'block',
-      visibility: 'visible',
-      opacity: '1',
-      objectFit: 'cover',
-      borderLeftWidth: '0px',
-      borderRightWidth: '0px',
-      borderTopWidth: '0px',
-      borderBottomWidth: '0px',
-      borderTopLeftRadius: '0px',
-      borderTopStyle: 'none',
-      borderTopColor: 'rgba(0, 0, 0, 0)',
-      boxShadow: 'none',
-    } as CSSStyleDeclaration);
-    vi.spyOn(destination, 'getContext').mockReturnValue({
-      save: vi.fn(),
-      restore: vi.fn(),
-      beginPath: vi.fn(),
-      rect: vi.fn(),
-      fill: vi.fn(),
-      clip: vi.fn(),
-      drawImage,
-      shadowColor: '',
-      shadowOffsetX: 0,
-      shadowOffsetY: 0,
-      shadowBlur: 0,
-      globalAlpha: 1,
-      fillStyle: '',
-    } as unknown as CanvasRenderingContext2D);
-
-    expect(compositeScheduledPipVideos(root, destination)).toBe(1);
-    expect(drawImage).toHaveBeenCalledWith(video, 0, 48, 640, 384, 480, 260, 150, 90);
+    expect(planScheduledVideoComposite(root)).toEqual({ underlays: [], overlays: [camera] });
   });
 
   it('plans background clips as underlays and PIP clips as overlays', () => {
@@ -1080,28 +995,6 @@ describe('scheduled video capture clones', () => {
     expect(plan!.overlays).toEqual([screen]);
   });
 
-  it('composites full-frame overlay clips only when the caller reports no captions', () => {
-    const root = document.createElement('div');
-    root.innerHTML =
-      '<div class="doc-player__media-clips" data-presentation="full-frame">' +
-      '<video data-clip-id="camera" data-active="true"></video></div>';
-    const video = root.querySelector('video')!;
-    Object.defineProperties(video, {
-      videoWidth: { configurable: true, value: 640 },
-      videoHeight: { configurable: true, value: 480 },
-    });
-
-    // With captions the base raster carries text above z 10 — full-frame
-    // clips must keep the inline html2canvas path.
-    expect(planScheduledVideoComposite(root)).toBeNull();
-    expect(planScheduledVideoComposite(root, { includeFullFrameOverlays: false })).toBeNull();
-
-    const plan = planScheduledVideoComposite(root, { includeFullFrameOverlays: true });
-    expect(plan).not.toBeNull();
-    expect(plan!.underlays).toEqual([]);
-    expect(plan!.overlays).toEqual([video]);
-  });
-
   it('suppresses video drawing while the managed cover block is mounted', () => {
     const root = document.createElement('div');
     root.innerHTML =
@@ -1120,14 +1013,12 @@ describe('scheduled video capture clones', () => {
 
     // Cover mounted: composite machinery stays on (media excluded from the
     // base, which therefore shows the cover) but no clip is drawn over it.
-    const coverPlan = resolveScheduledVideoCompositePlan(root, {
-      includeFullFrameOverlays: true,
-    });
+    const coverPlan = resolveScheduledVideoCompositePlan(root);
     expect(coverPlan).toEqual({ underlays: [], overlays: [] });
 
     // Cover unmounted: the normal plan returns.
     root.querySelector('.doc-player__block--cover')!.remove();
-    const plan = resolveScheduledVideoCompositePlan(root, { includeFullFrameOverlays: true });
+    const plan = resolveScheduledVideoCompositePlan(root);
     expect(plan!.overlays).toHaveLength(2);
   });
 
@@ -1206,7 +1097,7 @@ describe('scheduled video capture clones', () => {
       });
     }
 
-    const plan = planScheduledVideoComposite(root, { includeFullFrameOverlays: true });
+    const plan = planScheduledVideoComposite(root);
     expect(plan).not.toBeNull();
     expect(plan!.underlays).toEqual([]);
     // The screenshare paints first, the camera PIP above it — document order.
@@ -1233,17 +1124,7 @@ describe('scheduled video capture clones', () => {
       '<div class="doc-player__media-clips" data-presentation="background">' +
       '<video data-clip-id="camera" data-active="true"></video></div>';
     const video = root.querySelector<HTMLVideoElement>('video')!;
-    const fullBleed = {
-      x: 0,
-      y: 0,
-      left: 0,
-      top: 0,
-      right: 640,
-      bottom: 360,
-      width: 640,
-      height: 360,
-      toJSON: () => ({}),
-    };
+    const fullBleed = new DOMRect(0, 0, 640, 360);
     Object.defineProperties(video, {
       videoWidth: { configurable: true, value: 640 },
       videoHeight: { configurable: true, value: 480 },
@@ -1256,36 +1137,7 @@ describe('scheduled video capture clones', () => {
     const destination = document.createElement('canvas');
     destination.width = 640;
     destination.height = 360;
-    const drawImage = vi.fn();
-    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
-      display: 'block',
-      visibility: 'visible',
-      opacity: '1',
-      objectFit: 'cover',
-      borderLeftWidth: '0px',
-      borderRightWidth: '0px',
-      borderTopWidth: '0px',
-      borderBottomWidth: '0px',
-      borderTopLeftRadius: '0px',
-      borderTopStyle: 'none',
-      borderTopColor: 'rgba(0, 0, 0, 0)',
-      boxShadow: 'none',
-    } as CSSStyleDeclaration);
-    vi.spyOn(destination, 'getContext').mockReturnValue({
-      save: vi.fn(),
-      restore: vi.fn(),
-      beginPath: vi.fn(),
-      rect: vi.fn(),
-      fill: vi.fn(),
-      clip: vi.fn(),
-      drawImage,
-      shadowColor: '',
-      shadowOffsetX: 0,
-      shadowOffsetY: 0,
-      shadowBlur: 0,
-      globalAlpha: 1,
-      fillStyle: '',
-    } as unknown as CanvasRenderingContext2D);
+    const drawImage = stubCompositor(destination);
 
     expect(drawScheduledVideosOnto(destination, root, [video])).toBe(1);
     // 640×480 source cover-cropped into 640×360: crop 60px top and bottom.
@@ -1425,6 +1277,12 @@ describe('scheduled video capture clones', () => {
 });
 
 describe('useFrameCapture', () => {
+  // A destroyed player is unmounted in a later task: let it pass before the next test.
+  afterEach(async () => {
+    vi.useRealTimers();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
   it('returns a stable handle and rejects capture before initialization', async () => {
     const { result, rerender } = renderHook(() => useFrameCapture());
     const firstHandle = result.current;
@@ -1432,8 +1290,9 @@ describe('useFrameCapture', () => {
     rerender();
 
     expect(result.current).toBe(firstHandle);
-    await expect(result.current.captureFrame(0)).rejects.toThrow(/not initialized/i);
-    await expect(result.current.setCoverVisible(true)).rejects.toThrow(/not initialized/i);
+    const message = 'Frame capture not initialized — call init() first';
+    await expect(result.current.captureFrame(0)).rejects.toThrow(message);
+    await expect(result.current.setCoverVisible(true)).rejects.toThrow(message);
     expect(() => result.current.destroy()).not.toThrow();
   });
 
@@ -1441,28 +1300,10 @@ describe('useFrameCapture', () => {
     // The export dialogs mock this hook, so nothing else covers the
     // renderOptions.dashboard -> DocPlayer prop mapping. A key dropped here is
     // invisible: the capture still succeeds, it just renders the wrong thing.
-    const api = {
-      getDuration: vi.fn(() => 0),
-      getRenderedTime: vi.fn(() => 0),
-      seekTo: vi.fn(async () => {}),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
-    const renderedProps: Array<Record<string, unknown>> = [];
-    frameCaptureMocks.render.mockImplementation((node: unknown) => {
-      const element = node as { props: Record<string, unknown> };
-      renderedProps.push(element.props);
-      (element.props.onRenderAPIReady as (value: typeof api) => void)(api);
-    });
-    const doc = {
-      articleId: 'dashboard-render-options-test',
-      duration: 0,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
+    const { renderedProps } = mockPlayer({ duration: 0 });
     const { result } = renderHook(() => useFrameCapture());
 
-    await result.current.init(doc, {
+    await result.current.init(emptyDoc(0), {
       width: 1920,
       height: 1080,
       displayMode: 'dashboard',
@@ -1486,28 +1327,10 @@ describe('useFrameCapture', () => {
   });
 
   it('defers to the document style when the dashboard style is unset or unknown', async () => {
-    const api = {
-      getDuration: vi.fn(() => 0),
-      getRenderedTime: vi.fn(() => 0),
-      seekTo: vi.fn(async () => {}),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
-    const renderedProps: Array<Record<string, unknown>> = [];
-    frameCaptureMocks.render.mockImplementation((node: unknown) => {
-      const element = node as { props: Record<string, unknown> };
-      renderedProps.push(element.props);
-      (element.props.onRenderAPIReady as (value: typeof api) => void)(api);
-    });
-    const doc = {
-      articleId: 'dashboard-style-fallback-test',
-      duration: 0,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
+    const { renderedProps } = mockPlayer({ duration: 0 });
     const { result } = renderHook(() => useFrameCapture());
 
-    await result.current.init(doc, {
+    await result.current.init(emptyDoc(0), {
       width: 1920,
       height: 1080,
       displayMode: 'dashboard',
@@ -1522,81 +1345,28 @@ describe('useFrameCapture', () => {
   it('primes a recorder WebM mounted after initialization before its first seek', async () => {
     let renderedTime = 0;
     let video: HTMLVideoElement | null = null;
-    const api = {
-      getDuration: vi.fn(() => 4.5),
-      getRenderedTime: vi.fn(() => renderedTime),
-      seekTo: vi.fn(async (time: number) => {
+    const { api } = mockPlayer({
+      getRenderedTime: () => renderedTime,
+      seekTo: async (time) => {
         expect(video?.dataset.captureSequential).toBe('true');
         expect(Number.isFinite(video?.duration)).toBe(true);
         renderedTime = time;
-      }),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
-    frameCaptureMocks.render.mockImplementation((node: unknown) => {
-      const element = node as { props: Record<string, unknown> };
-      const ready = element.props.onRenderAPIReady as (value: typeof api) => void;
-      ready(api);
+      },
     });
-    frameCaptureMocks.html2canvas.mockImplementation(
-      async (_root: HTMLElement, options: { canvas: HTMLCanvasElement }) => options.canvas,
-    );
-    const captureContext = {
-      setTransform: vi.fn(),
-      clearRect: vi.fn(),
-    } as unknown as CanvasRenderingContext2D;
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(captureContext);
-    const doc = {
-      articleId: 'late-recorder-test',
-      duration: 4.5,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
+    mockRasterizer();
     const { result } = renderHook(() => useFrameCapture());
 
-    expect(await result.current.init(doc, { width: 640, height: 360 })).toBe(4.5);
+    expect(await result.current.init(emptyDoc(4.5), { width: 640, height: 360 })).toBe(4.5);
     const root = document.querySelector<HTMLElement>('#squisq-capture-root')!;
     video = document.createElement('video');
     root.appendChild(video);
-
-    let duration = Number.POSITIVE_INFINITY;
-    let currentTime = 0;
-    let seeking = false;
-    const assignments: number[] = [];
-    Object.defineProperties(video, {
-      currentSrc: { configurable: true, get: () => 'blob:late-recorder-webm' },
-      duration: { configurable: true, get: () => duration },
-      currentTime: {
-        configurable: true,
-        get: () => currentTime,
-        set: (value: number) => {
-          assignments.push(value);
-          seeking = true;
-          queueMicrotask(() => {
-            if (value > 1e100) {
-              duration = 304.534;
-              currentTime = duration;
-              video?.dispatchEvent(new Event('durationchange'));
-            } else {
-              currentTime = value;
-            }
-            seeking = false;
-            video?.dispatchEvent(new Event('seeked'));
-          });
-        },
-      },
-      readyState: { configurable: true, get: () => HTMLMediaElement.HAVE_ENOUGH_DATA },
-      seeking: { configurable: true, get: () => seeking },
-      pause: { configurable: true, value: vi.fn() },
-      videoWidth: { configurable: true, value: 640 },
-      videoHeight: { configurable: true, value: 480 },
-    });
+    const timeline = stubRecorderTimeline(video);
 
     await expect(result.current.captureCanvasFrame(0.03)).resolves.toBeInstanceOf(
       HTMLCanvasElement,
     );
 
-    expect(assignments).toEqual([1e101, 0]);
+    expect(timeline.assignments).toEqual([1e101, 0]);
     expect(api.seekTo).toHaveBeenCalledOnce();
     expect(api.seekTo).toHaveBeenCalledWith(0.03);
     expect(video.dataset.captureSequential).toBe('true');
@@ -1606,96 +1376,38 @@ describe('useFrameCapture', () => {
 
   it('recovers a refused seek by indexing a clip that resolved mid-seek', async () => {
     let renderedTime = 0;
-    let source = '';
-    let duration = Number.NaN;
     let seekAttempts = 0;
-    const api = {
-      getDuration: vi.fn(() => 4.5),
-      getRenderedTime: vi.fn(() => renderedTime),
-      seekTo: vi.fn(async (time: number) => {
+    const video = document.createElement('video');
+    const timeline = stubRecorderTimeline(video, { source: '', duration: Number.NaN });
+    const { api } = mockPlayer({
+      getRenderedTime: () => renderedTime,
+      seekTo: async (time) => {
         seekAttempts += 1;
         if (seekAttempts === 1) {
           // The clip's provider URL lands while the player is seeking. Its
           // unindexed recorder WebM reports duration=Infinity, so Chromium
           // clamps the requested frame away and the barrier times out.
-          source = 'blob:late-clip-webm';
-          duration = Number.POSITIVE_INFINITY;
+          timeline.source = 'blob:late-clip-webm';
+          timeline.duration = Number.POSITIVE_INFINITY;
           throw new Error(
             'Video frame did not become ready at 0.030s within 2000ms ' +
               '(currentTime=0.000s, duration=Infinity).',
           );
         }
         renderedTime = time;
-      }),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
-    frameCaptureMocks.render.mockImplementation((node: unknown) => {
-      const element = node as { props: Record<string, unknown> };
-      const ready = element.props.onRenderAPIReady as (value: typeof api) => void;
-      ready(api);
+      },
     });
-    frameCaptureMocks.html2canvas.mockImplementation(
-      async (_root: HTMLElement, options: { canvas: HTMLCanvasElement }) => options.canvas,
-    );
-    const captureContext = {
-      setTransform: vi.fn(),
-      clearRect: vi.fn(),
-    } as unknown as CanvasRenderingContext2D;
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(captureContext);
-    const doc = {
-      articleId: 'refused-seek-test',
-      duration: 4.5,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
+    mockRasterizer();
     const { result } = renderHook(() => useFrameCapture());
 
-    expect(await result.current.init(doc, { width: 640, height: 360 })).toBe(4.5);
-    const root = document.querySelector<HTMLElement>('#squisq-capture-root')!;
-    const video = document.createElement('video');
-    root.appendChild(video);
-
-    let currentTime = 0;
-    let seeking = false;
-    const assignments: number[] = [];
-    Object.defineProperties(video, {
-      currentSrc: { configurable: true, get: () => source },
-      duration: { configurable: true, get: () => duration },
-      currentTime: {
-        configurable: true,
-        get: () => currentTime,
-        set: (value: number) => {
-          assignments.push(value);
-          seeking = true;
-          queueMicrotask(() => {
-            if (value > 1e100) {
-              duration = 304.534;
-              currentTime = duration;
-              video.dispatchEvent(new Event('durationchange'));
-            } else {
-              currentTime = value;
-            }
-            seeking = false;
-            video.dispatchEvent(new Event('seeked'));
-          });
-        },
-      },
-      readyState: {
-        configurable: true,
-        get: () => (source ? HTMLMediaElement.HAVE_ENOUGH_DATA : HTMLMediaElement.HAVE_NOTHING),
-      },
-      seeking: { configurable: true, get: () => seeking },
-      pause: { configurable: true, value: vi.fn() },
-      videoWidth: { configurable: true, get: () => (source ? 640 : 0) },
-      videoHeight: { configurable: true, get: () => (source ? 480 : 0) },
-    });
+    expect(await result.current.init(emptyDoc(4.5), { width: 640, height: 360 })).toBe(4.5);
+    document.querySelector<HTMLElement>('#squisq-capture-root')!.appendChild(video);
 
     await expect(result.current.captureCanvasFrame(0.03)).resolves.toBeInstanceOf(
       HTMLCanvasElement,
     );
 
-    expect(assignments).toEqual([1e101, 0]);
+    expect(timeline.assignments).toEqual([1e101, 0]);
     expect(api.seekTo).toHaveBeenCalledTimes(2);
     expect(api.seekTo).toHaveBeenNthCalledWith(2, 0.03);
     expect(video.dataset.captureSequential).toBe('true');
@@ -1705,29 +1417,14 @@ describe('useFrameCapture', () => {
 
   it('surfaces a seek failure that indexing cannot explain', async () => {
     const seekFailure = new Error('Player committed 0.000000s while capture requested 0.030000s.');
-    const api = {
-      getDuration: vi.fn(() => 4.5),
-      getRenderedTime: vi.fn(() => 0),
-      seekTo: vi.fn(async () => {
+    const { api } = mockPlayer({
+      seekTo: async () => {
         throw seekFailure;
-      }),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
-    frameCaptureMocks.render.mockImplementation((node: unknown) => {
-      const element = node as { props: Record<string, unknown> };
-      const ready = element.props.onRenderAPIReady as (value: typeof api) => void;
-      ready(api);
+      },
     });
-    const doc = {
-      articleId: 'unrecoverable-seek-test',
-      duration: 4.5,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
     const { result } = renderHook(() => useFrameCapture());
 
-    expect(await result.current.init(doc, { width: 640, height: 360 })).toBe(4.5);
+    expect(await result.current.init(emptyDoc(4.5), { width: 640, height: 360 })).toBe(4.5);
 
     await expect(result.current.captureCanvasFrame(0.03)).rejects.toThrow(seekFailure.message);
     expect(api.seekTo).toHaveBeenCalledOnce();
@@ -1737,30 +1434,13 @@ describe('useFrameCapture', () => {
 
   it('initializes, replaces an existing player, captures a frame, and destroys resources', async () => {
     let renderedTime = 0;
-    const api = {
-      getDuration: vi.fn(() => 4.5),
-      getRenderedTime: vi.fn(() => renderedTime),
-      seekTo: vi.fn(async (time: number) => {
+    const { api, renderedProps } = mockPlayer({
+      getRenderedTime: () => renderedTime,
+      seekTo: async (time) => {
         renderedTime = time;
-      }),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
-    const renderedProps: Array<Record<string, unknown>> = [];
-    frameCaptureMocks.render.mockImplementation((node: unknown) => {
-      const element = node as { props: Record<string, unknown> };
-      renderedProps.push(element.props);
-      const ready = element.props.onRenderAPIReady as (value: typeof api) => void;
-      ready(api);
+      },
     });
-    frameCaptureMocks.html2canvas.mockImplementation(
-      async (_root: HTMLElement, options: { canvas: HTMLCanvasElement }) => options.canvas,
-    );
-    const captureContext = {
-      setTransform: vi.fn(),
-      clearRect: vi.fn(),
-    } as unknown as CanvasRenderingContext2D;
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(captureContext);
+    const captureContext = mockRasterizer();
     const bitmap = { close: vi.fn() } as unknown as ImageBitmap;
     const createBitmap = vi.fn(async () => bitmap);
     vi.stubGlobal('createImageBitmap', createBitmap);
@@ -1769,12 +1449,7 @@ describe('useFrameCapture', () => {
       return 1;
     });
     vi.stubGlobal('requestAnimationFrame', requestFrame);
-    const doc = {
-      articleId: 'frame-capture-test',
-      duration: 4.5,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
+    const doc = emptyDoc(4.5);
     const { result } = renderHook(() => useFrameCapture());
     const theme = resolveTheme('tech-dark');
 
@@ -1882,33 +1557,43 @@ describe('useFrameCapture', () => {
     result.current.destroy();
     expect(firstCanvas.width).toBe(0);
     expect(firstCanvas.height).toBe(0);
-    expect(frameCaptureMocks.unmount).toHaveBeenCalledTimes(2);
     expect(document.querySelector('#squisq-capture-root')).toBeNull();
+    // React refuses an unmount from an effect cleanup, where hosts call this.
+    expect(frameCaptureMocks.unmount).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(frameCaptureMocks.unmount).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps the media of a destroyed player until the player is unmounted', async () => {
+    mockPlayer({ duration: 1 });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:shot');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const { result } = renderHook(() => useFrameCapture());
+    const images = new Map([['shot.png', new Uint8Array([1]).buffer]]);
+    await result.current.init(emptyDoc(1), { images });
+    frameCaptureMocks.unmount.mockImplementationOnce(() => {
+      expect(revoke).not.toHaveBeenCalled();
+    });
+
+    result.current.destroy();
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:shot'));
+    expect(frameCaptureMocks.unmount).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a pending init as soon as the capture is destroyed', async () => {
+    frameCaptureMocks.render.mockImplementation(() => undefined);
+    const { result } = renderHook(() => useFrameCapture());
+    const pending = result.current.init(emptyDoc(1), {});
+    const outcome = expect(pending).rejects.toThrow('Frame capture initialization cancelled');
+    await vi.waitFor(() => expect(frameCaptureMocks.render).toHaveBeenCalled());
+    result.current.destroy();
+    await outcome;
   });
 
   it('hands the hidden player a decoded-frame selector', async () => {
-    const api = {
-      getDuration: vi.fn(() => 1),
-      getRenderedTime: vi.fn(() => 0),
-      seekTo: vi.fn(async () => {}),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
-    const renderedProps: Array<Record<string, unknown>> = [];
-    frameCaptureMocks.render.mockImplementation((node: unknown) => {
-      const element = node as { props: Record<string, unknown> };
-      renderedProps.push(element.props);
-      (element.props.onRenderAPIReady as (value: typeof api) => void)(api);
-    });
-    const doc = {
-      articleId: 'decoded-selector-test',
-      duration: 1,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
+    const { renderedProps } = mockPlayer({ duration: 1 });
     const { result } = renderHook(() => useFrameCapture());
 
-    await result.current.init(doc, { width: 640, height: 360 });
+    await result.current.init(emptyDoc(1), { width: 640, height: 360 });
 
     const selector = renderedProps[0].renderVideoFrameSelector as (
       video: HTMLVideoElement,
@@ -1922,31 +1607,19 @@ describe('useFrameCapture', () => {
   });
 
   describe('init timeouts', () => {
-    const doc = {
-      articleId: 'init-timeout-test',
-      duration: 4.5,
-      blocks: [],
-      audio: { segments: [] },
-    } as Doc;
-    const api = {
-      getDuration: vi.fn(() => 4.5),
-      getRenderedTime: vi.fn(() => 0),
-      seekTo: vi.fn(async () => {}),
-      showCover: vi.fn(async () => {}),
-      hideCover: vi.fn(async () => {}),
-    };
+    const doc = emptyDoc(4.5);
 
     /** Mount a recorder video that never loads, then publish the render API. */
     function renderStalledVideo(source: string) {
-      frameCaptureMocks.render.mockImplementation((node: unknown) => {
-        const video = document.createElement('video');
-        Object.defineProperties(video, {
-          currentSrc: { configurable: true, get: () => source },
-          readyState: { configurable: true, get: () => HTMLMediaElement.HAVE_NOTHING },
-        });
-        document.querySelector('#squisq-capture-root')!.appendChild(video);
-        const element = node as { props: Record<string, unknown> };
-        (element.props.onRenderAPIReady as (value: typeof api) => void)(api);
+      mockPlayer({
+        onRender: () => {
+          const video = document.createElement('video');
+          Object.defineProperties(video, {
+            currentSrc: { configurable: true, get: () => source },
+            readyState: { configurable: true, get: () => HTMLMediaElement.HAVE_NOTHING },
+          });
+          document.querySelector('#squisq-capture-root')!.appendChild(video);
+        },
       });
     }
 
@@ -2079,33 +1752,10 @@ describe('decoded capture videos', () => {
       configurable: true,
       value: () => ({ left: 0, top: 0, width: 640, height: 360 }),
     });
-    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
-      display: 'block',
-      visibility: 'visible',
-      opacity: '1',
-      objectFit: 'cover',
-      borderLeftWidth: '0px',
-      borderRightWidth: '0px',
-      borderTopWidth: '0px',
-      borderBottomWidth: '0px',
-      borderTopLeftRadius: '0px',
-      borderTopStyle: 'none',
-      borderTopColor: 'rgba(0, 0, 0, 0)',
-      boxShadow: 'none',
-    } as CSSStyleDeclaration);
     const destination = document.createElement('canvas');
     destination.width = 640;
     destination.height = 360;
-    const drawImage = vi.fn();
-    vi.spyOn(destination, 'getContext').mockReturnValue({
-      save: vi.fn(),
-      restore: vi.fn(),
-      beginPath: vi.fn(),
-      rect: vi.fn(),
-      fill: vi.fn(),
-      clip: vi.fn(),
-      drawImage,
-    } as unknown as CanvasRenderingContext2D);
+    const drawImage = stubCompositor(destination);
 
     expect(decoded.source).not.toBe(video);
     expect(drawScheduledVideosOnto(destination, root, [video])).toBe(1);

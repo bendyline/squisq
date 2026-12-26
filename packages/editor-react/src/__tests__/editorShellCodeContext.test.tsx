@@ -1,9 +1,6 @@
 /**
- * @vitest-environment jsdom
- *
  * Prop-contract test for `codeContext`: the shell threads it to the
- * CodeContextZones bridge in code mode only (mirrors the submitOnEnter
- * threading tests). Heavy surfaces are stubbed.
+ * CodeContextZones bridge in code mode only. Heavy surfaces are stubbed.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from '@testing-library/react';
@@ -28,33 +25,10 @@ vi.mock('../codeContext/CodeContextZones', () => ({
 }));
 
 import { EditorShell } from '../EditorShell';
+import './resizeObserverStub';
 
 beforeEach(() => {
   zoneOptions.length = 0;
-  if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: (query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(() => false),
-      }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
 });
 
 const codeContext: CodeContext = {

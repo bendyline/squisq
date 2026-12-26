@@ -27,7 +27,7 @@ export function haversineDistance(from: Coordinates, to: Coordinates): number {
       Math.sin(dLng / 2) *
       Math.sin(dLng / 2);
 
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 
   return R * c;
 }
@@ -51,9 +51,6 @@ export function calculateBearing(from: Coordinates, to: Coordinates): number {
   return ((bearing * 180) / Math.PI + 360) % 360;
 }
 
-/**
- * Convert degrees to radians.
- */
 function toRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
 }

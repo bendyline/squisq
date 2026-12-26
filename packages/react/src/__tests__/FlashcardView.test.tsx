@@ -9,7 +9,7 @@ function doc(markdown: string) {
 }
 
 describe('FlashcardView', () => {
-  it('progressively reveals a basic answer and records self-assessment', () => {
+  it('progressively reveals a basic answer and moves on to the next card', () => {
     render(
       <FlashcardView
         doc={doc(
@@ -29,8 +29,18 @@ describe('FlashcardView', () => {
     expect(screen.getByText('Capital of France')).toBeTruthy();
   });
 
+  it('finds the pictures of a card under basePath', () => {
+    const { container } = render(
+      <FlashcardView
+        basePath="/decks"
+        doc={doc('## Q {study=flashcard}\n\n![](a.png)\n\n### A\n\nYes.\n')}
+      />,
+    );
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/decks/a.png');
+  });
+
   it('grades a multiple-choice answer and reveals the correct choice', () => {
-    render(
+    const { container } = render(
       <FlashcardView
         doc={doc(
           '## Forces {study=multiple-choice-flashcard}\n\n### Which is a force unit?\n\n### Newton\n\n### Joule\n\n### Watt\n',
@@ -40,8 +50,9 @@ describe('FlashcardView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Joule/ }));
     expect(screen.getByText('Not quite')).toBeTruthy();
-    expect(screen.getByText('The correct answer is')).toBeTruthy();
-    expect(screen.getAllByText('Newton').length).toBeGreaterThanOrEqual(1);
+    expect(container.querySelector('.squisq-flashcards__correct-answer')?.textContent).toBe(
+      'The correct answer isNewton',
+    );
   });
 
   it('supports keyboard reveal and a retry-missed session', () => {
@@ -58,6 +69,17 @@ describe('FlashcardView', () => {
     expect(screen.getByText('Card 1 of 1')).toBeTruthy();
   });
 
+  it('starts the new deck when the document changes during a retry-missed session', () => {
+    const { rerender } = render(<FlashcardView doc={doc('## One\n\nAnswer one.\n')} />);
+    for (const name of ['Reveal', 'Again', 'Retry missed']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+
+    rerender(<FlashcardView doc={doc('## Two\n\nAnswer two.\n\n## Three\n\nMore.\n')} />);
+    expect(screen.getByText('Two')).toBeTruthy();
+    expect(screen.getByText('Card 1 of 2')).toBeTruthy();
+  });
+
   it('renders a useful empty state and materialization diagnostics', () => {
     render(<FlashcardView doc={doc('## Empty {study=flashcard}\n')} />);
     expect(screen.getByText('No complete flashcards yet')).toBeTruthy();
@@ -72,12 +94,11 @@ describe('FlashcardView', () => {
     expect(cardViewport.nextElementSibling).toBe(footer);
   });
 
-  it('spends no rows on an eyebrow, progress bar or shortcut hint, reading progress beside Previous', () => {
+  it('spends no rows on an eyebrow or progress bar, reading progress beside Previous', () => {
     const { container } = render(
       <FlashcardView doc={doc('---\ntitle: Web facts\n---\n\n## Question\n\nAnswer.\n')} />,
     );
     expect(screen.queryByText('Flashcards')).toBeNull();
-    expect(container.querySelector('.squisq-flashcards__shortcut-hint')).toBeNull();
 
     const previous = screen.getByRole('button', { name: 'Previous' });
     const progressGroup = previous.nextElementSibling!;
@@ -88,7 +109,7 @@ describe('FlashcardView', () => {
     // The progress bar rides under the position instead of a row of its own.
     expect(container.querySelectorAll('.squisq-flashcards__progress')).toHaveLength(1);
     expect(progressGroup.querySelector('.squisq-flashcards__progress')).toBeTruthy();
-    // The buttons carry the shortcuts the hint line used to spell out.
+    // The buttons carry the shortcuts, because there is no hint line.
     expect(previous.getAttribute('title')).toBe('Previous (←)');
     expect(screen.getByRole('button', { name: 'Reveal' }).getAttribute('title')).toBe(
       'Reveal (Space or →)',
@@ -181,7 +202,6 @@ describe('FlashcardView', () => {
     }
     expect(header.textContent).toContain('Web facts');
     expect(header.textContent).toContain('Card 1 of 1');
-    expect(screen.queryByText('Flashcards')).toBeNull();
     expect(container.querySelector('.squisq-flashcards__footer')).toBeNull();
     expect(container.querySelector('.squisq-flashcards__progress')).toBeTruthy();
     const reveal = screen.getByRole('button', { name: 'Reveal' });
@@ -225,6 +245,31 @@ describe('FlashcardView', () => {
     } finally {
       rectSpy.mockRestore();
     }
+  });
+
+  it('leaves modified keys and keys pressed in a menu or dialog alone', () => {
+    const { container } = render(
+      <>
+        <FlashcardView
+          doc={doc('## One\n\nFirst.\n\n## Two\n\nSecond.\n')}
+          globalKeyboardShortcuts
+        />
+        <div role="dialog" aria-label="Settings">
+          <p>In a dialog</p>
+        </div>
+      </>,
+    );
+    const press = (init: KeyboardEventInit, target: Element = document.body) =>
+      fireEvent.keyDown(target, init);
+
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) {
+      expect(press({ key: 'ArrowRight', [modifier]: true }), modifier).toBe(true);
+    }
+    expect(press({ key: 'ArrowRight' }, screen.getByText('In a dialog'))).toBe(true);
+    expect(container.querySelector('.squisq-flashcards__answer')).toBeNull();
+
+    expect(press({ key: 'ArrowRight' })).toBe(false);
+    expect(screen.getByText('First.')).toBeTruthy();
   });
 
   it('renders an ASCII diagram through the existing visual template pipeline', () => {

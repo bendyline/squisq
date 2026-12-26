@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Undo and Redo in the Write view.
  *
  * The toolbar's Undo and Redo buttons step the Write editor's history and are
@@ -12,29 +10,16 @@
  * text over block 2. The history now starts over whenever the editor is bound
  * to other text.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { Editor } from '@tiptap/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import type { EditorContextValue, LayoutMode } from '../EditorContext';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { LayoutMode } from '../EditorContext';
 import { Toolbar } from '../Toolbar';
-import { WysiwygEditor } from '../WysiwygEditor';
+import { mountWriteView, type LiveWriteView } from './mountWriteView';
+import './resizeObserverStub';
 
 afterEach(cleanup);
 
 beforeAll(() => {
-  // jsdom lacks matchMedia / ResizeObserver, which the Toolbar uses.
-  if (typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
-    });
-  }
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
   // The buttons run `chain().focus()`, and Tiptap focuses on the next
   // animation frame. Once that frame has run, the DOM selection is inside the
   // editor, so the next Undo/Redo scrolls it into view — measuring a Range,
@@ -48,34 +33,13 @@ beforeAll(() => {
 
 const DOC = '# One\n\nAlpha.\n\n## Two\n\nBeta.\n\n## Three\n\nGamma.\n';
 
-type Live = { ctx: EditorContextValue; editor: Editor };
-
 async function mount(
   layoutMode: LayoutMode = 'document',
   toolbar: { showFormattingControls?: boolean } = {},
-): Promise<Live> {
-  const ref: { ctx: EditorContextValue | null; editor: Editor | null } = {
-    ctx: null,
-    editor: null,
-  };
-  function Probe() {
-    const ctx = useEditorContext();
-    ref.ctx = ctx;
-    ref.editor = ctx.tiptapEditor;
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={DOC} initialView="wysiwyg" layoutMode={layoutMode}>
-      <Toolbar {...toolbar} />
-      <WysiwygEditor />
-      <Probe />
-    </EditorProvider>,
-  );
-  await screen.findByTestId('wysiwyg-editor');
-  await waitFor(() => expect(ref.editor).not.toBeNull());
+): Promise<LiveWriteView> {
+  const live = await mountWriteView(DOC, { layoutMode, children: <Toolbar {...toolbar} /> });
   await settle();
-  // The live ref: the context object changes on every render.
-  return ref as Live;
+  return live;
 }
 
 /** Let queued loads (microtasks) and the React commits after them run. */
@@ -85,7 +49,7 @@ const undoButton = () => screen.getByRole('button', { name: 'Undo' }) as HTMLBut
 const redoButton = () => screen.getByRole('button', { name: 'Redo' }) as HTMLButtonElement;
 
 /** Type `text` at the end of the paragraph that reads `paragraph`. */
-async function typeAfter(live: Live, paragraph: string, text: string) {
+async function typeAfter(live: LiveWriteView, paragraph: string, text: string) {
   let end = -1;
   live.editor.state.doc.descendants((node, pos) => {
     if (end < 0 && node.isText && node.text === paragraph) end = pos + paragraph.length;
@@ -97,7 +61,7 @@ async function typeAfter(live: Live, paragraph: string, text: string) {
   await settle();
 }
 
-async function undoInEditor(live: Live) {
+async function undoInEditor(live: LiveWriteView) {
   act(() => {
     live.editor.commands.undo();
   });

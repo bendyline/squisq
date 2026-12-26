@@ -3,17 +3,8 @@
  *
  * Defines viewport dimensions for doc rendering across different aspect ratios.
  * Templates use this configuration to adapt their layouts appropriately.
- *
- * Supported aspect ratios:
- * - landscape (16:9) - Default, standard video/presentation format
- * - portrait (9:16) - Vertical video, mobile stories
- * - square (1:1) - Social media posts
- * - standard (4:3) - Classic presentation format
  */
 
-/**
- * Viewport configuration for doc rendering.
- */
 export interface ViewportConfig {
   /** Canonical width in virtual pixels */
   width: number;
@@ -37,9 +28,6 @@ export const VIEWPORT_PRESETS = {
   standard: { width: 1440, height: 1080, name: '4:3 Standard' },
 } as const;
 
-/**
- * Viewport preset name.
- */
 export type ViewportPreset = keyof typeof VIEWPORT_PRESETS;
 
 /**
@@ -57,13 +45,13 @@ export function getViewport(viewport: ViewportPreset | ViewportConfig): Viewport
   return viewport;
 }
 
+const REFERENCE_DIAGONAL = Math.sqrt(1920 * 1920 + 1080 * 1080); // ~2203
+
 /**
  * Calculate font scale factor for a viewport.
  * Based on diagonal pixels relative to 1080p landscape reference.
  * This ensures text remains readable across different viewport sizes.
  */
-const REFERENCE_DIAGONAL = Math.sqrt(1920 * 1920 + 1080 * 1080); // ~2203
-
 export function calculateFontScale(viewport: ViewportConfig): number {
   const currentDiagonal = Math.sqrt(
     viewport.width * viewport.width + viewport.height * viewport.height,

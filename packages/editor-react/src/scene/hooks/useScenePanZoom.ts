@@ -31,8 +31,6 @@ const MAX_SCALE = 8;
 
 export interface UseScenePanZoomResult {
   transform: SceneTransform;
-  /** Replace the transform wholesale. */
-  setTransform: (t: SceneTransform) => void;
   /** Pan by a screen-pixel delta. */
   panBy: (dx: number, dy: number) => void;
   /**
@@ -42,8 +40,6 @@ export interface UseScenePanZoomResult {
    * `(focusX, focusY)` stays put after the zoom.
    */
   zoomAt: (factor: number, focusX: number, focusY: number) => void;
-  /** Reset to identity. */
-  reset: () => void;
   /**
    * Fit a viewport-unit bounding box into a container of `containerSize`
    * screen pixels, with optional padding (also in screen pixels) and an
@@ -61,10 +57,8 @@ export interface UseScenePanZoomResult {
   viewportToScreen: (vx: number, vy: number) => { x: number; y: number };
 }
 
-export function useScenePanZoom(
-  initial: SceneTransform = IDENTITY_TRANSFORM,
-): UseScenePanZoomResult {
-  const [transform, setTransformState] = useState<SceneTransform>(initial);
+export function useScenePanZoom(): UseScenePanZoomResult {
+  const [transform, setTransformState] = useState<SceneTransform>(IDENTITY_TRANSFORM);
   // Keep a ref so commands batching multiple updates in the same tick see
   // the latest state without waiting for a render cycle.
   const ref = useRef(transform);
@@ -98,8 +92,6 @@ export function useScenePanZoom(
     },
     [setTransform],
   );
-
-  const reset = useCallback(() => setTransform(IDENTITY_TRANSFORM), [setTransform]);
 
   const fitBox = useCallback(
     (
@@ -139,10 +131,8 @@ export function useScenePanZoom(
 
   return {
     transform,
-    setTransform,
     panBy,
     zoomAt,
-    reset,
     fitBox,
     screenToViewport,
     viewportToScreen,

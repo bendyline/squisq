@@ -45,11 +45,11 @@ field-notes/
     "preview": "vite preview"
   },
   "dependencies": {
-    "@bendyline/squisq": "2.13.6",
-    "@bendyline/squisq-editor-react": "2.13.11",
-    "@bendyline/squisq-formats": "2.8.7",
-    "@bendyline/squisq-react": "2.12.18",
-    "@bendyline/squisq-video-react": "2.5.19",
+    "@bendyline/squisq": "2.15.2",
+    "@bendyline/squisq-editor-react": "2.15.2",
+    "@bendyline/squisq-formats": "2.9.2",
+    "@bendyline/squisq-react": "2.13.2",
+    "@bendyline/squisq-video-react": "2.5.50",
     "monaco-editor": "0.50.0",
     "react": "18.3.1",
     "react-dom": "18.3.1"

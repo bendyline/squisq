@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -65,9 +63,10 @@ vi.mock('@bendyline/squisq-react', async (importOriginal) => {
   };
 });
 
-import { EditorProvider, useEditorContext } from '../EditorContext';
+import { EditorProvider } from '../EditorContext';
 import { PreviewPanel } from '../PreviewPanel';
-import { PreviewSettingsProvider, usePreviewSettings } from '../PreviewControls';
+import { usePreviewSettings } from '../PreviewControls';
+import { DocPreviewSettings } from './DocPreviewSettings';
 
 const WORKSPACE_CONTAINER = new MemoryContentContainer();
 
@@ -80,16 +79,6 @@ function SelectThemeButton() {
   );
 }
 
-function Harness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <SelectThemeButton />
-      <PreviewPanel workspaceContainer={WORKSPACE_CONTAINER} />
-    </PreviewSettingsProvider>
-  );
-}
-
 afterEach(cleanup);
 
 describe('PreviewPanel playback retention', () => {
@@ -99,7 +88,10 @@ describe('PreviewPanel playback retention', () => {
         initialMarkdown={`---\ndisplay-mode: ${mode}\n---\n\n# One\n\nFirst slide.\n\n# Two\n\nSecond slide.`}
         initialView="preview"
       >
-        <Harness />
+        <DocPreviewSettings>
+          <SelectThemeButton />
+          <PreviewPanel workspaceContainer={WORKSPACE_CONTAINER} />
+        </DocPreviewSettings>
       </EditorProvider>,
     );
 

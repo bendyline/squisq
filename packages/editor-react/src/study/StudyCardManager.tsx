@@ -62,6 +62,28 @@ const COUNTED = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 const NO_SECTION = '\u0000none';
 
+/**
+ * The flagged cards new ones took the place of: one for each new card of the
+ * same kind, the card with the same question first.
+ */
+function replacedCards(
+  flagged: readonly StudyCard[],
+  made: readonly GeneratedStudyCard[],
+): StudyCard[] {
+  const left = [...flagged];
+  const take = (matches: (card: StudyCard) => boolean) => {
+    const at = left.findIndex(matches);
+    return at < 0 ? [] : left.splice(at, 1);
+  };
+  const same: StudyCard[] = [];
+  const others = made.filter(({ text }) => {
+    const taken = take((card) => card.kind === text.kind && card.question === text.question);
+    same.push(...taken);
+    return taken.length === 0;
+  });
+  return [...same, ...others.flatMap(({ text }) => take((card) => card.kind === text.kind))];
+}
+
 interface RunProgress {
   done: number;
   total: number;
@@ -146,7 +168,7 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
   );
   useEffect(() => () => controller.current?.abort(), []);
 
-  /** Make cards with the host's AI; `replacing` cards are removed once their replacements are saved. */
+  /** Make cards with the host's AI; a card in `replacing` goes only once a new one takes its place. */
   const generate = async (
     targets: StudySection[],
     kinds: StudyCardKind[],
@@ -164,6 +186,26 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
       const owner = card.ownerId ?? '';
       counts[owner] = { ...counts[owner], [card.kind]: (counts[owner]?.[card.kind] ?? 0) + 1 };
     }
+    // Saved once, as soon as the run ends or is stopped: a model may take a while
+    // to stop, and the document may have changed by then.
+    let leftFlagged: number | null = null;
+    const save = () => {
+      if (leftFlagged !== null) return;
+      const replaced = replacedCards(replacing, made);
+      leftFlagged = replacing.length - replaced.length;
+      if (!replacing.length) batch.flush();
+      else if (made.length)
+        commit([
+          ...made.map((card): StudyCardChange => ({
+            op: 'add',
+            ownerId: card.ownerId,
+            card: card.draft,
+          })),
+          ...replaced.map((card): StudyCardChange => ({ op: 'remove', key: card.key })),
+        ]);
+    };
+    run.signal.addEventListener('abort', save);
+    let failure: string | null = null;
     try {
       await assistant.generateCards(
         {
@@ -176,6 +218,7 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
           signal: run.signal,
           onProgress: (done, total, active) => setProgress({ done, total, active }),
           onCard: (card) => {
+            if (run.signal.aborted) return;
             made.push(card);
             // Replacements are saved together with the removal of what they replace.
             if (!replacing.length) batch.add(card);
@@ -185,40 +228,31 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
           },
         },
       );
-      run.signal.throwIfAborted();
-      setNotice(
-        made.length
-          ? `${COUNTED(made.length, 'card was', 'cards were')} added. AI cards are marked; check them before you study.`
-          : 'AI found nothing to add that the sections do not already ask.',
-      );
     } catch (cause: unknown) {
-      if (!run.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
-      else if (controller.current === run)
-        setNotice(
-          made.length
-            ? `Stopped. The ${COUNTED(made.length, 'card', 'cards')} made so far ${made.length === 1 ? 'is' : 'are'} kept.`
-            : 'Stopped. No cards were added.',
-        );
-    } finally {
-      if (replacing.length) {
-        // New cards first, then the old ones go, in one save; nothing goes if nothing came.
-        if (made.length)
-          commit([
-            ...made.map((card): StudyCardChange => ({
-              op: 'add',
-              ownerId: card.ownerId,
-              card: card.draft,
-            })),
-            ...replacing.map((card): StudyCardChange => ({ op: 'remove', key: card.key })),
-          ]);
-      } else {
-        batch.flush();
-      }
-      if (controller.current === run) {
-        controller.current = null;
-        setProgress(null);
-      }
+      failure = cause instanceof Error ? cause.message : String(cause);
     }
+    // Before anything is reported: a save clears the error shown.
+    save();
+    if (controller.current !== run) return;
+    controller.current = null;
+    setProgress(null);
+    const left = leftFlagged ?? 0;
+    const leftNote = left
+      ? ` ${COUNTED(left, 'flagged card', 'flagged cards')} got no replacement and ${left === 1 ? 'was left as it was' : 'were left as they were'}.`
+      : '';
+    if (run.signal.aborted)
+      setNotice(
+        (made.length
+          ? `Stopped. The ${COUNTED(made.length, 'card', 'cards')} made so far ${made.length === 1 ? 'is' : 'are'} kept.`
+          : 'Stopped. No cards were added.') + leftNote,
+      );
+    else if (failure !== null) setError(failure);
+    else
+      setNotice(
+        (made.length
+          ? `${COUNTED(made.length, 'card was', 'cards were')} added. AI cards are marked; check them before you study.`
+          : 'AI found nothing to add that the sections do not already ask.') + leftNote,
+      );
   };
 
   const studySections = () => studySectionsOf(markdownToDoc(parseMarkdown(sourceRef.current)));
@@ -271,6 +305,12 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
     void generate(targets, kinds, staleHere);
   };
 
+  /** Close the new card, with the alert about what it lacks. */
+  const discardDraft = () => {
+    if (!draft) return;
+    setDraft(null);
+    setError(null);
+  };
   const saveNew = (fields: StudyCardText) => {
     if (!selected) return;
     const card = studyCardDraftFromMarkdown(fields);
@@ -342,7 +382,7 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
                 aria-current={entry === selected ? 'true' : undefined}
                 onClick={() => {
                   setSelectedId(entry.blockId);
-                  setDraft(null);
+                  discardDraft();
                 }}
               >
                 <span className="squisq-study-section-name">{entry.name}</span>
@@ -369,7 +409,7 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
             value={selected?.blockId}
             onChange={(event) => {
               setSelectedId(event.target.value);
-              setDraft(null);
+              discardDraft();
             }}
           >
             {sections.map((entry) => (
@@ -433,7 +473,7 @@ export function StudyCardManager({ assistant, readOnly = false, onStudy }: Study
                 index={selected.cards.length + 1}
                 disabled={locked}
                 onSaveNew={saveNew}
-                onCancelNew={() => setDraft(null)}
+                onCancelNew={discardDraft}
               />
             )}
             {selected.blockId !== NO_SECTION && !draft && (

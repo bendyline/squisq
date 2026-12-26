@@ -9,32 +9,37 @@
  * - unknown drawing shapes, and shape annotations used outside a `{[drawing]}`
  *   or `{[layout]}`; unknown layout layers and layout images without `src=`
  * - `{[…]}` text that was not recognized as an annotation (bad quoting,
- *   non-heading placement, unknown inline icon)
+ *   non-heading placement, unknown inline icon), and words in a tag that have
+ *   no `=` and so do nothing
  * - malformed heading-attribute values (`x=abc`, bad `startTime`) and
  *   non-numeric drawing-shape geometry
  * - `connectsTo` / drawing `from`/`to` targets that don't resolve,
  *   duplicate block ids, unparseable data fences (reported by `markdownToDoc`)
- * - image references missing from the provided asset set (.dbk contents)
+ * - image, video and audio references missing from the provided asset set
+ *   (.dbk contents)
  *
  * The CLI exposes this as `squisq validate <input>`; agents can also call
  * it directly and iterate until the diagnostics list is empty.
  */
 
 import type { Doc, Block, DocDiagnostic } from '../schemas/Doc.js';
+import type { MediaClip } from '../schemas/Media.js';
 import type {
   MarkdownDocument,
   MarkdownHeading,
   MarkdownNode,
+  MarkdownText,
   HtmlNode,
 } from '../markdown/types.js';
 import { parseMarkdown } from '../markdown/parse.js';
-import { getChildren, extractPlainText } from '../markdown/utils.js';
+import { getChildren, extractPlainText, findNodesByType } from '../markdown/utils.js';
 import { coerceAnnotationValues, KNOWN_BLOCK_META_KEYS } from '../markdown/annotationCoercion.js';
 import { markdownToDoc, flattenBlocks } from './markdownToDoc.js';
 import { parseStandaloneAnnotation } from './standaloneAnnotation.js';
 import { isDataFence, parseDataFence } from './structuredData.js';
 import { deriveTemplateInputs } from './templateInputs.js';
-import { lintTemplateParams } from './templates/inputDescriptors.js';
+import { resolveColumnRef } from './templates/chart/parse.js';
+import { coerceTemplateParams, lintTemplateParams } from './templates/inputDescriptors.js';
 import {
   templateRegistry,
   resolveTemplateName,
@@ -42,7 +47,11 @@ import {
   normalizeShapeKind,
   SHAPE_NAMES,
 } from './templates/index.js';
-import { TEMPLATE_ALIASES, isFeatureBlockTemplate } from './templates/templateNames.js';
+import {
+  TABLE_FED_TEMPLATES,
+  TEMPLATE_ALIASES,
+  isFeatureBlockTemplate,
+} from './templates/templateNames.js';
 import { FEATURE_PRESENTATION_LAYOUT } from '../schemas/PresentationLayouts.js';
 import { nearestName } from './utils/nearest.js';
 import { isAccessoryBlock } from './accessoryBlocks.js';
@@ -55,7 +64,7 @@ import { accessoryBlockTypeInfo, isAccessoryBlockType } from './accessoryBlockTy
 
 export interface ValidateOptions {
   /**
-   * Known asset paths for image/video reference checks — typically the
+   * Known asset paths for image, video and audio reference checks — typically the
    * file list of a .dbk container or the document's folder. Relative
    * references not present here produce a `missing-asset` warning.
    * When omitted, asset checks are skipped.
@@ -121,6 +130,7 @@ export function validateMarkdownDoc(
     checkAttributeCoercion(block, parent, diagnostics);
     checkConflictingAnnotationKeys(block, diagnostics);
     checkTemplateInputs(block, parent, customNames, diagnostics);
+    checkChartColumns(block, diagnostics);
     checkPossibleDataFences(block, diagnostics);
     checkRollUp(block, diagnostics);
     if (isDrawingBlock(block)) checkDrawingConnectors(block, diagnostics);
@@ -128,13 +138,14 @@ export function validateMarkdownDoc(
   };
   for (const block of doc.blocks) visit(block, undefined);
 
-  checkUnrecognizedAnnotations(markdownDoc, diagnostics);
+  checkUnrecognizedAnnotations(markdownDoc, blocks, diagnostics);
+  checkIgnoredWords(markdownDoc, diagnostics);
   checkShadowedCustomTemplates(doc, diagnostics);
   checkStudyCards(doc, diagnostics);
 
   if (options?.assets) {
     const hasAsset = normalizeAssetCheck(options.assets);
-    checkAssets(markdownDoc, blocks, hasAsset, diagnostics);
+    checkAssets(markdownDoc, blocks, doc.documentMedia ?? [], hasAsset, diagnostics);
   }
 
   diagnostics.sort(
@@ -200,11 +211,7 @@ function checkTemplate(
   known: Set<string>,
   diagnostics: DocDiagnostic[],
 ): void {
-  // Heading blocks carry the requested name on the heading annotation;
-  // heading-less standalone blocks carry it on `sourceAnnotation` (raw,
-  // un-resolved) — read whichever is present.
-  const requested =
-    block.sourceHeading?.templateAnnotation?.template ?? block.sourceAnnotation?.template;
+  const requested = annotationsOf(block).find(({ template }) => template)?.template;
   if (!requested) return;
 
   // Inside a drawing, the annotation names a shape primitive, not a template.
@@ -257,6 +264,9 @@ function checkTemplate(
     return;
   }
 
+  // `callout` is a template and a shape: outside a drawing it is the template.
+  if (known.has(requested) || known.has(resolveTemplateName(requested))) return;
+
   // A shape annotation outside a drawing has no parent to interpret it.
   if (isShapeName(requested)) {
     diagnostics.push({
@@ -268,8 +278,6 @@ function checkTemplate(
     });
     return;
   }
-
-  if (known.has(requested) || known.has(resolveTemplateName(requested))) return;
 
   const suggestion = nearestName(requested, known, { map: resolveTemplateName });
   diagnostics.push({
@@ -337,17 +345,16 @@ function checkTemplateInputs(
   customNames: ReadonlySet<string>,
   diagnostics: DocDiagnostic[],
 ): void {
-  const requested = block.sourceHeading?.templateAnnotation?.template;
-  if (!requested) return;
+  const annotation = annotationsOf(block).find(({ template }) => template);
+  if (!annotation?.template) return;
+  const requested = annotation.template;
   // Inside a drawing or layout, the annotation names a shape or layer, not a template.
   if (parent && (isDrawingBlock(parent) || isLayoutBlock(parent))) return;
-  if (isShapeName(requested)) return;
 
   const canonical = resolveTemplateName(requested);
   if (customNames.has(requested) || customNames.has(canonical)) return;
 
-  const params = block.sourceHeading?.templateAnnotation?.params ?? {};
-  for (const finding of lintTemplateParams(canonical, params)) {
+  for (const finding of lintTemplateParams(canonical, annotation.params ?? {})) {
     if (finding.kind === 'missing-input' && isInputSatisfiable(canonical, block, finding.key)) {
       continue;
     }
@@ -374,6 +381,33 @@ function isInputSatisfiable(canonical: string, block: Block, key: string): boole
   return derived != null && key in derived;
 }
 
+/** Report chart columns that its table does not have: the chart leaves them out. */
+function checkChartColumns(block: Block, diagnostics: DocDiagnostic[]): void {
+  const template = resolveTemplateName(block.template ?? '');
+  if (!TABLE_FED_TEMPLATES.has(template) || template === 'dataTable') return;
+  const overrides = block.templateOverrides ?? {};
+  // With `groupBy`, `valueColumns` names columns of the table before it is summarized.
+  if (overrides.groupBy || !Array.isArray(block.templateData?.headers)) return;
+
+  const headers = block.templateData.headers.map(String);
+  const inputs = { ...block.templateData, ...coerceTemplateParams(template, overrides).input };
+  for (const key of ['labelColumn', 'valueColumns']) {
+    for (const ref of [inputs[key] ?? []].flat().map(String)) {
+      if (!ref.trim() || resolveColumnRef(ref, headers) !== null) continue;
+      const suggestion = nearestName(ref, headers);
+      diagnostics.push({
+        severity: 'warning',
+        code: 'data-view-unknown-column',
+        message:
+          `Block "${block.id}": ${key} names "${ref}", which is not a column of its table` +
+          (suggestion ? `. Did you mean "${suggestion}"?` : ''),
+        blockId: block.id,
+        ...lineOf(block),
+      });
+    }
+  }
+}
+
 /** Numeric geometry keys carried in a shape's `{[…]}` params. */
 const NUMERIC_SHAPE_KEYS = ['x', 'y', 'width', 'height', 'w', 'h', 'strokeWidth', 'borderRadius'];
 
@@ -386,10 +420,13 @@ function checkAttributeCoercion(
   parent: Block | undefined,
   diagnostics: DocDiagnostic[],
 ): void {
-  // Pandoc `{#id key=value}` params (x/y/connectsTo/startTime/duration).
-  const params = block.sourceHeading?.attributes?.params;
-  if (params) {
-    const { warnings } = coerceAnnotationValues(params);
+  const inDrawing = parent !== undefined && isDrawingBlock(parent) && isShapeName(block.template);
+  const inLayout = parent !== undefined && isLayoutBlock(parent);
+  // Pandoc `{#id key=value}` params (x/y/connectsTo/startTime/duration), and
+  // the same settings in a `{[…]}` tag. A shape's or layer's tag is checked below.
+  const tags = inDrawing || inLayout ? [] : annotationsOf(block);
+  for (const { params } of [block.sourceHeading?.attributes ?? {}, ...tags]) {
+    const { warnings } = coerceAnnotationValues(params ?? {});
     for (const warning of warnings) {
       diagnostics.push({
         severity: 'warning',
@@ -403,8 +440,6 @@ function checkAttributeCoercion(
 
   // A drawing shape's or layout layer's geometry lives in its `{[… ]}` params
   // (templateOverrides), not the Pandoc block — validate those numerics too.
-  const inDrawing = parent !== undefined && isDrawingBlock(parent) && isShapeName(block.template);
-  const inLayout = parent !== undefined && isLayoutBlock(parent);
   if (inDrawing || inLayout) {
     const overrides = block.templateOverrides ?? {};
     const label = inLayout ? 'Layout layer' : 'Drawing shape';
@@ -490,10 +525,7 @@ function checkDrawingConnectors(block: Block, diagnostics: DocDiagnostic[]): voi
  * samples in prose sections never trigger it.
  */
 function checkPossibleDataFences(block: Block, diagnostics: DocDiagnostic[]): void {
-  const annotated = !!(
-    block.sourceHeading?.templateAnnotation?.template || block.sourceAnnotation?.template
-  );
-  if (!annotated) return;
+  if (!annotationsOf(block).some(({ template }) => template)) return;
 
   for (const node of block.contents ?? []) {
     if (node.type !== 'code') continue;
@@ -525,28 +557,37 @@ const ANNOTATION_LIKE_RE = /\{\[/;
 /**
  * Flag literal `{[` text that survived parsing. On a heading this usually
  * means broken quoting; in body content it usually means the author
- * expected list-item/paragraph annotations, which only headings support
- * (or referenced an unknown inline icon).
+ * expected annotations inside a list or a sentence, which only headings and
+ * standalone paragraphs support (or referenced an unknown inline icon).
  */
 function checkUnrecognizedAnnotations(
   markdownDoc: MarkdownDocument,
+  blocks: Block[],
   diagnostics: DocDiagnostic[],
 ): void {
+  // A tag at the end of a body is read as its section's: check that body
+  // without it. Conversion copies the paragraph but keeps its position object.
+  const withoutTag = new Map(
+    blocks
+      .flatMap((block) => (block.promotedBodyAnnotation && block.contents) || [])
+      .map((node) => [node.position, node]),
+  );
   const walk = (node: MarkdownNode, headingLine: number | undefined, topLevel: boolean): void => {
     if (node.type === 'heading') {
       const heading = node as MarkdownHeading;
-      const text = extractPlainText(heading);
-      if (ANNOTATION_LIKE_RE.test(text)) {
+      // Text nodes only: inline code legitimately contains {[
+      const texts = findNodesByType<MarkdownText>(heading, 'text');
+      if (texts.some(({ value }) => ANNOTATION_LIKE_RE.test(value))) {
         diagnostics.push({
           severity: 'warning',
           code: 'unparsed-annotation',
           message:
-            `Heading "${truncate(text)}" contains "{[…]}" text that was not recognized — ` +
+            `Heading "${truncate(extractPlainText(heading))}" contains "{[…]}" text that was not recognized — ` +
             `check the quoting, or whether the token is a known inline icon`,
           ...(heading.position ? { line: heading.position.start.line } : {}),
         });
       }
-      return; // heading inline children already covered by extractPlainText
+      return;
     }
     // A *top-level* paragraph that is exactly a `{[templateName …]}` /
     // `{[audio …]}` annotation is recognized (it becomes a standalone template
@@ -579,7 +620,29 @@ function checkUnrecognizedAnnotations(
   };
 
   for (const child of markdownDoc.children) {
-    walk(child, child.position?.start.line, true);
+    const body = child.position && withoutTag.get(child.position);
+    walk(body ?? child, child.position?.start.line, true);
+  }
+}
+
+/**
+ * A word in a tag that has no `=` does nothing: `{[imageWithCaption isTitle]}`
+ * leaves the option off. Report each one, or the author never learns why.
+ */
+function checkIgnoredWords(markdownDoc: MarkdownDocument, diagnostics: DocDiagnostic[]): void {
+  for (const node of markdownDoc.children) {
+    const tag = node.type === 'heading' ? node.templateAnnotation : parseStandaloneAnnotation(node);
+    for (const word of tag?.ignoredWords ?? []) {
+      const setting = /^[A-Za-z][\w-]*$/.test(word);
+      diagnostics.push({
+        severity: 'warning',
+        code: 'ignored-word',
+        message:
+          `"${word}" in the {[${tag?.template ?? '…'}]} tag has no "=" and is ignored` +
+          (setting ? `. To turn a setting on, write ${word}=true` : ''),
+        ...(node.position ? { line: node.position.start.line } : {}),
+      });
+    }
   }
 }
 
@@ -590,25 +653,37 @@ function checkUnrecognizedAnnotations(
 function normalizeAssetCheck(
   assets: ReadonlySet<string> | ((path: string) => boolean),
 ): (path: string) => boolean {
-  if (typeof assets === 'function') return assets;
-  return (path: string) => assets.has(path) || assets.has(path.replace(/^\.\//, ''));
+  const has = typeof assets === 'function' ? assets : (path: string) => assets.has(path);
+  return (url: string) => {
+    // As written, then without a `?query` or `#fragment`, then percent-decoded.
+    const path = url.split(/[?#]/, 1)[0]!;
+    const spellings = [url, path];
+    try {
+      spellings.push(decodeURIComponent(path));
+    } catch {
+      // A bare `%` is part of the name.
+    }
+    return spellings.some((name) => has(name) || has(name.replace(/^\.\//, '')));
+  };
 }
 
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
 /** A reference that should resolve inside the bundle: relative, no scheme. */
 function isBundleRelative(url: string): boolean {
+  // Browsers read `\` as `/`, so `/\host` is another site just like `//host`.
   return (
-    url.length > 0 && !URL_SCHEME_RE.test(url) && !url.startsWith('//') && !url.startsWith('#')
+    url.length > 0 && !URL_SCHEME_RE.test(url) && !/^[\\/]{2}/.test(url) && !url.startsWith('#')
   );
 }
 
 /** Template param keys whose values reference media assets. */
-const ASSET_PARAM_KEYS = ['src', 'imageSrc', 'videoSrc', 'poster', 'backgroundImage'];
+const ASSET_PARAM_KEYS = ['src', 'imageSrc', 'videoSrc', 'posterSrc', 'poster', 'backgroundImage'];
 
 function checkAssets(
   markdownDoc: MarkdownDocument,
   blocks: Block[],
+  documentMedia: readonly MediaClip[],
   hasAsset: (path: string) => boolean,
   diagnostics: DocDiagnostic[],
 ): void {
@@ -628,14 +703,14 @@ function checkAssets(
   // heading line.
   const markdownUrls = new Set<string>();
 
-  // Markdown image nodes + raw-HTML <img src>.
+  // Markdown image nodes + raw-HTML pictures, clips and recordings.
   const walk = (node: MarkdownNode): void => {
     if (node.type === 'image') {
       markdownUrls.add(node.url);
       report(node.url, node.position?.start.line);
     }
     if (node.type === 'htmlBlock' || node.type === 'htmlInline') {
-      walkHtmlImages(node.htmlChildren, (src) => {
+      walkHtmlMedia(node.htmlChildren, (src) => {
         markdownUrls.add(src);
         report(src, node.position?.start.line);
       });
@@ -643,6 +718,11 @@ function checkAssets(
     for (const child of getChildren(node)) walk(child);
   };
   for (const child of markdownDoc.children) walk(child);
+
+  // Clips of `{[audio src=…]}` and `{[video src=…]}` tags.
+  for (const clip of [...blocks.flatMap((block) => block.media ?? []), ...documentMedia]) {
+    if (!markdownUrls.has(clip.src)) report(clip.src, clip.sourceLine, clip.origin?.blockId);
+  }
 
   // Media references in template params / structured data.
   for (const block of blocks) {
@@ -682,19 +762,35 @@ function checkAssets(
   }
 }
 
-function walkHtmlImages(nodes: HtmlNode[], report: (src: string) => void): void {
+const HTML_MEDIA_TAGS = new Set(['img', 'video', 'audio', 'source']);
+
+function walkHtmlMedia(nodes: HtmlNode[], report: (src: string) => void): void {
   for (const node of nodes) {
     if (node.type !== 'htmlElement') continue;
-    if (node.tagName === 'img' && node.attributes.src) {
-      report(node.attributes.src);
+    if (HTML_MEDIA_TAGS.has(node.tagName)) {
+      const { src, poster } = node.attributes;
+      if (src) report(src);
+      if (poster) report(poster);
     }
-    walkHtmlImages(node.children, report);
+    walkHtmlMedia(node.children, report);
   }
 }
 
 // ============================================
 // Helpers
 // ============================================
+
+/**
+ * The `{[…]}` tags behind a block: on its heading, on a line of its own, or
+ * read from the end of its body.
+ */
+function annotationsOf(block: Block): { template?: string; params?: Record<string, string> }[] {
+  return [
+    block.sourceHeading?.templateAnnotation,
+    block.sourceAnnotation,
+    block.promotedBodyAnnotation,
+  ].flatMap((annotation) => annotation ?? []);
+}
 
 function lineOf(block: Block): { line: number } | Record<string, never> {
   const line = block.sourceHeading?.position?.start.line;

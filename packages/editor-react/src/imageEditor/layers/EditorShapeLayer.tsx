@@ -1,22 +1,18 @@
 /**
  * SVG renderer for an `ImageEditLayer` of kind `shape` inside the editor.
- * Mirrors `react/src/layers/ShapeLayer.tsx` minus the animation/anchor
- * logic since the editor authors layers with numeric, top-left positions.
+ * Mirrors `react/src/layers/ShapeLayer.tsx` minus the animation logic.
  */
 
 import type { ImageEditCanvas, ImageEditLayer } from '@bendyline/squisq/schemas';
+import { resolvePosition } from '../layerGeometry.js';
 
 interface Props {
   layer: ImageEditLayer & { type: 'shape' };
   canvas: ImageEditCanvas;
 }
 
-export function EditorShapeLayer({ layer, canvas: _canvas }: Props) {
-  const p = layer.position;
-  const x = typeof p.x === 'number' ? p.x : 0;
-  const y = typeof p.y === 'number' ? p.y : 0;
-  const width = typeof p.width === 'number' ? p.width : 100;
-  const height = typeof p.height === 'number' ? p.height : 100;
+export function EditorShapeLayer({ layer, canvas }: Props) {
+  const { x, y, width, height } = resolvePosition(layer, canvas);
   const c = layer.content;
   const fill = c.fill ?? 'none';
   const stroke = c.stroke;

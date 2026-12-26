@@ -1,8 +1,7 @@
 /**
  * Browser microphone capture split into independently-decodable audio takes.
  *
- * Ported from Gezel's `packages/ui/src/components/progressive-speech-to-text.ts`
- * (adapted: a pending-take counter for the editor's caret indicator).
+ * Ported from Gezel's `packages/ui/src/components/progressive-speech-to-text.ts`.
  *
  * MediaRecorder `timeslice` blobs are not reliably self-contained: after the
  * first chunk, WebM/MP4 metadata may be missing. Progressive STT needs every
@@ -22,21 +21,6 @@ import {
 export interface ProgressiveSpeechToTextOptions {
   stream: MediaStream;
   mimeType?: string;
-  /** Maximum take length while speech is continuous. */
-  segmentMs?: number;
-  /** Silence after speech that flushes the current phrase. */
-  speechPauseMs?: number;
-  /** Minimum phrase length before a micropause may flush it. */
-  minSegmentMs?: number;
-  /**
-   * Silence that ends the session. Once the activity gate has heard speech,
-   * this is wall-clock time since the gate last heard speech or since the end
-   * of the last take that transcribed to words. A recognizer running behind
-   * real time, like Whisper on a phone's CPU, therefore cannot hold the
-   * microphone open. Before the gate opens, or with no gate at all, it is
-   * confirmed silence: takes that transcribed to nothing.
-   */
-  longPauseMs?: number;
   /** `undefined` builds the Web Audio gate; `null` disables it (fixed-length takes). */
   activityMonitor?: SpeechActivityMonitor | null;
   transcribe: (
@@ -57,21 +41,29 @@ export interface ProgressiveSpeechToTextOptions {
   onPendingChange?: (pending: number) => void;
 }
 
-// Voice pauses usually give Whisper cleaner phrase boundaries than an
-// arbitrary timer. The ceiling remains as a fallback for continuous speech.
+/**
+ * Maximum take length while speech is continuous. Voice pauses usually give
+ * Whisper cleaner phrase boundaries, so this is only the fallback.
+ */
 export const DEFAULT_SEGMENT_MS = 2_500;
+/** Silence after speech that flushes the current phrase. */
 export const DEFAULT_SPEECH_PAUSE_MS = 350;
+/** Minimum phrase length before a micropause may flush it. */
 export const DEFAULT_MIN_SEGMENT_MS = 650;
+/**
+ * Silence that ends the session. Once the activity gate has heard speech,
+ * this is wall-clock time since the gate last heard speech or since the end
+ * of the last take that transcribed to words. A recognizer running behind
+ * real time, like Whisper on a phone's CPU, therefore cannot hold the
+ * microphone open. Before the gate opens, or with no gate at all, it is
+ * confirmed silence: takes that transcribed to nothing.
+ */
 export const DEFAULT_LONG_PAUSE_MS = 10_000;
-export const MAX_RECOGNITION_PROMPT_CHARS = 1_000;
+const MAX_RECOGNITION_PROMPT_CHARS = 1_000;
 
 export class ProgressiveSpeechToText {
   private readonly stream: MediaStream;
   private readonly mimeType: string;
-  private readonly segmentMs: number;
-  private readonly speechPauseMs: number;
-  private readonly minSegmentMs: number;
-  private readonly longPauseMs: number;
   private readonly transcribe: ProgressiveSpeechToTextOptions['transcribe'];
   private readonly onTranscript: ProgressiveSpeechToTextOptions['onTranscript'];
   private readonly onError: ProgressiveSpeechToTextOptions['onError'];
@@ -104,10 +96,6 @@ export class ProgressiveSpeechToText {
   constructor(options: ProgressiveSpeechToTextOptions) {
     this.stream = options.stream;
     this.mimeType = options.mimeType ?? '';
-    this.segmentMs = options.segmentMs ?? DEFAULT_SEGMENT_MS;
-    this.speechPauseMs = options.speechPauseMs ?? DEFAULT_SPEECH_PAUSE_MS;
-    this.minSegmentMs = options.minSegmentMs ?? DEFAULT_MIN_SEGMENT_MS;
-    this.longPauseMs = options.longPauseMs ?? DEFAULT_LONG_PAUSE_MS;
     this.activityMonitor =
       options.activityMonitor === undefined
         ? createMicrophoneSpeechActivityMonitor(options.stream)
@@ -122,7 +110,12 @@ export class ProgressiveSpeechToText {
 
   start(): void {
     if (this.disposed || this.recorder) return;
-    this.startSegment();
+    try {
+      this.startSegment();
+    } catch (caught) {
+      this.cancel();
+      throw caught;
+    }
     this.startActivityMonitor();
   }
 
@@ -201,12 +194,22 @@ export class ProgressiveSpeechToText {
 
       // Start the next self-contained take before doing any STT work so the
       // local/remote engine's latency never leaves the microphone idle.
-      if (!this.finalSegmentRequested) this.startSegment();
+      let failure: Error | null = null;
+      if (!this.finalSegmentRequested) {
+        try {
+          this.startSegment();
+        } catch (caught) {
+          // The microphone is gone, say. Finish with what was captured.
+          failure = caught instanceof Error ? caught : new Error(String(caught));
+          this.recorder = null;
+          this.finalSegmentRequested = true;
+        }
+      }
       // The energy meter suggests clean phrase boundaries; it never decides
       // that audio is disposable. Quiet speech can fall below a local RMS
       // threshold while Whisper still understands it perfectly.
       if (blob.size > 0) this.enqueueTranscription(blob, type, capturedMs, endedAt, heardSpeech);
-      if (this.finalSegmentRequested) void this.finish();
+      if (this.finalSegmentRequested) void this.finish(failure);
     };
     recorder.start();
     this.segmentTimer = setTimeout(() => {
@@ -214,7 +217,7 @@ export class ProgressiveSpeechToText {
       if (!this.disposed && !this.finalSegmentRequested && recorder.state === 'recording') {
         recorder.stop();
       }
-    }, this.segmentMs);
+    }, DEFAULT_SEGMENT_MS);
   }
 
   private startActivityMonitor(): void {
@@ -252,8 +255,8 @@ export class ProgressiveSpeechToText {
     const silenceMs = now - this.lastSpeechAt;
     if (
       this.segmentHasSpeech &&
-      now - this.segmentStartedAt >= this.minSegmentMs &&
-      silenceMs >= this.speechPauseMs
+      now - this.segmentStartedAt >= DEFAULT_MIN_SEGMENT_MS &&
+      silenceMs >= DEFAULT_SPEECH_PAUSE_MS
     ) {
       this.flushCurrentSegment();
     }
@@ -263,7 +266,7 @@ export class ProgressiveSpeechToText {
     // transcription runs behind. Words from quiet speech the gate missed
     // still count once they arrive, and stopping discards nothing: every
     // captured take is still transcribed.
-    if (now - Math.max(this.lastSpeechAt, this.lastWordsAt) >= this.longPauseMs) {
+    if (now - Math.max(this.lastSpeechAt, this.lastWordsAt) >= DEFAULT_LONG_PAUSE_MS) {
       this.notifyLongPause();
     }
   }
@@ -316,7 +319,7 @@ export class ProgressiveSpeechToText {
           return;
         }
         this.confirmedSilenceMs += capturedMs;
-        if (this.confirmedSilenceMs >= this.longPauseMs) this.notifyLongPause();
+        if (this.confirmedSilenceMs >= DEFAULT_LONG_PAUSE_MS) this.notifyLongPause();
       } catch (caught) {
         if (this.disposed || this.abortController.signal.aborted) return;
         this.onError(caught instanceof Error ? caught : new Error(String(caught)));
@@ -326,7 +329,7 @@ export class ProgressiveSpeechToText {
     });
   }
 
-  private async finish(): Promise<void> {
+  private async finish(failure: Error | null = null): Promise<void> {
     this.clearSegmentTimer();
     this.stopActivityMonitor();
     this.releaseStream();
@@ -335,6 +338,7 @@ export class ProgressiveSpeechToText {
     this.disposed = true;
     this.resolveStop?.();
     this.resolveStop = null;
+    if (failure) this.onError(failure);
   }
 
   private clearSegmentTimer(): void {

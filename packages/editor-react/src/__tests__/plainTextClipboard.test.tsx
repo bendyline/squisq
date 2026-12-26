@@ -1,6 +1,5 @@
-/** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
 import { Selection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
@@ -11,8 +10,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import { AlignedTableCell, AlignedTableHeader } from '../tiptap/alignedTableCells';
 import { PlainTextClipboard } from '../PlainTextClipboard';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
-import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
-import { WysiwygEditor } from '../WysiwygEditor';
+import { mountWriteView } from './mountWriteView';
 
 const RELEASE_NOTES = [
   'Can you talk about the new release of DocBlocks, including:',
@@ -138,22 +136,6 @@ describe('plain-text clipboard', () => {
 });
 
 describe('copy and paste in the Write view', () => {
-  async function mountWriteView(markdown: string) {
-    const live: { ctx: EditorContextValue | null } = { ctx: null };
-    function Probe() {
-      live.ctx = useEditorContext();
-      return null;
-    }
-    render(
-      <EditorProvider initialMarkdown={markdown} initialView="wysiwyg">
-        <WysiwygEditor />
-        <Probe />
-      </EditorProvider>,
-    );
-    await waitFor(() => expect(live.ctx?.tiptapEditor).toBeTruthy());
-    return live.ctx!.tiptapEditor!;
-  }
-
   function clipboardEvent(type: 'copy' | 'paste', data: Map<string, string>) {
     const event = new Event(type, { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
@@ -181,7 +163,7 @@ describe('copy and paste in the Write view', () => {
   }
 
   it('copies plain lines, and pastes its own copy back with its formatting', async () => {
-    const editor = await mountWriteView(RELEASE_NOTES);
+    const { editor } = await mountWriteView(RELEASE_NOTES);
     act(() => {
       editor.commands.setTextSelection({
         from: posOf(editor, 'Dictation'),
@@ -207,11 +189,26 @@ describe('copy and paste in the Write view', () => {
     expect(markdown.split('  - create summaries and note cards').length - 1).toBe(2);
   });
 
+  it.each([
+    ['Markdown', '# install deps\nnpm ci'],
+    ['tree art', 'src\n├── app.ts\n└── lib\n    └── util.ts'],
+    ['embed code', '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>'],
+  ])('pastes %s into a code block as text', async (_name, text) => {
+    const { editor } = await mountWriteView('Setup:\n\n```\none\ntwo\n```\n');
+    act(() => {
+      editor.commands.setTextSelection(posOf(editor, 'two'));
+    });
+    paste(editor, new Map([['text/plain', text]]));
+    expect(tiptapToMarkdown(editor.getHTML()).trimEnd()).toBe(
+      `Setup:\n\n\`\`\`\none\n${text}two\n\`\`\``,
+    );
+  });
+
   it('still reads pasted plain-text list lines as markdown', async () => {
     // The markdown branch pastes through view.pasteHTML(), which constructs a
     // ClipboardEvent; jsdom has none.
     vi.stubGlobal('ClipboardEvent', class extends Event {});
-    const editor = await mountWriteView('Intro');
+    const { editor } = await mountWriteView('Intro');
     caretAfterLastLine(editor);
     paste(editor, new Map([['text/plain', '- One\n- Two\n  - Nested']]));
     expect(tiptapToMarkdown(editor.getHTML()).trim()).toBe('Intro\n\n- One\n- Two\n  - Nested');

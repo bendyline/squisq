@@ -43,10 +43,12 @@ import {
 } from '../ooxml/reader.js';
 import type { OoxmlOpenOptions } from '../ooxml/reader.js';
 import type { OoxmlPackage } from '../ooxml/types.js';
-import { baseDirOf } from '../ooxml/readUtils.js';
-import { NS_R, NS_SML } from '../ooxml/namespaces.js';
+import { attrNS, baseDirOf, findRelByType, resolveTarget } from '../ooxml/readUtils.js';
+import { NS_R, NS_SML, REL_STYLES } from '../ooxml/namespaces.js';
 import {
   EMPTY_CELL,
+  MAX_COL_INDEX,
+  MAX_ROW_INDEX,
   colIndex,
   columnLetter,
   formatCellRef,
@@ -57,7 +59,7 @@ import {
   type XlsxCell,
   type XlsxCellKind,
 } from './cells.js';
-import { detectRegions, sliceRect, type StrayCell } from './regions.js';
+import { planSheet, sliceRect, usedRect, type StrayCell } from './regions.js';
 import { type XlsxTable, type XlsxTablesOptions, gridToTables } from './tables.js';
 import { stringifyMarkdown } from '@bendyline/squisq/markdown';
 import { MemoryContentContainer, type ContentContainer } from '@bendyline/squisq/storage';
@@ -65,6 +67,9 @@ import { planDataSidecar } from '../data/sidecar.js';
 
 /** Conventional main part path; the root `officeDocument` rel wins when present. */
 const XLSX_MAIN_PART = 'xl/workbook.xml';
+
+const REL_SHARED_STRINGS =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings';
 
 export interface XlsxImportOptions extends OoxmlOpenOptions {
   /** Which sheet to import (0-based index or sheet name). Default: all sheets. */
@@ -146,23 +151,7 @@ interface WorkbookInfo {
 }
 
 export interface CellStyle {
-  numFmtId: number;
   formatCode: string;
-}
-
-function attrNS(el: Element, ns: string, local: string, fallback: string): string | null {
-  return el.getAttributeNS(ns, local) ?? el.getAttribute(fallback);
-}
-
-/** Resolve a relationship target (relative to its part's dir) to a zip path. */
-function resolveTarget(baseDir: string, target: string): string {
-  if (target.startsWith('/')) return target.replace(/^\//, '');
-  const stack = baseDir ? baseDir.split('/') : [];
-  for (const seg of target.split('/')) {
-    if (seg === '..') stack.pop();
-    else if (seg !== '.') stack.push(seg);
-  }
-  return stack.join('/');
 }
 
 /**
@@ -220,9 +209,9 @@ function isPhonetic(el: Element, root: Element): boolean {
  *
  * This is how a spreadsheet records a footnote marker: the `1` in `Fresh¹` is
  * an ordinary character in an ordinary cell, distinguished only by a run
- * property. Reading only `<t>` text — as this importer used to — turns the
- * marker into a literal digit welded onto the end of the word, which is both
- * wrong on the page and wrong for anything that later parses the value.
+ * property. Reading only `<t>` text turns the marker into a literal digit
+ * welded onto the end of the word, which is both wrong on the page and wrong
+ * for anything that later parses the value.
  */
 function runVertAlign(run: Element): 'superscript' | 'subscript' | null {
   const rPr = run.getElementsByTagNameNS(NS_SML, 'rPr')[0];
@@ -302,8 +291,22 @@ function mergeAdjacentText(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
   return out;
 }
 
-async function readSharedStrings(pkg: OoxmlPackage): Promise<StringItem[]> {
-  const doc = await getPartXml(pkg, 'xl/sharedStrings.xml');
+/**
+ * A part the workbook names by relationship. A producer may call it anything;
+ * the conventional path only covers a package that omits the relationship.
+ */
+async function getWorkbookPart(
+  pkg: OoxmlPackage,
+  mainPart: string,
+  relType: string,
+  conventionalPath: string,
+): Promise<Document | null> {
+  const rel = findRelByType(await getPartRelationships(pkg, mainPart), relType);
+  return getPartXml(pkg, rel ? resolveTarget(baseDirOf(mainPart), rel.target) : conventionalPath);
+}
+
+async function readSharedStrings(pkg: OoxmlPackage, mainPart: string): Promise<StringItem[]> {
+  const doc = await getWorkbookPart(pkg, mainPart, REL_SHARED_STRINGS, 'xl/sharedStrings.xml');
   if (!doc) return [];
   const siEls = doc.getElementsByTagNameNS(NS_SML, 'si');
   const out: StringItem[] = [];
@@ -328,8 +331,8 @@ const BUILTIN_NUMBER_FORMATS: Readonly<Record<number, string>> = Object.freeze({
   47: 'mmss.0',
 });
 
-export async function readCellStyles(pkg: OoxmlPackage): Promise<CellStyle[]> {
-  const doc = await getPartXml(pkg, 'xl/styles.xml');
+export async function readCellStyles(pkg: OoxmlPackage, mainPart: string): Promise<CellStyle[]> {
+  const doc = await getWorkbookPart(pkg, mainPart, REL_STYLES, 'xl/styles.xml');
   if (!doc) return [];
 
   const custom = new Map<number, string>();
@@ -348,7 +351,6 @@ export async function readCellStyles(pkg: OoxmlPackage): Promise<CellStyle[]> {
   for (let i = 0; i < xfEls.length; i++) {
     const numFmtId = Number.parseInt(xfEls[i]!.getAttribute('numFmtId') ?? '0', 10);
     out.push({
-      numFmtId,
       formatCode: custom.get(numFmtId) ?? BUILTIN_NUMBER_FORMATS[numFmtId] ?? 'General',
     });
   }
@@ -372,8 +374,9 @@ export function numberFormatKind(formatCode: string): NumberFormatKind {
   if (normalized === 'general') return 'general';
   if (normalized.includes('%')) return 'percent';
   if (/^0+$/.test(normalized)) return 'zero-pad';
-  const hasDate = /[yd]/.test(normalized);
   const hasTime = /[hs]|\[[hms]+\]/.test(normalized);
+  // `m` is the month, or beside hours or seconds the minutes.
+  const hasDate = /[yd]/.test(normalized) || (!hasTime && normalized.includes('m'));
   if (hasDate && hasTime) return 'datetime';
   if (hasDate) return 'date';
   if (hasTime) return 'time';
@@ -384,8 +387,21 @@ function twoDigits(value: number): string {
   return String(value).padStart(2, '0');
 }
 
+const DAY_SECONDS = 86_400;
+
+/**
+ * A serial as Excel reads it: whole days and the seconds into the day,
+ * rounded together. Sums of times end a hair short of the hour they stand
+ * for, and rounding only one of the two loses an hour or a day.
+ */
+function serialParts(serial: number): { days: number; seconds: number } {
+  const total = Math.round(serial * DAY_SECONDS);
+  const days = Math.floor(total / DAY_SECONDS);
+  return { days, seconds: total - days * DAY_SECONDS };
+}
+
 function excelDateText(serial: number, date1904: boolean): string | null {
-  const wholeDays = Math.floor(serial);
+  const { days: wholeDays } = serialParts(serial);
   if (!date1904 && wholeDays === 60) return '1900-02-29';
   const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31);
   const adjustedDays = !date1904 && wholeDays > 60 ? wholeDays - 1 : wholeDays;
@@ -395,10 +411,10 @@ function excelDateText(serial: number, date1904: boolean): string | null {
 }
 
 function excelTimeText(serial: number, includeSeconds: boolean, elapsedHours: boolean): string {
-  const totalSeconds = Math.round((serial - Math.floor(serial)) * 86_400);
-  const hours = elapsedHours ? Math.floor(serial * 24) : Math.floor(totalSeconds / 3600) % 24;
-  const minutes = Math.floor(totalSeconds / 60) % 60;
-  const seconds = totalSeconds % 60;
+  const { days, seconds: secondsOfDay } = serialParts(serial);
+  const hours = Math.floor(secondsOfDay / 3600) + (elapsedHours ? days * 24 : 0);
+  const minutes = Math.floor(secondsOfDay / 60) % 60;
+  const seconds = secondsOfDay % 60;
   return `${twoDigits(hours)}:${twoDigits(minutes)}${includeSeconds ? `:${twoDigits(seconds)}` : ''}`;
 }
 
@@ -459,12 +475,41 @@ interface SharedFormula {
   col: number;
 }
 
+/** A range of several cells that one `<f>` fills. */
+export interface ArrayRange {
+  rect: CellRect;
+  /** What fills it, for messages: `array formula in B2`. */
+  label: string;
+}
+
+/**
+ * The range an `<f>` fills when that is more than its own cell. The result
+ * lands in cells that hold no `<f>` of their own.
+ */
+export function arrayRangeOf(f: Element): ArrayRange | null {
+  const type = f.getAttribute('t');
+  if (type !== 'array' && type !== 'dataTable') return null;
+  const rect = parseRangeRef(f.getAttribute('ref') ?? '');
+  if (!rect || (rect.top === rect.bottom && rect.left === rect.right)) return null;
+  const label = type === 'array' ? 'array formula' : 'data table';
+  return { rect, label: `${label} in ${formatCellRef(rect.top, rect.left)}` };
+}
+
 interface SheetReadContext {
   shared: StringItem[];
   styles: CellStyle[];
   date1904: boolean;
   /** `si` → master, built as the sheet is read. Masters always precede followers. */
   sharedFormulas: Map<string, SharedFormula>;
+  /** Filled as the sheet is read. */
+  arrays: ArrayRange[];
+}
+
+interface ReadFormulaResult {
+  text: string;
+  sharedRole?: 'master' | 'follower';
+  /** A data table has no formula text, so nothing else tells it from a plain value. */
+  dataTable?: boolean;
 }
 
 /**
@@ -476,11 +521,6 @@ interface SheetReadContext {
  * to here". `translateFormula` performs that shift, so followers come back with
  * their own text rather than being silently dropped.
  */
-interface ReadFormulaResult {
-  text: string;
-  sharedRole?: 'master' | 'follower';
-}
-
 function readFormula(
   cell: Element,
   row: number,
@@ -491,7 +531,12 @@ function readFormula(
   const f = fEls.length ? fEls[0]! : null;
   if (!f) return { text: '' };
   const text = (f.textContent ?? '').trim();
-  if (f.getAttribute('t') !== 'shared') return { text };
+  const type = f.getAttribute('t');
+  if (type !== 'shared') {
+    const range = arrayRangeOf(f);
+    if (range) ctx.arrays.push(range);
+    return { text, dataTable: type === 'dataTable' };
+  }
 
   const si = f.getAttribute('si');
   if (si === null) return { text };
@@ -514,7 +559,7 @@ function readFormula(
 
 /** Read one `<c>` element into the richer cell model. */
 function readCell(cell: Element, row: number, col: number, ctx: SheetReadContext): XlsxCell {
-  const { text: formula, sharedRole } = readFormula(cell, row, col, ctx);
+  const { text: formula, sharedRole, dataTable } = readFormula(cell, row, col, ctx);
   // `value` is set alongside `text` at every branch rather than derived from
   // it afterwards, because by then the information is already gone: `"15.0%"`
   // cannot be turned back into `0.15` without knowing the format code, and
@@ -527,6 +572,7 @@ function readCell(cell: Element, row: number, col: number, ctx: SheetReadContext
     const out: XlsxCell = { text, kind: text === '' ? 'empty' : kind };
     if (formula !== '') out.formula = formula;
     if (sharedRole !== undefined) out.sharedFormulaRole = sharedRole;
+    if (dataTable) out.inArrayRange = true;
     if (value !== undefined && out.kind !== 'empty') out.value = value;
     return out;
   };
@@ -575,6 +621,39 @@ function readCell(cell: Element, row: number, col: number, ctx: SheetReadContext
   return withFormula(text, kind, Number.isFinite(numeric) ? numeric : v);
 }
 
+/** Most blank cells one sheet may need before its values; past it the file is damaged or hostile. */
+const MAX_PADDING_CELLS = 20_000_000;
+
+/** A blank cell inside an array range; shared, as {@link EMPTY_CELL} is. */
+const EMPTY_ARRAY_CELL: Readonly<XlsxCell> = Object.freeze({ ...EMPTY_CELL, inArrayRange: true });
+
+/**
+ * Set `inArrayRange` on the cells the ranges cover. Some writers store only the
+ * first cell of a range, so a cell the file leaves out gets a blank one, but
+ * never past the widest or the last row of the sheet.
+ */
+function markArrayCells(grid: XlsxCell[][], ranges: readonly ArrayRange[]): void {
+  const width = grid.reduce((max, row) => Math.max(max, row.length), 0);
+  // Ranges cannot overlap in a sound file; in a damaged one they could repeat forever.
+  let budget = MAX_PADDING_CELLS;
+  for (const { rect } of ranges) {
+    const right = Math.min(rect.right, width - 1);
+    if (right < rect.left) continue;
+    const bottom = Math.min(rect.bottom, grid.length - 1);
+    for (let r = rect.top; r <= bottom; r++) {
+      const row = grid[r]!;
+      budget -= right - Math.min(rect.left, row.length) + 1;
+      if (budget < 0) return;
+      while (row.length < rect.left) row.push(EMPTY_CELL);
+      for (let c = rect.left; c <= right; c++) {
+        const cell = row[c];
+        if (!cell || cell === EMPTY_CELL) row[c] = EMPTY_ARRAY_CELL;
+        else if (cell !== EMPTY_ARRAY_CELL) cell.inArrayRange = true;
+      }
+    }
+  }
+}
+
 /** One worksheet's cells plus the merge ranges that inform region detection. */
 interface SheetContent {
   cells: XlsxCell[][];
@@ -590,7 +669,13 @@ async function sheetToCells(
 ): Promise<SheetContent> {
   const doc = await getPartXml(pkg, path);
   if (!doc) return { cells: [], merges: [] };
-  const ctx: SheetReadContext = { shared, styles, date1904, sharedFormulas: new Map() };
+  const ctx: SheetReadContext = {
+    shared,
+    styles,
+    date1904,
+    sharedFormulas: new Map(),
+    arrays: [],
+  };
   const rowEls = doc.getElementsByTagNameNS(NS_SML, 'row');
 
   // SpreadsheetML OMITS empty rows entirely — a sheet whose data starts at
@@ -602,6 +687,8 @@ async function sheetToCells(
   const byIndex = new Map<number, XlsxCell[]>();
   let maxContentIdx = -1;
   let fallbackIdx = 0;
+  let padding = 0;
+  let outside = 0;
   for (let r = 0; r < rowEls.length; r++) {
     const rowEl = rowEls[r]!;
     const rowRef = Number.parseInt(rowEl.getAttribute('r') ?? '', 10);
@@ -611,11 +698,23 @@ async function sheetToCells(
     fallbackIdx = rowIdx + 1;
 
     const cells = rowEl.getElementsByTagNameNS(NS_SML, 'c');
+    if (rowIdx > MAX_ROW_INDEX) {
+      outside += cells.length;
+      continue;
+    }
     const rowArr: XlsxCell[] = [];
     for (let c = 0; c < cells.length; c++) {
       const cell = cells[c]!;
       const ref = cell.getAttribute('r');
       const idx = ref ? colIndex(ref) : rowArr.length;
+      if (idx > MAX_COL_INDEX) {
+        outside++;
+        continue;
+      }
+      padding += Math.max(0, idx - rowArr.length);
+      if (padding > MAX_PADDING_CELLS) {
+        throw new RangeError('XLSX import: a sheet spreads its values over too many blank cells.');
+      }
       while (rowArr.length < idx) rowArr.push(EMPTY_CELL);
       rowArr[idx] = readCell(cell, rowIdx, idx, ctx);
     }
@@ -627,8 +726,15 @@ async function sheetToCells(
     if (rowArr.some(isOccupied)) maxContentIdx = Math.max(maxContentIdx, rowIdx);
   }
 
+  if (outside > 0) {
+    console.warn(
+      `XLSX import: left out ${outside} cell(s) past the last row or column of a sheet.`,
+    );
+  }
+
   const grid: XlsxCell[][] = [];
   for (let i = 0; i <= maxContentIdx; i++) grid.push(byIndex.get(i) ?? []);
+  markArrayCells(grid, ctx.arrays);
 
   const merges: CellRect[] = [];
   const mergeEls = doc.getElementsByTagNameNS(NS_SML, 'mergeCell');
@@ -733,13 +839,13 @@ function looseTable(strays: readonly StrayCell[]): MarkdownTable {
 /** A heading carrying a `{[dataTable …]}` annotation. */
 function annotatedHeading(
   depth: 1 | 2,
-  text: string,
+  children: MarkdownInlineNode[],
   params: Record<string, string>,
 ): MarkdownHeading {
   return {
     type: 'heading',
     depth,
-    children: [{ type: 'text', value: text }],
+    children,
     templateAnnotation: { template: 'dataTable', params },
   };
 }
@@ -760,8 +866,8 @@ export async function xlsxToTables(
   const mainPart = requireMainPartPath(pkg, XLSX_MAIN_PART, 'XLSX');
   const [{ sheets, date1904 }, shared, styles] = await Promise.all([
     readWorkbook(pkg, mainPart),
-    readSharedStrings(pkg),
-    readCellStyles(pkg),
+    readSharedStrings(pkg, mainPart),
+    readCellStyles(pkg, mainPart),
   ]);
 
   let selected = sheets;
@@ -820,8 +926,8 @@ export async function xlsxToCellGrids(
   const mainPart = requireMainPartPath(pkg, XLSX_MAIN_PART, 'XLSX');
   const [{ sheets, date1904, fullCalcOnLoad }, shared, styles] = await Promise.all([
     readWorkbook(pkg, mainPart),
-    readSharedStrings(pkg),
-    readCellStyles(pkg),
+    readSharedStrings(pkg, mainPart),
+    readCellStyles(pkg, mainPart),
   ]);
 
   let selected = sheets;
@@ -883,8 +989,8 @@ async function workbookToMarkdown(
   const mainPart = requireMainPartPath(pkg, XLSX_MAIN_PART, 'XLSX');
   const [{ sheets, date1904 }, shared, styles] = await Promise.all([
     readWorkbook(pkg, mainPart),
-    readSharedStrings(pkg),
-    readCellStyles(pkg),
+    readSharedStrings(pkg, mainPart),
+    readCellStyles(pkg, mainPart),
   ]);
 
   let selected = sheets;
@@ -898,7 +1004,6 @@ async function workbookToMarkdown(
 
   const children: MarkdownBlockNode[] = [];
   const single = selected.length === 1 && options.sheet !== undefined;
-  const useRegions = options.regions !== false;
   const withFormulas = options.formulas !== false;
 
   for (const sheet of selected) {
@@ -910,20 +1015,8 @@ async function workbookToMarkdown(
     }
     if (cells.length === 0) continue;
 
-    if (!useRegions) {
-      if (spill && shouldSpillGrid(spill, cells)) {
-        children.push(
-          annotatedHeading(depth, sheet.name, { src: spill.src, sheet: sheet.name }),
-          sidecarLinkParagraph(spill),
-        );
-        spill.used = true;
-        continue;
-      }
-      children.push(cellsToTable(cells));
-      continue;
-    }
-
-    const plan = detectRegions(cells, merges, {
+    const plan = planSheet(cells, merges, {
+      ...(options.regions !== undefined ? { regions: options.regions } : {}),
       ...(options.maxRegionsPerSheet !== undefined
         ? { maxRegionsPerSheet: options.maxRegionsPerSheet }
         : {}),
@@ -933,23 +1026,23 @@ async function workbookToMarkdown(
     // Detection degrading is a functional outcome, not a failure: the sheet
     // still imports, just as one grid instead of several tables.
     for (const warning of plan.warnings) console.warn(`XLSX import: ${sheet.name}: ${warning}`);
-    if (plan.degraded || (plan.regions.length === 0 && plan.strays.length === 0)) {
+    if (plan.degraded) {
       if (spill && shouldSpillGrid(spill, cells)) {
         children.push(
-          annotatedHeading(depth, sheet.name, { src: spill.src, sheet: sheet.name }),
+          annotatedHeading(depth, textInline(sheet.name), { src: spill.src, sheet: sheet.name }),
           sidecarLinkParagraph(spill),
         );
         spill.used = true;
         continue;
       }
-      children.push(cellsToTable(cells));
+      children.push(cellsToTable(sliceRect(cells, usedRect(cells), EMPTY_CELL)));
       continue;
     }
 
     for (const region of plan.regions) {
       const slice = sliceRect(cells, region.rect, EMPTY_CELL);
       const anchor = formatCellRef(region.rect.top, region.rect.left);
-      const title = region.title ?? `${sheet.name} — ${anchor}`;
+      const title = region.titleRich ?? textInline(region.title ?? `${sheet.name} — ${anchor}`);
       const hasHeaderRow = inferHeader(slice);
 
       if (spill && shouldSpillRegion(spill, region.rect, hasHeaderRow)) {
@@ -995,7 +1088,7 @@ async function workbookToMarkdown(
       const formulas = formulasTable(slice, region.rect);
       if (!formulas) continue;
       children.push(
-        annotatedHeading(depth, `${title} — formulas`, {
+        annotatedHeading(depth, [...title, ...textInline(' — formulas')], {
           sheet: sheet.name,
           anchor,
           role: 'formulas',
@@ -1006,7 +1099,7 @@ async function workbookToMarkdown(
 
     if (plan.strays.length > 0) {
       children.push(
-        annotatedHeading(depth, `${sheet.name} — loose cells`, {
+        annotatedHeading(depth, textInline(`${sheet.name} — loose cells`), {
           sheet: sheet.name,
           role: 'loose',
         }),

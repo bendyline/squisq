@@ -62,7 +62,6 @@ describe('useSceneHitTest', () => {
   function items(...layers: ShapeLayer[]): HitTestable[] {
     return layers.map((l) => ({
       id: l.id,
-      layer: l,
       bounds: layerBounds(l, viewport)!,
     }));
   }

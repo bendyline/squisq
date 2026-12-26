@@ -9,8 +9,7 @@
  */
 
 import type { JSX } from 'react';
-import type { Layer } from '@bendyline/squisq/schemas';
-import type { SceneCommand, SceneEdge } from '../commands/SceneCommand';
+import type { SceneCommand } from '../commands/SceneCommand';
 import type { HitTestable } from '../hooks/useSceneHitTest';
 import type { SceneTransform } from '../hooks/useScenePanZoom';
 
@@ -23,14 +22,8 @@ export interface SceneInteractionState {
 export interface SceneToolContext {
   /** Gesture state private to the owning Scene instance. */
   interaction: SceneInteractionState;
-  /** Current viewport size in viewport units. */
-  viewport: { width: number; height: number };
   /** Current pan/zoom transform. */
   transform: SceneTransform;
-  /** All currently rendered layers, in back-to-front order. */
-  layers: readonly Layer[];
-  /** Optional diagram edges (diagram mode only). */
-  edges: readonly SceneEdge[];
   /** Currently selected layer ids. */
   selection: ReadonlySet<string>;
   /** Hit-testable bounding boxes for every layer (precomputed by Scene). */
@@ -45,7 +38,7 @@ export interface SceneToolContext {
   setSelection: (ids: Iterable<string>) => void;
   /** Dispatch a SceneCommand to the host adapter. */
   dispatch: (cmd: SceneCommand) => void;
-  /** Optional setter for the active tool id (e.g. ConnectTool fall-through to SelectTool). */
+  /** Optional setter for the active tool id (a tool that adds one thing hands back to Select). */
   setActiveTool?: (id: string) => void;
   /**
    * Open the shared inline text editor for the given hit layer id (the host
@@ -65,15 +58,11 @@ export interface SceneTool {
   shortcut?: string;
   /** Hide resize handles on selected layers while this tool is active. */
   hideSelectionHandles?: boolean;
-  /**
-   * Optional icon — JSX rendered inside a fixed-size toolbar button. Keep
-   * it light (a single SVG path is ideal); the toolbar wrapper handles
-   * sizing and active-state styling.
-   */
-  icon?: JSX.Element;
   onPointerDown?(e: React.PointerEvent, ctx: SceneToolContext): void;
   onPointerMove?(e: React.PointerEvent, ctx: SceneToolContext): void;
   onPointerUp?(e: React.PointerEvent, ctx: SceneToolContext): void;
+  /** The system took the pointer: drop a gesture the tool keeps itself (not in `ctx.interaction`). */
+  onPointerCancel?(): void;
   onDoubleClick?(e: React.MouseEvent, ctx: SceneToolContext): void;
   onKeyDown?(e: KeyboardEvent, ctx: SceneToolContext): void;
   /**

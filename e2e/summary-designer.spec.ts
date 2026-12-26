@@ -3,7 +3,7 @@ import { waitForAppReady } from './appReady';
 import { chooseSummaryStyle } from './view-tabs';
 
 /**
- * The Custom summary designer in Write › Summarize: built in, so the demo site
+ * The Custom summary designer in Edit › Summaries: built in, so the demo site
  * has it with no host designer and no AI. Its slide list sits beside the
  * selected slide; in a narrow panel the list becomes a picker with Previous and
  * Next, and the designer scrolls as one.

@@ -1,24 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { markdownToDoc, materializeBlockLayers } from '../doc/index';
 import { parseMarkdown } from '../markdown/index';
-import type { DocBlock, TextLayer } from '../schemas/index';
+import type { Doc, DocBlock, ImageLayer, TextLayer } from '../schemas/index';
 import { buildPreviewDoc, documentTitleFromFileName } from '../doc/buildPreviewDoc';
 
-function firstPreviewSlide(markdown: string): Record<string, unknown> {
-  const source = markdownToDoc(parseMarkdown(markdown), {
-    articleId: 'stat-content-test',
-    generateCoverBlock: false,
-  });
-  return buildPreviewDoc(source).blocks[0] as unknown as Record<string, unknown>;
-}
-
 function previewSlides(markdown: string): Record<string, unknown>[] {
-  const source = markdownToDoc(parseMarkdown(markdown), {
-    articleId: 'content-first-test',
-    generateCoverBlock: false,
-  });
+  const source = markdownToDoc(parseMarkdown(markdown), { generateCoverBlock: false });
   return buildPreviewDoc(source).blocks as unknown as Record<string, unknown>[];
 }
+const firstPreviewSlide = (markdown: string) => previewSlides(markdown)[0];
+
+const bodyLayer = (slide: Record<string, unknown>) =>
+  materializeBlockLayers(slide as unknown as DocBlock).layers.find(
+    (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
+  );
 
 describe('buildPreviewDoc content mapping', () => {
   it('uses the complete-body content template for unannotated mixed Markdown blocks', () => {
@@ -61,10 +56,7 @@ Implication: A massive industry wide change management process is happening`);
 
     expect(slide.template).toBe('content');
 
-    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
-    const body = layers.find(
-      (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
-    );
+    const body = bodyLayer(slide);
 
     expect(body?.content.text).toContain('• There is some combination');
     expect(body?.content.text).toContain(
@@ -89,10 +81,7 @@ Implication: A massive industry wide change management process is happening`);
 Line one\\
 after a hard break`);
 
-    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
-    const body = layers.find(
-      (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
-    );
+    const body = bodyLayer(slide);
     expect(body?.content.text).toContain('where the oldest known wild trees grow.');
     expect(body?.content.text).toContain('became established and cultivated.');
     expect(body?.content.text).toContain('Line one\nafter a hard break');
@@ -109,10 +98,7 @@ Supporting context that must remain visible.
 
     expect(slide.template).toBe('content');
 
-    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
-    const body = layers.find(
-      (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
-    );
+    const body = bodyLayer(slide);
 
     expect(body?.content.html).toContain('<p>Supporting context that must remain visible.</p>');
     expect(body?.content.html).toContain(
@@ -140,10 +126,7 @@ Now currently AI-pilled :)
 
 Fun fact: this slideshow is running from one of my apps`);
 
-    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
-    const body = layers.find(
-      (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
-    );
+    const body = bodyLayer(slide);
 
     expect(body?.content.text).toContain(
       '• Minecraft platform\n\n\n\nNow currently AI-pilled :)\n\nFun fact:',
@@ -225,10 +208,7 @@ An opening paragraph.
 4. Fourth`);
     expect(slide.template).toBe('content');
 
-    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
-    const body = layers.find(
-      (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
-    );
+    const body = bodyLayer(slide);
     expect(body?.content.text).toBe(
       'An opening paragraph.\n\n• First\n  • Nested\n• Second\n\n3. Third\n4. Fourth',
     );
@@ -246,10 +226,7 @@ An opening paragraph.
 
   it('leaves a list-free content body without structured paragraphs', () => {
     const slide = firstPreviewSlide('### Prose only\n\nOne paragraph.\n\nAnother paragraph.');
-    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
-    const body = layers.find(
-      (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
-    );
+    const body = bodyLayer(slide);
     expect(body?.content.text).toBe('One paragraph.\n\nAnother paragraph.');
     expect(body?.content.paragraphs).toBeUndefined();
   });
@@ -290,10 +267,7 @@ Dense vs Mixture of Experts (MoE)
 
     expect(slide.template).toBe('content');
 
-    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
-    const body = layers.find(
-      (layer): layer is TextLayer => layer.type === 'text' && layer.id === 'body',
-    );
+    const body = bodyLayer(slide);
 
     expect(body?.content.text).toContain(
       '• 4 bit quantization\n\nDense vs Mixture of Experts (MoE)\n\n• Dense models operate',
@@ -410,6 +384,57 @@ Dense vs Mixture of Experts (MoE)
     }
   });
 
+  it('shows the heading, body and a notice for a template name nobody knows', () => {
+    const slide = firstPreviewSlide(
+      '## Hello {[photGrid]}\n\nThe harbor opens at six.\n\n![Quay](quay.png)',
+    );
+    const { layers, diagnostic } = materializeBlockLayers(slide as unknown as DocBlock, {
+      persistentLayers: false,
+    });
+    expect(diagnostic).toMatchObject({ code: 'unknown-template', template: 'photGrid' });
+    const text = layers
+      .filter((layer): layer is TextLayer => layer.type === 'text')
+      .map((layer) => layer.content.text)
+      .join('\n');
+    expect(text).toContain('Hello');
+    expect(text).toContain('The harbor opens at six.');
+    expect(text).toContain('Unknown template "photGrid"');
+    expect(layers.some((layer) => layer.type === 'image' && layer.content.src === 'quay.png')).toBe(
+      true,
+    );
+  });
+
+  it('shows the heading and body, not a caption over an empty frame, when no picture is set', () => {
+    const textOf = (slide: Record<string, unknown>) => {
+      const { layers, diagnostic } = materializeBlockLayers(slide as unknown as DocBlock, {
+        persistentLayers: false,
+      });
+      const text = layers
+        .filter((layer): layer is TextLayer => layer.type === 'text')
+        .map((layer) => layer.content.text)
+        .join('\n');
+      return { text, code: diagnostic?.code };
+    };
+    for (const tag of [
+      'imageWithCaption caption="Field station"',
+      'imageWithCaption caption="Field station" isTitle=true',
+      'videoWithCaption caption="Field station"',
+    ]) {
+      const { text, code } = textOf(firstPreviewSlide(`## Cedar Lake {[${tag}]}\n\nWords only.`));
+      expect(code, tag).toBe('template-drew-nothing');
+      expect(text, tag).toContain('Cedar Lake');
+      expect(text, tag).toContain('Words only.');
+    }
+
+    // The caption still shows where it is all the block says, or the body has a picture.
+    for (const markdown of [
+      '{[imageWithCaption caption="Field station"]}',
+      '## Cedar Lake {[imageWithCaption caption="Field station"]}\n\n![Lake](lake.png)',
+    ]) {
+      expect(textOf(firstPreviewSlide(markdown)).text, markdown).toContain('Field station');
+    }
+  });
+
   it('shows sample inputs only under a bare heading', () => {
     expect(firstPreviewSlide('## Compare {[comparisonBar]}')).toMatchObject({
       leftLabel: 'A',
@@ -441,6 +466,25 @@ Dense vs Mixture of Experts (MoE)
       '## Sales {[factCard]}\n\n| Region | Sales |\n| --- | --- |\n| West | 120 |',
     );
     expect(slide.explanation).toBe('Region Sales\nWest 120');
+  });
+
+  it('keeps mentions, container labels and paragraph breaks in a text template', () => {
+    const slide = firstPreviewSlide(
+      '## Budget {[factCard fact="Approved"]}\n\n' +
+        ':::details[Decision]\nAsk @[Ann Lee](user:42).\n\nThen wait.\n:::',
+    );
+    expect(slide.explanation).toBe('Decision\nAsk @Ann Lee.\nThen wait.');
+  });
+
+  it('shows the label of a directive container on a content slide', () => {
+    const [slide] = previewSlides('## Notes\n\n:::details[More to read]\nInside.\n:::');
+    const { layers } = materializeBlockLayers(slide as unknown as DocBlock);
+    const text = layers
+      .filter((layer): layer is TextLayer => layer.type === 'text')
+      .map((layer) => layer.content.text)
+      .join('\n');
+    expect(text).toContain('More to read');
+    expect(text).toContain('Inside.');
   });
 
   it('shows a concept block whose body holds no ideas as content', () => {
@@ -594,5 +638,138 @@ describe('buildPreviewDoc container templates', () => {
       .layers.filter((layer): layer is TextLayer => layer.type === 'text')
       .map((layer) => layer.content.text);
     expect(layoutText).toContain('Hello');
+  });
+});
+
+describe('buildPreviewDoc text', () => {
+  const drawnText = (markdown: string) =>
+    materializeBlockLayers(previewSlides(markdown)[0] as unknown as DocBlock, {
+      persistentLayers: false,
+    })
+      .layers.filter((layer): layer is TextLayer => layer.type === 'text')
+      .map((layer) => layer.content.text)
+      .filter((text) => text !== '“');
+
+  it.each(['quote', 'factCard', 'definitionCard', 'dateEvent', 'leftFeature', 'rightFeature'])(
+    'shows a heading with no words under it once in a %s',
+    (template) => {
+      expect(drawnText(`## Tides turn {[${template}]}`)).toEqual(['Tides turn']);
+      expect(drawnText(`## Tides turn {[${template}]}\n\n![Pier](pier.png)`)).toEqual([
+        'Tides turn',
+      ]);
+    },
+  );
+
+  it.each([
+    '[Watch it](https://www.youtube.com/watch?v=dQw4w9WgXcQ)',
+    '<video src="a.mp4">\nfallback words\n</video>',
+    '```tree\nroot/\n├── a\n└── b\n```',
+  ])('keeps the source of a player or drawing out of the words: %s', (node) => {
+    const [slide] = previewSlides(`## Fact {[factCard]}\n\nText here.\n\n${node}`);
+    expect(slide?.explanation).toBe('Text here.');
+  });
+});
+
+describe('buildPreviewDoc pictures', () => {
+  /** Each slide's picture sources, as drawn. */
+  const drawnPictures = (markdown: string) =>
+    previewSlides(markdown).map((slide) =>
+      materializeBlockLayers(slide as unknown as DocBlock, { persistentLayers: false })
+        .layers.filter((layer): layer is ImageLayer => layer.type === 'image')
+        .map((layer) => layer.content.src),
+    );
+
+  it.each([
+    ['## Fair {[photoGrid caption="Year one"]}\n\n![A](a.png) ![B](b.png)', ['a.png', 'b.png']],
+    ['## Fair {[imageWithCaption caption="Year one"]}\n\n![A](a.png)', ['a.png']],
+    ['## Year one {[imageWithCaption]}\n\n![A](a.png)', ['a.png']],
+    ['## Year one {[bigText]}\n\n![A](a.png)', ['a.png']],
+  ])('fills a tagged picture template from the body: %j', (markdown, sources) => {
+    const slides = previewSlides(markdown) as unknown as DocBlock[];
+    expect(slides).toHaveLength(1);
+    const { layers, diagnostic } = materializeBlockLayers(slides[0]!, { persistentLayers: false });
+    expect(diagnostic).toBeUndefined();
+    expect(drawnPictures(markdown)).toEqual([sources]);
+    expect(layers.some((layer) => layer.id.includes('-embedded-image-'))).toBe(false);
+    const text = layers
+      .filter((layer): layer is TextLayer => layer.type === 'text')
+      .map((layer) => layer.content.text);
+    expect(text.join(' ')).toMatch(/year one/i);
+  });
+
+  it('keeps the words of a picture in the body off a picture named in the tag', () => {
+    const [slide] = previewSlides(
+      '## At dawn {[imageWithCaption imageSrc=pier.png]}\n\n![A map](map.png)',
+    );
+    expect(slide).toMatchObject({ imageSrc: 'pier.png' });
+    expect(slide).not.toHaveProperty('imageAlt');
+    expect(slide).not.toHaveProperty('caption');
+  });
+
+  it.each(['', ' {[factCard]}', ' {[sectionHeader]}', ' {[leftFeature]}'])(
+    'never draws a clip or recording as a picture: "%s"',
+    (tag) => {
+      const markdown = `## Demo${tag}\n\nWords.\n\n![Clip](clip.webm)\n\n![Bell](bell.mp3)`;
+      expect(drawnPictures(markdown).flat().filter(Boolean)).toEqual([]);
+      expect(previewSlides(markdown)).toHaveLength(1);
+    },
+  );
+
+  it('draws reference-style images, wherever their addresses are defined', () => {
+    const markdown =
+      '## Pier\n\n- See ![The pier][p]\n\n![Dusk][d]\n\n## End\n\nWords.\n\n[p]: pier.png\n[d]: dusk.png';
+    const source = markdownToDoc(parseMarkdown(markdown));
+    const before = JSON.stringify(source);
+    expect(drawnPictures(markdown)).toEqual([['pier.png', 'dusk.png'], []]);
+    buildPreviewDoc(source);
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it('gives a picture a slide of its own only when no other slide shows it', () => {
+    const pictures = '![A](a.png)\n\n![B](b.png)\n\n![C](c.png)';
+    for (const tag of ['', ' {[mediaOnly]}', ' {[topFeature]}', ' {[photoGrid]}']) {
+      expect(drawnPictures(`## Shore${tag}\n\n${pictures}\n\n## Next\n\nWords.`)).toEqual([
+        ['a.png', 'b.png', 'c.png'],
+        [],
+      ]);
+    }
+    // A diagram draws its parts as nodes, without the pictures in their bodies.
+    expect(drawnPictures('## Plan {[diagram]}\n\n### Pier\n\n![A](a.png)\n\n### Shed')).toEqual([
+      [],
+      ['a.png'],
+    ]);
+  });
+});
+
+describe('buildPreviewDoc captions', () => {
+  it('stay with a section whose pinned start leaves a gap', () => {
+    const source = markdownToDoc(
+      parseMarkdown('# One\n\nFirst.\n\n# Two {startTime=30}\n\nSecond.\n\n# Three\n\nThird.'),
+    );
+    const preview = buildPreviewDoc(source);
+    const captionStart = (text: string) =>
+      preview.captions!.phrases.find((phrase) => phrase.text.includes(text))!.startTime;
+    const slideStart = (id: string) => preview.blocks.find((block) => block.id === id)!.startTime;
+    expect(captionStart('Second')).toBe(slideStart('two'));
+    expect(captionStart('Third')).toBe(slideStart('three'));
+  });
+
+  it('move with their section when a picture slide is added before it', () => {
+    const source = markdownToDoc(
+      parseMarkdown(
+        '## One {[diagram]}\n\n### Pier\n\n![a](a.png)\n\n### Shed\n\n## Two\n\nSecond.\n\n## Three\n\nThird.',
+      ),
+    );
+    const preview = buildPreviewDoc(source);
+    expect(preview.blocks.map((block) => block.id)).toContain('img-interleave-0');
+    const last = <T>(items: T[]) => items[items.length - 1]!;
+    const lastCaption = (doc: Doc) => last(doc.captions!.phrases);
+    const lastSlide = last(preview.blocks);
+    expect(lastSlide.id).toBe('three');
+    expect(lastSlide.startTime).toBeGreaterThan(last(source.blocks).startTime);
+    expect(lastCaption(source).startTime).toBe(last(source.blocks).startTime);
+    expect(lastCaption(preview).startTime).toBe(lastSlide.startTime);
+    // Captions before the picture stay where they were.
+    expect(preview.captions!.phrases[0]).toEqual(source.captions!.phrases[0]);
   });
 });

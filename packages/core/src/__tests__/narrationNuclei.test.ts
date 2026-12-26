@@ -2,18 +2,19 @@ import { describe, it, expect } from 'vitest';
 import { extractFrameFeatures } from '../narration/features';
 import { createVadState, vadStep } from '../narration/vad';
 import { detectSyllableOnsets } from '../narration/nuclei';
+import type { NucleiConfig } from '../narration/types';
 import { syllableTrain } from './narrationTestSignals';
 
 const SR = 48000;
 
-function detect(pcm: Float32Array): number[] {
+function detect(pcm: Float32Array, config?: Partial<NucleiConfig>): number[] {
   const frames = extractFrameFeatures(pcm, SR, { hopSec: 0.01 });
   let vad = createVadState();
   const flags = frames.map((f) => {
     vad = vadStep(vad, f);
     return vad.speaking;
   });
-  return detectSyllableOnsets(frames, flags);
+  return detectSyllableOnsets(frames, flags, config);
 }
 
 describe('detectSyllableOnsets', () => {
@@ -26,16 +27,17 @@ describe('detectSyllableOnsets', () => {
     // so allow the 80 ms half-burst plus 60 ms tolerance).
     for (const t of onsets) {
       const nearest = Math.min(...truth.map((x) => Math.abs(t - (x + 0.08))));
-      expect(nearest).toBeLessThanOrEqual(0.06 + 0.04);
+      expect(nearest).toBeLessThanOrEqual(0.06);
     }
   });
 
   it('suppresses double-bursts closer than the minimum spacing', () => {
-    // Two bursts 60 ms apart → their envelopes merge / spacing gate fires:
-    // at most one onset in that neighborhood.
-    const onsets = detect(syllableTrain([1.0, 1.06, 2.0], SR, { seed: 12 }));
-    const nearOne = onsets.filter((t) => t > 0.8 && t < 1.5);
-    expect(nearOne.length).toBeLessThanOrEqual(1);
+    // Bursts this short leave two envelope peaks 60 ms apart.
+    const pcm = syllableTrain([1.0, 1.06, 2.0], SR, { seed: 12, burstSec: 0.04 });
+    const nearOne = (config?: Partial<NucleiConfig>) =>
+      detect(pcm, config).filter((t) => t > 0.8 && t < 1.5);
+    expect(nearOne({ minInterOnsetMs: 0 })).toHaveLength(2);
+    expect(nearOne()).toHaveLength(1);
   });
 
   it('reports nothing on silence/noise', () => {

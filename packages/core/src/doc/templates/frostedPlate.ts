@@ -47,7 +47,7 @@ const FROSTED_TINT_UNDER_DARK_TEXT = 'rgba(250, 250, 250, 0.5)';
  * light tint shows them; dimming everything instead (brightness) made the glass read
  * dark. A white backdrop lands near 2.4:1, with the title's drop shadow doing the rest.
  */
-const FROSTED_BACKDROP_CONTRAST = 0.65;
+export const FROSTED_BACKDROP_CONTRAST = 0.65;
 
 /** Whether the theme's text is light, so the plate darkens what it frosts (and the title takes a shadow). */
 export function frostedUnderLightText(context: TemplateContext): boolean {

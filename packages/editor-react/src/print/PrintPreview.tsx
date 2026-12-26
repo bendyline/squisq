@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import {
   BlockRenderer,
+  DashboardView,
   FlashcardFaceView,
   LinearDocView,
   useDocPlayback,
@@ -20,7 +21,11 @@ import { expandCoverBlock, materializeFlashcards } from '@bendyline/squisq/doc';
 import { resolveTransformStyle } from '@bendyline/squisq/transform';
 import type { Block } from '@bendyline/squisq/schemas';
 import type { ContentContainer } from '@bendyline/squisq/storage';
+import { documentTitleFromFileName } from '../buildPreviewDoc';
+import { useEditorContext } from '../EditorContext';
+import { frontmatterText } from '../frontmatterSettings';
 import { PlainHtmlPreview } from '../PlainHtmlPreview';
+import { usePreviewSettings } from '../PreviewControls';
 import { usePrintMode } from './PrintMode';
 
 export interface PrintPreviewProps {
@@ -63,6 +68,13 @@ export function PrintPreview({
   container,
 }: PrintPreviewProps) {
   const { slidesPerPage, registerPrintHandler } = usePrintMode();
+  const { fileName, wikiLinks, fenceRenderers } = useEditorContext();
+  const {
+    activeCoverSlideTemplate,
+    activeDashboardLayout,
+    activeDashboardTitle,
+    activeDashboardStyle,
+  } = usePreviewSettings();
   const mediaProvider = useMediaProvider();
   const documentFrameRef = useRef<HTMLIFrameElement | null>(null);
   const setDocumentFrame = useCallback((frame: HTMLIFrameElement | null) => {
@@ -81,9 +93,9 @@ export function PrintPreview({
       startTime: -1,
       duration: 0,
       audioSegment: -1,
-      layers: expandCoverBlock(previewDoc.startBlock, context),
+      layers: expandCoverBlock(previewDoc.startBlock, context, activeCoverSlideTemplate),
     };
-  }, [previewDoc?.startBlock, showCover, theme, viewport]);
+  }, [previewDoc?.startBlock, showCover, activeCoverSlideTemplate, theme, viewport]);
   const flashcardDeck = useMemo(() => {
     const source = flashcardDoc ?? contentDoc;
     return source ? materializeFlashcards(source) : null;
@@ -99,10 +111,7 @@ export function PrintPreview({
     });
   }, [isTextDocument, registerPrintHandler]);
 
-  const title =
-    (contentDoc?.frontmatter?.title as string | undefined) ??
-    contentDoc?.startBlock?.title ??
-    undefined;
+  const title = frontmatterText(contentDoc?.frontmatter?.title) ?? contentDoc?.startBlock?.title;
 
   if (isTextDocument) {
     return (
@@ -110,6 +119,7 @@ export function PrintPreview({
         <div className="squisq-print-document-paper">
           <PlainHtmlPreview
             markdown={documentMarkdown}
+            wikiLinks={wikiLinks}
             title={title}
             mediaProvider={mediaProvider}
             mediaRevision={mediaRevision}
@@ -136,6 +146,7 @@ export function PrintPreview({
             animationsEnabled={false}
             showCover={showCover}
             transformPage={transformStyle ? resolveTransformStyle(transformStyle).page : undefined}
+            fenceRenderers={fenceRenderers ?? undefined}
           />
         </div>
       </div>
@@ -147,6 +158,7 @@ export function PrintPreview({
       theme,
       basePath,
       showCodeCopyButton: false,
+      fenceRenderers: fenceRenderers ?? undefined,
       viewport,
       customTemplates: contentDoc?.customTemplates,
     };
@@ -208,13 +220,38 @@ export function PrintPreview({
 
   const slides = coverBlock ? [coverBlock, ...blocks] : blocks;
   const density = displayMode === 'slideshow' ? slidesPerPage : 1;
-  const sheets = chunk(slides, density);
   const orientation = viewport.width >= viewport.height ? 'landscape' : 'portrait';
   const previewStyle = {
     '--squisq-print-paper-ratio': `${orientation === 'landscape' ? '11 / 8.5' : '8.5 / 11'}`,
     '--squisq-print-slide-bg': theme.colors.background,
   } as CSSProperties;
 
+  if (displayMode === 'dashboard' && contentDoc) {
+    return (
+      <div className="squisq-print-preview squisq-print-preview--slides" style={previewStyle}>
+        <style>{`@page { size: ${orientation}; margin: 0; }`}</style>
+        <div className="squisq-print-sheet" data-slides-per-page={1} aria-label="Print page 1">
+          <div className="squisq-print-slide-cell">
+            <div className="squisq-dashboard-fit">
+              <DashboardView
+                doc={contentDoc}
+                basePath={basePath}
+                viewport={viewport}
+                theme={theme}
+                layout={activeDashboardLayout}
+                showTitle={activeDashboardTitle}
+                style={activeDashboardStyle}
+                documentTitle={documentTitleFromFileName(fileName)}
+                animationsEnabled={false}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const sheets = chunk(slides, density);
   return (
     <div
       className="squisq-print-preview squisq-print-preview--slides"

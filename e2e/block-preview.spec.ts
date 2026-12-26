@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 import { selectWriteMode, switchView, viewButton, type WriteMode } from './view-tabs';
 
 /**
@@ -9,10 +9,7 @@ import { selectWriteMode, switchView, viewButton, type WriteMode } from './view-
  */
 
 async function load(page: Page, sample = 'hello-world') {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption(sample);
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, sample);
   if (sample === 'hello-world') {
     await expect(page.locator('.tiptap.ProseMirror h1').first()).toContainText('Hello World');
   }

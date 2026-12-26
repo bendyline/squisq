@@ -1,5 +1,8 @@
 /** Pure language normalization and Markdown-fence detection (no Monaco imports). */
 
+import { lookUp } from './lookUp';
+import { isClosingFence, openingFence, type FenceState } from './markdownCodeFence';
+
 export type MonacoLanguageRequest = string | readonly string[] | null | undefined;
 
 export interface MonacoLanguageLoadOptions {
@@ -37,7 +40,7 @@ const LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
 
 export function normalizeMonacoLanguage(language: string): string {
   const normalized = language.trim().toLowerCase();
-  return LANGUAGE_ALIASES[normalized] ?? normalized;
+  return lookUp(LANGUAGE_ALIASES, normalized) ?? normalized;
 }
 
 export function normalizedMonacoLanguageRequests(requested: MonacoLanguageRequest): string[] {
@@ -61,19 +64,15 @@ export function monacoLanguagesForDocument(primaryLanguage: string, source: stri
   const requested = new Set<string>(primary ? [primary] : []);
   if (primary !== 'markdown') return [...requested];
 
-  let openFence: { marker: '`' | '~'; length: number } | null = null;
+  let fence: FenceState | null = null;
   for (const line of source.split(/\r?\n/)) {
-    const match = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`~]+)?/);
-    if (!match) continue;
-    const fence = match[1];
-    const marker = fence[0] as '`' | '~';
-    if (openFence) {
-      if (marker === openFence.marker && fence.length >= openFence.length) openFence = null;
+    if (fence) {
+      if (isClosingFence(line, fence)) fence = null;
       continue;
     }
-    openFence = { marker, length: fence.length };
-    const language = match[2];
-    if (language) requested.add(normalizeMonacoLanguage(language));
+    fence = openingFence(line);
+    const language = fence && /^[^\s`~]+/.exec(fence.info);
+    if (language) requested.add(normalizeMonacoLanguage(language[0]));
   }
   return [...requested];
 }

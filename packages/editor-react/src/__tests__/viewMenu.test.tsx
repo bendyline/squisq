@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {
@@ -10,9 +7,10 @@ import {
   type EditorView,
   type ViewPreferences,
 } from '../EditorContext';
-import { PreviewSettingsProvider, usePreviewSettings } from '../PreviewControls';
+import { usePreviewSettings } from '../PreviewControls';
 import { Toolbar, type ToolbarProps } from '../Toolbar';
 import { ViewMenu, type ViewMenuToggleItem } from '../ViewMenu';
+import { DocPreviewSettings } from './DocPreviewSettings';
 
 afterEach(cleanup);
 
@@ -34,16 +32,6 @@ function Probes() {
   );
 }
 
-function ToolbarHarness(props: ToolbarProps) {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <Toolbar {...props} />
-      <Probes />
-    </PreviewSettingsProvider>
-  );
-}
-
 function renderToolbar({
   initialView = 'wysiwyg',
   onViewPreferencesChange = vi.fn(),
@@ -59,7 +47,10 @@ function renderToolbar({
       allowRecording={false}
       onViewPreferencesChange={onViewPreferencesChange}
     >
-      <ToolbarHarness {...toolbarProps} />
+      <DocPreviewSettings>
+        <Toolbar {...toolbarProps} />
+        <Probes />
+      </DocPreviewSettings>
     </EditorProvider>,
   );
 }
@@ -91,11 +82,10 @@ function rowLabels(group: HTMLElement, role: 'menuitemcheckbox' | 'menuitemradio
 }
 
 describe('View button', () => {
-  it('shows only the active view, in place of the tabs, the mode menus and View options', () => {
+  it('shows only the active view, in place of the tabs', () => {
     renderToolbar();
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.queryByRole('tab')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'View options' })).toBeNull();
     const button = viewButton();
     expect(button.getAttribute('aria-label')).toBe('View: Write');
     expect(button.textContent).toContain('Write');

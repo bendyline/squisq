@@ -17,18 +17,16 @@
  * portrait slide), chosen by the context's orientation, and the clip's own
  * length (`videoDuration`): a block longer than the clip holds its last frame
  * (players stop on it; frame capture clamps its seek to the clip's end).
- *
- * This is shared code used by both site and efb-app doc renderers.
- *
- * Related Files:
- * - shared/story/templates/imageWithCaption.ts — image equivalent
- * - schemas/StoryScript.ts — VideoLayer type
- * - site/src/components/story/layers/VideoLayer.tsx — rendering component
  */
 
 import type { Layer } from '../../schemas/Doc.js';
 import type { VideoWithCaptionInput, TemplateContext } from '../../schemas/BlockTemplates.js';
-import { getThemeFont, themedFontSize } from '../utils/themeUtils.js';
+import {
+  captionFontSize,
+  getThemeFont,
+  textMarginPct,
+  themedFontSize,
+} from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { cleanCaption, createBackgroundLayer } from './captionUtils.js';
 import { CAPTION_CENTER_Y_PCT, captionLayers } from './captionBackdrop.js';
@@ -55,8 +53,8 @@ export function videoWithCaption(input: VideoWithCaptionInput, context: Template
 
   // Captions over the clip keep this size on a plate (see imageWithCaption);
   // a hosted player's caption sits below the frame and grows like body text.
-  const captionFontSize = themedFontSize(40, context, false);
-  const embedCaptionFontSize = themedFontSize(30, context, false);
+  const captionSize = captionFontSize(40, context);
+  const embedCaptionSize = captionFontSize(30, context);
   const creditFontSize = themedFontSize(16, context, false);
 
   if (isVideoEmbedUrl(videoSrc)) {
@@ -78,7 +76,7 @@ export function videoWithCaption(input: VideoWithCaptionInput, context: Template
         content: {
           text: caption,
           style: {
-            fontSize: embedCaptionFontSize,
+            fontSize: embedCaptionSize,
             fontFamily: getThemeFont(context, 'body'),
             color: theme.colors.text,
             textAlign: 'center',
@@ -86,7 +84,12 @@ export function videoWithCaption(input: VideoWithCaptionInput, context: Template
             maxLines: 2,
           },
         },
-        position: { x: '50%', y: '90%', anchor: 'center', width: '84%' },
+        position: {
+          x: '50%',
+          y: '90%',
+          anchor: 'center',
+          width: `${100 - textMarginPct(context, 8) * 2}%`,
+        },
         animation: { type: 'fadeIn', duration: 1.5, delay: 0.5 },
       });
     }
@@ -123,7 +126,7 @@ export function videoWithCaption(input: VideoWithCaptionInput, context: Template
         text: caption,
         position: captionPosition,
         centerYPct: CAPTION_CENTER_Y_PCT[captionPosition],
-        fontSize: captionFontSize,
+        fontSize: captionSize,
         maxLines: 2,
         animation: { type: 'fadeIn', duration: 1.5, delay: 0.5 },
       }),

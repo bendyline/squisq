@@ -68,6 +68,7 @@ export interface MediaEditRenderer {
    * encoded as one ordinary media file.
    */
   bake(request: MediaBakeRequest, options?: MediaEditJobOptions): Promise<MediaBakeResult>;
+  /** Stop the worker and reject the jobs it holds. A later job starts a new worker. */
   dispose(): void;
 }
 
@@ -113,8 +114,9 @@ export function createMediaEditRenderer(options: MediaEditRendererOptions = {}):
     } catch {
       worker = null;
     }
-    if (worker) {
-      worker.onmessage = (event: MessageEvent<MediaEditWorkerResponse>) => {
+    const started = worker;
+    if (started) {
+      started.onmessage = (event: MessageEvent<MediaEditWorkerResponse>) => {
         const msg = event.data;
         const job = pending.get(msg.id);
         if (!job) return;
@@ -126,11 +128,12 @@ export function createMediaEditRenderer(options: MediaEditRendererOptions = {}):
         if (msg.type === 'error') job.reject(msg.aborted ? abortError() : new Error(msg.message));
         else job.resolve(msg.result);
       };
-      worker.onerror = (event) => {
+      started.onerror = (event) => {
         // A worker that fails to load (CSP, missing asset) errors before any
         // reply: retire it and finish its jobs — and all later ones — inline.
         event.preventDefault();
-        worker?.terminate();
+        if (worker !== started) return;
+        started.terminate();
         worker = null;
         const orphans = [...pending.values()];
         pending.clear();
@@ -201,8 +204,10 @@ export function createMediaEditRenderer(options: MediaEditRendererOptions = {}):
     },
     dispose() {
       failAll(abortError());
-      worker?.terminate();
-      worker = null;
+      if (!worker) return;
+      worker.terminate();
+      // Not null, which means "no worker can start" and runs jobs on the page.
+      worker = undefined;
     },
   };
 }

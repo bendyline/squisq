@@ -1,11 +1,5 @@
 /**
  * Shared extension → MIME-type mapping for embedded media.
- *
- * Previously triplicated with subtle drift: the docx and pptx importers each
- * carried a byte-identical dotted-key map (png/jpg/.../emf/wmf), while the html
- * exporter's `inferMimeType` used no-dot keys and a different key set (added
- * audio/video/ico/avif, omitted tiff/emf/wmf). This module is the single union
- * of all of them, so a newly-supported type only has to be added once.
  */
 
 /** Union of every extension→MIME entry the format modules need. */
@@ -29,8 +23,17 @@ const EXT_TO_MIME: Record<string, string> = {
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
   ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
   mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  // Browsers refuse `video/quicktime` but play the H.264 inside as MP4.
+  mov: 'video/mp4',
   webm: 'video/webm',
+  ogv: 'video/ogg',
   // Sidecar data files (`{[dataTable src=…]}` references)
   csv: 'text/csv',
   tsv: 'text/tab-separated-values',
@@ -48,7 +51,71 @@ export function extToMime(ext: string): string {
   return EXT_TO_MIME[key] ?? 'application/octet-stream';
 }
 
-/** Pixel width/height from a PNG, JPEG, or GIF header, or null when unrecognized. */
+/** The size of an EMF or WMF, which is in physical units, at 96 pixels an inch. */
+function metafileDimensions(view: DataView): { width: number; height: number } | null {
+  let width = 0;
+  let height = 0;
+  let unitsPerInch = 1;
+  if (view.byteLength >= 44 && view.getUint32(40, true) === 0x464d4520) {
+    unitsPerInch = 2540;
+    width = view.getInt32(32, true) - view.getInt32(24, true);
+    height = view.getInt32(36, true) - view.getInt32(28, true);
+  } else if (view.getUint32(0, true) === 0x9ac6cdd7) {
+    // The optional header of a WMF; one without it does not say how large it is.
+    unitsPerInch = view.getUint16(14, true) || 1440;
+    width = view.getInt16(10, true) - view.getInt16(6, true);
+    height = view.getInt16(12, true) - view.getInt16(8, true);
+  }
+  if (width <= 0 || height <= 0) return null;
+  const pixels = (units: number) => Math.max(1, Math.round((units / unitsPerInch) * 96));
+  return { width: pixels(width), height: pixels(height) };
+}
+
+/** The size of a TIFF's first picture, from the tags of its directory. */
+function tiffDimensions(view: DataView): { width: number; height: number } | null {
+  const byteOrder = view.getUint16(0);
+  if (byteOrder !== 0x4949 && byteOrder !== 0x4d4d) return null;
+  const littleEndian = byteOrder === 0x4949;
+  const directory = view.getUint32(4, littleEndian);
+  if (view.getUint16(2, littleEndian) !== 42 || directory + 2 > view.byteLength) return null;
+  const size = new Map<number, number>();
+  const count = view.getUint16(directory, littleEndian);
+  for (let index = 0; index < count; index++) {
+    const entry = directory + 2 + index * 12;
+    if (entry + 12 > view.byteLength) break;
+    const isShort = view.getUint16(entry + 2, littleEndian) === 3;
+    size.set(
+      view.getUint16(entry, littleEndian),
+      isShort ? view.getUint16(entry + 8, littleEndian) : view.getUint32(entry + 8, littleEndian),
+    );
+  }
+  const width = size.get(256);
+  const height = size.get(257);
+  return width && height ? { width, height } : null;
+}
+
+/** The size of a BMP, or of the largest picture in an ICO. */
+function bitmapDimensions(view: DataView): { width: number; height: number } | null {
+  if (view.getUint16(0) === 0x424d && view.byteLength >= 26) {
+    // A negative height says that the rows run from the top down.
+    const width = view.getInt32(18, true);
+    const height = Math.abs(view.getInt32(22, true));
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  if (view.getUint32(0) !== 0x00000100) return null;
+  let largest: { width: number; height: number } | null = null;
+  for (let index = 0; index < view.getUint16(4, true); index++) {
+    const entry = 6 + index * 16;
+    if (entry + 2 > view.byteLength) break;
+    // One byte a side, where 0 stands for 256.
+    const width = view.getUint8(entry) || 256;
+    const height = view.getUint8(entry + 1) || 256;
+    if (!largest || width > largest.width) largest = { width, height };
+  }
+  return largest;
+}
+
+/** Pixel size from a PNG, JPEG, GIF, BMP, ICO, TIFF, EMF or WMF header, or null when unrecognized. */
 export function readImageDimensions(
   data: ArrayBuffer | Uint8Array,
 ): { width: number; height: number } | null {
@@ -85,7 +152,8 @@ export function readImageDimensions(
     return { width, height };
   }
 
-  return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return metafileDimensions(view) ?? tiffDimensions(view) ?? bitmapDimensions(view);
 }
 
 /**

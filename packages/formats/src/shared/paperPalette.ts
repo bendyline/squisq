@@ -34,8 +34,6 @@ export interface PaperPalette {
   heading: string | undefined;
   muted: string | undefined;
   link: string | undefined;
-  /** Whether a dark theme was turned over onto white paper. */
-  turned: boolean;
 }
 
 export interface PaperPaletteOptions {
@@ -73,6 +71,5 @@ export function paperPalette(
     heading: first(colors?.primary, colors?.text, ink),
     muted: first(colors?.textMuted, colors?.text, ink),
     link: first(colors?.highlight, colors?.secondary, colors?.primary),
-    turned: dark,
   };
 }

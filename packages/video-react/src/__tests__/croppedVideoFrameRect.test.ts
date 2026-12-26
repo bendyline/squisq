@@ -42,5 +42,6 @@ describe('croppedVideoFrameRect', () => {
       'fill',
     );
     expect([rect.sx, rect.sy, rect.sw, rect.sh]).toEqual([100, 100, 500, 250]);
+    expect([rect.dx, rect.dy, rect.dw, rect.dh]).toEqual([0, 0, 300, 100]);
   });
 });

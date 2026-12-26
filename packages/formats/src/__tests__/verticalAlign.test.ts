@@ -6,29 +6,24 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import JSZip from 'jszip';
 import { parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import { markdownDocToDocx, docxToMarkdownDoc } from '../docx/index';
 import { markdownDocToPptx } from '../pptx/index';
 import { htmlToMarkdownDoc } from '../html/import';
 import { markdownDocToPlainHtml } from '../html/plainHtml';
+import { zipPart } from './zipFixtures';
 
 const SRC = 'Fresh<sup>1</sup> and H<sub>2</sub>O';
 
-async function partText(buffer: ArrayBuffer, path: string): Promise<string> {
-  const zip = await JSZip.loadAsync(buffer);
-  return (await zip.file(path)?.async('string')) ?? '';
-}
-
 describe('DOCX', () => {
   it('exports vertical alignment as w:vertAlign', async () => {
-    const xml = await partText(await markdownDocToDocx(parseMarkdown(SRC)), 'word/document.xml');
+    const xml = await zipPart(await markdownDocToDocx(parseMarkdown(SRC)), 'word/document.xml');
     expect(xml).toContain('<w:vertAlign w:val="superscript"/>');
     expect(xml).toContain('<w:vertAlign w:val="subscript"/>');
   });
 
   it('puts vertAlign last in the rPr, per the EG_RPrBase sequence', async () => {
-    const xml = await partText(
+    const xml = await zipPart(
       await markdownDocToDocx(parseMarkdown('**<sup>1</sup>**')),
       'word/document.xml',
     );
@@ -45,7 +40,7 @@ describe('DOCX', () => {
 
 describe('PPTX', () => {
   it('exports vertical alignment as a DrawingML baseline offset', async () => {
-    const xml = await partText(
+    const xml = await zipPart(
       await markdownDocToPptx(parseMarkdown(`# Slide\n\n${SRC}`)),
       'ppt/slides/slide1.xml',
     );

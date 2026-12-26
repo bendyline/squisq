@@ -45,7 +45,7 @@ export interface SortTerm {
 export type FilterOp = '=' | '!=' | '>' | '<' | '>=' | '<=' | '~' | '!~' | '^~' | '$~';
 
 /** The ops that match TEXT (and therefore accept the `*` case modifier). */
-export const TEXT_FILTER_OPS: readonly FilterOp[] = ['=', '!=', '~', '!~', '^~', '$~'];
+const TEXT_FILTER_OPS: readonly FilterOp[] = ['=', '!=', '~', '!~', '^~', '$~'];
 
 export interface FilterClause {
   column: string;
@@ -96,9 +96,8 @@ export function isEmptyViewState(view: TableViewState): boolean {
 // worker kernel — parity between the two is a tested property.
 
 /**
- * A column is numeric iff every non-blank trimmed cell parses to a finite
- * number AND is not a leading-zero string (`"007"` stays text — zip codes,
- * ids). Blank cells don't vote.
+ * Whether one cell reads as a finite number. A blank does not, and neither
+ * does a leading-zero string (`"007"` stays text — zip codes, ids).
  */
 export function isNumericCellText(value: string): boolean {
   const trimmed = value.trim();
@@ -107,6 +106,7 @@ export function isNumericCellText(value: string): boolean {
   return Number.isFinite(Number(trimmed));
 }
 
+/** A column is numeric iff every non-blank cell is. Blank cells don't vote. */
 export function inferNumericColumn(rows: readonly (readonly string[])[], col: number): boolean {
   let sawValue = false;
   for (const row of rows) {

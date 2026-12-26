@@ -14,6 +14,5 @@ import { detectAsciiDiagram } from '@bendyline/squisq/doc';
 
 export function shouldPasteAsAsciiFence(text: string): boolean {
   if (!text || text.includes('```')) return false;
-  const detection = detectAsciiDiagram(text);
-  return detection.isDiagram && (detection.diagram?.nodes.length ?? 0) >= 2;
+  return detectAsciiDiagram(text).isDiagram;
 }

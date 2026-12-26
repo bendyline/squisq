@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Structural contract for the recorder dialog's slides mode — the peer of
  * `recorderNarrationMode.test.tsx`.
  *
@@ -450,6 +448,17 @@ describe('RecorderModal — slide timing capture', { timeout: 30_000 }, () => {
     expect(sidecar.blocks).toBeUndefined();
   });
 
+  it.each([true, false])(
+    'says that slides are being timed only when the take keeps it (%s)',
+    async (captureTimings) => {
+      renderDialog(captureTimings);
+      await act(async () => fireEvent.click(checkbox('Show slides mode')));
+      await click('Start preview');
+      await click('Record');
+      expect(screen.queryByText(/each slide is timed/) !== null).toBe(captureTimings);
+    },
+  );
+
   it('does not offer the checkbox when the host cannot attach a sidecar', async () => {
     renderDialog(false);
     await recordWithAdvances();
@@ -471,7 +480,9 @@ describe('RecorderModal — slide timing capture', { timeout: 30_000 }, () => {
     await click('Stop');
 
     expect(
-      screen.getByText("1 of 3 slide was never shown — they'll be skipped during playback."),
+      screen.getByText(
+        "1 of 3 slides was never shown in order — it'll be skipped during playback.",
+      ),
     ).toBeTruthy();
 
     await click('Save to document');

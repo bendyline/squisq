@@ -36,7 +36,7 @@ export default tseslint.config(
   // TypeScript recommended (type-checked disabled for speed in CI)
   ...tseslint.configs.recommended,
 
-  // React hooks rules for react & editor-react packages
+  // React hooks and refresh rules
   {
     files: [
       'packages/react/**/*.{ts,tsx}',
@@ -54,13 +54,13 @@ export default tseslint.config(
     },
   },
 
-  // Project-wide rule overrides
   {
     files: ['packages/video-react/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: { ...reactHooks.configs.recommended.rules },
   },
 
+  // Project-wide rule overrides
   {
     plugins: {
       sonarjs,
@@ -90,7 +90,6 @@ export default tseslint.config(
   },
 
   // ── Test file relaxations ──────────────────────────────────────
-  // Tests legitimately use `as any` for test data construction
   {
     files: ['**/__tests__/**/*.{ts,tsx}', '**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'],
     rules: {

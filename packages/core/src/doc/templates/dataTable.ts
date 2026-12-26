@@ -18,7 +18,7 @@ import {
   themedSurfaceGradient,
 } from '../utils/themeUtils.js';
 import { pickContrastingText, withAlpha } from '../../schemas/colorUtils.js';
-import { createBackgroundLayer } from './captionUtils.js';
+import { createBackgroundLayer, tableRowsHeight } from './captionUtils.js';
 import { frame } from './conceptBlocks.js';
 import { featureTableWidthEm, fitFeatureTable } from '../featureTable.js';
 
@@ -51,6 +51,7 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
   // Data-backed blocks are materialized once before their sidecar preview has
   // resolved. Keep that intermediate render valid: the async projection will
   // replace these empty arrays with the bounded table window when it lands.
+  // `rows` may also be missing on a partially authored block in live preview.
   const resolvedHeaders = Array.isArray(headers) ? headers : [];
   const resolvedRows = Array.isArray(rows) ? rows : [];
 
@@ -72,19 +73,10 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
     lockup ? viewport.height * 0.94 - lockup.top : Infinity,
   );
 
-  // Size the table band from its natural content height (header + rows at
-  // ~2.4× line height for cell padding).
-  // `rows` is required by the schema but may be missing on partially-
-  // authored blocks in live preview; treat it as empty rather than throwing.
+  // Size the table band from its natural content height.
   const visibleRows = Math.min(resolvedRows.length, MAX_VISIBLE_ROWS);
   const hasHeader = resolvedHeaders.length > 0;
-  const rowCount = Math.max(1, visibleRows + (hasHeader ? 1 : 0));
-  // TableLayer's rules add to the row boxes: a 2px rule under the header, 1px
-  // between body rows, and the 1px frame. Leaving them out overflowed the band
-  // by a few pixels, which scrolled the table and clipped its last row. The
-  // extra pixel absorbs sub-pixel row rounding.
-  const ruleHeight = (hasHeader ? 2 : 0) + Math.max(0, visibleRows - 1) + 2 + 1;
-  const tableHeightPx = (fontSize: number) => rowCount * fontSize * 2.4 + ruleHeight;
+  const tableHeightPx = (fontSize: number) => tableRowsHeight(visibleRows, hasHeader, fontSize);
 
   // A table wider than its box ran off the slide's right edge: one-line cells
   // in a sideways scroller, which a still slide, a video, or a phone in
@@ -101,6 +93,8 @@ export function dataTable(input: DataTableInput, context: TemplateContext): Laye
       .map((row) => (Array.isArray(row) ? row.map(String) : [])),
   };
   const hasCells = visibleTable.headers.length + visibleTable.rows.length > 0;
+  // Nothing to tabulate: the block's own words are drawn instead of an empty grid.
+  if (!hasCells && context.block?.contents?.length) return [];
   const widthEm = hasCells ? featureTableWidthEm(visibleTable) : 0;
   // Grow a short, narrow table (see TABLE_GROWN_FONT_PX).
   const grownFontSize = Math.min(

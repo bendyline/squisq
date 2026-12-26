@@ -6,6 +6,7 @@ import {
   lintTemplateParams,
 } from '../doc/templates/inputDescriptors';
 import { templateRegistry } from '../doc/templates/index';
+import { slideLayers } from './materializeTestUtils';
 
 describe('coerceTemplateParams', () => {
   it('coerces number keys, leaving the raw string on failure', () => {
@@ -20,7 +21,7 @@ describe('coerceTemplateParams', () => {
   it('coerces boolean keys (true/empty → true, false → false)', () => {
     const { input } = coerceTemplateParams('imageWithCaption', { isTitle: 'true' });
     expect(input.isTitle).toBe(true);
-    // A bare flag `{[… isTitle]}` parses to an empty value → true.
+    // `{[… isTitle=""]}` is an empty value → true.
     expect(coerceTemplateParams('imageWithCaption', { isTitle: '' }).input.isTitle).toBe(true);
     expect(coerceTemplateParams('imageWithCaption', { isTitle: 'false' }).input.isTitle).toBe(
       false,
@@ -52,9 +53,22 @@ describe('coerceTemplateParams', () => {
   });
 
   it('coerces stringList by splitting on commas and trimming', () => {
-    expect(coerceTemplateParams('photoGrid', { images: 'a.jpg, b.jpg ,c.jpg' }).input).toEqual({
-      images: ['a.jpg', 'b.jpg', 'c.jpg'],
+    expect(coerceTemplateParams('barChart', { valueColumns: 'Q1, Q2 ,Q3' }).input).toEqual({
+      valueColumns: ['Q1', 'Q2', 'Q3'],
     });
+  });
+
+  it('coerces a list of picture paths to the pictures photoGrid draws', () => {
+    const { images } = coerceTemplateParams('photoGrid', { images: 'a.jpg, b.jpg ,' }).input;
+    expect(images).toEqual([
+      { src: 'a.jpg', alt: '' },
+      { src: 'b.jpg', alt: '' },
+    ]);
+    const layers = slideLayers('## Field week {[photoGrid images="a.jpg,b.jpg"]}');
+    expect(layers.flatMap((l) => (l.type === 'image' ? [l.content.src] : []))).toEqual([
+      'a.jpg',
+      'b.jpg',
+    ]);
   });
 
   it('passes unknown keys through unchanged as strings (never lossy)', () => {
@@ -65,7 +79,7 @@ describe('coerceTemplateParams', () => {
   });
 
   it('passes everything through for a template with no descriptors', () => {
-    expect(coerceTemplateParams('sectionHeader', { anything: '5' }).input).toEqual({
+    expect(coerceTemplateParams('factCard', { anything: '5' }).input).toEqual({
       anything: '5',
     });
   });
@@ -91,6 +105,17 @@ describe('lintTemplateParams', () => {
     expect(unknown!.key).toBe('centre');
     expect(unknown!.suggestion).toBe('center');
     expect(unknown!.message).toContain('Did you mean "center"?');
+  });
+
+  it.each([
+    ['bigText', { placement: 'upper', backdrop: 'frosted', videoSrc: 'sea.mp4', clipEnd: '4' }],
+    ['map', { center: '1,2', ambientMotion: 'zoomIn', staticSrc: 'map.png' }],
+    ['statHighlight', { headline: 'Big news' }],
+    ['pullQuote', { ambientMotion: 'panLeft' }],
+    ['keyPoint', { support: 'Why it matters' }],
+    ['callout', { text: 'Mind the gap' }],
+  ])('knows every parameter %s reads', (template, params: Record<string, string>) => {
+    expect(lintTemplateParams(template, params)).toEqual([]);
   });
 
   it('does not flag block-meta keys carried on the same annotation', () => {

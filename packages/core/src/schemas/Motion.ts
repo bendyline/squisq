@@ -4,10 +4,10 @@
  * A motion profile is the one knob that decides how much a document moves:
  * whether chart bars grow or simply fade in, whether a headline statistic
  * counts up, whether diagram edges draw themselves, how photo-grid tiles
- * arrive, and which entrance text layers use. Templates never branch on a
- * profile name; they call the helpers in `doc/utils/themeUtils.ts`
- * (`motionEntrance`, `getMotionProfile`) and read the resolved profile off
- * `TemplateContext.motion`.
+ * arrive, and which entrance text layers use. Templates call the helpers in
+ * `doc/utils/themeUtils.ts` (`motionEntrance`, `getMotionProfile`), which read
+ * the resolved profile off `TemplateContext.motion`. A new template should read
+ * the profile's fields, not its name: a name says nothing about overrides.
  *
  * Three built-in profiles ship:
  *
@@ -17,10 +17,6 @@
  * - `documentary` — measured build-ins: fade-up entrances, charts grow over
  *                   ~1 s, statistics count up, diagrams draw on.
  * - `vibrant`     — the same vocabulary, snappier and with a little overshoot.
- *
- * Precedence (highest first) — see {@link resolveMotionForDoc}:
- *   explicit override (player prop / CLI `--motion`) → `Doc.motion` →
- *   frontmatter `squisq-motion` → `theme.renderStyle.motionProfile` → `calm`.
  *
  * Every effect a profile enables is a CSS keyframe animation (seekable by the
  * offline renderer through the Web Animations API) or a pure function of the

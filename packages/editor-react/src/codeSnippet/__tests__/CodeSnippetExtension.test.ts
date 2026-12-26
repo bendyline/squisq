@@ -1,8 +1,6 @@
-/** @vitest-environment jsdom */
-
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { markdownToTiptap, tiptapToMarkdown } from '../../tiptapBridge';
 import { replaceCodeSnippetText } from '../codeSnippetCommands';
 import {
@@ -11,30 +9,24 @@ import {
   findCodeSnippetBlockPos,
 } from '../CodeSnippetExtension';
 import { insertFenceBlock } from '../../toolbar/sceneBlockInserts';
+import { trackEditor } from '../../__tests__/testEditors';
 
 vi.mock('../CodeSnippetWidget', () => ({
   CodeSnippetWidget: () => null,
 }));
 
-const editors: Editor[] = [];
-
 function makeEditor(markdown: string, enabled = true): Editor {
-  const editor = new Editor({
-    extensions: [StarterKit, CodeSnippetExtension.configure({ enabled })],
-    content: markdownToTiptap(markdown),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      extensions: [StarterKit, CodeSnippetExtension.configure({ enabled })],
+      content: markdownToTiptap(markdown),
+    }),
+  );
 }
 
 function entriesOf(editor: Editor) {
   return CODE_SNIPPET_KEY.getState(editor.state)?.entries ?? [];
 }
-
-afterEach(() => {
-  for (const editor of editors) editor.destroy();
-  editors.length = 0;
-});
 
 describe('CodeSnippetExtension', () => {
   it('claims all explicit ordinary code languages, including unknown ones', () => {
@@ -73,6 +65,26 @@ describe('CodeSnippetExtension', () => {
     expect(tiptapToMarkdown(editor.getHTML())).toContain(
       '```typescript\nconst after: number = 2;\n```',
     );
+  });
+
+  it('stores LF line endings whatever the code editor uses', () => {
+    const editor = makeEditor('```typescript\nconst a = 1;\n```\n');
+    const [entry] = entriesOf(editor);
+    replaceCodeSnippetText(editor, entry.id, 'const a = 1;\r\nb;');
+    expect(editor.state.doc.firstChild?.textContent).toBe('const a = 1;\nb;');
+  });
+
+  it('keeps the edit stream of its widget out of the document', () => {
+    const editor = makeEditor('```typescript\nconst a = 1;\n```\n');
+    const host = editor.view.dom.querySelector('.squisq-code-snippet-widget-host') as HTMLElement;
+    const field = host.appendChild(document.createElement('textarea'));
+    const names = ['beforeinput', 'input', 'compositionend', 'copy', 'cut', 'paste', 'keydown'];
+    const escaped: string[] = [];
+    for (const name of names) {
+      editor.view.dom.addEventListener(name, () => escaped.push(name));
+      field.dispatchEvent(new Event(name, { bubbles: true, cancelable: true }));
+    }
+    expect(escaped).toEqual([]);
   });
 
   it('supports clearing the Monaco model without losing the fence language', () => {

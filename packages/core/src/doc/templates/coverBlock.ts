@@ -2,8 +2,6 @@
  * Cover Block Template
  *
  * Full-screen hero image with title overlay, shown before playback starts.
- * This is the "poster for the doc, displaying the
- * article's hero image with elegant title treatment.
  *
  * Features:
  * - Full-screen hero image with Ken Burns ambient motion
@@ -14,9 +12,6 @@
  * - Large centered title with optional subtitle; a frosted cover can split them
  *   (`coverLayout: 'split'`), the title on a plate up top and the subtitle as a deck
  *   on its own plate below, for a vertical cover's name and hook
- * - No animation delays (shown at rest, not during playback)
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -33,7 +28,7 @@ import {
 } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { mapAmbientMotion } from './accentImage.js';
-import { estimateProseLineCount, estimateTextHeight } from './captionUtils.js';
+import { estimateProseLineCount, estimateTextHeight, fitProse } from './captionUtils.js';
 import { estimateDisplayTextWidth } from '../utils/textMetrics.js';
 import {
   FROSTED_PAD_X_EM,
@@ -137,26 +132,6 @@ export const COVER_SCRIM_STOPS: readonly CoverScrimStop[] = [
   { pos: 100, alpha: 0 },
 ];
 
-/**
- * Scrim opacity at a vertical position, expressed the way layer positions are
- * (`y` percent DOWN from the top of the frame). Linear interpolation between
- * {@link COVER_SCRIM_STOPS} — the same ramp the CSS gradient renders.
- */
-export function coverScrimAlphaAtY(yPctFromTop: number): number {
-  const pos = 100 - yPctFromTop;
-  const stops = COVER_SCRIM_STOPS;
-  if (pos <= stops[0].pos) return stops[0].alpha;
-  for (let i = 1; i < stops.length; i++) {
-    const prev = stops[i - 1];
-    const next = stops[i];
-    if (pos <= next.pos) {
-      const t = (pos - prev.pos) / (next.pos - prev.pos);
-      return prev.alpha + (next.alpha - prev.alpha) * t;
-    }
-  }
-  return stops[stops.length - 1].alpha;
-}
-
 /** Build the hero scrim's CSS gradient, tinted from the theme background. */
 function coverScrimGradient(background: string): string {
   const stops = COVER_SCRIM_STOPS.map((s) => `${withAlpha(background, s.alpha)} ${s.pos}%`);
@@ -218,6 +193,9 @@ const FROSTED_BOTTOM_MARGIN_PCT = { wide: 7, tall: 17 } as const;
 const FROSTED_TOP_MARGIN_PCT = FROSTED_BOTTOM_MARGIN_PCT;
 /** Subtitle size (pre-viewport-scale), as on the scrim cover. */
 const COVER_SUBTITLE_BASE_PX = 40;
+/** Where a hero cover's subtitle is centred, as a percent of frame height. */
+const COVER_HERO_SUBTITLE_Y_PCT = 82;
+const COVER_SUBTITLE_LINE_HEIGHT = 1.5;
 /**
  * A split cover's deck (its subtitle set as display type): base size, pre-viewport-scale.
  * It scales as a title does, so it stays about 0.63 of the split title in every frame:
@@ -536,9 +514,6 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
   const lightCover = !heroSrc && isLightSurface(context);
 
   // Scale font sizes for viewport - cover titles are larger than regular title blocks.
-  // The cover title wraps within maxTextWidth but does not otherwise shrink, so a long
-  // title (e.g. "Seattle: The Emerald City That Rebuilt Itself on Top of Itself") wrapped
-  // to three 120px lines overflows the frame and is clipped by the player controls.
   // Auto-fit the base size to title length so long titles stay within the frame. The
   // wrapped title's total height grows with fontSize² × length (line count ∝ length ×
   // fontSize / width, line height ∝ fontSize), so scaling the base by √(threshold/length)
@@ -563,7 +538,22 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
     estimateProseLineCount(title, titleFontSize, maxWidthPx) * titleFontSize * 1.4,
   );
   const px = (v: number) => (v / viewport.height) * 100;
-  const subH = subtitle ? estimateTextHeight(subtitle, subtitleFontSize, maxWidthPx, 1.5) : 0;
+  // Over a hero the subtitle is centred on its anchor; without one its first
+  // line sits there and the rest run down. Either way it shrinks, and then
+  // clamps, to end above the bottom margin.
+  const subAnchorPct = heroSrc ? COVER_HERO_SUBTITLE_Y_PCT : parseFloat(layout.secondaryY);
+  const subRoomPx = ((100 - COVER_HERO_BOTTOM_MARGIN_PCT - subAnchorPct) / 100) * viewport.height;
+  const subLinePx = subtitleFontSize * COVER_SUBTITLE_LINE_HEIGHT;
+  const subFit = fitProse({
+    text: subtitle ?? '',
+    baseFontSize: subtitleFontSize,
+    minFontSize: Math.round(subtitleFontSize * 0.6),
+    maxWidthPx,
+    maxHeightPx: heroSrc ? subRoomPx * 2 : subRoomPx + subLinePx / 2,
+    lineHeight: COVER_SUBTITLE_LINE_HEIGHT,
+  });
+  const subH = subtitle ? subFit.heightPx : 0;
+  const subYPct = heroSrc ? subAnchorPct : subAnchorPct + px(Math.max(0, subH - subLinePx) / 2);
   const titleBottomPct = titleYPct + px(titleH / 2);
   let accentYPct = titleBottomPct + px(40);
 
@@ -572,10 +562,10 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
   // enough that the centred block ends above the frame's bottom margin (or
   // the subtitle's top edge) rather than running off the frame.
   const heroTitleBasePct = subtitle ? 70 : 75;
-  const heroTitleLimitPct = subtitle ? 82 - px(subH / 2) : 100 - COVER_HERO_BOTTOM_MARGIN_PCT;
+  const heroTitleLimitPct = subtitle ? subYPct - px(subH / 2) : 100 - COVER_HERO_BOTTOM_MARGIN_PCT;
   const heroTitleYPct = Math.min(heroTitleBasePct, heroTitleLimitPct - px(titleH / 2));
   if (subtitle) {
-    const subtitleTopPct = parseFloat(layout.secondaryY) - px(subH / 2);
+    const subtitleTopPct = subYPct - px(subH / 2);
     accentYPct = Math.max(
       titleBottomPct,
       Math.min(accentYPct, (titleBottomPct + subtitleTopPct) / 2),
@@ -585,7 +575,6 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
   const layers: Layer[] = [];
 
   if (heroSrc) {
-    // Hero image path: full-screen image with gradient overlay for text readability
     const imageAnimation = mapAmbientMotion(ambientMotion);
 
     layers.push({
@@ -641,7 +630,6 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
         },
       );
     } else {
-      // Dark themes keep the dramatic radial cover look.
       layers.push({
         type: 'shape',
         id: 'cover-bg',
@@ -700,7 +688,6 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
       : { type: 'fadeIn', duration: 0.8 },
   });
 
-  // Add subtitle if provided
   if (subtitle) {
     layers.push({
       type: 'text',
@@ -708,19 +695,22 @@ export function coverBlock(input: CoverBlockInput, context: TemplateContext): La
       content: {
         text: subtitle,
         style: {
-          fontSize: subtitleFontSize,
+          fontSize: subFit.fontSize,
           fontFamily: getThemeFont(context, 'body'),
           fontWeight: lightCover ? 'bold' : 'normal',
           color: lightCover ? withAlpha(theme.colors.text, 0.78) : theme.colors.textMuted,
           textAlign: 'center',
-          lineHeight: 1.5,
+          lineHeight: COVER_SUBTITLE_LINE_HEIGHT,
+          shrinkToFit: true,
+          ...(subFit.maxLines ? { maxLines: subFit.maxLines } : {}),
         },
       },
       position: {
         x: '50%',
-        y: heroSrc ? '82%' : layout.secondaryY,
+        y: `${Math.round(subYPct * 100) / 100}%`,
         anchor: 'center',
         width: layout.maxTextWidth,
+        height: `${Math.round(px(subH) * 100) / 100}%`,
       },
       animation: motionEntrance(context, { type: 'fadeIn', duration: 0.8, delay: 0.2 }),
     });
@@ -747,7 +737,7 @@ export function startBlockToCoverInput(config: StartBlockConfig): CoverBlockInpu
 }
 
 /**
- * Expand a StartBlockConfig into a renderable Block.
+ * Expand a StartBlockConfig into cover layers.
  * This is used by the player to render the cover block at rest.
  */
 export function expandCoverBlock(

@@ -19,8 +19,4 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
-  // The wasm engine is an OPTIONAL PEER reached only via dynamic import()
-  // in the /ironcalc entry — never bundled or statically imported. A
-  // published-shape guardrail pins this.
-  external: ['@ironcalc/wasm'],
 });

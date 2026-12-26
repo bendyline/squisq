@@ -1,9 +1,10 @@
 /**
  * How a task-list item (`- [ ]` / `- [x]`) looks wherever a document is shown
- * as HTML: a check box in the bullet's place. The React Markdown renderer, the
- * Page view and the plain HTML export all write this markup:
+ * as HTML: a check box in the bullet's place. The React Markdown renderer and
+ * the plain HTML export write this markup. The Page view's list sections write
+ * `<li data-task>` instead, which `pageCss.ts` styles.
  *
- *   <li class="squisq-md-li squisq-md-task">
+ *   <li class="squisq-md-task">
  *     <input type="checkbox" class="squisq-md-checkbox" aria-label="Done" …>
  */
 

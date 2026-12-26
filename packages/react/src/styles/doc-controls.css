@@ -1,0 +1,93 @@
+/**
+ * The control strips drawn beside or under the video (DocControlsSidebar,
+ * DocControlsBottom) and DocPlayerWithSidebar's row. The overlay controls carry
+ * their styles inline, and the standalone player has no strip, so its bundle
+ * leaves this file out.
+ */
+
+.doc-player-sidebar-layout {
+  display: flex;
+  align-items: stretch;
+}
+
+.doc-player-sidebar-layout__video {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 8px 0 0 8px;
+}
+
+.doc-controls-sidebar,
+.doc-controls-bottom {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.85);
+  color: rgba(255, 255, 255, 0.7);
+  font-family: monospace;
+}
+
+.doc-controls-sidebar {
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  width: 60px;
+  padding: 12px 4px;
+  border-radius: 0 8px 8px 0;
+  font-size: 11px;
+}
+
+.doc-controls-bottom {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 0 0 8px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sidebar-ctrl-btn,
+.bottom-ctrl-btn {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sidebar-ctrl-btn:hover,
+.bottom-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: white;
+}
+
+.sidebar-ctrl-btn--active,
+.bottom-ctrl-btn--active,
+.sidebar-play-btn,
+.bottom-play-btn {
+  background: rgba(255, 255, 255, 0.2);
+  color: white;
+}
+
+.sidebar-play-btn,
+.bottom-play-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+.sidebar-play-btn:hover,
+.bottom-play-btn:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.sidebar-time {
+  line-height: 1.4;
+  text-align: center;
+}

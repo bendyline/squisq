@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { templateRegistry, TEMPLATE_METADATA } from '../doc/templates/index';
-import { TEMPLATE_ALIASES } from '../doc/templates/templateNames';
+import { coerceTemplateParams, lintTemplateParams } from '../doc/templates/inputDescriptors';
+import { isShapeName } from '../doc/templates/drawingLayout';
+import { hasTemplate } from '../doc/templates/index';
+import { TEMPLATE_ALIASES, resolveTemplateName } from '../doc/templates/templateNames';
+import { createTemplateContext, resolveColorScheme } from '../doc/index';
+import { DEFAULT_THEME } from '../schemas/themeLibrary';
 
 describe('TEMPLATE_METADATA', () => {
   it('stays exactly 1:1 with templateRegistry (same ids)', () => {
@@ -19,6 +24,21 @@ describe('TEMPLATE_METADATA', () => {
       expect(meta.description, `description for "${id}"`).toBeTruthy();
     }
   });
+});
+
+describe('names every object inherits', () => {
+  it.each(['constructor', 'toString', 'valueOf'])(
+    '%s is an unknown name like any other',
+    (name) => {
+      expect(resolveTemplateName(name)).toBe(name);
+      expect(hasTemplate(name)).toBe(false);
+      expect(isShapeName(name)).toBe(false);
+      expect(coerceTemplateParams(name, { x: '1' }).input).toEqual({ x: '1' });
+      expect(lintTemplateParams(name, { x: '1' })).toEqual([]);
+      const context = createTemplateContext(DEFAULT_THEME, 0, 1);
+      expect(resolveColorScheme(context, name)).toBe(resolveColorScheme(context, 'nonesuch'));
+    },
+  );
 });
 
 describe('TEMPLATE_ALIASES', () => {

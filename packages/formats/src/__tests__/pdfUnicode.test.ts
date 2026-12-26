@@ -217,12 +217,15 @@ describe('PDF export of text the standard fonts cannot encode', () => {
   });
 
   it('uses fonts the caller supplies in place of the bundled ones', async () => {
-    const { regular } = await loadBundledUnicodeFonts();
+    const { mono } = await loadBundledUnicodeFonts();
     const buffer = await markdownDocToPdf(documentOf(paragraph('Ωmega')), {
-      unicodeFonts: { regular },
+      unicodeFonts: { regular: mono! },
     });
 
     expect(allText(await pdfToMarkdownDoc(buffer))).toContain('Ωmega');
+    const faces = (await embeddedFontNames(buffer)).filter((name) => name.includes('DejaVu'));
+    expect(faces.length).toBeGreaterThan(0);
+    expect(faces.filter((name) => !name.includes('DejaVuSansMono'))).toEqual([]);
   });
 });
 
@@ -314,6 +317,11 @@ describe('PdfTextRuns', () => {
       { text: '。', face: 'NotoSansSC' },
       { text: '한국어', face: 'NotoSansKR' },
     ]);
+  });
+
+  it('drops soft hyphens, which a standard font would draw', async () => {
+    const { runs } = await runsFor('co\u00adoperate Жи\u00adзнь');
+    expect(runs.map((run) => run.text)).toEqual(['cooperate ', 'Жизнь']);
   });
 
   it('keeps Latin in the standard font and draws a word that needs Unicode whole', async () => {

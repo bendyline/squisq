@@ -2,9 +2,7 @@
  * Resolve a doc block into the typed template input the page pipeline
  * (and the SVG canvas embed) should render.
  *
- * This is the block-input merge that previously lived inline in
- * `LinearDocView` — hoisted into core so the React page view, the string
- * HTML exporter, and tests share one derivation:
+ * One derivation shared by the page sections and the flashcard view:
  *
  * - Authored blocks with a heading `{[template]}` annotation derive typed
  *   inputs from the heading/body (`deriveTemplateInputs` with placeholders),
@@ -49,11 +47,6 @@ export function isTemplatedPageBlock(block: Block): boolean {
   return !block.sourceHeading && isTemplateBlock(block as DocBlock);
 }
 
-/** Template id as authored (pre-alias), when the block is templated. */
-function templatedName(block: Block): string | undefined {
-  return block.sourceHeading?.templateAnnotation?.template ?? block.template;
-}
-
 /**
  * Merge a block into its typed template input. Mirrors the merge order
  * `materializeBlockLayers` applies at execution time:
@@ -63,7 +56,7 @@ export function resolvePageBlock(block: Block): ResolvedPageBlock {
   if (!isTemplatedPageBlock(block)) return { templated: false };
 
   const annotation = block.sourceHeading?.templateAnnotation;
-  const rawName = templatedName(block) ?? 'sectionHeader';
+  const rawName = annotation?.template ?? block.template!;
   const templateName = resolveTemplateName(rawName);
 
   const rawParams: Record<string, string> = {
@@ -76,7 +69,7 @@ export function resolvePageBlock(block: Block): ResolvedPageBlock {
   let derivedInputs: Record<string, unknown> | null = null;
   if (annotation) {
     const headingText = extractPlainText(block.sourceHeading!);
-    derivedInputs = deriveTemplateInputs(rawName, headingText, block.contents, {
+    derivedInputs = deriveTemplateInputs(templateName, headingText, block.contents, {
       placeholders: true,
     });
     base = {

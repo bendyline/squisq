@@ -108,6 +108,16 @@ describe('how an alert looks', () => {
     },
   );
 
+  it.each(['#767676', '#777777', '#8a8a8a', '#999999', '#c08552', '#a0a0a0', '#3b82f6'])(
+    'is legible on a mid-tone page, %s',
+    (background) => {
+      const { standard } = THEMES;
+      const accents = alertAccents({ ...standard, colors: { ...standard.colors, background } });
+      for (const kind of MARKDOWN_ALERT_KINDS)
+        expect(contrastRatio(accents[kind], background), kind).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
   it('has an icon and a stylesheet rule for every kind', () => {
     for (const kind of MARKDOWN_ALERT_KINDS) {
       expect(alertIconSvg(kind)).toMatch(/^<svg [^>]*class="squisq-md-alert-icon"/);

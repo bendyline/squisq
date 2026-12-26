@@ -8,11 +8,12 @@ describe('npm run all', () => {
       scripts: Record<string, string>;
     };
     const workflow = readFileSync(resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf8');
-    const all = manifest.scripts.all;
+    const all = manifest.scripts.all!.split(' && ');
     const ciTestGates = new Set(
       [...workflow.matchAll(/\brun:\s+npm run (test:[\w:-]+)/g)].map((match) => match[1]!),
     );
 
+    expect(ciTestGates).not.toEqual(new Set());
     for (const gate of ciTestGates) {
       expect(all, `npm run all must include ${gate}`).toContain(`npm run ${gate}`);
     }

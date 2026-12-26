@@ -8,8 +8,6 @@ import { hasBlockBuilds } from '../builds.js';
  * - Convert a template-based doc script into a renderable format
  *
  * Supports multiple viewport configurations for different aspect ratios.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Block } from '../../schemas/Doc.js';
@@ -31,6 +29,11 @@ import type { ViewportConfig } from '../../schemas/Viewport.js';
 import type { SlideHeaderFooter } from '../headerFooter/slideChrome.js';
 import { VIEWPORT_PRESETS, getViewportOrientation } from '../../schemas/Viewport.js';
 import { annotationsForOrientation } from '../annotations.js';
+import {
+  isAnnotationTrack,
+  type Annotation,
+  type AnnotationTrackKey,
+} from '../../schemas/Annotations.js';
 import { buildRegistry, templateRegistry, type RuntimeTemplateRegistry } from './registry.js';
 import {
   materializeBlockLayersWithRuntime,
@@ -107,10 +110,6 @@ export type {
   MaterializeBlockLayersOptions,
 } from '../materializeBlockLayers.js';
 
-/**
- * Resolve a template id through the internal compatibility table. Returns
- * the input unchanged when no alias is registered.
- */
 export { resolveTemplateName } from './templateNames.js';
 
 /**
@@ -123,14 +122,8 @@ export { resolveTemplateName } from './templateNames.js';
  */
 export { CONTAINER_TEMPLATES } from './templateNames.js';
 
-/** True when `name` (or its alias) is a children-consuming container template. */
 export { isContainerTemplate } from './templateNames.js';
 
-/**
- * Templates fed by the first GFM table in their block body (dataTable and
- * the chart family). The parse pipeline promotes that table into
- * `templateData` unless the author supplied data explicitly.
- */
 export { TABLE_FED_TEMPLATES } from './templateNames.js';
 export { FEATURE_BLOCK_TEMPLATES, isFeatureBlockTemplate } from './templateNames.js';
 
@@ -212,21 +205,6 @@ export interface ExpandDocBlocksOptions {
   headerFooter?: SlideHeaderFooter | null;
 }
 
-/**
- * Expand all template blocks in a doc, calculating start times.
- * Injects persistent layers (bottom/top) based on per-block flags.
- *
- * When audioSegments is provided, blocks are timed relative to their audio segment's
- * start time, ensuring blocks appear when their audio is playing. Blocks within each
- * segment are distributed proportionally across the segment duration.
- *
- * @param blocks - Array of template or raw blocks
- * @param options - Expansion options including theme, viewport, and persistent layers
- */
-/**
- * Materialize one block through the canonical layer contract, then add its
- * timeline envelope and resolved transition.
- */
 /** A template block's annotations for a slide of `viewport`'s shape, as expanded-block fields. */
 function blockAnnotationFields(
   block: DocBlock,
@@ -240,6 +218,42 @@ function blockAnnotationFields(
   };
 }
 
+/** Annotations as a slide that picks the block up `offset` seconds in shows them. */
+function annotationsFrom(annotations: readonly Annotation[], offset: number): Annotation[] {
+  return annotations.flatMap((annotation): Annotation[] => {
+    const { from, until, ...shown } = cloneData(annotation);
+    if (until !== undefined && until <= offset) return [];
+    if ('at' in shown && isAnnotationTrack(shown.at))
+      shown.at = { track: trackFrom(shown.at.track, offset) };
+    return [
+      {
+        ...shown,
+        ...(from !== undefined && from > offset ? { from: from - offset } : {}),
+        ...(until !== undefined ? { until: until - offset } : {}),
+      },
+    ];
+  });
+}
+
+/** A track's keys from `offset` on, opening where the point stands at that second. */
+function trackFrom(track: readonly AnnotationTrackKey[], offset: number): AnnotationTrackKey[] {
+  const keys = [...track].sort((a, b) => a.t - b.t).map((key) => ({ ...key, t: key.t - offset }));
+  const later = keys.filter((key) => key.t > 0);
+  const before = keys.filter((key) => key.t <= 0).pop();
+  if (!before) return later;
+  const next = later[0];
+  const share = next ? -before.t / (next.t - before.t) : 0;
+  const between = (a: number, b: number) => a + (b - a) * share;
+  const start = next
+    ? { ...before, x: between(before.x, next.x), y: between(before.y, next.y) }
+    : before;
+  return [{ ...start, t: 0 }, ...later];
+}
+
+/**
+ * Materialize one block through the canonical layer contract, then add its
+ * timeline envelope and resolved transition.
+ */
 function materializeScheduledBlock(
   sourceBlock: DocBlock,
   blockIndex: number,
@@ -247,7 +261,6 @@ function materializeScheduledBlock(
   theme: Theme,
   viewport: ViewportConfig,
   persistentLayers: PersistentLayerConfig | undefined,
-  expandedPersistentLayers: ExpandedPersistentLayerSet | undefined,
   registry: RuntimeTemplateRegistry,
   failureMode: LayerMaterializationFailureMode,
   onDiagnostic?: ExpandDocBlocksOptions['onDiagnostic'],
@@ -255,6 +268,11 @@ function materializeScheduledBlock(
   mediaAspectRatios?: ExpandDocBlocksOptions['mediaAspectRatios'],
   headerFooter?: SlideHeaderFooter | null,
 ): Block {
+  const slide = { index: blockIndex, total: totalBlocks };
+  const expandedPersistentLayers: ExpandedPersistentLayerSet | undefined = persistentLayers && {
+    bottomLayers: expandPersistentLayers(persistentLayers.bottomLayers, theme, slide),
+    topLayers: expandPersistentLayers(persistentLayers.topLayers, theme, slide),
+  };
   const materialized = materializeBlockLayersWithRuntime(
     sourceBlock,
     {
@@ -311,6 +329,17 @@ function materializeScheduledBlock(
   return expandedBlock;
 }
 
+/**
+ * Expand all template blocks in a doc, calculating start times.
+ * Injects persistent layers (bottom/top) based on per-block flags.
+ *
+ * When audioSegments is provided, blocks are timed relative to their audio segment's
+ * start time, ensuring blocks appear when their audio is playing. Blocks within each
+ * segment are distributed proportionally across the segment duration.
+ *
+ * @param blocks - Array of template or raw blocks
+ * @param options - Expansion options including theme, viewport, and persistent layers
+ */
 export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOptions = {}): Block[] {
   const opts: ExpandDocBlocksOptions = options;
 
@@ -336,12 +365,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
   // Callers that pass no config inherit the theme's atmosphere.
   const effectivePersistentLayers =
     persistentLayers === false ? undefined : (persistentLayers ?? theme.persistentLayers);
-  const expandedPersistentLayers = effectivePersistentLayers
-    ? {
-        bottomLayers: expandPersistentLayers(effectivePersistentLayers.bottomLayers, theme),
-        topLayers: expandPersistentLayers(effectivePersistentLayers.topLayers, theme),
-      }
-    : undefined;
 
   // If no audio segments provided, use simple cumulative timing
   if (!audioSegments || audioSegments.length === 0) {
@@ -354,7 +377,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
         theme,
         viewport,
         effectivePersistentLayers,
-        expandedPersistentLayers,
         registry,
         failureMode,
         onDiagnostic,
@@ -375,7 +397,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
     blocks.filter(hasBlockBuilds).map((block) => (block as TemplateBlock).audioSegment ?? 0),
   );
 
-  // Group blocks by their audioSegment index
   const blocksBySegment = new Map<number, { block: DocBlock; originalIndex: number }[]>();
   blocks.forEach((block, index) => {
     const segmentIndex = (block as TemplateBlock).audioSegment ?? 0;
@@ -403,7 +424,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
           theme,
           viewport,
           effectivePersistentLayers,
-          expandedPersistentLayers,
           registry,
           failureMode,
           onDiagnostic,
@@ -411,7 +431,8 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
           opts.mediaAspectRatios,
           opts.headerFooter,
         );
-        expanded.startTime = (block as TemplateBlock).sourceStartTime ?? 0;
+        expanded.startTime =
+          (block as Partial<Block>).startTime ?? (block as TemplateBlock).sourceStartTime ?? 0;
         expanded.duration = block.duration;
         expandedBlocks[originalIndex] = expanded;
       }
@@ -428,7 +449,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
           theme,
           viewport,
           effectivePersistentLayers,
-          expandedPersistentLayers,
           registry,
           failureMode,
           onDiagnostic,
@@ -468,7 +488,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
       return sum + ((block as TemplateBlock).duration ?? 0);
     }, 0);
 
-    // Remaining time after section header(s) for content blocks
     const remainingDuration = audioSegment.duration - fixedDuration;
 
     // Scale factor only applies to content blocks
@@ -494,7 +513,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
         theme,
         viewport,
         effectivePersistentLayers,
-        expandedPersistentLayers,
         registry,
         failureMode,
         onDiagnostic,
@@ -558,7 +576,6 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
         if (typeof templateBlock.sourceDuration === 'number') {
           expandedBlock.duration = Math.max(5, templateBlock.sourceDuration);
         }
-        // Update offset for next block
         offsetWithinSegment = sourceStart + expandedBlock.duration;
       } else if (templateBlock.template === 'sectionHeader') {
         // Section headers start at the beginning of the segment
@@ -674,16 +691,13 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
         const block = segmentExpandedBlocks[i];
 
         if (block.duration > MAX_BLOCK_DURATION) {
-          // Calculate how many parts we need
           const numParts = Math.ceil(block.duration / MAX_BLOCK_DURATION);
           const partDuration = block.duration / numParts;
 
           // Only split if each part would meet minimum transition gap
           if (partDuration >= MIN_TRANSITION_GAP - GAP_TOLERANCE) {
-            // Shorten original block to first part
             block.duration = partDuration;
 
-            // Create additional blocks for remaining parts
             const parts: Block[] = [];
             for (let p = 1; p < numParts; p++) {
               const splitBlock: Block = {
@@ -697,6 +711,13 @@ export function expandDocBlocks(blocks: DocBlock[], options: ExpandDocBlocksOpti
                 })),
                 transition: { type: 'dissolve', duration: 1.0 },
                 template: block.template,
+                ...(block.sourceBlockId ? { sourceBlockId: block.sourceBlockId } : {}),
+                ...(block.annotations
+                  ? {
+                      annotations: annotationsFrom(block.annotations, p * partDuration),
+                      annotationAspect: block.annotationAspect,
+                    }
+                  : {}),
               };
               parts.push(splitBlock);
             }
@@ -744,7 +765,7 @@ export function getAvailableTemplates(): string[] {
  * (`titleBlock`, `quoteBlock`, `mapBlock`, `listBlock`).
  */
 export function hasTemplate(name: string): boolean {
-  return resolveTemplateName(name) in templateRegistry;
+  return Object.prototype.hasOwnProperty.call(templateRegistry, resolveTemplateName(name));
 }
 
 // Re-export types and utilities from schemas
@@ -773,7 +794,6 @@ export type {
   ThemeStyle,
   RenderStyle,
 } from '../../schemas/Theme.js';
-// Re-export timing types (AudioSegmentTiming and ExpandDocBlocksOptions are already exported above)
 export { VIEWPORT_PRESETS, getViewport, getViewportOrientation } from '../../schemas/Viewport.js';
 export type {
   ViewportConfig,

@@ -10,9 +10,8 @@
  *
  * This module owns the traversal once. Each exporter supplies the handful of
  * leaf handlers (`run`, `link`, `image`, `lineBreak`, optional `footnoteRef`)
- * via {@link InlineRunHandlers}. Because the handler interface is typed, adding
- * a new inline node type here forces both exporters to be considered — there's
- * no longer a per-exporter `default:` that can silently drift.
+ * via {@link InlineRunHandlers}. A new required handler fails typecheck in both
+ * exporters until each one supplies it.
  */
 
 import type {
@@ -38,7 +37,11 @@ export interface InlineRunFormat {
    * superscript all the way back out to Word or PowerPoint.
    */
   vertAlign?: 'superscript' | 'subscript';
-  /** Explicit run color (hex without `#`); only some exporters use this. */
+  /**
+   * Explicit run color (hex without `#`); only some exporters use this. In
+   * Word a run's own color beats style inheritance, which some configurations
+   * override; headings leave it unset so their style's color wins.
+   */
   color?: string;
 }
 
@@ -113,8 +116,19 @@ export function inlineNodeToRuns(
       return handlers.lineBreak();
     case 'footnoteReference':
       return handlers.footnoteRef ? handlers.footnoteRef(node) : '';
+    // References the exporter could not resolve, and nodes only the player
+    // draws: their words are still the author's.
+    case 'linkReference':
+      return inlineNodesToRuns(node.children, handlers, format);
+    case 'textDirective':
+      return node.children.length > 0
+        ? inlineNodesToRuns(node.children, handlers, format)
+        : handlers.run(`:${node.name}`, format);
+    case 'imageReference':
+      return handlers.run(`[Image: ${node.alt || node.identifier}]`, { ...format, italic: true });
+    case 'mention':
+      return handlers.run(`@${node.displayName}`, format);
     default:
-      // linkReference, imageReference, textDirective, … — skip.
       return '';
   }
 }

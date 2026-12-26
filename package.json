@@ -55,8 +55,8 @@
     "dev:packages:video-react": "npm run dev -w @bendyline/squisq-video-react",
     "dev:packages:editor": "npm run dev -w @bendyline/squisq-editor-react",
     "squisq": "node packages/cli/dist/index.js",
-    "typecheck": "tsc -b packages/graph packages/core packages/calc packages/formats packages/react packages/grid-react packages/video packages/video-react packages/editor-react packages/cli packages/site",
-    "clean": "rimraf packages/*/dist",
+    "typecheck": "tsc -b packages/graph packages/core packages/calc packages/formats packages/react packages/grid-react packages/video packages/video-react packages/editor-react packages/cli packages/site tsconfig.tools.json",
+    "clean": "rimraf --glob packages/*/dist",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -64,7 +64,6 @@
     "deps:cooldown:all": "node scripts/check-dependency-age.mjs --all",
     "notices": "node scripts/generate-notices.mjs",
     "notices:check": "node scripts/generate-notices.mjs --check",
-    "prettierfix": "prettier --write .",
     "release": "multi-semantic-release",
     "build:grid": "npm run build -w @bendyline/squisq-grid-react"
   },

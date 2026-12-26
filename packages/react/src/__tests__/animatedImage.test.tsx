@@ -116,6 +116,38 @@ describe('animated images in MarkdownRenderer', () => {
     await screen.findByRole('button', { name: 'Replay animation' });
   });
 
+  it('inspects an image again when the first read of it failed', async () => {
+    const url = 'http://localhost:3000/media/flaky.gif';
+    const gif = () => new Response(Buffer.from(gifDataUrl(3).split(',')[1], 'base64'));
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockImplementation(async () => gif());
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { unmount } = render(<MarkdownRenderer nodes={imageDoc(url)} />);
+      await settle();
+      expect(screen.queryByRole('button')).toBeNull();
+      unmount();
+    }
+    render(<MarkdownRenderer nodes={imageDoc(url)} />);
+    await screen.findByRole('button', { name: 'Pause animation' });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('resumes the picture it has when the fresh copy answers with an error', async () => {
+    const url = 'http://localhost:3000/media/expiring.gif';
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(Buffer.from(gifDataUrl(3).split(',')[1], 'base64')))
+      .mockResolvedValue(new Response('<h1>Forbidden</h1>', { status: 403 }));
+    const { container } = render(<MarkdownRenderer nodes={imageDoc(url)} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause animation' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play animation' }));
+    await screen.findByRole('button', { name: 'Pause animation' });
+    expect(container.querySelector('img.squisq-md-image')?.getAttribute('src')).toBe(url);
+  });
+
   it('does not fetch a cross-origin image', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const { container } = render(

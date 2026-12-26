@@ -45,6 +45,12 @@ function measure(channels: Float32Array[], rate = SR, block = 4096): number {
   return meter.integrated();
 }
 
+function framesOf(x: Float32Array) {
+  const analyzer = createBreathAnalyzer(SR);
+  for (let i = 0; i < x.length; i += 4096) analyzer.push(x.subarray(i, i + 4096));
+  return analyzer.frames();
+}
+
 function rms(x: Float32Array, from = 0, to = x.length): number {
   let s = 0;
   for (let i = from; i < to; i++) s += x[i] * x[i];
@@ -244,10 +250,7 @@ describe('breath detection', () => {
   }
 
   it('finds breaths in pauses and ignores unvoiced consonants inside words', () => {
-    const analyzer = createBreathAnalyzer(SR);
-    const x = take();
-    for (let i = 0; i < x.length; i += 4096) analyzer.push(x.subarray(i, i + 4096));
-    const regions = detectBreaths(analyzer.frames());
+    const regions = detectBreaths(framesOf(take()));
     expect(regions).toHaveLength(2);
     expect(regions[0].start).toBeGreaterThan(1.55);
     expect(regions[0].end).toBeLessThan(2.0);
@@ -257,11 +260,9 @@ describe('breath detection', () => {
   });
 
   it('is not fooled by a DC offset (cheap mics, no high-pass in the recipe)', () => {
-    const analyzer = createBreathAnalyzer(SR);
     const x = take();
     for (let i = 0; i < x.length; i++) x[i] += 0.05;
-    for (let i = 0; i < x.length; i += 4096) analyzer.push(x.subarray(i, i + 4096));
-    expect(detectBreaths(analyzer.frames())).toHaveLength(2);
+    expect(detectBreaths(framesOf(x))).toHaveLength(2);
   });
 
   it('attenuates breaths in a render and leaves speech alone', async () => {
@@ -305,6 +306,29 @@ describe('renderMediaFx', { timeout: 30_000 }, () => {
     for (let i = 0; i < x.length; i += 97) expect(channels[1][i]).toBeCloseTo(x[i], 6);
   });
 
+  it('refuses a denoiser that runs at another sample rate', async () => {
+    const disposed: number[] = [];
+    const slow: Denoiser = {
+      frameSize: 160,
+      sampleRate: 16_000,
+      latency: 0,
+      processFrame() {},
+      dispose: () => void disposed.push(1),
+    };
+    const x = sine(200, 0.2, 0.1);
+    await expect(
+      collect((write) =>
+        renderMediaFx({
+          fx: parseMediaFx('denoise:1')!,
+          source: source([x, x]),
+          denoiser: async () => slow,
+          write,
+        }),
+      ),
+    ).rejects.toThrow(/48000 Hz.*16000/);
+    expect(disposed).toHaveLength(2);
+  });
+
   it('reaches the loudness target and respects the true-peak ceiling', async () => {
     const x = concat(phrase(20, 8), phrase(20, 9));
     for (let i = 0; i < x.length; i++) x[i] *= 0.1; // a quiet take
@@ -321,7 +345,7 @@ describe('renderMediaFx', { timeout: 30_000 }, () => {
     expect(peak).toBeLessThanOrEqual(dbfs(-1) * 1.001);
   });
 
-  it('lands on target after one corrective pass when limiting pulls loudness down', async () => {
+  it('gets closer to the target with a corrective pass when limiting pulls loudness down', async () => {
     // Spiky material: sparse loud clicks over quiet speech — heavy limiting at -12 LUFS.
     const x = concat(phrase(20, 12), phrase(20, 13));
     for (let i = 0; i < x.length; i++) x[i] *= 0.2;
@@ -331,16 +355,13 @@ describe('renderMediaFx', { timeout: 30_000 }, () => {
     const firstResult = first.result as Parameters<typeof correctedLoudnessAnalysis>[1];
     expect(firstResult.outputLufs).not.toBeNull();
     const corrected = correctedLoudnessAnalysis(fx, firstResult);
-    if (corrected) {
-      expect(corrected.loudnessGainDb).toBeGreaterThan(firstResult.analysis.loudnessGainDb);
-      const second = await collect((write) =>
-        renderMediaFx({ fx, source: source([x]), analysis: corrected, write }),
-      );
-      const secondLufs = (second.result as { outputLufs: number }).outputLufs;
-      expect(Math.abs(secondLufs + 12)).toBeLessThan(Math.abs((firstResult.outputLufs ?? 0) + 12));
-    } else {
-      expect(Math.abs((firstResult.outputLufs ?? 0) + 12)).toBeLessThanOrEqual(0.5);
-    }
+    if (!corrected) throw new Error('the first render needed no correction');
+    expect(corrected.loudnessGainDb).toBeGreaterThan(firstResult.analysis.loudnessGainDb);
+    const second = await collect((write) =>
+      renderMediaFx({ fx, source: source([x]), analysis: corrected, write }),
+    );
+    const secondLufs = (second.result as { outputLufs: number }).outputLufs;
+    expect(Math.abs(secondLufs + 12)).toBeLessThan(Math.abs((firstResult.outputLufs ?? 0) + 12));
   });
 
   it('reports denoise as ignored when no denoiser is available', async () => {
@@ -387,12 +408,6 @@ describe('pause tightening', () => {
     add(bandNoise(0.3, 400, 2500, dbfs(-32), 25), 5.85);
     add(phrase(5, 26), 6.6); // 6.6–7.5
     return x;
-  }
-
-  function framesOf(x: Float32Array) {
-    const analyzer = createBreathAnalyzer(SR);
-    for (let i = 0; i < x.length; i += 4096) analyzer.push(x.subarray(i, i + 4096));
-    return analyzer.frames();
   }
 
   it('shortens long pauses to the keep length and leaves short ones', () => {
@@ -444,8 +459,6 @@ describe('breath detection on digital silence', () => {
     const x = new Float32Array(Math.round(4.5 * SR));
     x.set(phrase(5, 41), Math.round(0.2 * SR));
     x.set(phrase(5, 42), Math.round(2.6 * SR));
-    const analyzer = createBreathAnalyzer(SR);
-    for (let i = 0; i < x.length; i += 4096) analyzer.push(x.subarray(i, i + 4096));
-    expect(detectBreaths(analyzer.frames())).toEqual([]);
+    expect(detectBreaths(framesOf(x))).toEqual([]);
   });
 });

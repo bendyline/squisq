@@ -47,6 +47,7 @@ import { writePresentationHints } from './presentationHintsSource.js';
 import {
   bindPresentationDesigns,
   createPresentationPlan,
+  planPresentation,
   presentationSlideStarts,
   withSlideStarts,
   type PresentationDesignSection,
@@ -215,21 +216,21 @@ export function presentationDesignToChange(doc: Doc): {
 } {
   const current = readPresentationHints(doc);
   let base = current.hints;
+  // Slides are matched with the whole deck, even one too long to present.
   if (current.format === 'legacy') {
+    let plan: PresentationPlan;
     try {
-      base = presentationHintsForPlan(
-        doc,
-        current.hints,
-        createPresentationPlan(doc, current.hints),
-      );
+      plan = planPresentation(doc, current.hints).plan;
     } catch {
-      base = { ...defaultPresentationHints(), density: base.density, inbetweens: base.inbetweens };
+      // No deck (no text, or too much): what the sections themselves hold is kept.
+      plan = { version: 1, sourceText: '', origin: 'automatic', beats: [] };
     }
+    base = presentationHintsForPlan(doc, current.hints, plan);
   }
   try {
-    base = withSlideStarts(createPresentationPlan(doc, base), presentationSections(doc), base);
+    base = withSlideStarts(planPresentation(doc, base).plan, presentationSections(doc), base);
   } catch {
-    // No deck to match them with (no text, or too many slides): they wait.
+    // No deck to match them with: they wait.
   }
   return { hints: base, converted: current.format === 'legacy' };
 }
@@ -295,7 +296,7 @@ export async function suggestPresentationDesign(
   let cancelled = false;
   let error: string | null = null;
   try {
-    const result = await wordPresentationPlan(plan, model, {
+    await wordPresentationPlan(plan, model, {
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
       ...(options.onAttempt ? { onAttempt: options.onAttempt } : {}),
@@ -303,10 +304,10 @@ export async function suggestPresentationDesign(
       onBeat: (index, item) => {
         const suggestion = item && presentationSuggestionFor(context, index, item);
         if (suggestion) suggestions.push(suggestion);
+        else retained++;
         options.onBeat?.(index, item);
       },
     });
-    retained = result.retained + (result.refined.length - suggestions.length);
   } catch (cause: unknown) {
     if (options.signal?.aborted) cancelled = true;
     else error = cause instanceof Error ? cause.message : String(cause);

@@ -9,27 +9,27 @@
  * storage for a plain React state holder so the designer can reuse
  * the Scene component verbatim.
  *
- * Returns the same `{ layers, tools, dispatch }` shape as
- * `useLayoutAdapter` so the Scene API surface stays consistent.
+ * Returns the same `{ layers, dispatch }` pair as `useLayoutAdapter`, so
+ * the Scene API surface stays consistent.
  */
 
 import { useCallback, useState } from 'react';
 import type { Layer } from '@bendyline/squisq/schemas';
-import type { SceneCommand, SceneTool } from '../scene';
+import type { SceneCommand } from '../scene';
 
 export interface MemoryLayerAdapterResult {
   layers: Layer[];
-  tools: SceneTool[];
   dispatch: (cmd: SceneCommand) => void;
-  /** Replace the entire layer array (e.g. for Load / Reset / template-fork flows). */
-  setLayers: (next: Layer[]) => void;
+  /**
+   * Replace the entire layer array (e.g. for Load / Reset / template-fork flows).
+   * After an `await`, pass a function: `layers` is then out of date.
+   */
+  setLayers: (next: Layer[] | ((current: Layer[]) => Layer[])) => void;
 }
 
 export interface MemoryLayerAdapterOptions {
   /** Initial layer array. */
   initial?: Layer[];
-  /** Tool set the host should expose. Required — typically Select + token tools. */
-  tools: SceneTool[];
 }
 
 /**
@@ -48,7 +48,6 @@ export function useMemoryLayerAdapter(
 
   return {
     layers,
-    tools: options.tools,
     dispatch,
     setLayers,
   };
@@ -103,6 +102,8 @@ export function applyCommand(layers: readonly Layer[], cmd: SceneCommand): Layer
     case 'removeEdge':
       // No edge model in memory adapter; ignored.
       return layers.slice();
+    case 'batch':
+      return cmd.commands.reduce<Layer[]>(applyCommand, layers.slice());
   }
   const _exhaustive: never = cmd;
   void _exhaustive;

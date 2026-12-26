@@ -1,8 +1,8 @@
 /**
  * DiagramCanvas — thin wrapper around the Squisq Scene engine.
  *
- * Translates between the diagram's command vocabulary (which the host
- * `DiagramWidget` translates into Tiptap mutations) and the Scene's
+ * Translates between the diagram's command vocabulary (which the host,
+ * `AsciiDiagramWidget`, writes into the ASCII fence) and the Scene's
  * generic SceneCommand vocabulary. The Scene itself owns viewport
  * pan/zoom, selection, hit-testing, and tool dispatch.
  *
@@ -44,7 +44,9 @@ export type DiagramCommand =
   | { kind: 'addNode'; x: number; y: number }
   | { kind: 'removeNode'; nodeId: string }
   /** Re-place every node so connections flow one way (`down` unless told otherwise). */
-  | { kind: 'autoArrange'; direction?: 'down' | 'right' };
+  | { kind: 'autoArrange'; direction?: 'down' | 'right' }
+  /** One edit over several nodes. Every id belongs to the diagram before the edit. */
+  | { kind: 'batch'; commands: readonly DiagramCommand[] };
 
 interface DiagramCanvasProps {
   nodes: DiagramNode[];
@@ -57,7 +59,7 @@ interface DiagramCanvasProps {
   /** Callback when the maximize button is clicked. */
   onToggleMaximize?: () => void;
   /**
-   * Active tool id, controlled by the host (DiagramWidget) so the tool
+   * Active tool id, controlled by the host (AsciiDiagramWidget) so the tool
    * buttons can live in the shared toolbar above the canvas. Falls back
    * to internal state when omitted.
    */
@@ -65,11 +67,74 @@ interface DiagramCanvasProps {
   onActiveToolIdChange?: (id: string) => void;
   /** Forwarded to the Scene so the host can drive a Delete action. */
   onSelectionChange?: (ids: ReadonlySet<string>) => void;
+  /** Change this to clear the selection, e.g. after deleting the selected nodes. */
+  selectionEpoch?: number;
   /** Per-editor toolbar bridge for detached scene roots. */
   textChannel?: SceneTextChannel;
 }
 
-const TOOLS = DIAGRAM_TOOLS;
+/** The diagram edit a scene command asks for, or null when it asks for none. */
+function toDiagramCommand(cmd: SceneCommand): DiagramCommand | null {
+  switch (cmd.kind) {
+    case 'moveLayer': {
+      // Only the node-card layer carries the position; ignore drag
+      // commits on the label layer (it'd duplicate the write).
+      if (!cmd.id.startsWith('node-card-')) return null;
+      const nodeId = nodeIdFromCardLayerId(cmd.id);
+      return nodeId ? { kind: 'moveNode', nodeId, x: cmd.x, y: cmd.y } : null;
+    }
+    case 'addEdge':
+      return { kind: 'addConnection', source: cmd.source, target: cmd.target };
+    case 'removeEdge':
+      return { kind: 'removeConnection', source: cmd.source, target: cmd.target };
+    case 'removeLayer': {
+      const nodeId = nodeIdFromCardLayerId(cmd.id);
+      return nodeId ? { kind: 'removeNode', nodeId } : null;
+    }
+    case 'renameLayer': {
+      const nodeId = nodeIdFromCardLayerId(cmd.id);
+      return nodeId ? { kind: 'renameNode', nodeId, newLabel: cmd.label } : null;
+    }
+    case 'setLayerText': {
+      // A node's label is text in the fence, so the rich `html` is dropped.
+      const nodeId = nodeIdFromCardLayerId(cmd.id);
+      return nodeId ? { kind: 'renameNode', nodeId, newLabel: cmd.text } : null;
+    }
+    case 'addLayer': {
+      // On a diagram, adding a layer means adding a node at its position.
+      const pos = cmd.layer.position;
+      const x = typeof pos.x === 'number' ? pos.x : 0;
+      const y = typeof pos.y === 'number' ? pos.y : 0;
+      return { kind: 'addNode', x, y };
+    }
+    case 'resizeLayer': {
+      if (!cmd.id.startsWith('node-card-')) return null;
+      const nodeId = nodeIdFromCardLayerId(cmd.id);
+      if (!nodeId) return null;
+      return {
+        kind: 'resizeNode',
+        nodeId,
+        width: cmd.width,
+        height: cmd.height,
+        ...(cmd.x !== undefined ? { x: cmd.x } : {}),
+        ...(cmd.y !== undefined ? { y: cmd.y } : {}),
+      };
+    }
+    case 'setLayerAttr':
+      // Diagram nodes don't expose generic attr writes; renames go
+      // through `renameLayer` and positions through move/resize.
+      return null;
+    case 'batch': {
+      const commands = cmd.commands
+        .map(toDiagramCommand)
+        .filter((c): c is DiagramCommand => c !== null);
+      return commands.length > 0 ? { kind: 'batch', commands } : null;
+    }
+  }
+  const _exhaustive: never = cmd;
+  void _exhaustive;
+  return null;
+}
 
 export function DiagramCanvas({
   nodes: incomingNodes,
@@ -81,6 +146,7 @@ export function DiagramCanvas({
   activeToolId: controlledToolId,
   onActiveToolIdChange,
   onSelectionChange,
+  selectionEpoch,
   textChannel,
 }: DiagramCanvasProps) {
   const scene = useMemo(
@@ -95,83 +161,11 @@ export function DiagramCanvas({
   const setActiveToolId = onActiveToolIdChange ?? setInternalToolId;
 
   // Translate generic SceneCommand → diagram-specific DiagramCommand,
-  // then hand off to the host (DiagramWidget) which writes to Tiptap.
+  // then hand off to the host, which writes it into the fence.
   const handleSceneCommand = useCallback(
     (cmd: SceneCommand) => {
-      switch (cmd.kind) {
-        case 'moveLayer': {
-          // Only the node-card layer carries the position; ignore drag
-          // commits on the label layer (it'd duplicate the write).
-          if (!cmd.id.startsWith('node-card-')) return;
-          const nodeId = nodeIdFromCardLayerId(cmd.id);
-          if (!nodeId) return;
-          onCommand({ kind: 'moveNode', nodeId, x: cmd.x, y: cmd.y });
-          return;
-        }
-        case 'addEdge':
-          onCommand({
-            kind: 'addConnection',
-            source: cmd.source,
-            target: cmd.target,
-            type: cmd.type,
-          });
-          return;
-        case 'removeEdge':
-          onCommand({
-            kind: 'removeConnection',
-            source: cmd.source,
-            target: cmd.target,
-            type: cmd.type,
-          });
-          return;
-        case 'removeLayer': {
-          const nodeId = nodeIdFromCardLayerId(cmd.id);
-          if (nodeId) onCommand({ kind: 'removeNode', nodeId });
-          return;
-        }
-        case 'renameLayer': {
-          const nodeId = nodeIdFromCardLayerId(cmd.id);
-          if (nodeId) onCommand({ kind: 'renameNode', nodeId, newLabel: cmd.label });
-          return;
-        }
-        case 'setLayerText': {
-          // Diagram node labels persist as heading text (markdown inline
-          // marks); the rich `html` is not stored separately.
-          const nodeId = nodeIdFromCardLayerId(cmd.id);
-          if (nodeId) onCommand({ kind: 'renameNode', nodeId, newLabel: cmd.text });
-          return;
-        }
-        case 'addLayer': {
-          // Diagram mode interprets addLayer as "add a node at the layer's
-          // position". The Scene's empty-state "add" button and any future
-          // double-click handler dispatch this.
-          const pos = cmd.layer.position;
-          const x = typeof pos.x === 'number' ? pos.x : 0;
-          const y = typeof pos.y === 'number' ? pos.y : 0;
-          onCommand({ kind: 'addNode', x, y });
-          return;
-        }
-        case 'resizeLayer': {
-          if (!cmd.id.startsWith('node-card-')) return;
-          const nodeId = nodeIdFromCardLayerId(cmd.id);
-          if (!nodeId) return;
-          onCommand({
-            kind: 'resizeNode',
-            nodeId,
-            width: cmd.width,
-            height: cmd.height,
-            ...(cmd.x !== undefined ? { x: cmd.x } : {}),
-            ...(cmd.y !== undefined ? { y: cmd.y } : {}),
-          });
-          return;
-        }
-        case 'setLayerAttr':
-          // Diagram nodes don't expose generic attr writes; renames go
-          // through `renameLayer` and positions through move/resize.
-          return;
-      }
-      const _exhaustive: never = cmd;
-      void _exhaustive;
+      const translated = toDiagramCommand(cmd);
+      if (translated) onCommand(translated);
     },
     [onCommand],
   );
@@ -186,8 +180,8 @@ export function DiagramCanvas({
   );
 
   // Inline label editing: double-click a node card to edit its label.
-  // Labels persist as the node's heading text (inline markdown marks), so
-  // the editor is `inline` level. Refs keep the config stable.
+  // A label is text in the fence, so the editor is `inline` level. Refs
+  // keep the config stable.
   const incomingNodesRef = useRef(incomingNodes);
   incomingNodesRef.current = incomingNodes;
   const sceneRef = useRef(scene);
@@ -221,8 +215,6 @@ export function DiagramCanvas({
         return markdownToTiptap(node?.data.label ?? '');
       },
       commit: (id, { text }) => {
-        // Node labels persist as plain heading text for now (rich marks on
-        // labels are a follow-up — the rendering foundation is in place).
         handleSceneCommand({ kind: 'renameLayer', id, label: text });
       },
       level: 'inline',
@@ -235,11 +227,11 @@ export function DiagramCanvas({
       <Scene
         viewport={DIAGRAM_VIEWPORT}
         layers={scene.layers}
-        edges={scene.edges}
-        tools={TOOLS}
+        tools={DIAGRAM_TOOLS}
         activeToolId={activeToolId}
         onActiveToolIdChange={setActiveToolId}
         onSelectionChange={onSelectionChange}
+        selectionEpoch={selectionEpoch}
         onCommand={handleSceneCommand}
         renderExtras={renderExtras}
         layerFollows={diagramLayerFollows}
@@ -247,7 +239,6 @@ export function DiagramCanvas({
         maximized={maximized}
         onToggleMaximize={onToggleMaximize}
         showViewControls
-        showToolbar={false}
         textEditing={textConfig}
       />
       {scene.nodes.length === 0 && (
@@ -271,14 +262,10 @@ function DiagramEmptyState({ onAdd }: { onAdd: () => void }) {
   return (
     <div className="squisq-diagram-empty">
       <div className="squisq-diagram-empty-title">No diagram nodes yet</div>
-      <div className="squisq-diagram-empty-hint">
-        Click "+ Add first node" below, or add sub-headings under this block.
-      </div>
+      <div className="squisq-diagram-empty-hint">Click "+ Add first node" below.</div>
       <button type="button" className="squisq-diagram-empty-btn" onClick={onAdd}>
         + Add first node
       </button>
     </div>
   );
 }
-
-export default DiagramCanvas;

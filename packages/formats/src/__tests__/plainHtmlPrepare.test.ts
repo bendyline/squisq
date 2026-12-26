@@ -16,14 +16,7 @@ import {
   needsPlainHtmlPreparation,
   prepareMarkdownDocForPlainHtml,
 } from '../html/plainHtmlPrepare';
-
-/** A valid 1×1 PNG. */
-const PNG = Uint8Array.from(
-  atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  ),
-  (char) => char.charCodeAt(0),
-);
+import { PNG } from './pngFixture';
 
 function bytes(text: string): Uint8Array {
   // The environment's own Uint8Array, as the container stores it.

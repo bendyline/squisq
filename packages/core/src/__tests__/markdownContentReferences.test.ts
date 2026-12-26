@@ -35,9 +35,36 @@ describe('rewriteMarkdownReferences', () => {
       images: 'omit',
       rewriteUrl: (url) => (url === 'old.html' ? 'new.md' : undefined),
     });
-    expect(output).toContain('href="new.md"');
-    expect(output).toContain('Diagram after');
-    expect(output).not.toContain('<img');
+    expect(output).toBe('Before <a href="new.md">link</a> Diagram after\n');
+  });
+  it('rewrites an inline HTML link without closing it early', () => {
+    const rewriteUrl = () => 'new.md';
+    expect(
+      rewriteMarkdownReferences('See <a href="old.html">docs</a> now.\n', { rewriteUrl }),
+    ).toBe('See <a href="new.md">docs</a> now.\n');
+    expect(
+      rewriteMarkdownReferences('<a href="old.html" title="x">**docs**</a> now.\n', { rewriteUrl }),
+    ).toBe('<a href="new.md" title="x">**docs**</a> now.\n');
+  });
+  it('drops a whole inline picture, keeping its alt text', () => {
+    expect(
+      rewriteMarkdownReferences(
+        'x <picture><source srcset="a.webp"><img src="a.png" alt="A"></picture> y\n',
+        { images: 'omit' },
+      ),
+    ).toBe('x A y\n');
+  });
+  it('tells an image definition from a link definition', () => {
+    const source =
+      '![alt][a] [text][b] ![both][c] [both][c]\n\n[a]: a.png\n[b]: b.md\n[c]: c.png\n';
+    const seen: string[] = [];
+    rewriteMarkdownReferences(source, {
+      rewriteUrl: (url, kind) => {
+        seen.push(`${kind} ${url}`);
+        return undefined;
+      },
+    });
+    expect(seen).toEqual(['image a.png', 'link b.md', 'link c.png']);
   });
   it('keeps fragments and Unicode intact and escapes image alt text', () => {
     expect(

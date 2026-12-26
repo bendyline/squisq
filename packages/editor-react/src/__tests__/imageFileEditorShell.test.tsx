@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 /**
  * `<EditorShell>` wiring for outside-in image editing: an image file in
  * edit mode with `onImageWriteBack` gets the write-back editor, and

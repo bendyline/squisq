@@ -5,7 +5,7 @@
  * the caller's to dispose; an instance passes through untouched and stays the
  * host's. And a shell without the capability must load no capture code — the
  * engine, activity gate, WAV encoder and session module are reachable only
- * through the controller's dynamic import.
+ * through a dynamic `import()`.
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
@@ -13,7 +13,6 @@ import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  SPEECH_INPUT_SAMPLE_RATE,
   isSpeechInputProviderFactory,
   resolveSpeechInputProvider,
   type SpeechInputProvider,
@@ -43,13 +42,9 @@ describe('resolveSpeechInputProvider', () => {
     expect(resolveSpeechInputProvider(factory)).toBe(instance);
     expect(factory).toHaveBeenCalledTimes(1);
   });
-
-  it('documents the 16 kHz wire format', () => {
-    expect(SPEECH_INPUT_SAMPLE_RATE).toBe(16_000);
-  });
 });
 
-/** Modules that may only load behind the controller's dynamic import. */
+/** Modules that may only load through a dynamic `import()`. */
 const LAZY = [
   'dictationSession',
   'progressiveSpeechToText',

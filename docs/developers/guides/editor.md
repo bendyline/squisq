@@ -281,6 +281,9 @@ const wikiLinks: WikiLinkSupport = {
 Targets are document-relative names like `reference/tides`; `wikiLinkPath(target)` turns one into a
 validated `.md` path. The [wiki links reference](../../API.md#wiki-article-links) lists the rules.
 
+A mention needs a scheme of your own, such as `user` or `agent`. An `http`, `https`, `mailto` or
+`tel` address after an `@` stays an ordinary link.
+
 ## Page templates
 
 When your app publishes documents into HTML page templates (the `squisq-output-template`
@@ -342,10 +345,10 @@ measures that (for example from `visualViewport`), publish it on the root as
 
 | Prop                                                                   | What it does                                                                                                                                                               |
 | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `readOnly`                                                             | Neither view accepts edits. The toolbar still renders; hide it yourself for a pure viewer.                                                                                 |
+| `readOnly`                                                             | No edits or uploads in either view; a setting picked in Use view lasts for the session. The toolbar still renders, without editing commands; hide it for a pure viewer.    |
 | `showPlayTab`                                                          | `false` hides the Use view.                                                                                                                                                |
-| `showViewTabs={false}`                                                 | Hides the view tabs and keeps the editor in `initialView`; formatting stays.                                                                                               |
-| `hostMode="chat"`                                                      | A message composer: stays in Write view, hides the view tabs and document-level controls.                                                                                  |
+| `showViewTabs={false}`                                                 | Hides the view button and keeps the editor in `initialView`; formatting stays.                                                                                             |
+| `hostMode="chat"`                                                      | A message composer: stays in Write view, hides the view button and document-level controls.                                                                                |
 | `submitOnEnter`                                                        | Enter calls this instead of inserting a line break; Cmd/Ctrl+Enter inserts one.                                                                                            |
 | `minHeight`, `maxHeight`                                               | Grow with the content between these heights instead of using `height`. A grid or diagram that ends the document keeps its natural height here instead of filling the page. |
 | `placeholder`, `thinMargins`, `fullWidth`                              | Empty-state text, tighter padding, and an edge-to-edge Write view instead of a centered page.                                                                              |
@@ -361,7 +364,7 @@ Five toolbar slots (`toolbarSlotLeft`, `toolbarSlotAfterActions`, `toolbarSlotQu
 panel docked beside the editor that reflows it) all render inside the editor's context, so your
 components there can call `useEditorContext()`.
 
-The toolbar row ends in two clusters. Quick tools — dictation, view options, then
+The toolbar row ends in two clusters. Quick tools — dictation, Transform (in Source view), then
 `toolbarSlotQuickTools` (a Find button, say) — stay on the row however narrow it gets. Document
 actions — Document settings, Header and footer, Custom layouts, Version history, then
 `toolbarSlotDocumentActions`
@@ -436,6 +439,7 @@ The fields you'll use most:
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `markdownSource`, `doc`, `parseError`                | The current source, its parsed `Doc`, and the last parse error.                         |
 | `activeView`, `setActiveView`                        | The view, and switching it.                                                             |
+| `getMarkdownSource()`                                | The source as it is now, for work that finishes after a later render.                   |
 | `setMarkdownSource(source)`                          | Replace the source and re-parse.                                                        |
 | `replaceAll(text)`                                   | Replace the content as one undoable step in Write and Source views.                     |
 | `insertAtCursor(text)`, `replaceSelection(markdown)` | Edit at the caret or selection.                                                         |
@@ -455,12 +459,12 @@ too; the `@bendyline/squisq-editor-react/shell` subpath collects them.
 
 The demo editor at the root of this site is a plain Vite app. Its wiring is worth reading in full:
 
-| File                                                                        | Shows                                                                                                                                                                                                             |
-| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`main.tsx`](../../../packages/site/src/main.tsx)                           | The stylesheet imports and the Monaco worker setup, before the app mounts.                                                                                                                                        |
-| [`setupMonacoWorkers.ts`](../../../packages/site/src/setupMonacoWorkers.ts) | `configureMonacoWorkers` with Vite `?worker` imports.                                                                                                                                                             |
-| [`App.tsx`](../../../packages/site/src/App.tsx)                             | One `ContentContainer` per workspace with the provider derived from it, a `key` to remount on each new document, the calc factory (worker or IronCalc), `themeOverride` from the theme customizer, and find mode. |
-| [`harperConfig.ts`](../../../packages/site/src/harperConfig.ts)             | A module-level proofing provider that survives remounts, an app dictionary, and an ignore store in `localStorage`.                                                                                                |
+| File                                                                        | Shows                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`main.tsx`](../../../packages/site/src/main.tsx)                           | The player's stylesheet import and the Monaco worker setup, before the app mounts.                                                                                                                                                                |
+| [`setupMonacoWorkers.ts`](../../../packages/site/src/setupMonacoWorkers.ts) | `configureMonacoWorkers` with Vite `?worker` imports.                                                                                                                                                                                             |
+| [`App.tsx`](../../../packages/site/src/App.tsx)                             | The editor's stylesheet import, one `ContentContainer` per workspace with the provider derived from it, a `key` to remount on each new document, the calc factory (worker or IronCalc), `themeOverride` from the theme customizer, and find mode. |
+| [`harperConfig.ts`](../../../packages/site/src/harperConfig.ts)             | A module-level proofing provider that survives remounts, an app dictionary, and an ignore store in `localStorage`.                                                                                                                                |
 
 ## Pitfalls
 

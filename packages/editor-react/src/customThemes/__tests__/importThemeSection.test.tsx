@@ -5,8 +5,6 @@
  * a single frontmatter update.
  */
 
-// @vitest-environment jsdom
-
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { CustomTemplateDefinition, Theme } from '@bendyline/squisq/schemas';
@@ -15,6 +13,7 @@ import { ImportThemeSection } from '../ImportThemeSection';
 import { draftPatchFromImportedTheme } from '../themeDraft';
 import { EditorProvider, useEditorContext } from '../../EditorContext';
 import { PreviewSettingsProvider, usePreviewSettings } from '../../PreviewControls';
+import { readDocCustomTemplates } from '../../customDefinitionsFrontmatter';
 
 const { inferMock } = vi.hoisted(() => ({ inferMock: vi.fn() }));
 vi.mock('@bendyline/squisq-formats/infer', () => ({ inferThemeFromFile: inferMock }));
@@ -79,7 +78,9 @@ describe('ImportThemeSection', () => {
     expect(patch.name).toBe('Deck');
     expect(patch.seeds.primary).toBe('#4472c4');
     expect(patch.accentsEdited).toBe(true);
-    expect(patch.accents).toEqual([{ key: 'accent1', color: '#4472c4' }]);
+    expect(patch.accents).toEqual([
+      { key: 'accent1', color: '#4472c4', scheme: importedTheme.colorSchemes.accent1 },
+    ]);
     expect(patch.titleFont).toEqual({ kind: 'curated', stackId: 'playfair' });
     expect(patch.bodyFont).toEqual({
       kind: 'custom',
@@ -140,7 +141,7 @@ describe('draftPatchFromImportedTheme', () => {
 
 // ── Designer save with imported layouts → single frontmatter write ───
 
-function DesignerSaveHarness() {
+function DesignerSaveHarness({ layout = importedLayout }: { layout?: CustomTemplateDefinition }) {
   const settings = usePreviewSettings();
   const { markdownSource } = useEditorContext();
   return (
@@ -151,7 +152,7 @@ function DesignerSaveHarness() {
       <button
         type="button"
         onClick={() =>
-          settings.themeDesigner?.onSave(importedTheme, 'doc', { templates: [importedLayout] })
+          settings.themeDesigner?.onSave(importedTheme, 'doc', { templates: [layout] })
         }
       >
         save with layouts
@@ -161,11 +162,11 @@ function DesignerSaveHarness() {
   );
 }
 
-function HarnessRoot() {
+function HarnessRoot({ layout }: { layout?: CustomTemplateDefinition }) {
   const { doc } = useEditorContext();
   return (
     <PreviewSettingsProvider doc={doc}>
-      <DesignerSaveHarness />
+      <DesignerSaveHarness layout={layout} />
     </PreviewSettingsProvider>
   );
 }
@@ -188,5 +189,35 @@ describe('theme designer save with imported layouts', () => {
       expect(source).toContain('squisq-custom-templates');
       expect(source).toContain('pptx-two-content');
     });
+  });
+
+  it('keeps the layouts of the document beside imported ones with their name', () => {
+    const save = (layout: CustomTemplateDefinition) => {
+      const { unmount } = render(
+        <EditorProvider initialMarkdown={source}>
+          <HarnessRoot layout={layout} />
+        </EditorProvider>,
+      );
+      fireEvent.click(screen.getByText('open designer'));
+      fireEvent.click(screen.getByText('save with layouts'));
+      source = screen.getByTestId('markdown-source').textContent ?? '';
+      unmount();
+    };
+    const layouts = () => readDocCustomTemplates(source).map(({ name, label }) => [name, label]);
+    const other = { ...importedLayout, layers: [{ ...importedLayout.layers[0]!, id: 'headline' }] };
+    let source = '# Hello {[pptx-two-content]}\n\nBody.\n';
+
+    save(importedLayout);
+    save(other);
+    expect(layouts()).toEqual([
+      ['pptx-two-content', 'Two Content'],
+      ['pptx-two-content-2', 'Two Content 2'],
+    ]);
+    expect(readDocCustomTemplates(source)[0]!.layers[0]!.id).toBe('title');
+
+    // The same files once more add nothing.
+    save(importedLayout);
+    save(other);
+    expect(layouts()).toHaveLength(2);
   });
 });

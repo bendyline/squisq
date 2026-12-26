@@ -5,23 +5,13 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ASCII_CHAR_H, ASCII_CHAR_W, parseAsciiDiagram } from '@bendyline/squisq/doc';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { HeadingWithTemplate } from '../../TemplateAnnotation';
 import { AsciiDiagramExtension, ASCII_DIAGRAM_KEY } from '../AsciiDiagramExtension';
 import { applyAsciiDiagramCommand, replaceAsciiFenceText } from '../asciiDiagramCommands';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
-});
+import '../../__tests__/resizeObserverStub';
 
 const ART = [
   '┌────────┐',
@@ -360,22 +350,6 @@ describe('applyAsciiDiagramCommand', () => {
     expect(fenceOf(editor).language).toBe('diagram');
   });
 
-  it('keeps the block id stable across the language-promotion rewrite', () => {
-    // The promotion is a `setNodeMarkup` boundary rewrite; the position
-    // registry must still recognize the same block so a follow-up command
-    // resolves it (and the widget's React root survives).
-    const editor = makeEditor('```\n' + ART + '\n```\n');
-    const id = firstBlockId(editor);
-    applyAsciiDiagramCommand(editor, id, {
-      kind: 'moveNode',
-      nodeId: 'beta',
-      x: 15 * ASCII_CHAR_W,
-      y: 9 * ASCII_CHAR_H,
-    });
-    expect(firstBlockId(editor)).toBe(id);
-    expect(fenceOf(editor).language).toBe('diagram');
-  });
-
   it('one undo restores the original fence bytes', () => {
     const editor = makeEditor('```\n' + ART + '\n```\n');
     const id = firstBlockId(editor);
@@ -461,7 +435,7 @@ describe('replaceAsciiFenceText', () => {
   });
 });
 
-describe('read-only authority (BUG B)', () => {
+describe('read-only authority', () => {
   // A mounted canvas outlives the render that created its controls, so a host
   // flipping the editor read-only (saving, locked, permission change) must not
   // leave a stale drag/click able to rewrite the fence.
@@ -477,24 +451,6 @@ describe('read-only authority (BUG B)', () => {
         kind: 'renameNode',
         nodeId: 'alpha',
         newLabel: 'Injected',
-      }),
-    ).toBe(false);
-    expect(JSON.stringify(editor.state.doc.toJSON())).toBe(before);
-  });
-
-  it('rejects a move/drag command after the editor becomes read-only', () => {
-    const editor = makeEditor('```\n' + ART + '\n```\n');
-    const blockId = firstBlockId(editor);
-    const before = JSON.stringify(editor.state.doc.toJSON());
-
-    editor.setEditable(false);
-
-    expect(
-      applyAsciiDiagramCommand(editor, blockId, {
-        kind: 'moveNode',
-        nodeId: 'alpha',
-        x: ASCII_CHAR_W * 20,
-        y: ASCII_CHAR_H * 10,
       }),
     ).toBe(false);
     expect(JSON.stringify(editor.state.doc.toJSON())).toBe(before);

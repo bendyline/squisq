@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { estimateProseLineCount, estimateWrappedLineCount, fitProse } from '../captionUtils.js';
-
-const SENTENCE =
-  'The waterfront redesign opened to the public in June, and weekend foot traffic doubled within a month.';
+import { SENTENCE } from './swatchTestUtils.js';
 
 describe('estimateProseLineCount', () => {
   it('matches the single-line estimator for text without newlines', () => {

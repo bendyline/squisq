@@ -19,13 +19,6 @@ function Harness({ fixedNow }: { fixedNow?: Date } = {}) {
     <div>
       <button
         type="button"
-        data-testid="set-source"
-        onClick={() => ctx.setMarkdownSource(`# updated ${Math.random()}`)}
-      >
-        Set source
-      </button>
-      <button
-        type="button"
         data-testid="manual-save"
         onClick={() => {
           void ctx.saveVersion(fixedNow ? { now: fixedNow } : undefined);
@@ -76,6 +69,8 @@ function snapshotRowButtons(): HTMLElement[] {
   );
 }
 
+const stop = (event: Event) => event.stopPropagation();
+
 describe('versioning wiring + VersionHistoryPanel', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;
 
@@ -85,7 +80,6 @@ describe('versioning wiring + VersionHistoryPanel', () => {
 
   afterEach(() => {
     warnSpy.mockRestore();
-    vi.useRealTimers();
   });
 
   it('exposes versioning + saveVersion when allowVersioning + container are set', async () => {
@@ -112,6 +106,21 @@ describe('versioning wiring + VersionHistoryPanel', () => {
     );
     expect(screen.getByTestId('versioning-active').textContent).toBe('no');
     expect(screen.queryByRole('button', { name: 'Version history' })).toBeNull();
+  });
+
+  it('closes on a press in a block that keeps its presses to itself', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument('# hi', 'index.md');
+    render(
+      <EditorProvider workspaceContainer={container} allowVersioning>
+        <Harness />
+        <div data-testid="block" ref={(el) => el?.addEventListener('pointerdown', stop)} />
+      </EditorProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Version history' }));
+    await screen.findByRole('dialog', { name: 'Version history' });
+    fireEvent.pointerDown(screen.getByTestId('block'));
+    expect(screen.queryByRole('dialog', { name: 'Version history' })).toBeNull();
   });
 
   it('closes on global Escape and returns focus to its trigger', async () => {
@@ -269,6 +278,71 @@ describe('versioning wiring + VersionHistoryPanel', () => {
     writeSpy.mockRestore();
   });
 
+  it('reverts to the oldest snapshot when saving the draft prunes it', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument('# current', 'index.md');
+    const manager = new DocumentVersionManager(container);
+    for (let hour = 0; hour < 3; hour++) {
+      await manager.saveVersion({
+        content: `# v${hour}`,
+        now: new Date(Date.UTC(2026, 3, 30, 10 + hour, 0, 0)),
+      });
+    }
+
+    render(
+      <EditorProvider
+        workspaceContainer={container}
+        allowVersioning
+        versioningAutoSaveIdleMs={0}
+        versioningPrunePolicy={{ type: 'keep-last-n', n: 3 }}
+        initialMarkdown="# draft"
+      >
+        <Harness />
+      </EditorProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Version history' }));
+    await waitFor(() => expect(snapshotRowButtons()).toHaveLength(3));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Revert' })[2]!);
+    await act(async () => {
+      fireEvent.click(document.querySelector('.squisq-version-history-link--primary')!);
+    });
+
+    await waitFor(() => expect(screen.getByTestId('live-source').textContent).toBe('# v0'));
+    expect(await container.readDocument()).toBe('# v0');
+    const versions = await manager.listVersions();
+    const contents = await Promise.all(versions.map((v) => manager.readVersion(v)));
+    expect(contents).toContain('# draft');
+  });
+
+  it('lists and compares versions of a read-only document without offering a revert', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument('# current', 'index.md');
+    const manager = new DocumentVersionManager(container);
+    await manager.saveVersion({
+      content: '# old',
+      now: new Date(Date.UTC(2026, 3, 30, 10, 0, 0)),
+    });
+    render(
+      <EditorProvider
+        workspaceContainer={container}
+        allowVersioning
+        versioningAutoSaveIdleMs={0}
+        initialMarkdown="# current"
+      >
+        <VersionHistoryPanel readOnly />
+      </EditorProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Version history' }));
+    await waitFor(() => expect(snapshotRowButtons()).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull();
+    await act(async () => {
+      fireEvent.click(snapshotRowButtons()[0]!);
+    });
+    expect(document.querySelector('.squisq-version-history-diff')).toBeTruthy();
+  });
+
   it('surfaces a readVersion rejection instead of an unhandled rejection', async () => {
     const container = new MemoryContentContainer();
     await container.writeDocument('# hi', 'index.md');
@@ -363,21 +437,7 @@ describe('versioning wiring + VersionHistoryPanel', () => {
     await waitFor(() => expect(screen.getByText('No versions yet.')).toBeTruthy());
   });
 
-  it('deduplicates identical saves', async () => {
-    const container = new MemoryContentContainer();
-    await container.writeDocument('# hi', 'index.md');
-    const manager = new DocumentVersionManager(container);
-
-    const r1 = await manager.saveVersion({ now: new Date(Date.UTC(2026, 3, 30, 10, 0, 0)) });
-    const r2 = await manager.saveVersion({ now: new Date(Date.UTC(2026, 3, 30, 10, 0, 1)) });
-
-    expect(r1.saved).toBe(true);
-    expect(r2.saved).toBe(false);
-    expect(r2.reason).toBe('unchanged');
-    expect(await manager.listVersions()).toHaveLength(1);
-  });
-
-  it('keep-last-n prune policy keeps the count bounded after auto-saves', async () => {
+  it('keep-last-n prune policy keeps only the newest saves', async () => {
     const container = new MemoryContentContainer();
     await container.writeDocument('# hi', 'index.md');
     const onSaveVersion = vi.fn<(r: SaveVersionResult) => void>();
@@ -394,35 +454,12 @@ describe('versioning wiring + VersionHistoryPanel', () => {
       </EditorProvider>,
     );
 
-    const seedTimes = [
-      new Date(Date.UTC(2026, 3, 30, 10, 0, 0)),
-      new Date(Date.UTC(2026, 3, 30, 11, 0, 0)),
-      new Date(Date.UTC(2026, 3, 30, 12, 0, 0)),
-      new Date(Date.UTC(2026, 3, 30, 13, 0, 0)),
-    ];
-
-    for (let i = 0; i < seedTimes.length; i++) {
+    for (let i = 0; i < 4; i++) {
       await container.writeDocument(`# rev-${i}`, 'index.md');
-      // Wait for prune (fire-and-forget) by polling the file list.
-      await act(async () => {
-        await onSaveVersionDirect(container, seedTimes[i]!);
-      });
+      fireEvent.click(screen.getByTestId('manual-save'));
+      await waitFor(() => expect(onSaveVersion).toHaveBeenCalledTimes(i + 1));
     }
-    // Pruning is fire-and-forget inside the editor's saveVersion; for the
-    // test we run prune explicitly to make the behavior deterministic.
-    const list = await container.listFiles(VERSIONS_PREFIX);
-    expect(list.length).toBeGreaterThanOrEqual(2);
+    // The editor prunes after it reports the save.
+    await waitFor(async () => expect(await container.listFiles(VERSIONS_PREFIX)).toHaveLength(2));
   });
 });
-
-/**
- * Runs the manager directly against the same container the editor sees.
- * Lets us seed ordered snapshots without depending on the auto-save
- * timer. The editor's own `saveVersion` would also do this — but we'd
- * have to thread the timestamp through, which the public API doesn't
- * expose to the host (only to the internal manager).
- */
-async function onSaveVersionDirect(container: MemoryContentContainer, now: Date): Promise<void> {
-  const manager = new DocumentVersionManager(container);
-  await manager.saveVersion({ now });
-}

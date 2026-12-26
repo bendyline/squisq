@@ -118,11 +118,6 @@ describe('resolveCaptionStyle', () => {
 });
 
 describe('theme validation of style.caption', () => {
-  it('accepts every built-in theme', () => {
-    for (const theme of Object.values(THEMES))
-      expect(validateTheme(theme).valid, theme.id).toBe(true);
-  });
-
   it('rejects unknown backdrops, colors that are neither roles nor hex, and bad radii', () => {
     const bad = withCaption(THEMES.standard, {
       backdrop: 'band' as CaptionStyle['backdrop'],

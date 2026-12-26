@@ -1,9 +1,9 @@
 /**
  * VersionHistoryPanel
  *
- * Toolbar-anchored popover that lists prior version snapshots and lets
- * the user revert to one. When a snapshot is selected, a Monaco diff
- * view appears to the left of the list comparing the snapshot (original,
+ * Toolbar-anchored popover that lists prior version snapshots and, unless the
+ * document is read-only, lets the user revert to one. When a snapshot is
+ * selected, a Monaco diff view appears to the left of the list comparing the snapshot (original,
  * left) with the current editor content (modified, right).
  *
  * Wraps the toolbar trigger button + popover surface. Versioning state
@@ -42,6 +42,7 @@ const lazyLoadingStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
+  gap: 6,
   width: '100%',
   height: '100%',
   color: 'var(--squisq-text-muted)',
@@ -60,9 +61,19 @@ const lazyLoadingStyle: CSSProperties = {
  * fires when a snapshot is actually selected.
  */
 function LazyDiffEditor({ original, modified, theme }: LazyDiffEditorProps) {
-  const { ready } = useMonacoLoader(
+  const { ready, failed, retry } = useMonacoLoader(
     monacoLanguagesForDocument('markdown', `${original}\n${modified}`),
   );
+  if (failed) {
+    return (
+      <div style={lazyLoadingStyle} role="status">
+        The diff could not be loaded.
+        <button type="button" className="squisq-version-history-link" onClick={retry}>
+          Try again
+        </button>
+      </div>
+    );
+  }
   if (!ready) {
     return <div style={lazyLoadingStyle}>Loading diff…</div>;
   }
@@ -130,7 +141,12 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function VersionHistoryPanel() {
+export interface VersionHistoryPanelProps {
+  /** The document cannot be edited: versions are listed and compared, not reverted to. */
+  readOnly?: boolean;
+}
+
+export function VersionHistoryPanel({ readOnly = false }: VersionHistoryPanelProps) {
   const { versioning, versioningAutoSaves, saveVersion, replaceAll, markdownSource, colorScheme } =
     useEditorContext();
   const [open, setOpen] = useState(false);
@@ -183,16 +199,16 @@ export function VersionHistoryPanel() {
     }
   }, [open, refresh]);
 
-  // Click-outside to close, mirroring the toolbar overflow menu.
+  // Click-outside to close (see the toolbar overflow menu for the event).
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
+    const handler = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('pointerdown', handler, true);
+    return () => document.removeEventListener('pointerdown', handler, true);
   }, [open]);
 
   const handleSelect = useCallback(
@@ -212,8 +228,7 @@ export function VersionHistoryPanel() {
         setState((s) => ({ ...s, selected: { version, content }, error: null }));
       } catch (err: unknown) {
         // The caller invokes this as `void handleSelect(v)`, so a rejection
-        // here would otherwise be an unhandled rejection and a silently
-        // dead popover — `content === null` was handled, a throw was not.
+        // would go unhandled and leave the popover dead.
         const message = err instanceof Error ? err.message : 'Failed to read snapshot';
         setState((s) => ({ ...s, error: message, selected: null }));
       }
@@ -223,20 +238,20 @@ export function VersionHistoryPanel() {
 
   const handleRevertConfirm = useCallback(
     async (version: Version) => {
-      if (!versioning) return;
+      if (!versioning || readOnly) return;
       try {
-        // Snapshot the LIVE draft before reverting, so the confirm
-        // dialog's promise ("your current draft will be saved as a new
-        // snapshot first") is actually true. It used to pass
-        // `snapshotCurrent: true`, which snapshots `container.readDocument()`
-        // — stale whenever the host's autosave hasn't flushed, and empty in
-        // hosts whose markdown lives outside the container — so the revert
-        // overwrote unsaved edits that were never captured.
-        //
-        // `revertToVersion(v, { content })` would also snapshot the right
-        // bytes, but going through the context's `saveVersion` is deliberate:
-        // it fires the host's `onSaveVersion` hook and prune policy, which
-        // core's internal snapshot does not.
+        // Read before the draft is saved: with a full history, that save prunes
+        // the oldest snapshot, which may be this one.
+        const content = await versioning.readVersion(version);
+        if (content === null) {
+          setState((s) => ({ ...s, error: 'Revert failed — snapshot missing.' }));
+          return;
+        }
+        // Snapshot the LIVE draft first, as the confirm dialog promises. Core's
+        // `snapshotCurrent` would save `container.readDocument()`, which is stale
+        // until the host's autosave flushes and empty when the markdown lives
+        // outside the container. Only the context's `saveVersion` also fires the
+        // host's `onSaveVersion` hook and prune policy.
         const snapshot = await saveVersion({ content: markdownSource });
         // `unchanged` means the draft already matches the newest snapshot,
         // so it is safely recoverable — that's a pass, not a failure.
@@ -250,15 +265,19 @@ export function VersionHistoryPanel() {
           return;
         }
 
-        const result = await versioning.revertToVersion(version, { snapshotCurrent: false });
+        let result = await versioning.revertToVersion(version, { snapshotCurrent: false });
+        if (!result.reverted) {
+          // Pruned meanwhile: file its text again, so the history keeps it.
+          const kept = await versioning.saveVersion({ content });
+          if (kept.version) {
+            result = await versioning.revertToVersion(kept.version, { snapshotCurrent: false });
+          }
+        }
         if (!result.reverted) {
           setState((s) => ({ ...s, error: 'Revert failed — snapshot missing.' }));
           return;
         }
-        const reverted = await versioning.readVersion(version);
-        if (reverted !== null) {
-          replaceAll(reverted);
-        }
+        replaceAll(content);
         setState((s) => ({ ...s, pendingRevert: null, selected: null }));
         await refresh();
       } catch (err: unknown) {
@@ -269,7 +288,7 @@ export function VersionHistoryPanel() {
         setState((s) => ({ ...s, error: message }));
       }
     },
-    [versioning, saveVersion, markdownSource, replaceAll, refresh],
+    [versioning, readOnly, saveVersion, markdownSource, replaceAll, refresh],
   );
 
   // Hide the most recent snapshot when its content is byte-identical to
@@ -395,15 +414,17 @@ export function VersionHistoryPanel() {
                           {formatBytes(v.size)}
                         </span>
                       </button>
-                      <span className="squisq-version-history-row__actions">
-                        <button
-                          type="button"
-                          className="squisq-version-history-link"
-                          onClick={() => setState((s) => ({ ...s, pendingRevert: v }))}
-                        >
-                          Revert
-                        </button>
-                      </span>
+                      {!readOnly && (
+                        <span className="squisq-version-history-row__actions">
+                          <button
+                            type="button"
+                            className="squisq-version-history-link"
+                            onClick={() => setState((s) => ({ ...s, pendingRevert: v }))}
+                          >
+                            Revert
+                          </button>
+                        </span>
+                      )}
                       {pending && (
                         <div className="squisq-version-history-confirm">
                           <span>
@@ -432,8 +453,7 @@ export function VersionHistoryPanel() {
                   );
                 })}
                 {/* The only snapshot is the draft itself, hidden behind the
-                    Current row. This used to fall through to "No versions
-                    yet", which read as if versioning were broken. */}
+                    Current row, so "No versions yet" would be wrong here. */}
                 {visibleVersions.length === 0 && (
                   <li className="squisq-version-history-note">
                     Your current draft is saved as a version. Earlier versions will appear here as

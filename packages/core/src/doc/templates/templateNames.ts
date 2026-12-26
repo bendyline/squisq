@@ -1,6 +1,7 @@
 import { isAccessoryBlockType } from '../accessoryBlockTypes.js';
+import { ownEntry } from '../utils/ownEntry.js';
 
-/** Canonical aliases for historical template ids. Kept dependency-free. */
+/** Accepted aliases of the canonical template ids. Kept dependency-free. */
 export const TEMPLATE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   titleBlock: 'title',
   quoteBlock: 'quote',
@@ -10,9 +11,9 @@ export const TEMPLATE_ALIASES: Readonly<Record<string, string>> = Object.freeze(
   diagramNode: 'diagram',
 });
 
-/** Resolve a historical template id to its canonical registry key. */
+/** Resolve a template id or alias to its canonical registry key. */
 export function resolveTemplateName(name: string): string {
-  return TEMPLATE_ALIASES[name] ?? name;
+  return ownEntry(TEMPLATE_ALIASES, name) ?? name;
 }
 
 /**
@@ -65,7 +66,7 @@ export function isContainerTemplate(name: string | undefined): boolean {
  * diffs cleanly against `templateRegistry` (`registry.ts`). Hard-coded here —
  * rather than derived from the registry — because this module is a dependency-
  * free leaf that the markdown parser imports; pulling in `registry.ts` (which
- * imports all 33 template functions) would risk an import cycle. A unit test
+ * imports every template function) would risk an import cycle. A unit test
  * (`templateTokenNames.test.ts`) asserts this set stays 1:1 with the registry.
  */
 export const TEMPLATE_TOKEN_NAMES: ReadonlySet<string> = new Set([

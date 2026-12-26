@@ -1,33 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { DocProgressBar } from '../DocProgressBar';
-import type { PlaybackState, PlaybackActions } from '../types';
-
-function makeState(overrides: Partial<PlaybackState> = {}): PlaybackState {
-  return {
-    isPlaying: true,
-    currentTime: 0,
-    totalDuration: 60,
-    currentBlockIndex: 0,
-    totalBlocks: 3,
-    docProgress: 0,
-    hasCaptions: false,
-    captionsEnabled: false,
-    captionMode: 'off',
-    currentSegmentIndex: 0,
-    currentSegmentName: null,
-    currentBlock: null,
-    ...overrides,
-  };
-}
-
-const actions: PlaybackActions = {
-  toggle: () => {},
-  restart: () => {},
-  seekTo: () => {},
-  setCaptionsEnabled: () => {},
-  cycleCaptionMode: () => {},
-};
+import { makeState, noopActions as actions } from './playbackFixtures';
 
 /** The progress fill is the div tagged `doc-progress-fill`. */
 function fillWidth(container: HTMLElement): string {

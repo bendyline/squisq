@@ -28,10 +28,10 @@ describe('applyCommand', () => {
   });
 
   it('resizeLayer updates width/height on the matching layer only', () => {
-    const before: Layer[] = [rect('a', 0, 0, 100, 50)];
+    const before: Layer[] = [rect('a', 0, 0, 100, 50), rect('b', 0, 0, 30, 40)];
     const after = applyCommand(before, { kind: 'resizeLayer', id: 'a', width: 200, height: 80 });
-    expect(after[0].position.width).toBe(200);
-    expect(after[0].position.height).toBe(80);
+    expect(after[0].position).toMatchObject({ width: 200, height: 80 });
+    expect(after[1].position).toMatchObject({ width: 30, height: 40 });
   });
 
   it('resizeLayer applies an optional north/west origin atomically', () => {
@@ -58,6 +58,12 @@ describe('applyCommand', () => {
     const before: Layer[] = [rect('a', 0, 0), rect('b', 10, 10), rect('c', 20, 20)];
     const after = applyCommand(before, { kind: 'removeLayer', id: 'b' });
     expect(after.map((l) => l.id)).toEqual(['a', 'c']);
+  });
+
+  it('applies every command of a batch', () => {
+    const before = ['a', 'b', 'c'].map((id) => rect(id, 0, 0));
+    const commands = ['a', 'c'].map((id) => ({ kind: 'removeLayer' as const, id }));
+    expect(applyCommand(before, { kind: 'batch', commands }).map((l) => l.id)).toEqual(['b']);
   });
 
   it('renameLayer rewrites TextLayer.content.text', () => {

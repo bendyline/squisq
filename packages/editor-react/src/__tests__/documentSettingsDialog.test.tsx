@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DocumentSettingsDialog } from '../DocumentSettingsDialog';
 import type { PageTemplateSettings } from '../pageTemplates';
+import { ProofingStateContext } from '../proofing/proofingStateContext';
+import type { ProofingState } from '../proofing/useProofing';
 
 afterEach(() => cleanup());
 
@@ -269,6 +271,63 @@ author: Keep
     expect(screen.queryByLabelText('Editor styling from theme')).toBeNull();
   });
 
+  it('keeps an explicit title and subtitle that were not edited', () => {
+    const onSave = vi.fn();
+    const source = '---\ntitle: My Doc\nsubtitle: "A line"\n---\n\n# Other heading\n\nBody text.\n';
+    open(source, onSave);
+    const input = screen.getByLabelText('Title') as HTMLInputElement;
+    expect(input.value).toBe('My Doc');
+    expect(input.placeholder).toBe('Other heading');
+    fireEvent.change(screen.getByLabelText('Captions'), { target: { value: 'social' } });
+    clickSave();
+    expect(onSave.mock.calls[0][0]).toBe(
+      source.replace('---\n\n# Other', 'squisq-captions: social\n---\n\n# Other'),
+    );
+  });
+
+  it.each([
+    ['title: 2024\nsubtitle: 1999', '2024', '1999'],
+    ['title: true\nsubtitle: 1.5', 'true', '1.5'],
+    ['title:\n  en: Report\nsubtitle:\n  - a', '', ''],
+  ])('shows and keeps a title and subtitle that are not text (%j)', (yaml, title, subtitle) => {
+    const onSave = vi.fn();
+    const source = `---\n${yaml}\n---\n\n# Doc\n`;
+    open(source, onSave);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe(title);
+    expect((screen.getByLabelText('Subtitle') as HTMLInputElement).value).toBe(subtitle);
+    clickSave();
+    expect(onSave.mock.calls[0][0]).toBe(source);
+  });
+
+  it('leaves a setting it does not recognize alone until the field is changed', () => {
+    const source =
+      '---\ntheme:\n  name: ananke\nsquisq-transform: my-transform\nsquisq-captions: false\n---\n\n# Doc\n';
+    const onSave = vi.fn();
+    open(source, onSave);
+    clickSave();
+    expect(onSave.mock.calls[0][0]).toBe(source);
+
+    fireEvent.change(screen.getByLabelText('Transform'), { target: { value: 'data-driven' } });
+    clickSave();
+    expect(onSave.mock.calls[1][0]).toBe(source.replace('my-transform', 'data-driven'));
+  });
+
+  it('keeps settings and properties changed in the source while the dialog was open', () => {
+    const onSave = vi.fn();
+    const props = { onSave, onClose: () => {} };
+    const { rerender } = render(
+      <DocumentSettingsDialog markdownSource={'---\nauthor: Ada\n---\n\n# Doc\n'} {...props} />,
+    );
+    fireEvent.change(screen.getByLabelText('Captions'), { target: { value: 'social' } });
+    const live =
+      '---\nauthor: Grace\ntitle: New\nsquisq-theme: bold\nsquisq-transform: data-driven\ntags: a\n---\n\n# Doc\n\nMore.\n';
+    rerender(<DocumentSettingsDialog markdownSource={live} {...props} />);
+    clickSave();
+    expect(onSave.mock.calls[0][0]).toBe(
+      live.replace('tags: a\n', 'tags: a\nsquisq-captions: social\n'),
+    );
+  });
+
   it('closes when the Cancel button is clicked', () => {
     const onClose = vi.fn();
     render(<DocumentSettingsDialog markdownSource="# Doc" onSave={() => {}} onClose={onClose} />);
@@ -513,5 +572,58 @@ describe('DocumentSettingsDialog properties', () => {
     fireEvent.click(within(propertiesGroup()).getByRole('button', { name: '+ Add property' }));
     clickSave();
     expect(onSave.mock.calls[0][0]).toBe('# Doc\n');
+  });
+});
+
+describe('DocumentSettingsDialog proofing', () => {
+  function openWithProofing(source: string, onSave: (next: string) => void) {
+    render(
+      <ProofingStateContext.Provider value={{} as unknown as ProofingState}>
+        <DocumentSettingsDialog markdownSource={source} onSave={onSave} onClose={() => {}} />
+      </ProofingStateContext.Provider>,
+    );
+    return {
+      proofing: screen.getByLabelText<HTMLSelectElement>('Proofing').value,
+      dialect: screen.getByLabelText<HTMLSelectElement>('Proofing dialect').value,
+    };
+  }
+
+  it.each([
+    ['proofing: false', 'false', 'squisq-proofing: false'],
+    ['proofing: no', 'false', 'squisq-proofing: false'],
+    ['proofing: on', 'true', 'squisq-proofing: true'],
+    ['squisq-proofing: off', 'false', 'squisq-proofing: off'],
+    ['squisq-proofing: Yes', 'true', 'squisq-proofing: Yes'],
+    ['squisq-proofing: sometimes', '', 'squisq-proofing: sometimes'],
+  ])('reads %s and keeps what it says', (written, shown, saved) => {
+    const onSave = vi.fn();
+    expect(openWithProofing(`---\n${written}\n---\n\n# Doc\n`, onSave).proofing).toBe(shown);
+    clickSave();
+    expect(onSave.mock.calls[0][0]).toBe(`---\n${saved}\n---\n\n# Doc\n`);
+  });
+
+  it('reads a dialect in any case and keeps one it does not know', () => {
+    for (const [written, shown] of [
+      ['british', 'British'],
+      ['klingon', ''],
+    ]) {
+      const onSave = vi.fn();
+      const source = `---\nsquisq-proof-dialect: ${written}\n---\n\n# Doc\n`;
+      expect(openWithProofing(source, onSave).dialect).toBe(shown);
+      clickSave();
+      expect(onSave.mock.calls[0][0]).toBe(source);
+      cleanup();
+    }
+  });
+
+  it('writes a choice, and Default removes the key', () => {
+    const onSave = vi.fn();
+    openWithProofing('---\nproofing: false\n---\n\n# Doc\n', onSave);
+    fireEvent.change(screen.getByLabelText('Proofing'), { target: { value: 'true' } });
+    clickSave();
+    expect(onSave.mock.calls[0][0]).toBe('---\nsquisq-proofing: true\n---\n\n# Doc\n');
+    fireEvent.change(screen.getByLabelText('Proofing'), { target: { value: '' } });
+    clickSave();
+    expect(onSave.mock.calls[1][0]).not.toContain('proofing');
   });
 });

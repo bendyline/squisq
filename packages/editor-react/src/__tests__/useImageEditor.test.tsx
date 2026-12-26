@@ -1,11 +1,7 @@
-/**
- * @vitest-environment jsdom
- */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import {
-  IMAGE_EDIT_STATE_FILENAME,
   readImageEditDoc,
   writeImageEditDoc,
   createEmptyImageEditDoc,
@@ -21,22 +17,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
-  // jsdom doesn't implement createObjectURL or HTMLImageElement loading.
-  // Stub both so the hook can complete its asset-resolution path.
-  if (typeof URL.createObjectURL !== 'function') {
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      value: vi.fn(() => 'blob:stub'),
-    });
-  } else {
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:stub');
-  }
-  if (typeof URL.revokeObjectURL !== 'function') {
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      configurable: true,
-      value: vi.fn(),
-    });
-  }
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:stub');
 });
 
 describe('useImageEditor', () => {
@@ -61,6 +42,26 @@ describe('useImageEditor', () => {
     // The seed should have been written back to the container.
     const persisted = await readImageEditDoc(container);
     expect(persisted).not.toBeNull();
+  });
+
+  it('reports a picture that cannot be decoded and stores nothing for it', async () => {
+    class UndecodableImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    vi.stubGlobal('Image', UndecodableImage);
+    const container = new MemoryContentContainer();
+    const { result } = renderHook(() =>
+      useImageEditor({ container, initialSrc: 'data:image/jpeg;base64,AAAAGGZ0eXBoZWlj' }),
+    );
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(result.current.error!.message).toContain('could not be decoded');
+    expect(result.current.state).toBeNull();
+    expect(await container.listFiles()).toEqual([]);
+    vi.unstubAllGlobals();
   });
 
   it('persists state.json after a debounced action', async () => {
@@ -221,6 +222,3 @@ describe('useImageEditor', () => {
     expect(result.current.versioning).not.toBe(null);
   });
 });
-
-// Ensure constants are referenced so unused-import lint stays quiet.
-void IMAGE_EDIT_STATE_FILENAME;

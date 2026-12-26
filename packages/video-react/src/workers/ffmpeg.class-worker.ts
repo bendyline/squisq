@@ -7,5 +7,3 @@
 // stable default worker asset alongside the Squisq encoder worker. Advanced
 // hosts can still override it through FfmpegWasmLoadConfig.
 import '@ffmpeg/ffmpeg/worker';
-
-export {};

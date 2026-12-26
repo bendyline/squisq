@@ -1,5 +1,5 @@
 /**
- * Test 3 — scan every `.js` file under every published package's
+ * Scan every `.js` file under every published package's
  * `dist/` for relative imports that lack an extension. Strict ESM
  * resolvers (Node's native loader, Vite's bundler-mode strict
  * resolver) require an explicit `.js` extension on every relative

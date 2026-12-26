@@ -22,16 +22,37 @@ const WRAPPED = wrapMarkdownSource(`${LONG}\n\n${LONG}\n`, { width: 80, strict: 
 type EditorCtx = ReturnType<typeof useEditorContext>;
 type FakeMonaco = Parameters<EditorCtx['setMonacoEditor']>[0];
 
+type EditOperation = {
+  range: Record<'startLineNumber' | 'startColumn' | 'endLineNumber' | 'endColumn', number>;
+  text: string;
+};
+
 function makeFakeMonaco(initialValue: string) {
-  const executed: Array<{ text: string }> = [];
+  const executed: EditOperation[] = [];
   const positionAt = (offset: number) => {
     const before = initialValue.slice(0, offset).split('\n');
     return { lineNumber: before.length, column: before[before.length - 1].length + 1 };
   };
+  const lines = initialValue.split('\n');
+  const offsetAt = (line: number, column: number) =>
+    lines.slice(0, line - 1).reduce((sum, text) => sum + text.length + 1, column - 1);
+  /** The document with every executed edit applied at its range. */
+  const edited = () =>
+    executed
+      .map(({ range, text }) => ({
+        start: offsetAt(range.startLineNumber, range.startColumn),
+        end: offsetAt(range.endLineNumber, range.endColumn),
+        text,
+      }))
+      .sort((a, b) => b.start - a.start)
+      .reduce(
+        (doc, { start, end, text }) => doc.slice(0, start) + text + doc.slice(end),
+        initialValue,
+      );
   const model = { getValue: () => initialValue, getPositionAt: positionAt };
   const pushUndoStop = vi.fn();
-  const executeEdits = vi.fn((_source: string, ops: Array<{ range: unknown; text: string }>) => {
-    executed.push(...ops.map((op) => ({ text: op.text })));
+  const executeEdits = vi.fn((_source: string, ops: EditOperation[]) => {
+    executed.push(...ops);
     return true;
   });
   const editor = {
@@ -39,7 +60,7 @@ function makeFakeMonaco(initialValue: string) {
     pushUndoStop,
     executeEdits,
   } as unknown as NonNullable<FakeMonaco>;
-  return { editor, executed, pushUndoStop, executeEdits };
+  return { editor, executed, edited, pushUndoStop, executeEdits };
 }
 
 function Harness({ monaco }: { monaco?: NonNullable<FakeMonaco> }) {
@@ -185,6 +206,26 @@ describe('TransformMenu', () => {
     expect(Math.max(...lines.map((l) => l.length))).toBeGreaterThan(80);
   });
 
+  it('wraps at the default width when the custom width is cleared', async () => {
+    render(
+      <EditorProvider initialMarkdown={`${LONG}\n`} initialView="wysiwyg" allowRecording={false}>
+        <Harness />
+      </EditorProvider>,
+    );
+    openMenu();
+    const custom = screen.getByLabelText<HTMLInputElement>('Custom wrap width');
+    fireEvent.change(custom, { target: { value: '' } });
+    expect(custom.value).toBe('');
+    // The width that will be used is the one shown as chosen.
+    expect(screen.getByRole('button', { name: '80' }).className).toContain('--active');
+    fireEvent.click(screen.getByText('Wrap at width'));
+    await waitFor(() =>
+      expect(screen.getByTestId('live-source').textContent).toBe(
+        wrapMarkdownSource(`${LONG}\n`, { width: 80 }),
+      ),
+    );
+  });
+
   it('disables actions in the Use view with a hint', async () => {
     render(
       <EditorProvider initialMarkdown={WRAPPED}>
@@ -224,6 +265,7 @@ describe('TransformMenu', () => {
     });
     const expected = applyMarkdownSourceTransform('unwrap', WRAPPED, { strict: true });
     expect(fake.executed.map((op) => op.text)).toEqual(expected.edits.map((e) => e.text));
+    expect(fake.edited()).toBe(expected.output);
   });
 
   it('applies minimal Monaco edits between undo stops in Source view', async () => {
@@ -245,6 +287,7 @@ describe('TransformMenu', () => {
     // The ops carry exactly the engine's per-paragraph edit texts.
     const expected = applyMarkdownSourceTransform('unwrap', WRAPPED, { strict: true });
     expect(fake.executed.map((op) => op.text)).toEqual(expected.edits.map((e) => e.text));
+    expect(fake.edited()).toBe(expected.output);
     // The Write-view fallback path was NOT taken.
     expect(screen.getByTestId('live-source').textContent).toBe(WRAPPED);
     expect(screen.getByRole('status').textContent).toBe('Transformed.');

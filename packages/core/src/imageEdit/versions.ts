@@ -54,6 +54,8 @@ export interface RevertImageEditOptions {
   snapshotCurrent?: boolean;
   /** Override the source filename. Defaults to `state.json`. */
   stateFilename?: string;
+  /** Basename the pre-revert snapshot is filed under. Defaults to `'state'`. */
+  basename?: string;
   /**
    * State to capture as the pre-revert snapshot. Hosts holding unsaved
    * in-memory edits MUST pass it: without it the snapshot reads
@@ -173,7 +175,10 @@ export async function revertToImageEditVersion(
 
   let snapshotted: Version | null = null;
   if (options.snapshotCurrent !== false) {
-    const saveOptions: SaveImageEditVersionOptions = { stateFilename: options.stateFilename };
+    const saveOptions: SaveImageEditVersionOptions = {
+      stateFilename: options.stateFilename,
+      basename: options.basename,
+    };
     if (options.doc !== undefined) saveOptions.doc = options.doc;
     const result = await saveImageEditVersion(container, saveOptions);
     // `unchanged` means the current state already equals the newest

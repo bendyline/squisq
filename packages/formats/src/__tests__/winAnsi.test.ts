@@ -76,12 +76,6 @@ describe('sanitizeWinAnsi', () => {
     expect(result.substitutions).toBe(0);
   });
 
-  it('leaves pure ASCII untouched', () => {
-    const result = sanitizeWinAnsi('Plain ASCII text 123.');
-    expect(result.text).toBe('Plain ASCII text 123.');
-    expect(result.substitutions).toBe(0);
-  });
-
   it('transliterates arrows', () => {
     expect(sanitizeWinAnsi('a → b').text).toBe('a -> b');
     expect(sanitizeWinAnsi('a ← b').text).toBe('a <- b');
@@ -114,6 +108,12 @@ describe('sanitizeWinAnsi', () => {
     expect(sanitizeWinAnsi('a\tb​c').substitutions).toBe(0);
   });
 
+  it('drops every other format character, and reports none of them as lost', () => {
+    // Two direction marks, an isolate, an invisible separator and a tag.
+    const result = sanitizeWinAnsi('a\u200eb\u202ac\u2067d\u2063e\u{e0067}f');
+    expect(result).toEqual({ text: 'abcdef', substitutions: 0, samples: [] });
+  });
+
   it('maps a newline inside author text to a space', () => {
     // wrapSpans only treats a span whose *entire* text is "\n" as a break;
     // an embedded newline used to reach drawText and throw.
@@ -125,12 +125,6 @@ describe('sanitizeWinAnsi', () => {
     expect(sanitizeWinAnsi('中文').text).toBe(WINANSI_REPLACEMENT.repeat(2));
     expect(sanitizeWinAnsi('Ж').text).toBe(WINANSI_REPLACEMENT);
     expect(sanitizeWinAnsi('\u{1F600}').substitutions).toBe(1);
-  });
-
-  it('treats an astral emoji as one character, not two surrogate halves', () => {
-    const result = sanitizeWinAnsi('\u{1F600}');
-    expect(result.text).toBe('?');
-    expect(result.substitutions).toBe(1);
   });
 
   it('composes decomposed accents instead of degrading them', () => {

@@ -2,8 +2,9 @@
  * RNNoise (BSD-3, via `@shiguredo/rnnoise-wasm`, Apache-2.0) behind core's
  * `Denoiser` seam.
  *
- * The WASM is embedded in the module (no runtime fetch), so it works offline
- * and under a CSP with `'wasm-unsafe-eval'`. How the module is loaded is the
+ * The WASM is embedded in the module, so it works offline and under a CSP with
+ * `'wasm-unsafe-eval'`, except in builds with `rnnoiseWasmPlugin`: there the
+ * load fetches an emitted file and can fail. How the module is loaded is the
  * caller's choice: the media-edit worker imports it statically (worker bundles
  * may be IIFE, which cannot code-split), while the main-thread fallback loads
  * it on demand so page bundles never carry it.
@@ -38,7 +39,11 @@ export type RnnoiseLoader = () => Promise<RnnoiseModule>;
 export function createRnnoiseDenoiserFactory(load: RnnoiseLoader): DenoiserFactory {
   let loading: Promise<RnnoiseModule> | null = null;
   return async (): Promise<Denoiser> => {
-    loading ??= load();
+    loading ??= load().catch((err: unknown) => {
+      // The next job may find the module reachable again.
+      loading = null;
+      throw err;
+    });
     const rnnoise = await loading;
     const state = rnnoise.createDenoiseState();
     return {

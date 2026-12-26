@@ -24,8 +24,8 @@
  * the export's only hard error, raised by the caller.
  */
 
+import { walkMarkdownTree } from '@bendyline/squisq/markdown';
 import type {
-  MarkdownBlockNode,
   MarkdownDocument,
   MarkdownHeading,
   MarkdownTable,
@@ -39,6 +39,7 @@ import {
   columnIndexFromLetters,
   formatCellRef,
   parseCellRef,
+  sanitizeSheetName,
 } from './cells.js';
 
 /** One cell as it will be written. */
@@ -97,18 +98,13 @@ export interface WorkbookPlan {
   cellCount: number;
 }
 
-export interface PlanOptions {
-  /** Prefix for auto-named sheets when no heading precedes a table. */
-  sheetNamePrefix: string;
-  /** Sanitize + de-duplicate a candidate name against those already used. */
-  sanitize: (candidate: string, used: Set<string>, fallback: string) => string;
-}
-
 type Role = 'values' | 'formulas' | 'loose';
 
 interface TableEntry {
   table: MarkdownTable;
   headingText: string;
+  /** The heading's inline content, when it holds superscript or subscript runs. */
+  headingRich?: MarkdownInlineNode[];
   params: Record<string, string>;
   /** Raw `sheet` param — the grouping key, deliberately pre-sanitization. */
   sheetKey: string | null;
@@ -133,33 +129,37 @@ function readRole(raw: string | undefined): Role {
 }
 
 /**
- * Walk the document once, pairing each table with the nearest preceding heading
- * and that heading's `{[...]}` params.
+ * Walk the document once, in reading order and into quotes, lists and other
+ * containers, pairing each table with the nearest preceding heading and that
+ * heading's `{[...]}` params.
  *
  * The pending heading is cleared after a table consumes it, so a second table
  * under one heading falls back to an auto name — the long-standing behavior.
  */
-function collectEntries(nodes: MarkdownBlockNode[]): TableEntry[] {
+function collectEntries(doc: MarkdownDocument): TableEntry[] {
   const entries: TableEntry[] = [];
-  let pending: MarkdownHeading | null = null;
+  let pending: MarkdownHeading | undefined;
 
-  for (const node of nodes) {
+  walkMarkdownTree(doc, (node) => {
     if (node.type === 'heading') {
       pending = node;
-      continue;
+      return true;
     }
-    if (node.type !== 'table') continue;
+    if (node.type !== 'table') return;
+    const heading = pending?.children ?? [];
     const params = pending?.templateAnnotation?.params ?? {};
     const sheetKey = typeof params.sheet === 'string' && params.sheet !== '' ? params.sheet : null;
     entries.push({
       table: node,
-      headingText: pending ? extractPlainText(pending.children) : '',
+      headingText: extractPlainText(heading),
+      ...(hasRichCellContent(heading) ? { headingRich: heading } : {}),
       params,
       sheetKey,
       role: readRole(params.role),
     });
-    pending = null;
-  }
+    pending = undefined;
+    return true;
+  });
   return entries;
 }
 
@@ -258,7 +258,10 @@ function placeValues(
   const titleRef = entry.params.titleAnchor;
   if (titleRef !== undefined && entry.headingText !== '') {
     const at = parseCellRef(titleRef);
-    if (at) place(cells, at.row, at.col, { text: entry.headingText }, clashes);
+    if (at) {
+      const { headingText: text, headingRich: rich } = entry;
+      place(cells, at.row, at.col, rich ? { text, rich } : { text }, clashes);
+    }
   }
 
   for (let r = 0; r < grid.length; r++) {
@@ -355,16 +358,16 @@ function placeLoose(
   }
 }
 
-/** Plan every worksheet in the document. */
-export function planWorkbook(doc: MarkdownDocument, options: PlanOptions): WorkbookPlan {
+/** Plan every worksheet in the document. The prefix names a sheet whose table has no heading. */
+export function planWorkbook(doc: MarkdownDocument, sheetNamePrefix: string): WorkbookPlan {
   const warnings: string[] = [];
-  const groups = groupEntries(collectEntries(doc.children));
+  const groups = groupEntries(collectEntries(doc));
   const used = new Set<string>();
   const sheets: SheetPlan[] = [];
 
   groups.forEach((group, index) => {
-    const fallback = `${options.sheetNamePrefix}${index + 1}`;
-    const name = options.sanitize(group.candidate ?? fallback, used, fallback);
+    const fallback = `${sheetNamePrefix}${index + 1}`;
+    const name = sanitizeSheetName(group.candidate ?? fallback, used, fallback);
     const cells = new Map<number, PlannedCell>();
     const clashes: string[] = [];
 

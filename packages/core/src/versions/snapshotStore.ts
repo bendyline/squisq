@@ -152,7 +152,11 @@ export async function saveTextSnapshot(
     const data = encoder.encode(options.content);
     await ensureVersionsGitIgnored(container);
 
-    let collision = 0;
+    // Number on from the newest snapshot of this second. A lower number that
+    // pruning has freed would rank this one as the oldest, next to be pruned.
+    const stamp = formatVersionTimestamp(now);
+    const newest = versions.find((v) => formatVersionTimestamp(v.timestamp) === stamp);
+    let collision = newest ? newest.collision + 1 : 0;
     let path = buildSnapshotPath(strategy, options.basename, now, collision);
     if (container.writeFileExclusive) {
       while (!(await container.writeFileExclusive(path, data, options.mimeType))) {

@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Saving from the Write view keeps the original bytes of everything an edit
  * did not touch.
  *
@@ -10,24 +8,15 @@
  * escaped paragraphs, a badge lost its link, and a code fence lost its info
  * string — on a desktop that autosaves, just by typing.
  */
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, waitFor } from '@testing-library/react';
 import type { Editor } from '@tiptap/react';
 import { TextSelection } from '@tiptap/pm/state';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import type { EditorContextValue } from '../EditorContext';
-import { WysiwygEditor } from '../WysiwygEditor';
+import { afterEach, describe, expect, it } from 'vitest';
 import { tiptapToMarkdown } from '../tiptapBridge';
+import { mountWriteView } from './mountWriteView';
+import './resizeObserverStub';
 
 afterEach(cleanup);
-
-beforeAll(() => {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-});
 
 const README = [
   '---',
@@ -71,28 +60,6 @@ const README = [
   '',
 ].join('\n');
 
-async function mountWrite(markdown: string) {
-  const ref: { ctx: EditorContextValue | null; editor: Editor | null } = {
-    ctx: null,
-    editor: null,
-  };
-  function Probe() {
-    const ctx = useEditorContext();
-    ref.ctx = ctx;
-    ref.editor = ctx.tiptapEditor;
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={markdown} initialView="wysiwyg">
-      <WysiwygEditor />
-      <Probe />
-    </EditorProvider>,
-  );
-  await screen.findByTestId('wysiwyg-editor');
-  await waitFor(() => expect(ref.editor).not.toBeNull());
-  return ref as { ctx: EditorContextValue; editor: Editor };
-}
-
 /** Type `text` at the end of the last top-level block containing `anchor`. */
 function typeAtEndOf(editor: Editor, anchor: string, text: string): void {
   let end = -1;
@@ -108,7 +75,7 @@ function typeAtEndOf(editor: Editor, anchor: string, text: string): void {
 
 describe('Write view source preservation', () => {
   it('changes only the edited line when one word is typed', async () => {
-    const live = await mountWrite(README);
+    const live = await mountWriteView(README);
     typeAtEndOf(live.editor, 'Last line of the readme.', ' Edited');
     await waitFor(() => expect(live.ctx.markdownSource).toContain('readme. Edited'));
     expect(live.ctx.markdownSource).toBe(
@@ -116,8 +83,31 @@ describe('Write view source preservation', () => {
     );
   });
 
+  it('keeps the link, bold and italic around inline code when another item is edited', async () => {
+    const list = [
+      '- [`@bendyline/squisq`](#core) links',
+      '- **`code`** is bold',
+      '- *`code`* is italic',
+      '- ~~`code`~~ is struck',
+      '- ***`code`*** is both',
+      '- [**`code`**](a.md "Title") is a bold link',
+      '- [see `code` here](b.md) in a label',
+      '- **No `console.log` in production** in a phrase',
+      '- <sup>`code`</sup> is raised',
+      '- `code` is plain',
+      '- last item',
+    ].join('\n');
+    const live = await mountWriteView(`Intro.\n\n${list}\n`);
+    const { doc } = live.editor.state;
+    act(() => {
+      live.editor.view.dispatch(live.editor.state.tr.insertText(' Edited', doc.content.size - 3));
+    });
+    await waitFor(() => expect(live.ctx.markdownSource).toContain('Edited'));
+    expect(live.ctx.markdownSource).toBe(`Intro.\n\n${list} Edited\n`);
+  });
+
   it('writes the original back byte for byte after the edit is undone', async () => {
-    const live = await mountWrite(README);
+    const live = await mountWriteView(README);
     typeAtEndOf(live.editor, 'Some intro text', ' More.');
     await waitFor(() => expect(live.ctx.markdownSource).toContain('More.'));
     act(() => {
@@ -128,7 +118,7 @@ describe('Write view source preservation', () => {
   });
 
   it('keeps a ~~~ fence and an info string while the code inside them is edited', async () => {
-    const live = await mountWrite(README);
+    const live = await mountWriteView(README);
     typeAtEndOf(live.editor, 'npm install --save my-package', ' --verbose');
     await waitFor(() => expect(live.ctx.markdownSource).toContain('--verbose'));
     typeAtEndOf(live.editor, 'const a = 1;', ' // edited');
@@ -143,7 +133,7 @@ describe('Write view source preservation', () => {
 
   it('serializes a badge, a ~~~ fence and an info string from the editor itself', async () => {
     // What an edit to those blocks would write, not just what preservation keeps.
-    const live = await mountWrite(README);
+    const live = await mountWriteView(README);
     const serialized = tiptapToMarkdown(live.editor.getHTML());
     expect(serialized).toContain(
       '[![Build](https://img.shields.io/badge/build-passing-green.svg)](https://example.com/ci)',
@@ -153,7 +143,7 @@ describe('Write view source preservation', () => {
   });
 
   it('preserves a source edited outside the Write view, from that edit on', async () => {
-    const live = await mountWrite(README);
+    const live = await mountWriteView(README);
     const external = README.replace('* second star bullet', '* second star bullet\n* third');
     act(() => {
       live.ctx.setMarkdownSource(external);
@@ -168,7 +158,7 @@ describe('Write view source preservation', () => {
 
   it('keeps a CRLF document CRLF when one word is typed', async () => {
     const crlf = README.replace(/\n/g, '\r\n');
-    const live = await mountWrite(crlf);
+    const live = await mountWriteView(crlf);
     typeAtEndOf(live.editor, 'Last line of the readme.', ' Edited');
     await waitFor(() => expect(live.ctx.markdownSource).toContain('readme. Edited'));
     expect(live.ctx.markdownSource).toBe(
@@ -192,7 +182,7 @@ describe('Write view source preservation', () => {
       'as it was written, with its line breaks where the author put them.',
       '',
     ].join('\n');
-    const live = await mountWrite(wrapped);
+    const live = await mountWriteView(wrapped);
     typeAtEndOf(live.editor, 'The second paragraph', ' Edited.');
     await waitFor(() => expect(live.ctx.markdownSource).toContain('Edited.'));
     const saved = live.ctx.markdownSource.split('\n');

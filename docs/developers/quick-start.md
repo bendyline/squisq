@@ -43,7 +43,7 @@ Three weeks of dives along the north harbor, from the breakwater to the fuel doc
 ```
 
 Each heading becomes a block. `{[statHighlight]}` and `{[quote]}` choose those blocks' templates;
-the unannotated "Next steps" section is a list, so Squisq picks the list template on its own (see
+the unannotated "Next steps" section is a list whose heading names steps, so Squisq picks the process template on its own (see
 [automatic templates](../guide/markup.md#automatic-templates)). The `squisq-theme` frontmatter key
 selects a built-in [theme](concepts/themes.md).
 
@@ -139,9 +139,8 @@ adds a placeholder clock segment, so the projected document never looks silent.
 
 > [!NOTE]
 > `DocPlayer` also accepts `markdown` directly: `<DocPlayer markdown={report} />`. That shortcut
-> runs only `markdownToDoc`, not `buildPreviewDoc`, so a heading without a tag renders as a
-> heading-only section card and its body text is not shown. Use the projection when you want the
-> slides the editor shows.
+> runs the same steps for a slideshow or a video. Run them yourself when you need the document in
+> between, as here to choose `audioMode`, or want to set the projection's options.
 
 Other props you will reach for: `theme` (a `Theme` object that overrides the document's own),
 `forceViewport` (for example `VIEWPORT_PRESETS.portrait` from `@bendyline/squisq/doc`; by default
@@ -244,8 +243,8 @@ another file — and a target format id, and resolves to the encoded `bytes`, th
 
 The two outputs treat templates differently. The Word file is a semantic document: headings,
 paragraphs, the quote, and a bulleted list, with the tags dropped. The PowerPoint deck is the
-slideshow — the same projection as the player, one slide per block plus a cover slide, drawn as
-native shapes and text boxes. To go the other way, pass the bytes of a `.docx`, `.pptx`, `.pdf`,
+slideshow — the same projection as the player, one slide per block with the opening section drawn as
+the cover, in native shapes and text boxes. To go the other way, pass the bytes of a `.docx`, `.pptx`, `.pdf`,
 `.xlsx`, `.csv`, or `.html` file as `{ kind: 'bytes', data, filename }` and ask for `'md'`.
 
 ## Next steps

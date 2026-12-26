@@ -78,8 +78,6 @@ ${dual.cameraTag}
         ' data-squisq-video-clip-end="12.4"' +
         ' data-squisq-video-group="rec-screen-20260721-101500"></video>',
     );
-    expect(dual.cameraTag).not.toContain('data-squisq-video-start-at');
-    expect(dual.cameraTag).not.toContain('data-squisq-video-clip-start');
     expect(dual.cameraAttrs.startAt).toBeUndefined();
     expect(dual.cameraAttrs.clipStart).toBeUndefined();
   });

@@ -5,6 +5,7 @@ import Text from '@tiptap/extension-text';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import StarterKit from '@tiptap/starter-kit';
+import { NodeSelection } from '@tiptap/pm/state';
 import Table from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
@@ -21,12 +22,10 @@ import {
   squisqMediaNode,
   type SquisqMediaDragPayload,
 } from '../mediaDragMime';
-import {
-  asOwnParagraph,
-  insertMediaReference,
-  insertVideoEmbedReference,
-  type MediaInsertionTarget,
-} from '../mediaInsertion';
+import { asOwnParagraph, insertMediaReference, insertVideoEmbedReference } from '../mediaInsertion';
+import { pasteVideoEmbedCode } from '../videoEmbed/videoEmbedPaste';
+import { insertTopLevelNodes } from '../wysiwygImageUpload';
+import { fakeMonaco, wysiwygTarget } from './mediaInsertionTargets';
 
 const video: SquisqMediaDragPayload = {
   name: 'media/clip.mp4',
@@ -127,15 +126,6 @@ function makeEditor() {
   });
 }
 
-function wysiwygTarget(editor: Editor): MediaInsertionTarget {
-  return {
-    activeView: 'wysiwyg',
-    tiptapEditor: editor,
-    monacoEditor: null,
-    appendMarkdown: vi.fn(),
-  };
-}
-
 describe('insertMediaReference — Write view', () => {
   it('inserts a video as a player that serializes to the recorder tag', () => {
     const editor = makeEditor();
@@ -175,6 +165,16 @@ describe('insertMediaReference — Write view', () => {
     editor.destroy();
     expect(text).toContain('"text":"brief"');
     expect(text).toContain('"href":"media/brief.pdf"');
+  });
+
+  it('goes after a selected picture, not to the end of the document', () => {
+    const editor = makeEditor();
+    editor.commands.setContent('<img src="first.png"><p>One</p><p>Two</p>');
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
+    insertMediaReference(wysiwygTarget(editor), image);
+    const blocks = (editor.getJSON().content ?? []).map((node) => node.type);
+    editor.destroy();
+    expect(blocks.slice(0, 2)).toEqual(['image', 'image']);
   });
 });
 
@@ -241,46 +241,16 @@ describe('insertMediaReference — typing straight after', () => {
   });
 });
 
-/** Just enough of a Monaco editor for an insertion over `lines`. */
-function fakeMonaco(lines: string[], line: number, column: number) {
-  const edits: string[] = [];
-  const selection = {
-    startLineNumber: line,
-    startColumn: column,
-    endLineNumber: line,
-    endColumn: column,
-  };
-  const monaco = {
-    getSelection: () => selection,
-    getModel: () => ({
-      getLineContent: (n: number) => lines[n - 1] ?? '',
-      getLineCount: () => lines.length,
-    }),
-    executeEdits: (_source: string, ops: Array<{ text: string }>) => {
-      edits.push(...ops.map((op) => op.text));
-      return true;
-    },
-    focus: () => undefined,
-  };
-  return { monaco: monaco as unknown as MediaInsertionTarget['monacoEditor'], edits };
-}
-
 describe('insertMediaReference — Source view', () => {
   it('writes a player tag as its own paragraph', () => {
-    const { monaco, edits } = fakeMonaco(['Intro text', 'More prose'], 1, 11);
-    insertMediaReference(
-      { activeView: 'raw', tiptapEditor: null, monacoEditor: monaco, appendMarkdown: vi.fn() },
-      video,
-    );
+    const { target, edits } = fakeMonaco(['Intro text', 'More prose'], 1, 11);
+    insertMediaReference(target, video);
     expect(edits).toEqual([`\n\n${buildSquisqMediaReference(video)}\n`]);
   });
 
   it('writes an image inline at the caret', () => {
-    const { monaco, edits } = fakeMonaco(['Intro text'], 1, 11);
-    insertMediaReference(
-      { activeView: 'raw', tiptapEditor: null, monacoEditor: monaco, appendMarkdown: vi.fn() },
-      image,
-    );
+    const { target, edits } = fakeMonaco(['Intro text'], 1, 11);
+    insertMediaReference(target, image);
     expect(edits).toEqual(['![party](media/party.gif)']);
   });
 });
@@ -297,7 +267,19 @@ describe('insertMediaReference — no live editor', () => {
 });
 
 describe('insertMediaReference — after a chart title', () => {
-  it('lands after the chart’s data table, never between the title and its data', () => {
+  const insertVideo = (editor: Editor) =>
+    insertTopLevelNodes(editor.view, [editor.schema.nodes.video.create({ src: 'clip.mp4' })]);
+  const pasteEmbed = (editor: Editor) =>
+    pasteVideoEmbedCode(
+      editor.view,
+      '<iframe src="https://player.vimeo.com/video/76979871"></iframe>',
+    );
+
+  it.each([
+    ['an image', 'image', (editor: Editor) => insertMediaReference(wysiwygTarget(editor), image)],
+    ['a dropped player', 'video', insertVideo],
+    ['pasted embed code', 'paragraph', pasteEmbed],
+  ])('puts %s after the chart’s data table, never between title and data', (_name, type, add) => {
     const chart = '## Revenue {[barChart]}\n\n| Q | Sales |\n| --- | --- |\n| Q1 | 4 |';
     const editor = new Editor({
       extensions: [
@@ -308,6 +290,8 @@ describe('insertMediaReference — after a chart title', () => {
         AlignedTableCell,
         AlignedTableHeader,
         Image.configure({ inline: false }),
+        Link,
+        TiptapVideo,
       ],
       content: markdownToTiptap(`${chart}\n\nAfter.`),
     });
@@ -315,9 +299,9 @@ describe('insertMediaReference — after a chart title', () => {
     editor.commands.setTextSelection(4);
     expect(editor.state.selection.$from.parent.type.name).toBe('heading');
 
-    insertMediaReference(wysiwygTarget(editor), image);
+    add(editor);
     const types = (editor.getJSON().content ?? []).map((node) => node.type);
-    expect(types.slice(0, 3)).toEqual(['heading', 'table', 'image']);
+    expect(types.slice(0, 3)).toEqual(['heading', 'table', type]);
     // The chart's data still follows its title directly.
     expect(tiptapToMarkdown(editor.getHTML())).toContain('{[barChart]}\n\n| Q');
     editor.destroy();

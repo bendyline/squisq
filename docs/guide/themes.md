@@ -10,7 +10,7 @@ animations, slide transitions, background atmosphere, and the art direction of i
 [Page view](page-mode.md). Your Markdown never mentions a color or a font. Change the theme and
 every block changes with it.
 
-Here is one block in the default **Standard** theme:
+Here is one block in the default **Standard Light** theme:
 
 ```markdown preview
 ## Morning at the north pier {[leftFeature]}
@@ -57,7 +57,7 @@ The first boats leave at 5:40, and by seven the pier is quiet again except for t
 theme-list
 ```
 
-**Standard** is the default: system fonts only, black on white, and deliberately calm motion.
+**Standard Light** is the default: system fonts only, black on white, and deliberately calm motion.
 **Standard Dark** is the same design on a dark ground.
 
 ## What a theme controls
@@ -95,15 +95,15 @@ squisq-theme: documentary
 - Write the id exactly as listed above — lowercase, with hyphens (`morning-light`, `tech-dark`).
   The editor also understands `Morning Light` and fixes it up, but exports and other apps match
   the id exactly.
-- An id that matches nothing renders in Standard.
+- An id that matches nothing renders in Standard Light.
 - Older documents may use `themeId:` or `theme:` instead. Both still work; when several are
   present, `squisq-theme` wins, then `themeId`, then `theme`. When you pick a theme in the
   editor it writes `squisq-theme` and removes the older keys.
-- Choosing Standard removes the key altogether, since Standard is what a document gets anyway.
+- Choosing Standard Light removes the key altogether, since it is what a document gets anyway.
 
 An app that embeds the editor can set its own default theme for documents that name none. The
 picker then lists it as **Default (theme name)**; choosing that entry removes the document's
-theme so it follows the app's default, and choosing any other theme — Standard included —
+theme so it follows the app's default, and choosing any other theme — Standard Light included —
 pins the document to it.
 
 ## Color schemes
@@ -135,8 +135,9 @@ in Bold. A name the active theme doesn't define falls back to that theme's first
 Gezellig and the others, test your blocks in both.
 
 These blocks take a `colorScheme`: `sectionHeader`, `statHighlight`, `comparisonBar`,
-`definitionCard`, `fullBleedQuote`, `transcript`, `dataTable`, every chart, `tree`, `timeline`,
-`diagram`, and `drawing`. `twoColumn` takes `leftColor` and `rightColor`, one scheme for each
+`definitionCard`, `fullBleedQuote`, `transcript`, `insight`, `keyPoint`, `list`, `compare`,
+`groups`, `pairs`, `cards`, `process`, `cycle`, `layers`, `stats`, `pyramid`, `funnel`, `hub`,
+`venn`, `matrix`, `dataTable`, every chart, `tree`, `timeline`, `diagram`, and `drawing`. `twoColumn` takes `leftColor` and `rightColor`, one scheme for each
 half. Each block's page in the [block gallery](../blocks/index.md) lists its parameters.
 
 Themes use their schemes on their own, too: [Page view](page-mode.md) rotates them across
@@ -152,13 +153,16 @@ Themes decide how a slideshow moves:
 - **Transitions.** Each theme has a default transition between slides — a fade, a dissolve, or,
   in Magazine, a slide to the left. The first slide never transitions in. A heading's own
   `transition=` [setting](tags.md#block-settings) overrides the theme's.
+- **Counting numbers.** In Bold, Cinematic, Documentary, Tech Dark, and Warm Earth, the number of a
+  [statistic](../blocks/statHighlight.md) counts up from zero when its slide appears.
 - **Ambient motion.** Bold, Cinematic, Documentary, Magazine, Tech Dark, and Warm Earth give
   full-bleed background images a slow, gentle drift (a Ken Burns move) when the image has no
-  animation of its own. Standard, Standard Dark, Minimalist, Morning Light, and Gezellig keep
+  animation of its own. Standard Light, Standard Dark, Minimalist, Morning Light, and Gezellig keep
   images still.
 
 When a viewer's device is set to reduce motion, the player stops the slow drifts, zooms, and
-pans in the background. Exported videos keep the theme's motion.
+pans in the background, and a slideshow shows its numbers in full at once. Exported videos keep
+the theme's motion.
 
 ## Custom themes
 
@@ -177,7 +181,9 @@ so you only change what you need.
      The rest of the palette is derived from them.
    - **Accents** — as many accent colors as you like. Each becomes a color scheme.
    - **Typography** — heading and body fonts.
-   - **Style** — border radius, animation speed, text shadow, contrast, and image grade.
+   - **Style** — border radius, animation speed, text shadow, contrast (how far the tertiary color
+     stands off the primary), and image grade (the base theme's until you choose one; **none**
+     turns it off).
 3. Save it:
    - **Save to document** writes the theme into the document's frontmatter and makes it the
      active theme. Anyone who opens the file sees it, and exports use it like any built-in
@@ -203,8 +209,9 @@ The designer's **Import from file** section takes a Word, PowerPoint, or Excel f
 draft, and you can adjust them before saving.
 
 A PowerPoint file brings its slide layouts too: distinctive layouts become
-[custom templates](custom-templates.md) that are saved into the document along with the theme.
-Saving to the library keeps only the theme.
+[custom templates](custom-templates.md) that are saved into the document along with the theme. A
+layout whose name the document already uses gets a number, such as `pptx-two-content-2`, so the
+one you have stays as it is. Saving to the library keeps only the theme.
 
 Opening a PowerPoint file as a document does this automatically; see
 [Import and export](import-export.md).
@@ -223,22 +230,25 @@ squisq-custom-themes: {"custom-harbor-authority":{"schemaVersion":"1","id":"cust
 ```
 
 The value above is shortened; a real one is a complete theme, typically a couple of thousand
-characters, and the designer writes it for you. A document can carry several custom themes;
+characters, and the designer writes it for you. Settings you add to it by hand stay when you save
+the theme in the designer again. A document can carry several custom themes;
 only the one `squisq-theme` names is active. A theme that is missing a required part is ignored
-and the document falls back to Standard. Ids the designer creates start with `custom-`.
+and the document falls back to Standard Light; it stays in the file when you save another theme. Ids the
+designer creates start with `custom-` and follow the name. When another theme already has the id,
+the new one ends in a number, such as `custom-harbor-authority-2`.
 
 ## Themes in exports
 
 Every export uses the document's theme, so a file looks like the preview:
 
-| Export                         | What the theme sets                                                            |
-| ------------------------------ | ------------------------------------------------------------------------------ |
-| Video, images, HTML slideshows | Everything — the same rendering as the preview                                 |
-| Plain HTML                     | The theme's fonts and colors                                                   |
-| PowerPoint                     | Slide colors and backgrounds, fonts, and the deck's own theme colors and fonts |
-| Word                           | Fonts, and the primary color on headings                                       |
-| PDF                            | Heading, text, and link colors (on white paper); PDFs use standard fonts       |
-| EPUB                           | The e-book's stylesheet                                                        |
+| Export                         | What the theme sets                                                                                |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Video, images, HTML slideshows | Everything — the same rendering as the preview                                                     |
+| Plain HTML                     | The theme's fonts and colors                                                                       |
+| PowerPoint                     | Slide colors and backgrounds, fonts, and the deck's own theme colors and fonts                     |
+| Word                           | Fonts, heading, text and alert colors, and a light theme's page tint; a dark theme prints on white |
+| PDF                            | Heading, text, and link colors (on white paper); PDFs use standard fonts                           |
+| EPUB                           | The e-book's stylesheet                                                                            |
 
 From the command line, `--theme <id>` renders an export in another theme without changing the
 document. See [Import and export](import-export.md) and the [command line](cli.md).

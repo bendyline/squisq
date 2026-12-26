@@ -59,6 +59,7 @@ export class ImageEditVersionManager {
     options: RevertImageEditOptions = {},
   ): Promise<RevertImageEditResult> {
     return revertToImageEditVersion(this.container, version, {
+      basename: this.basename,
       stateFilename: this.stateFilename,
       ...options,
     });

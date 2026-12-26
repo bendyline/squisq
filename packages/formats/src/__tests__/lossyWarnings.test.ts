@@ -2,14 +2,16 @@
  * Tests for the registry's consolidated lossy-path warnings, all surfaced
  * through `ConversionResult.warnings`:
  *  - xlsx export drops non-table content (tables-only fidelity)
- *  - PDF import does not report the retired Node/canvas degradation
- *  - transform → markdown produces blocks that don't round-trip
+ *  - transform → markdown: slides are written out; a block with no words is reported
  */
 
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { MemoryContentContainer } from '@bendyline/squisq/storage';
-import type { MarkdownDocument } from '@bendyline/squisq/markdown';
-import { convert, defaultRegistry } from '../registry/index';
+import { describe, it, expect } from 'vitest';
+import JSZip from 'jszip';
+import { markdownToDoc } from '@bendyline/squisq/doc';
+import { parseMarkdown, type MarkdownDocument } from '@bendyline/squisq/markdown';
+import type { Block } from '@bendyline/squisq/schemas';
+import { applyTransform, getTransformStyleIds } from '@bendyline/squisq/transform';
+import { convert } from '../registry/index';
 
 // ── shared Markdown exporter capability profiles ───────────────────
 
@@ -34,6 +36,7 @@ describe('Markdown exporters warn about unsupported AST extensions', () => {
         name: 'spoiler',
         children: [{ type: 'paragraph', children: [{ type: 'text', value: 'The end' }] }],
       },
+      { type: 'leafDirective', name: 'toc', children: [{ type: 'text', value: 'Contents' }] },
     ],
   };
 
@@ -41,8 +44,40 @@ describe('Markdown exporters warn about unsupported AST extensions', () => {
     const result = await convert({ kind: 'markdown', markdown: extendedMarkdown }, 'docx');
     const warning = result.warnings.find((item) => /unsupported Markdown node/i.test(item));
 
-    expect(warning).toMatch(/mention \(1\)/);
-    expect(warning).toMatch(/containerDirective \(1\)/);
+    expect(warning).toMatch(/omitted 1 .*: leafDirective \(1\)\./);
+  });
+
+  it.each(['docx', 'epub', 'pdf'])('%s keeps the words it does not warn about', async (to) => {
+    const markdown =
+      'Ask @[Ada](user:42) about [the guide][g].\n\n:::spoiler\nThe end\n:::\n\n[g]: https://x.test\n';
+    const { bytes, warnings } = await convert({ kind: 'markdown', markdown }, to);
+    let text: string;
+    if (to === 'pdf') {
+      const back = await convert({ kind: 'bytes', data: bytes, filename: 'a.pdf' }, 'md');
+      text = new TextDecoder().decode(back.bytes);
+    } else {
+      const zip = await JSZip.loadAsync(bytes);
+      const parts = Object.keys(zip.files).filter((name) => /\.x(?:ht)?ml$/.test(name));
+      const xml = await Promise.all(parts.map((name) => zip.file(name)!.async('string')));
+      text = xml.join('').replace(/<[^>]+>/g, '');
+    }
+    for (const words of ['@Ada', 'the guide', 'The end']) expect(text).toContain(words);
+    expect(warnings).toEqual([]);
+  });
+
+  it.each(['docx', 'epub', 'pdf', 'pptx'])(
+    '%s does not call what it draws left out: a footnote, an icon, an inline directive',
+    async (to) => {
+      const markdown = 'Text[^a] {[github]} and :abbr[hello].\n\n[^a]: A\n';
+      expect((await convert({ kind: 'markdown', markdown }, to)).warnings).toEqual([]);
+    },
+  );
+
+  it.each(['pdf', 'pptx'])('%s names a leaf directive only when it has no words', async (to) => {
+    const warnings = async (markdown: string) =>
+      (await convert({ kind: 'markdown', markdown }, to)).warnings;
+    expect(await warnings('::repo[Repo name]\n')).toEqual([]);
+    expect(await warnings('::toc\n')).toEqual([expect.stringContaining('leafDirective (1)')]);
   });
 
   it('does not warn for the supported Markdown subset', async () => {
@@ -50,8 +85,6 @@ describe('Markdown exporters warn about unsupported AST extensions', () => {
     expect(result.warnings.some((item) => /unsupported Markdown node/i.test(item))).toBe(false);
   });
 });
-
-// ── xlsx: tables-only fidelity ──────────────────────────────────────
 
 describe('xlsx export warns about omitted non-table content', () => {
   it('warns when prose / lists accompany the table(s)', async () => {
@@ -68,54 +101,34 @@ describe('xlsx export warns about omitted non-table content', () => {
     const result = await convert({ kind: 'markdown', markdown: md }, 'xlsx');
     expect(result.warnings.some((w) => /tables-only/i.test(w))).toBe(false);
   });
-});
 
-// ── pdf: Node image extraction no longer depends on DOM canvas ─────
+  it('counts what stands beside a table in a quote, but not the table', async () => {
+    const table = '> | A |\n> | - |\n> | x |\n';
+    const alone = await convert({ kind: 'markdown', markdown: table }, 'xlsx');
+    expect(alone.warnings).toEqual([]);
 
-describe('pdf import warning behavior across runtimes', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  /** A pdf definition whose importContainer is stubbed (avoids pdfjs/canvas). */
-  function registryWithStubPdf() {
-    const registry = defaultRegistry();
-    registry.register({
-      ...registry.get('pdf')!,
-      async importContainer() {
-        const c = new MemoryContentContainer();
-        await c.writeDocument('# From PDF\n\nBody.');
-        return c;
-      },
-    });
-    return registry;
-  }
-
-  const pdfBytes = new TextEncoder().encode('%PDF-1.4\n%mock\n');
-
-  it('does not report skipped images when document is undefined', async () => {
-    vi.stubGlobal('document', undefined);
-    const registry = registryWithStubPdf();
-    const result = await convert({ kind: 'bytes', data: pdfBytes, filename: 'x.pdf' }, 'md', {
-      from: 'pdf',
-      registry,
-    });
-    expect(result.warnings.some((w) => /embedded images were skipped/i.test(w))).toBe(false);
-  });
-
-  it('does not warn when a DOM is present (jsdom default)', async () => {
-    const registry = registryWithStubPdf();
-    const result = await convert({ kind: 'bytes', data: pdfBytes, filename: 'x.pdf' }, 'md', {
-      from: 'pdf',
-      registry,
-    });
-    expect(result.warnings.some((w) => /embedded images were skipped/i.test(w))).toBe(false);
+    const withText = await convert({ kind: 'markdown', markdown: `> Note.\n>\n${table}` }, 'xlsx');
+    expect(withText.warnings.find((w) => /tables-only/i.test(w))).toMatch(/1 non-table block/);
   });
 });
 
-// ── transform → markdown round-trip loss ────────────────────────────
+describe('csv export warns about the tables it leaves out', () => {
+  const table = '| A |\n| - |\n| x |\n';
+  const quoted = '> | B |\n> | - |\n> | y |\n';
 
-describe('transform-to-markdown export warns about non-round-tripping blocks', () => {
+  it('finds a table inside a quote', async () => {
+    const result = await convert({ kind: 'markdown', markdown: quoted }, 'csv');
+    expect(new TextDecoder().decode(result.bytes)).toContain('y');
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('counts tables inside containers', async () => {
+    const result = await convert({ kind: 'markdown', markdown: `${table}\n${quoted}` }, 'csv');
+    expect(result.warnings.some((w) => w.includes('has 2 tables'))).toBe(true);
+  });
+});
+
+describe('a transformed document in a format made of text', () => {
   const CONTENT_MD = `# Big Title
 
 An intro paragraph with plenty of words so the transform has real content.
@@ -132,10 +145,57 @@ Revenue grew by 45% last quarter across every region and product line worldwide.
 | Users | 1000 |
 `;
 
-  it('warns when a transform reshapes into template blocks that markdown can’t hold', async () => {
-    const result = await convert({ kind: 'markdown', markdown: CONTENT_MD }, 'md', {
-      transformStyle: 'magazine',
+  const asText = async (markdown: string, to: string, transformStyle: string) => {
+    const { bytes, warnings } = await convert({ kind: 'markdown', markdown }, to, {
+      transformStyle,
     });
+    if (to === 'md') return { text: new TextDecoder().decode(bytes), warnings };
+    const back = await convert({ kind: 'bytes', data: bytes, filename: `a.${to}` }, 'md');
+    return { text: new TextDecoder().decode(back.bytes), warnings };
+  };
+
+  it.each(getTransformStyleIds())('keeps the title and the statistic in %s', async (style) => {
+    const { text, warnings } = await asText(CONTENT_MD, 'md', style);
+    expect(text).toMatch(/^# Big Title/m);
+    // This style leaves the prose out by design.
+    if (style !== 'headings-and-features') expect(text).toContain('45%');
+    expect(warnings).toEqual([]);
+  });
+
+  it.each(['md', 'docx', 'pdf'])(
+    'writes the highlight that is all of a document to %s',
+    async (to) => {
+      const markdown =
+        '# The Mountain\n\nThe ranger paused at the overlook. "The mountain decides who climbs it," she said quietly.\n';
+      const { text, warnings } = await asText(markdown, to, 'magazine');
+      expect(text).toContain('The Mountain');
+      expect(text).toContain('The mountain decides who climbs it');
+      expect(warnings).toEqual([]);
+    },
+  );
+
+  it('writes each picture the slides show once', async () => {
+    const markdown = ['Freight grew by 45%', 'Fares fell by 12%', 'Repairs rose by 30%']
+      .map((fact, i) => `## Part ${i}\n\n${fact} last year.\n\n![Quay ${i}](quay-${i}.png)\n`)
+      .join('\n');
+    const doc = markdownToDoc(parseMarkdown(markdown));
+    const slides = JSON.stringify(applyTransform(doc, 'magazine').doc.blocks);
+    const { text } = await asText(markdown, 'md', 'magazine');
+    for (const i of [0, 1, 2]) {
+      const picture = `![Quay ${i}](quay-${i}.png)`;
+      expect(text.split(picture)).toHaveLength(slides.includes(`quay-${i}.png`) ? 2 : 1);
+    }
+    expect(text).toContain('![Quay 0](quay-0.png)');
+  });
+
+  it('warns about a block it has no words or picture for', async () => {
+    const doc = markdownToDoc(parseMarkdown(CONTENT_MD));
+    const bare: Block = { id: 'bare', startTime: 0, duration: 5, audioSegment: 0, template: 'map' };
+    const result = await convert(
+      { kind: 'doc', doc: { ...doc, blocks: [...doc.blocks, bare] } },
+      'md',
+      { transformStyle: 'magazine' },
+    );
     expect(result.warnings.some((w) => /round-trip to markdown/i.test(w))).toBe(true);
   });
 

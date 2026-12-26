@@ -9,6 +9,7 @@ import { markdownToDoc } from '../doc/markdownToDoc.js';
 import { parseMarkdown } from '../markdown/parse.js';
 import { materializeLayers } from './materializeTestUtils.js';
 import { materializeBlockLayers } from '../doc/materializeBlockLayers.js';
+import { CHART_CHAR_WIDTH_EM } from '../doc/templates/chart/layout.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
 import { THEMES } from '../schemas/themeLibrary.js';
 import type { DocBlock } from '../schemas/BlockTemplates.js';
@@ -95,6 +96,60 @@ describe('chart templates from markdown tables', () => {
     }
   });
 
+  it.each(['landscape', 'portrait'] as const)(
+    'keeps the value of a negative bar or column off the category names in %s',
+    (orientation) => {
+      const md = '| Region | Change |\n| --- | ---: |\n| Americas | -100 |\n| Europe | 50 |\n';
+      for (const template of ['barChart', 'columnChart']) {
+        const layers = materializeLayers(chartBlock(template, 'showValues=true', md), {
+          viewport: VIEWPORT_PRESETS[orientation],
+        });
+        const box = (id: string) => {
+          const layer = layers.find((l): l is TextLayer => l.id === id && l.type === 'text')!;
+          const { fontSize } = layer.content.style;
+          const [w, h] = [layer.content.text.length * fontSize * CHART_CHAR_WIDTH_EM, fontSize];
+          return { x: Number(layer.position.x), y: Number(layer.position.y), w, h };
+        };
+        const [value, name] = [box('val-0-0'), box('cat-0')];
+        const apart =
+          Math.abs(value.x - name.x) >= (value.w + name.w) / 2 ||
+          Math.abs(value.y - name.y) >= (value.h + name.h) / 2;
+        expect(apart, `${template} ${JSON.stringify([value, name])}`).toBe(true);
+      }
+    },
+  );
+
+  it('prints the values of a bar chart whose stacked= has one series to stack', () => {
+    const layers = materializeLayers(
+      chartBlock('barChart', 'stacked=true showValues=true valueColumns="Q1"'),
+    );
+    expect(layers.filter((l) => l.id.startsWith('val-'))).toHaveLength(3);
+  });
+
+  it('labels every tick with its own value', () => {
+    const ticksOf = (template: string, values: number[]) => {
+      const rows = values.map((value, i) => `| R${i} | ${value} |`).join('\n');
+      const layers = materializeLayers(
+        chartBlock(template, '', `| Row | Value |\n| --- | ---: |\n${rows}\n`),
+      );
+      return texts(layers.filter((l) => l.id.startsWith('tick-')));
+    };
+    expect(ticksOf('lineChart', [10_000, 11_200, 12_000])).toEqual([
+      '10K',
+      '10.5K',
+      '11K',
+      '11.5K',
+      '12K',
+    ]);
+    expect(ticksOf('columnChart', [0.001, 0.002, 0.004])).toEqual([
+      '0',
+      '0.001',
+      '0.002',
+      '0.003',
+      '0.004',
+    ]);
+  });
+
   it('stacked columns partition each category into cumulative segments', () => {
     const layers = materializeLayers(chartBlock('columnChart', 'stacked=true'));
     const marks = shapes(layers, 'mark-');
@@ -113,10 +168,18 @@ describe('chart templates from markdown tables', () => {
       (l): l is PathLayer => l.type === 'path' && l.id.startsWith('mark-'),
     );
     expect(slices).toHaveLength(3);
-    for (const slice of slices) {
-      expect(slice.content.d.length).toBeGreaterThan(0);
-      expect(slice.content.d.endsWith('Z')).toBe(true);
-    }
+    // Clockwise degrees from the top where each wedge starts and ends.
+    const angles = slices.map(({ content }) => {
+      const [cx, cy, x1, y1, , , , , , x2, y2] = content.d.match(/-?[\d.]+/g)!.map(Number);
+      const from = (x: number, y: number) =>
+        (Math.atan2(x - cx, cy - y) * (180 / Math.PI) + 360) % 360;
+      return [from(x1, y1), from(x2, y2)];
+    });
+    const east = (1200 / 2900) * 360;
+    const south = (2100 / 2900) * 360;
+    [0, east, east, south, south, 0].forEach((expected, i) => {
+      expect(angles.flat()[i]).toBeCloseTo(expected, 1);
+    });
     // Distinct slice colors from the theme rotation.
     const fills = new Set(slices.map((s) => s.content.fill));
     expect(fills.size).toBe(3);
@@ -194,6 +257,9 @@ describe('chart templates from markdown tables', () => {
     expect(table).toBeDefined();
     expect(table!.content.headers).toEqual(['Region', 'Q1', 'Q2']);
     expect(table!.content.rows).toHaveLength(3);
+    // Four rows of 2.4em, the header's 2px rule, two row rules and the 1px frame.
+    const { fontSize } = table!.content.style;
+    expect(Number(table!.position.height)).toBeGreaterThanOrEqual(4 * fontSize * 2.4 + 2 + 2 + 2);
     // The table band sits below every chart mark.
     const tableTop = Number(table!.position.y);
     for (const mark of shapes(layers, 'mark-')) {
@@ -271,6 +337,7 @@ describe('chart template fallback', () => {
 `;
     const layers = materializeLayers(chartBlock('pieChart', '', md));
     expect(layers.some((l) => l.type === 'path')).toBe(false);
+    expect(texts(layers).some((t) => t.includes('-5'))).toBe(true);
   });
 });
 

@@ -15,7 +15,6 @@ import {
   type Theme,
   type SurfaceScheme,
 } from '@bendyline/squisq/schemas';
-import type { SquisqAnnotatedSchema } from '@bendyline/squisq/jsonForm';
 import { JSON_EDITOR_SAMPLES, type JsonEditorSample } from './jsonEditorSamples';
 
 const sampleKeys = Object.keys(JSON_EDITOR_SAMPLES);
@@ -149,7 +148,7 @@ export function JsonEditorDemo({ colorScheme }: JsonEditorDemoProps) {
           <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
             <h3 style={{ margin: '0 0 8px 0', fontSize: 13, opacity: 0.7 }}>Editor</h3>
             <JsonEditor
-              schema={sample.schema as SquisqAnnotatedSchema}
+              schema={sample.schema}
               value={value}
               onChange={setValue}
               theme={theme}
@@ -167,12 +166,7 @@ export function JsonEditorDemo({ colorScheme }: JsonEditorDemoProps) {
             }}
           >
             <h3 style={{ margin: '0 0 8px 0', fontSize: 13, opacity: 0.7 }}>Viewer</h3>
-            <JsonView
-              schema={sample.schema as SquisqAnnotatedSchema}
-              value={value}
-              theme={theme}
-              surface={surfaceProp}
-            />
+            <JsonView schema={sample.schema} value={value} theme={theme} surface={surfaceProp} />
           </div>
         ) : null}
       </div>

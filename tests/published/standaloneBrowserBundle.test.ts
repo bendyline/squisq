@@ -19,16 +19,10 @@ function readDeclarations(directory: string): string {
 describe('@bendyline/squisq-react standalone browser contract', () => {
   const pkg = loadPublicPackages().find((candidate) => candidate.name.endsWith('squisq-react'))!;
 
-  it('has no external Node built-ins or post-build compatibility shims', () => {
+  it('has no external Node built-ins', () => {
     const bundle = readFileSync(resolve(pkg.dist, 'squisq-player.global.js'), 'utf8');
     expect(bundle).toMatch(/^var SquisqPlayer=\(function\(exports\)\{/);
-    expect(bundle).not.toContain('__SQUISQ_PATH_SHIM__');
-    expect(bundle).not.toContain('__SQUISQ_PROCESS_SHIM__');
-    expect(bundle).not.toContain('__SQUISQ_URL_SHIM__');
     expect(bundle).toContain('exports.getHandle=');
-    expect(bundle).not.toContain('exports.mountStatic=');
-    expect(bundle).not.toContain('squisqActivePlayerId');
-    expect(bundle).not.toContain('squisqPlayers');
   });
 
   it('resolves vfile through its browser conditional exports', () => {

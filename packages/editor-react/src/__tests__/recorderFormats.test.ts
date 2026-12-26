@@ -235,6 +235,12 @@ describe('resolveFormat', () => {
     expect(fmt.mimeType).toBe('audio/webm');
   });
 
+  it('treats an empty preferred MIME as no preference', () => {
+    installMediaRecorderStub(['video/mp4;codecs=avc1.42E01E,mp4a.40.2']);
+    expect(resolveFormat('video', '')).toEqual(resolveFormat('video'));
+    expect(resolveFormat('video', '').extension).toBe('.mp4');
+  });
+
   it('returns an empty MIME with a .webm extension fallback when nothing matches', () => {
     installMediaRecorderStub([]);
     const fmt = resolveFormat('video');
@@ -293,8 +299,6 @@ describe('buildFilename', () => {
 
   it('falls back to a timestamped name when no basename is supplied', () => {
     const name = buildFilename('audio', '.webm');
-    expect(name.startsWith('narration-')).toBe(true);
-    expect(name.endsWith('.webm')).toBe(true);
     // Format is narration-YYYYMMDD-HHMMSS.webm — 15 chars after the prefix.
     expect(name).toMatch(/^narration-\d{8}-\d{6}\.webm$/);
   });

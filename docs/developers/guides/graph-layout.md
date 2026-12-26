@@ -140,6 +140,8 @@ toward, in on the side it comes from.
 - `portSharing: 'container'` gives one port per side, so every node inside shows a single line toward
   the way out.
 
+Edges drawn against the flow take a port of their own under either setting.
+
 ### Character grids
 
 With `integerCoordinates: true`, size nodes in character cells and set spacings in cells too. This is
@@ -419,8 +421,9 @@ Every color is a CSS custom property with a light fallback, set on any ancestor:
 `--squisq-graph-bg`, `--squisq-graph-node-bg`, `--squisq-graph-node-border`,
 `--squisq-graph-text`, `--squisq-graph-muted`, `--squisq-graph-edge`,
 `--squisq-graph-container-bg`, `--squisq-graph-container-border`, `--squisq-graph-badge-bg`,
-`--squisq-graph-focus`, and `--squisq-graph-tone-<tone>`. The viewer renders its own stylesheet, so
-there is no CSS file to import.
+`--squisq-graph-focus`, `--squisq-graph-selected`, `--squisq-graph-controls-bg` (the zoom buttons'
+bar), and `--squisq-graph-tone-<tone>`. The viewer renders its own stylesheet, so there is no CSS
+file to import.
 
 Panning, zooming, hovering and selecting never re-render the drawing. Above `GRAPH_VIEW_CULL_AT`
 (600) nodes, only what is near the screen is drawn, and labels, details and badges drop out as the

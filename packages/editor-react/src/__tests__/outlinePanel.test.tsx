@@ -1,19 +1,9 @@
-import { describe, expect, it, beforeAll, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { OutlinePanel, OUTLINE_RESPONSIVE_WIDTH } from '../OutlinePanel';
-
-// jsdom lacks ResizeObserver — the pane wires one up to track the editor's
-// page edge. A no-op shim is enough for the rendering tests below.
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    globalThis.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  }
-});
+import { mountWriteView } from './mountWriteView';
+import './resizeObserverStub';
 
 function renderOutline(markdown: string) {
   return render(
@@ -131,6 +121,17 @@ describe('OutlinePanel', () => {
     expect(chip!.textContent).toContain('Title');
   });
 
+  it('names a custom type of the document by its label', async () => {
+    const templates =
+      '{"team-card":{"lb":"Team profile","ly":[{"id":"t","ty":"text","po":{"x":"6%","y":"24%","wd":"42%"},"ct":{"tx":"{title}","sy":{"fz":76,"cl":"#000000"}}}]}}';
+    const { container } = renderOutline(
+      `---\nsquisq-custom-templates: ${templates}\n---\n\n# Us {[team-card]}\n\n## More {[teem-card]}\n`,
+    );
+    await screen.findByTestId('outline-panel');
+    const chips = [...container.querySelectorAll('.squisq-outline-template-chip')];
+    expect(chips.map((chip) => chip.textContent)).toEqual(['Team profile']);
+  });
+
   it('keeps outline controls mounted across body-only parses and uses current heading lines', async () => {
     const source = '# Alpha\n\nAlpha body.\n\n# Bravo\n\nBravo body.\n';
     const { container } = render(
@@ -174,17 +175,7 @@ describe('OutlinePanel', () => {
     const bravo = await screen.findByRole('button', { name: 'Bravo' });
     const bravoWrap = bravo.closest<HTMLElement>('.squisq-outline-row-wrap');
     expect(bravoWrap).not.toBeNull();
-    vi.spyOn(bravoWrap!, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      right: 200,
-      bottom: 20,
-      left: 0,
-      width: 200,
-      height: 20,
-      toJSON: () => ({}),
-    });
+    vi.spyOn(bravoWrap!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 20));
     const transfer = makeDataTransfer();
 
     fireEvent.dragStart(alpha, { dataTransfer: transfer });
@@ -207,6 +198,26 @@ describe('OutlinePanel', () => {
       );
       expect(labels).toEqual(['Bravo', 'Alpha']);
     });
+  });
+
+  it('goes to and highlights the right section when text precedes the first heading', async () => {
+    const source = 'Intro text.\n\n# Alpha\n\na\n\n> # Quoted\n\n# Bravo\n\nb\n';
+    const { editor } = await mountWriteView(source, { children: <OutlinePanel /> });
+    const scrolledTo: (string | null)[] = [];
+    // jsdom has no layout to scroll.
+    Element.prototype.scrollIntoView = function scroll(this: Element) {
+      scrolledTo.push(this.textContent);
+    };
+    for (const name of ['Alpha', 'Bravo', '(untitled)'])
+      fireEvent.click(await screen.findByRole('button', { name }));
+    expect(scrolledTo).toEqual(['Alpha', 'Bravo', 'Intro text.']);
+
+    const activeRow = () =>
+      document.querySelector('.squisq-outline-row--current')?.textContent?.trim() ?? null;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.text === 'a') act(() => void editor.commands.setTextSelection(pos));
+    });
+    expect(activeRow()).toBe('Alpha');
   });
 
   it('disables outline mutations in read-only mode', async () => {

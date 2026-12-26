@@ -1,15 +1,12 @@
 /**
  * WinAnsi text safety for PDF export.
  *
- * PDF export embeds only the 14 standard PDF fonts, which pdf-lib encodes with
- * WinAnsi (CP1252). `drawText` / `widthOfTextAtSize` THROW on any code point
- * outside that repertoire — so a single emoji, CJK glyph, Cyrillic letter or
- * even a literal tab anywhere in the document failed the entire conversion.
- *
- * This module makes the text boundary total: unsupported characters are
+ * pdf-lib encodes the 14 standard PDF fonts with WinAnsi (CP1252), and
+ * `drawText` / `widthOfTextAtSize` THROW on any code point outside it, a tab
+ * included. What no embedded Unicode font draws (`unicodeText.ts`) ends here:
  * transliterated where a sensible ASCII rendering exists, and replaced with a
- * deterministic `?` otherwise, so export SUCCEEDS with degraded text. Callers
- * are told once that substitution happened.
+ * deterministic `?` otherwise. Callers are told once that substitution
+ * happened.
  *
  * Scope note: characters WinAnsi *can* encode are passed through untouched.
  * Empirically (see `winAnsi.test.ts`, which asserts the predicate against
@@ -73,9 +70,8 @@ export const WINANSI_REPLACEMENT = '?';
  * no, so nothing here can degrade text that already renders correctly.
  */
 const TRANSLITERATIONS: ReadonlyMap<number, string> = new Map([
-  // ── Whitespace & invisibles ──
-  // A tab keeps its visual width (code fences are the common case); every
-  // other control/format character collapses to a space or disappears.
+  // ── Whitespace ──
+  // A tab keeps its visual width (code fences are the common case).
   [0x0009, '    '], // tab
   [0x000a, ' '], // line feed
   [0x000b, ' '], // vertical tab
@@ -84,6 +80,7 @@ const TRANSLITERATIONS: ReadonlyMap<number, string> = new Map([
   [0x0085, ' '], // next line
   [0x2028, ' '], // line separator
   [0x2029, ' '], // paragraph separator
+  [0x1680, ' '], // ogham space mark
   [0x2000, ' '], // en quad
   [0x2001, ' '], // em quad
   [0x2002, ' '], // en space
@@ -98,11 +95,6 @@ const TRANSLITERATIONS: ReadonlyMap<number, string> = new Map([
   [0x202f, ' '], // narrow no-break space
   [0x205f, ' '], // medium mathematical space
   [0x3000, ' '], // ideographic space
-  [0x200b, ''], // zero-width space
-  [0x200c, ''], // zero-width non-joiner
-  [0x200d, ''], // zero-width joiner
-  [0x2060, ''], // word joiner
-  [0xfeff, ''], // zero-width no-break space / BOM
 
   // ── Dashes & hyphens (en/em dash ARE encodable and stay verbatim) ──
   [0x2010, '-'], // hyphen
@@ -166,25 +158,19 @@ const TRANSLITERATIONS: ReadonlyMap<number, string> = new Map([
 ]);
 
 /**
- * Code points whose substitution is layout-only, never information loss — a
- * tab in a code fence must not trip the "characters were substituted" warning.
+ * Controls, separators, and what a font shows nothing for: direction marks,
+ * joiners, variation selectors, interlinear annotation marks.
  */
-const WHITESPACE_LIKE: ReadonlySet<number> = new Set([
-  0x0009, 0x000a, 0x000b, 0x000c, 0x000d, 0x0085, 0x2028, 0x2029, 0x2000, 0x2001, 0x2002, 0x2003,
-  0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000, 0x200b, 0x200c,
-  0x200d, 0x2060, 0xfeff,
-]);
-
-/** Control, format, line, paragraph and space separators. */
-const INVISIBLE_OR_SPACE = /^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}]$/u;
+const INVISIBLE_OR_SPACE = /^[\p{Cc}\p{Z}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]$/u;
 
 /**
- * Whether `codePoint` is a control, format or space character. These are
- * never drawn as glyphs — the sanitizer turns them into spaces or drops them —
- * even where an embedded Unicode font has something to draw for them.
+ * Whether `codePoint` is a control, format or space character. These go to the
+ * sanitizer, even where an embedded Unicode font has something to draw for
+ * them. It turns them into spaces or drops them, which is layout only: a tab
+ * in a code fence must not trip the "characters were substituted" warning.
  */
 export function isInvisibleOrSpace(codePoint: number): boolean {
-  return WHITESPACE_LIKE.has(codePoint) || INVISIBLE_OR_SPACE.test(String.fromCodePoint(codePoint));
+  return INVISIBLE_OR_SPACE.test(String.fromCodePoint(codePoint));
 }
 
 const MAX_SAMPLES = 5;
@@ -240,10 +226,13 @@ export function sanitizeWinAnsi(input: string): WinAnsiSanitizeResult {
       continue;
     }
 
+    if (isInvisibleOrSpace(cp)) {
+      out += TRANSLITERATIONS.get(cp) ?? '';
+      continue;
+    }
+
     const mapped = TRANSLITERATIONS.get(cp) ?? stripDiacritics(ch) ?? WINANSI_REPLACEMENT;
     out += mapped;
-
-    if (WHITESPACE_LIKE.has(cp)) continue;
     substitutions++;
     const sample = `"${ch}" -> "${mapped}"`;
     if (samples.length < MAX_SAMPLES && !samples.includes(sample)) samples.push(sample);

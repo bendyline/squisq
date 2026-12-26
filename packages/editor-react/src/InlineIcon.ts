@@ -8,7 +8,7 @@
  * recognize that markup, persist the attributes through edits, and
  * re-emit it when serializing back to HTML/markdown.
  *
- * Atom / inline / non-selectable means the icon behaves like an emoji:
+ * Atom / inline / selectable means the icon behaves like an emoji:
  * the caret can land before or after it, Backspace deletes it whole,
  * and Tiptap won't try to put content inside it.
  */

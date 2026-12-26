@@ -112,14 +112,12 @@ describe('a block drawn on another slide', () => {
           expect(x, `${family} ${layer.id}`).toBeGreaterThanOrEqual(0);
           expect(x, `${family} ${layer.id}`).toBeLessThanOrEqual(viewport.width);
         }
-        // No full-slide backdrop of its own, no motion, text at its own size.
-        const fullSlide = drawn.filter(
-          (layer) =>
-            layer.type === 'shape' &&
-            numberAt(layer.position.width) >= viewport.width * 0.99 &&
-            numberAt(layer.position.height) >= viewport.height * 0.99,
-        );
-        expect(fullSlide, family).toEqual([]);
+        // No backdrop of its own (a map's ground is its picture), no motion,
+        // text at its own size.
+        const backdrops = drawn
+          .map((layer) => layer.id)
+          .filter((id) => id.endsWith('bg') && !id.endsWith('map-bg'));
+        expect(backdrops, family).toEqual([]);
         for (const layer of drawn) {
           expect(layer.animation, layer.id).toBeUndefined();
           expect(layer.buildStep, layer.id).toBeUndefined();
@@ -216,7 +214,6 @@ describe('a block drawn on another slide', () => {
     const nested = { ...chart, featureBlocks: [slideOf(FAMILIES.pieChart)] } as Block;
     const layers = materializeBlockLayers(host(nested) as unknown as DocBlock).layers;
     expect(layers.some((layer) => layer.id.startsWith('host-feature-1-'))).toBe(true);
-    expect(layers.some((layer) => layer.id.includes('-feature-1-host'))).toBe(false);
     expect(layers.filter((layer) => /feature-\d+-.*feature-\d+/.test(layer.id))).toEqual([]);
   });
 

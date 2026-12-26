@@ -34,6 +34,8 @@ import {
   themeToDraft,
   compileDraft,
   accentsFromTheme,
+  draftProblem,
+  withContrast,
   BORDER_RADIUS_PRESETS,
   ANIMATION_SPEED_PRESETS,
   TEXT_SHADOW_PRESETS,
@@ -46,6 +48,16 @@ import {
   type ImageTreatmentPreset,
 } from './themeDraft';
 import { Section, SeedColorRow, FontPicker, PresetRow, AccentEditor } from './themeControls';
+import { useCustomThemes } from './CustomThemeContext';
+import { useEscapeDismissal } from '../useEscapeDismissal';
+
+/** Choose a base theme. An image grade still at the old base's follows to the new one's. */
+function withBase(draft: Draft, baseId: string | undefined): Draft {
+  const gradeOf = (id: string | undefined): ImageTreatmentPreset =>
+    (id && resolveTheme(id).style.imageTreatment?.type) || 'none';
+  const follows = draft.imageTreatment === gradeOf(draft.baseId);
+  return { ...draft, baseId, imageTreatment: follows ? gradeOf(baseId) : draft.imageTreatment };
+}
 
 /** Where a saved theme lands — mirrors `DesignerSaveTarget` for templates. */
 export type ThemeSaveTarget = 'doc' | 'library';
@@ -63,56 +75,54 @@ export interface CustomThemeDialogProps {
   onChange?: (theme: Theme) => void;
   /** Fired when the user saves, with the chosen target. */
   onSave: (theme: Theme, target: ThemeSaveTarget, extras?: ThemeSaveExtras) => void;
-  /** Dismiss (Cancel / Esc / close button). */
+  /** Dismiss (Cancel / Esc inside the pane / close button). */
   onClose: () => void;
 }
 
-function initialDraft(value: Theme | null): Draft {
-  const d = themeToDraft(value);
-  // Re-opening an existing custom theme: treat its accents as authored so a
-  // seed-only edit doesn't silently drop them back to the base's schemes.
-  if (value) d.accentsEdited = true;
-  return d;
-}
-
 export function CustomThemeDialog({ value, onChange, onSave, onClose }: CustomThemeDialogProps) {
-  const [draft, setDraft] = useState<Draft>(() => initialDraft(value));
+  const [draft, setDraft] = useState<Draft>(() => themeToDraft(value));
   // Layout templates inferred from a file import, saved alongside the theme.
   const [importedLayouts, setImportedLayouts] = useState<CustomTemplateDefinition[] | null>(null);
 
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
+
+  const paneRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     nameRef.current?.focus();
     nameRef.current?.select();
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  // The editor beside the pane stays usable, so its Escape is not the pane's.
+  useEscapeDismissal(true, onClose, undefined, paneRef);
 
+  const customThemes = useCustomThemes()?.allThemes;
   const compile = useCallback(
     (d: Draft): Theme => {
-      const base = d.baseId ? resolveTheme(d.baseId) : undefined;
-      return compileDraft(d, { existingId: value?.id, base });
+      const takenIds = customThemes?.map((t) => t.id);
+      return compileDraft(d, { edited: value, takenIds });
     },
-    [value?.id],
+    [value, customThemes],
   );
 
+  // The host hears of an edit from here, not from a state updater, which React
+  // can run while rendering and more than once.
+  const draftRef = useRef(draft);
   const updateDraft = useCallback(
     (patch: Partial<Draft> | ((d: Draft) => Draft)) => {
-      setDraft((prev) => {
-        const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
-        try {
-          onChange?.(compile(next));
-        } catch {
-          // Invalid intermediate state (e.g. bad hex mid-typing) — skip preview.
-        }
-        return next;
-      });
+      const prev = draftRef.current;
+      const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
+      draftRef.current = next;
+      setSaveProblem(null);
+      setDraft(next);
+      let theme: Theme;
+      try {
+        theme = compile(next);
+      } catch {
+        // Invalid intermediate state (e.g. bad hex mid-typing) — skip preview.
+        return;
+      }
+      onChange?.(theme);
     },
     [onChange, compile],
   );
@@ -125,15 +135,21 @@ export function CustomThemeDialog({ value, onChange, onSave, onClose }: CustomTh
 
   const handleSave = useCallback(
     (target: ThemeSaveTarget) => {
-      try {
-        const extras =
-          importedLayouts && importedLayouts.length > 0
-            ? { templates: importedLayouts }
-            : undefined;
-        onSave(compile(draft), target, extras);
-      } catch {
-        // A compile failure here means the draft is invalid; leave the dialog open.
+      const problem = draftProblem(draft, 'Tertiary');
+      if (problem) {
+        setSaveProblem(problem);
+        return;
       }
+      let theme: Theme;
+      try {
+        theme = compile(draft);
+      } catch (err: unknown) {
+        setSaveProblem(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      const extras =
+        importedLayouts && importedLayouts.length > 0 ? { templates: importedLayouts } : undefined;
+      onSave(theme, target, extras);
     },
     [draft, onSave, compile, importedLayouts],
   );
@@ -151,7 +167,12 @@ export function CustomThemeDialog({ value, onChange, onSave, onClose }: CustomTh
   );
 
   return (
-    <div className="squisq-custom-theme-pane" role="dialog" aria-label="Design custom theme">
+    <div
+      ref={paneRef}
+      className="squisq-custom-theme-pane"
+      role="dialog"
+      aria-label="Design custom theme"
+    >
       <div className="squisq-doc-settings-header">
         <h2 className="squisq-doc-settings-title">
           {value ? 'Edit custom theme' : 'New custom theme'}
@@ -181,7 +202,7 @@ export function CustomThemeDialog({ value, onChange, onSave, onClose }: CustomTh
         <Section title="Base theme" hint="Inherit render style, motion, and layout from a base.">
           <ThemePicker
             value={draft.baseId ?? ''}
-            onChange={(id) => updateDraft({ baseId: id || undefined })}
+            onChange={(id) => updateDraft((d) => withBase(d, id || undefined))}
             includeDefault
             variant="full"
             ariaLabel="Base theme"
@@ -272,7 +293,7 @@ export function CustomThemeDialog({ value, onChange, onSave, onClose }: CustomTh
             label="Contrast"
             value={draft.contrast}
             options={CONTRAST_PRESETS as readonly ContrastPreset[]}
-            onChange={(v) => updateDraft({ contrast: v })}
+            onChange={(v) => updateDraft((d) => withContrast(d, v))}
           />
           <PresetRow
             label="Image grade"
@@ -284,6 +305,11 @@ export function CustomThemeDialog({ value, onChange, onSave, onClose }: CustomTh
       </div>
 
       <div className="squisq-doc-settings-footer squisq-custom-theme-pane-footer">
+        {saveProblem && (
+          <div className="squisq-theme-save-problem" role="alert">
+            {saveProblem}
+          </div>
+        )}
         <button
           type="button"
           className="squisq-doc-settings-btn squisq-doc-settings-btn--secondary"

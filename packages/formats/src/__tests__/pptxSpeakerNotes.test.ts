@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { docToPptx, markdownDocToPptx } from '../pptx/export';
+import { collectFootnoteDefinitions } from '../pptx/speakerNotes';
 import { getPartXml, openPackage } from '../ooxml/reader';
 import { NS_DRAWINGML, NS_PML } from '../ooxml/namespaces';
 
@@ -87,6 +88,13 @@ describe('PPTX speaker notes from footnotes', () => {
     await expectNotesForDeck(bytes);
   });
 
+  it('declares the page size its notes master is laid out for', async () => {
+    const pkg = await openPackage(await markdownDocToPptx(parseMarkdown(DECK)));
+    const presentation = await getPartXml(pkg, 'ppt/presentation.xml');
+    const size = presentation!.getElementsByTagNameNS(NS_PML, 'notesSz')[0]!;
+    expect([size.getAttribute('cx'), size.getAttribute('cy')]).toEqual(['6858000', '9144000']);
+  });
+
   it('puts them in the notes, not on the last slide, on the template path', async () => {
     const doc = markdownToDoc(parseMarkdown(DECK), {
       generateCoverBlock: false,
@@ -94,6 +102,59 @@ describe('PPTX speaker notes from footnotes', () => {
     });
     const bytes = await docToPptx(doc, { slideBreak: 'h1' });
     await expectNotesForDeck(bytes);
+  });
+
+  it('keeps the code, math, HTML and definitions of a footnote', async () => {
+    const deck = [
+      '# One',
+      '',
+      'Text.[^code] More.[^math] And.[^html]',
+      '',
+      '[^code]: Run this:',
+      '',
+      '    ```sh',
+      '    npm run build',
+      '    ```',
+      '',
+      '[^math]:',
+      '    $$',
+      '    E = mc^2',
+      '    $$',
+      '',
+      '[^html]:',
+      '    <div>Fine print</div>',
+      '',
+    ].join('\n');
+    const doc = markdownToDoc(parseMarkdown(deck), {
+      generateCoverBlock: false,
+      autoTemplates: true,
+    });
+    expect(await partTexts(await docToPptx(doc), 'ppt/notesSlides/notesSlide1.xml')).toEqual([
+      '[1] Run this: npm run build',
+      '[2] E = mc^2',
+      '[3] Fine print',
+    ]);
+
+    const text = (value: string) => ({ type: 'text' as const, value });
+    const definitions = collectFootnoteDefinitions([
+      {
+        type: 'footnoteDefinition',
+        identifier: 'terms',
+        children: [
+          {
+            type: 'definitionList',
+            children: [
+              { type: 'definitionTerm', children: [text('GDP')] },
+              {
+                type: 'definitionDescription',
+                children: [{ type: 'paragraph', children: [text('Total output')] }],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(definitions.get('terms')).toBe('GDP Total output');
   });
 
   it('writes no notes parts for a deck without footnotes', async () => {

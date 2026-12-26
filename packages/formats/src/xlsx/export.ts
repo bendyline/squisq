@@ -39,7 +39,7 @@ import { inlineToPlainText } from '../shared/text.js';
 
 import { createPackage } from '../ooxml/writer.js';
 import { xmlDeclaration, escapeXml } from '../ooxml/xmlUtils.js';
-import { columnLetter } from './cells.js';
+import { cleanSheetName, columnLetter, sanitizeSheetName } from './cells.js';
 import { keyCol, keyRow, planWorkbook, type PlannedCell, type SheetPlan } from './workbookPlan.js';
 import {
   NS_SML,
@@ -71,7 +71,7 @@ export interface XlsxExportOptions {
    *
    * Defaults to false for hand-authored documents — markdown tables have no
    * column schema, so preserving authored text is the only lossless choice —
-   * and to true when the document carries `sheet=` anchors, which only an XLSX
+   * and to true for tables that carry a `sheet=` anchor, which only an XLSX
    * import produces. Leading-zero and >15-significant-digit values remain
    * strings either way. Set explicitly to override both defaults.
    */
@@ -95,33 +95,6 @@ function isSafeNumericCell(value: string): boolean {
   const significantDigits = unsigned.replace('.', '').replace(/^0+/, '');
   if (significantDigits.length > 15) return false;
   return Number.isFinite(Number(value));
-}
-
-/**
- * Sanitize a candidate name into a valid, unique Excel sheet name.
- * Strips characters Excel forbids (`[]:*?/\`), caps at 31 chars, and
- * de-duplicates against already-used names by appending 2, 3, …
- */
-function cleanSheetName(raw: string): string {
-  return raw
-    .replace(/[[\]:*?/\\]/g, '')
-    .trim()
-    .slice(0, 31)
-    .trim()
-    .replace(/^'+|'+$/g, '');
-}
-
-function sanitizeSheetName(candidate: string, used: Set<string>, fallback: string): string {
-  let base = cleanSheetName(candidate) || cleanSheetName(fallback) || 'Sheet';
-  let name = base;
-  let n = 2;
-  while (used.has(name.toLocaleLowerCase('en-US'))) {
-    const suffix = String(n++);
-    base = base.slice(0, 31 - suffix.length);
-    name = `${base}${suffix}`;
-  }
-  used.add(name.toLocaleLowerCase('en-US'));
-  return name;
 }
 
 /** An Excel error literal, e.g. `#DIV/0!` or `#N/A`. */
@@ -198,9 +171,8 @@ function richRunsXml(nodes: MarkdownInlineNode[]): string {
  * A worksheet from a sparse cell map.
  *
  * Rows and cells are emitted in ascending order and blanks are skipped
- * entirely. Both matter now that placement is anchored rather than dense: the
- * gaps between islands must cost nothing, and readers rely on ascending refs,
- * which a dense grid used to give for free.
+ * entirely: the gaps between islands must cost nothing, and readers rely on
+ * ascending refs.
  */
 function worksheetXml(sheet: SheetPlan, inferNumericCells: boolean): string {
   const keys = [...sheet.cells.keys()].sort((a, b) => a - b);
@@ -273,8 +245,9 @@ function stylesXml(): string {
 /**
  * Convert a MarkdownDocument to a .xlsx file (tables-only fidelity).
  *
- * Each markdown `table` becomes one worksheet; a document with no tables
- * yields a single empty sheet (a valid, openable file — never throws).
+ * Each markdown `table` becomes one worksheet, except that tables anchored to
+ * the same `sheet=` share one. A document with no tables yields a single empty
+ * sheet (a valid, openable file). Throws a `RangeError` past `maxCells`.
  */
 export async function markdownDocToXlsx(
   source: MarkdownDocument,
@@ -289,7 +262,7 @@ export async function markdownDocToXlsx(
     throw new RangeError('maxCells must be a non-negative safe integer');
   }
 
-  const plan = planWorkbook(doc, { sheetNamePrefix: prefix, sanitize: sanitizeSheetName });
+  const plan = planWorkbook(doc, prefix);
   for (const warning of plan.warnings) options.onWarning?.(warning);
   if (plan.cellCount > maxCells) {
     throw new RangeError(`XLSX export exceeds the ${maxCells}-cell safety limit`);
@@ -311,8 +284,7 @@ export async function markdownDocToXlsx(
   // hand-authored markdown produces one — so its canonical numbers can safely
   // go back as numbers. An unannotated table keeps the conservative default,
   // where preserving the authored text is the only lossless choice.
-  const anchored = sheets.some((sheet) => sheet.anchored);
-  const inferNumericCells = options.inferNumericCells ?? anchored;
+  const infersNumbers = (sheet: SheetPlan) => options.inferNumericCells ?? sheet.anchored;
   const hasFormulas = sheets.some((sheet) => {
     for (const cell of sheet.cells.values()) if (cell.formula) return true;
     return false;
@@ -324,7 +296,7 @@ export async function markdownDocToXlsx(
   sheets.forEach((sheet, i) => {
     if ((i & 31) === 0) options.signal?.throwIfAborted();
     const sheetPath = `xl/worksheets/sheet${i + 1}.xml`;
-    pkg.addPart(sheetPath, worksheetXml(sheet, inferNumericCells), CONTENT_TYPE_XLSX_WORKSHEET);
+    pkg.addPart(sheetPath, worksheetXml(sheet, infersNumbers(sheet)), CONTENT_TYPE_XLSX_WORKSHEET);
     pkg.addRelationship('xl/workbook.xml', {
       id: `rId${i + 1}`,
       type: REL_WORKSHEET,

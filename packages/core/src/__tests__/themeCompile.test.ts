@@ -6,7 +6,8 @@ import {
   STARTER_THEME,
   deriveColorPalette,
 } from '../schemas/themeCompile.js';
-import { createThemeRegistry } from '../schemas/Theme.js';
+import { contrastRatio } from '../schemas/colorUtils.js';
+import { createTheme, createThemeRegistry } from '../schemas/Theme.js';
 import type { Theme } from '../schemas/Theme.js';
 import { resolveTheme, DEFAULT_THEME, THEMES } from '../schemas/themeLibrary.js';
 import { resolveFontFamily } from '../schemas/fontStacks.js';
@@ -25,18 +26,62 @@ describe('deriveColorPalette', () => {
     expect(palette.warning).toBe('#ff00ff');
   });
 
-  it('high contrast spread > balanced spread > subtle spread (in lightness range)', () => {
-    const subtle = deriveColorPalette({ primary: '#3182ce' }, {}, { contrast: 'subtle' });
-    const balanced = deriveColorPalette({ primary: '#3182ce' }, {}, { contrast: 'balanced' });
-    const high = deriveColorPalette({ primary: '#3182ce' }, {}, { contrast: 'high' });
-    // All should be valid
-    for (const p of [subtle, balanced, high]) {
-      expect(p.background).toMatch(/^#[0-9a-f]{6}$/);
-    }
+  it.each([
+    ['#3182ce', undefined],
+    ['#3182ce', '#ffffff'],
+    ['#1a365d', '#ffffff'],
+    ['#b45309', '#fdf6e3'],
+  ])('sets the highlight of %s further off a %s page as the contrast rises', (primary, page) => {
+    const [subtle, balanced, high] = (['subtle', 'balanced', 'high'] as const).map((contrast) => {
+      const palette = deriveColorPalette({ primary, background: page }, {}, { contrast });
+      return contrastRatio(palette.highlight, palette.background);
+    });
+    expect(balanced).toBeGreaterThan(subtle);
+    expect(high).toBeGreaterThan(balanced);
+  });
+});
+
+it.each(['constructor', 'toString', '__proto__', 'nope'])(
+  'resolves the unknown id %s to the default theme',
+  (id) => {
+    expect(resolveTheme(id)).toBe(DEFAULT_THEME);
+  },
+);
+
+describe('createTheme', () => {
+  it('replaces the kind of a font, and merges a font of the same kind', () => {
+    const custom = { custom: { name: 'Lobster', fallback: 'serif' as const } };
+    const lobster = createTheme(DEFAULT_THEME, { typography: { titleFont: custom } });
+    expect(lobster.typography.titleFont).toEqual(custom);
+    expect(resolveFontFamily(lobster.typography.titleFont, '')).toContain('Lobster');
+    const { titleFont, bodyFont } = createTheme(lobster, {
+      typography: { titleFont: { custom: { name: 'Pacifico' } } },
+    }).typography;
+    expect(titleFont).toEqual({ custom: { name: 'Pacifico', fallback: 'serif' } });
+    expect(bodyFont).toEqual(DEFAULT_THEME.typography.bodyFont);
+    expect(
+      createTheme(lobster, { typography: { titleFont: { stackId: 'system-sans' } } }).typography
+        .titleFont,
+    ).toEqual({ stackId: 'system-sans' });
   });
 });
 
 describe('compileTheme', () => {
+  it("keeps a seeded base's colors unless it is given seeds of its own", () => {
+    const base = compileTheme(
+      {
+        id: 'brand',
+        seedColors: { primary: '#0b6e99' },
+        colors: { background: '#ffffff', warning: '#ff00ff' },
+      },
+      { contrast: 'high' },
+    );
+    const derived = compileTheme({ id: 'child', colors: { text: '#111111' } }, { base });
+    expect(derived.colors).toEqual({ ...base.colors, text: '#111111' });
+    const reseeded = compileTheme({ id: 'child', seedColors: { primary: '#b45309' } }, { base });
+    expect(reseeded.colors.primary).toBe('#b45309');
+  });
+
   it('compiles a minimal partial into a complete validated Theme', () => {
     const theme = compileTheme({
       name: 'My Theme',
@@ -51,7 +96,7 @@ describe('compileTheme', () => {
     expect(theme.schemaVersion).toBe('1');
   });
 
-  it('passes through fully-specified themes (built-ins should re-compile to identical Theme)', () => {
+  it('keeps the colors and typography of a theme without seedColors', () => {
     const reCompiled = compileTheme(DEFAULT_THEME);
     expect(reCompiled.colors).toEqual(DEFAULT_THEME.colors);
     expect(reCompiled.typography).toEqual(DEFAULT_THEME.typography);

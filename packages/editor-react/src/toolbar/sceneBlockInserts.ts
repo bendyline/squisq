@@ -52,8 +52,7 @@ const DIAGRAM_STARTER_ART = [
 ].join('\n');
 /**
  * Fenced form for raw / code views — tagged with the explicit `diagram`
- * language so the block's identity survives markdown ↔ Tiptap round-trips
- * (the language class round-trips; fence meta does not).
+ * language so the block's identity survives markdown ↔ Tiptap round-trips.
  */
 export const DIAGRAM_STARTER_MARKDOWN = '\n```diagram\n' + DIAGRAM_STARTER_ART + '\n```\n';
 
@@ -96,16 +95,16 @@ export function insertTimelineBlock(editor: TiptapEditor): void {
   insertFenceBlock(editor, TIMELINE_STARTER_ART, 'timeline');
 }
 
-/**
- * Insert a code fence after the current top-level block. `lang` tags the
- * fence's `language` attribute — pass the explicit authored-view tag so its
- * identity round-trips through markdown and Tiptap.
- */
 export interface InsertFenceBlockOptions {
   /** Ask the ordinary-code-fence widget to focus its Monaco model at the body end. */
   focusInsertedCodeSnippet?: boolean;
 }
 
+/**
+ * Insert a code fence after the current top-level block. `lang` tags the
+ * fence's `language` attribute — pass the explicit authored-view tag so its
+ * identity round-trips through markdown and Tiptap.
+ */
 export function insertFenceBlock(
   editor: TiptapEditor,
   art: string,
@@ -179,7 +178,8 @@ function emptyLastItem(state: EditorState): { from: number; to: number } | null 
   const list = $from.node(1);
   const item = $from.node(2);
   const isItem = item.type.name === 'listItem' || item.type.name === 'taskItem';
-  if (!isItem || item.textContent || item.childCount !== 1) return null;
+  // The line's own size: a wiki link or an icon has no `textContent`.
+  if (!isItem || $from.parent.content.size > 0 || item.childCount !== 1) return null;
   if ($from.index(1) !== list.childCount - 1) return null;
   const depth = list.childCount === 1 ? 1 : 2;
   return { from: $from.before(depth), to: $from.after(depth) };
@@ -247,7 +247,7 @@ function selectInsertedHeading(tr: Transaction, headingPos: number): void {
 
 /**
  * Insert a chart starter: a `{[barChart]}`-style annotated heading plus a
- * sample GFM table as one fragment, after the block the caret sits in. The
+ * sample GFM table as one fragment, at the end of the caret's section. The
  * table is the chart's data — editing it re-renders the chart. If the
  * schema has no table nodes (a host without the table extension), the
  * heading still inserts alone and the chart renders its content fallback
@@ -298,17 +298,16 @@ export function insertChartBlock(
 }
 
 /**
- * Insert a block-level heading carrying a Scene template (`diagram` /
- * `drawing` / `layout`) at the top level, after the block the caret sits
- * in. Going through a command (rather than `insertContent` at the caret)
+ * Insert a block-level heading carrying a Scene template (`drawing` /
+ * `layout`) at the top level, at the end of the caret's section. Going
+ * through a command (rather than `insertContent` at the caret)
  * keeps the heading from being coerced into inline text when the caret is
- * nested inside a list item or other block. The matching extension
- * (DiagramExtension / SceneBlockExtension) then mounts the editable canvas
- * right below it.
+ * nested inside a list item or other block. `SceneBlockExtension` then
+ * mounts the editable canvas right below it.
  */
 export function insertTemplateHeading(
   editor: TiptapEditor,
-  opts: { template: string; text: string; level?: number; blockAttrs?: string | null },
+  opts: { template: string; text: string },
 ): void {
   editor
     .chain()
@@ -322,9 +321,8 @@ export function insertTemplateHeading(
       const { pos: insertPos, ...context } = tiptapBlockInsertion(state, 'sectionEnd');
       const heading = headingType.create(
         {
-          level: opts.level ?? headingDepthForInsertion(context, { childLevels: 1 }) ?? 2,
+          level: headingDepthForInsertion(context, { childLevels: 1 }) ?? 2,
           dataTemplate: opts.template,
-          dataBlockAttrs: opts.blockAttrs ?? null,
         },
         state.schema.text(opts.text),
       );

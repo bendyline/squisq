@@ -22,7 +22,7 @@ export interface BiquadState {
 }
 
 /** Butterworth Q. */
-export const BUTTERWORTH_Q = Math.SQRT1_2;
+const BUTTERWORTH_Q = Math.SQRT1_2;
 
 export function createBiquadState(): BiquadState {
   return { x1: 0, x2: 0, y1: 0, y2: 0 };
@@ -33,13 +33,9 @@ function omega(sampleRate: number, freqHz: number): { cosW0: number; sinW0: numb
   return { cosW0: Math.cos(w0), sinW0: Math.sin(w0) };
 }
 
-export function highpassCoeffs(
-  sampleRate: number,
-  freqHz: number,
-  q = BUTTERWORTH_Q,
-): BiquadCoeffs {
+export function highpassCoeffs(sampleRate: number, freqHz: number): BiquadCoeffs {
   const { cosW0, sinW0 } = omega(sampleRate, freqHz);
-  const alpha = sinW0 / (2 * q);
+  const alpha = sinW0 / (2 * BUTTERWORTH_Q);
   const a0 = 1 + alpha;
   return {
     b0: (1 + cosW0) / 2 / a0,
@@ -50,9 +46,9 @@ export function highpassCoeffs(
   };
 }
 
-export function lowpassCoeffs(sampleRate: number, freqHz: number, q = BUTTERWORTH_Q): BiquadCoeffs {
+export function lowpassCoeffs(sampleRate: number, freqHz: number): BiquadCoeffs {
   const { cosW0, sinW0 } = omega(sampleRate, freqHz);
-  const alpha = sinW0 / (2 * q);
+  const alpha = sinW0 / (2 * BUTTERWORTH_Q);
   const a0 = 1 + alpha;
   return {
     b0: (1 - cosW0) / 2 / a0,

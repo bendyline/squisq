@@ -61,15 +61,9 @@ export function StudyCardEditor({
   const update = (patch: Partial<StudyCardText>) =>
     setFields((current) => ({ ...current, ...patch }));
   const choices = fields.choices ?? [];
-  const setChoice = (at: number, patch: Partial<{ text: string; correct: boolean }>) =>
+  const setChoiceText = (at: number, text: string) =>
     update({
-      choices: choices.map((choice, position) =>
-        position === at
-          ? { ...choice, ...patch }
-          : patch.correct
-            ? { ...choice, correct: false }
-            : choice,
-      ),
+      choices: choices.map((choice, position) => (position === at ? { ...choice, text } : choice)),
     });
 
   return (
@@ -143,7 +137,7 @@ export function StudyCardEditor({
                 <input
                   aria-label={`Choice ${at + 1}`}
                   value={choice.text}
-                  onChange={(event) => setChoice(at, { text: event.target.value })}
+                  onChange={(event) => setChoiceText(at, event.target.value)}
                   onBlur={() => commit()}
                 />
                 <button

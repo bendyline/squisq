@@ -14,8 +14,8 @@ import {
   PRESENTATION_HINTS_KEY,
   defaultPresentationHints,
   presentationHintsEqual,
-  presentationPassageKey,
   presentationSections,
+  presentationSlideKey as keyOf,
   serializePresentationHints,
   withSlideHint,
   type PresentationHints,
@@ -25,13 +25,8 @@ import {
   presentationHintsForPlan,
   readPresentationHints,
 } from '../transform/presentationHintsDoc.js';
-import type { PresentationPlan } from '../transform/presentationPlan.js';
 
 const parse = (text: string) => markdownToDoc(parseMarkdown(text));
-const keyOf = (plan: PresentationPlan, index: number) =>
-  presentationPassageKey(
-    plan.sourceText.slice(plan.beats[index]!.sourceStart, plan.beats[index]!.sourceEnd),
-  );
 
 const STORY = [
   '# Start with an idea',

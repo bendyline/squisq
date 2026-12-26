@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { markdownToDoc, resolveTemplateName } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import {
-  findBlockSliceAtLine,
+  findBlockSliceAtLineInDoc,
   findBlockSliceByHeadingIndex,
   recommendTemplatesForSlice,
 } from '../blockSlice';
@@ -27,11 +27,12 @@ Hello.
 
 describe('block slices', () => {
   it('give a heading’s words and the body under it', () => {
-    const slice = findBlockSliceAtLine(DOC, 5);
+    const doc = parseMarkdown(DOC);
+    const slice = findBlockSliceAtLineInDoc(doc, 5);
     expect(slice?.heading).toBe('The water cycle');
     expect(slice?.contents.map((node) => node.type)).toEqual(['list']);
     expect(findBlockSliceByHeadingIndex(DOC, 1)).toEqual(slice);
-    expect(findBlockSliceAtLine(DOC, 3)).toBeNull();
+    expect(findBlockSliceAtLineInDoc(doc, 3)).toBeNull();
   });
 
   // The heading is what makes this list a cycle. Without it the picker

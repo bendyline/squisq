@@ -39,7 +39,7 @@ import { contentBlock } from '../contentBlock.js';
 import { extractTableFromContents } from '../../templateInputs.js';
 import type { ChartData, ChartKind, ChartRenderInput } from './types.js';
 import { buildChartData, normalizeChartTable } from './parse.js';
-import { formatChartDataValue, formatChartValue, niceTicks, type NiceTicks } from './scale.js';
+import { formatChartDataValue, formatChartTick, niceTicks, type NiceTicks } from './scale.js';
 import { arcPath, areaPath, polylinePath, type ChartPoint } from './geometry.js';
 import {
   categoryLabelStep,
@@ -417,7 +417,7 @@ function computeGutters(
   // Vertical value axis: tick labels in the left gutter.
   const ticks = valueTicks(kind, data, input);
   const longestTick = ticks.ticks.reduce(
-    (max, tick) => Math.max(max, formatChartValue(tick, input.unit).length),
+    (max, tick) => Math.max(max, formatChartTick(tick, ticks.step, input.unit).length),
     0,
   );
   return {
@@ -474,7 +474,7 @@ function paintValueAxisY(paint: Paint, scale: NiceTicks, yFor: (v: number) => nu
       type: 'text',
       id: `tick-${index}`,
       content: {
-        text: formatChartValue(tick, input.unit),
+        text: formatChartTick(tick, scale.step, input.unit),
         style: {
           fontSize: axisFontSize,
           fontFamily: bodyFont,
@@ -533,15 +533,9 @@ function paintCategoryAxisX(paint: Paint, xForCenter: (index: number) => number)
 function paintColumns(paint: Paint): Layer[] {
   const { frame, data, colors, input, mark, labelAnimation } = paint;
   const scale = valueTicks('column', data, input);
-  const yFor = (v: number): number =>
-    frame.plot.y + frame.plot.height * (1 - (v - scale.niceMin) / (scale.niceMax - scale.niceMin));
-
-  const layers: Layer[] = paintValueAxisY(paint, scale, yFor);
   const n = data.labels.length;
   const band = frame.plot.width / Math.max(1, n);
   const innerPad = band * 0.15;
-  layers.push(...paintCategoryAxisX(paint, (i) => frame.plot.x + (i + 0.5) * band));
-
   const stacked = input.stacked === true && data.series.length > 1;
   const extents = stacked ? stackSeries(data.series) : null;
   const groupWidth = band - innerPad * 2;
@@ -563,6 +557,16 @@ function paintColumns(paint: Paint): Layer[] {
     paint.axisFontSize,
     Math.max(paint.axisFontSize * 0.7, columnPitch / (longestValue * CHART_CHAR_WIDTH_EM)),
   );
+  // A negative value prints under its column: the axis ends above the
+  // category names by the room that takes.
+  const showValueLabels = input.showValues === true && !stacked;
+  const axisHeight =
+    frame.plot.height - (showValueLabels && scale.niceMin < 0 ? valueSize * 1.4 : 0);
+  const yFor = (v: number): number =>
+    frame.plot.y + axisHeight * (1 - (v - scale.niceMin) / (scale.niceMax - scale.niceMin));
+
+  const layers: Layer[] = paintValueAxisY(paint, scale, yFor);
+  layers.push(...paintCategoryAxisX(paint, (i) => frame.plot.x + (i + 0.5) * band));
 
   data.series.forEach((series, s) => {
     series.values.forEach((value, i) => {
@@ -585,7 +589,7 @@ function paintColumns(paint: Paint): Layer[] {
         position: { x, y: top, width: barWidth, height },
         animation: mark(i + s, extent.y1 <= 0 ? 'column-negative' : 'column'),
       });
-      if (input.showValues === true && value !== null && !stacked) {
+      if (showValueLabels && value !== null) {
         layers.push(
           valueLabel(
             paint,
@@ -619,23 +623,29 @@ function paintBars(paint: Paint): Layer[] {
   } = paint;
   const scale = valueTicks('bar', data, input);
 
-  // With printed value labels, reserve room past the longest bar so the
-  // label sits fully OUTSIDE its bar (comparisonBar's safe-area lesson):
-  // shrink the value axis by the widest label + gap, keeping ticks,
+  const stacked = input.stacked === true && data.series.length > 1;
+  // With printed value labels, reserve room past the longest bar of each
+  // sign so the label sits fully OUTSIDE its bar (comparisonBar's safe-area
+  // lesson): shrink the value axis by the widest label + gap, keeping ticks,
   // gridlines, and bars on one consistent scale.
   const labelGap = axisFontSize * 0.6;
   const labelWidthPx = (value: number): number =>
     formatChartDataValue(value, input.unit).length * axisFontSize * CHART_CHAR_WIDTH_EM;
-  const showValueLabels = input.showValues === true && !(input.stacked === true);
-  const reservedForLabels = showValueLabels
-    ? data.series
-        .flatMap((series) => series.values)
-        .filter((v): v is number => v !== null)
-        .reduce((max, v) => Math.max(max, labelWidthPx(v)), 0) + labelGap
-    : 0;
-  const axisWidth = Math.max(20, frame.plot.width - reservedForLabels);
+  const showValueLabels = input.showValues === true && !stacked;
+  const reservedForLabels = (negative: boolean): number => {
+    const widths = data.series
+      .flatMap((series) => series.values)
+      .filter((v): v is number => v !== null && v < 0 === negative)
+      .map(labelWidthPx);
+    return showValueLabels && widths.length ? Math.max(...widths) + labelGap : 0;
+  };
+  const axisLeft = frame.plot.x + reservedForLabels(true);
+  const axisWidth = Math.max(
+    20,
+    frame.plot.x + frame.plot.width - axisLeft - reservedForLabels(false),
+  );
   const xFor = (v: number): number =>
-    frame.plot.x + axisWidth * ((v - scale.niceMin) / (scale.niceMax - scale.niceMin));
+    axisLeft + axisWidth * ((v - scale.niceMin) / (scale.niceMax - scale.niceMin));
 
   const layers: Layer[] = [];
   // Vertical gridlines + value ticks along the bottom.
@@ -659,7 +669,7 @@ function paintBars(paint: Paint): Layer[] {
       type: 'text',
       id: `tick-${index}`,
       content: {
-        text: formatChartValue(tick, input.unit),
+        text: formatChartTick(tick, scale.step, input.unit),
         style: {
           fontSize: axisFontSize,
           fontFamily: bodyFont,
@@ -674,7 +684,6 @@ function paintBars(paint: Paint): Layer[] {
   const n = data.labels.length;
   const band = frame.plot.height / Math.max(1, n);
   const innerPad = band * 0.15;
-  const stacked = input.stacked === true && data.series.length > 1;
   const extents = stacked ? stackSeries(data.series) : null;
   const groupHeight = band - innerPad * 2;
   const barHeight = stacked
@@ -939,7 +948,7 @@ function paintScatter(paint: Paint): Layer[] {
         type: 'text',
         id: `xtick-${index}`,
         content: {
-          text: formatChartValue(tick),
+          text: formatChartTick(tick, xScale.step),
           style: {
             fontSize: paint.axisFontSize,
             fontFamily: paint.bodyFont,

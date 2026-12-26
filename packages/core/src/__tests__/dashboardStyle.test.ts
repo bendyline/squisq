@@ -175,13 +175,10 @@ describe('buildDashboardCellChrome', () => {
 
   it('takes every color from the theme, rotating accents across cells', () => {
     const theme = THEMES.gezellig ?? DEFAULT_THEME;
-    const accents = [0, 1, 2, 3].map((index) => dashboardCellAccent(theme, index));
-    const schemeCount = Object.keys(theme.colorSchemes ?? {}).length;
-    if (schemeCount > 1) expect(new Set(accents).size).toBeGreaterThan(1);
-    for (const accent of accents) {
-      expect(typeof accent).toBe('string');
-      expect(accent.length).toBeGreaterThan(0);
-    }
+    const schemes = Object.values(theme.colorSchemes).slice(0, 4);
+    expect([0, 1, 2, 3].map((index) => dashboardCellAccent(theme, index))).toEqual(
+      schemes.map((scheme) => scheme.accent),
+    );
     const surface = buildDashboardCellChrome('card', { theme, rect: CELL, index: 0 })?.layers.find(
       (layer) => layer.id === 'cell-surface',
     );

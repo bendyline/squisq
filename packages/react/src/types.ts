@@ -171,7 +171,7 @@ export interface BlockMarker {
 }
 
 // ============================================
-// Render-mode API (exposed on window for Playwright / debug)
+// Render-mode API (instance-scoped, for frame capture and debugging)
 // ============================================
 
 /** Block metadata returned by SquisqRenderAPI.getBlocks() */
@@ -247,7 +247,7 @@ export type RenderVideoFrameSelector = (
   targetTime: number,
 ) => Promise<boolean>;
 
-/** Format time in seconds to MM:SS string */
+/** Format time in seconds to M:SS string */
 export function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);

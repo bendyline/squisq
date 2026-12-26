@@ -4,12 +4,12 @@
  * markup as prose — the standalone kind, the one glued to a section's last
  * sentence, and media tags alike.
  */
-import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { withoutBlockTags } from '../shared/blockTags';
 import { markdownDocToDocx } from '../docx/export';
 import { markdownDocToEpub } from '../epub/export';
+import { zipPart, zipText } from './zipFixtures';
 
 const SOURCE = [
   '# Results',
@@ -49,14 +49,11 @@ describe('block tags in documents', () => {
   });
 
   it('are not printed in Word or EPUB', async () => {
-    const docx = await JSZip.loadAsync(await markdownDocToDocx(parseMarkdown(SOURCE)));
-    const xml = await docx.file('word/document.xml')!.async('string');
+    const xml = await zipPart(await markdownDocToDocx(parseMarkdown(SOURCE)), 'word/document.xml');
     expect(xml.match(TAG)).toEqual(['{[quote]}', '{[notATemplate]}']);
     expect(xml).toContain('Revenue grew 40% this year');
 
-    const epub = await JSZip.loadAsync(await markdownDocToEpub(parseMarkdown(SOURCE)));
-    const names = Object.keys(epub.files).filter((name) => name.endsWith('.xhtml'));
-    const xhtml = (await Promise.all(names.map((name) => epub.file(name)!.async('string')))).join();
+    const xhtml = await zipText(await markdownDocToEpub(parseMarkdown(SOURCE)), /\.xhtml$/);
     expect(xhtml.match(TAG)).toEqual(['{[quote]}', '{[notATemplate]}']);
   });
 });

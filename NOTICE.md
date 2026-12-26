@@ -65,12 +65,15 @@ IronCalc engine.
 
 ## @bendyline/squisq-react
 
-| Package                 | Version   | License | Repository          |
-| ----------------------- | --------- | ------- | ------------------- |
-| @bendyline/squisq       | workspace | MIT     | (internal)          |
-| @bendyline/squisq-graph | workspace | MIT     | (internal)          |
-| react _(peer)_          | ^18 / ^19 | MIT     | https://reactjs.org |
-| react-dom _(peer)_      | ^18 / ^19 | MIT     | https://reactjs.org |
+| Package                                   | Version   | License                       | Repository                                  |
+| ----------------------------------------- | --------- | ----------------------------- | ------------------------------------------- |
+| @bendyline/squisq                         | workspace | MIT                           | (internal)                                  |
+| @bendyline/squisq-graph                   | workspace | MIT                           | (internal)                                  |
+| mermaid                                   | 11.17.2   | MIT                           | https://github.com/mermaid-js/mermaid       |
+| @fortawesome/fontawesome-free _(bundled)_ | 7.3.1     | CC-BY-4.0 AND OFL-1.1 AND MIT | https://github.com/FortAwesome/Font-Awesome |
+| preact _(bundled)_                        | 10.29.8   | MIT                           | https://github.com/preactjs/preact          |
+| react _(peer)_                            | ^18 / ^19 | MIT                           | https://reactjs.org                         |
+| react-dom _(peer)_                        | ^18 / ^19 | MIT                           | https://reactjs.org                         |
 
 ## @bendyline/squisq-grid-react
 
@@ -87,6 +90,7 @@ IronCalc engine.
 | ---------------------------- | --------- | ----------------------- | ------------------------------------ |
 | @bendyline/squisq            | workspace | MIT                     | (internal)                           |
 | @pdf-lib/fontkit             | 1.1.1     | MIT                     | https://github.com/Hopding/fontkit   |
+| @pdf-lib/upng                | 1.0.1     | MIT                     | https://github.com/Hopding/upng      |
 | @xmldom/xmldom               | 0.9.12    | MIT                     | https://github.com/xmldom/xmldom     |
 | hyparquet _(peer, optional)_ | ^1.29.1   | MIT                     | https://github.com/hyparam/hyparquet |
 | jszip                        | 3.10.2    | MIT OR GPL-3.0-or-later | https://github.com/Stuk/jszip        |
@@ -122,7 +126,7 @@ IronCalc engine.
 | mermaid                        | 11.17.2   | MIT                           | https://github.com/mermaid-js/mermaid        |
 | type-fest                      | 4.41.0    | MIT OR CC0-1.0                | https://github.com/sindresorhus/type-fest    |
 | harper.js _(peer, optional)_   | ^2.7.0    | Apache-2.0                    | https://github.com/automattic/harper         |
-| monaco-editor _(peer)_         | >=0.50.0  | MIT                           | https://github.com/microsoft/monaco-editor   |
+| monaco-editor _(peer)_         | ~0.50.0   | MIT                           | https://github.com/microsoft/monaco-editor   |
 | react _(peer)_                 | ^18 / ^19 | MIT                           | https://reactjs.org                          |
 | react-dom _(peer)_             | ^18 / ^19 | MIT                           | https://reactjs.org                          |
 
@@ -160,13 +164,20 @@ metadata but ships an MIT license file with its distribution.
 | @ffmpeg/util            | 0.12.2    | MIT              | https://github.com/ffmpegwasm/ffmpeg.wasm |
 | @shiguredo/rnnoise-wasm | 2025.1.5  | Apache-2.0       | https://github.com/shiguredo/rnnoise-wasm |
 | html2canvas             | 1.4.1     | MIT              | https://github.com/niklasvh/html2canvas   |
-| mp4-muxer               | 5.2.2     | MIT              | https://github.com/Vanilagy/mp4-muxer     |
+| mediabunny _(bundled)_  | 1.61.0    | MPL-2.0          | https://github.com/Vanilagy/mediabunny    |
+| mp4-muxer _(bundled)_   | 5.2.2     | MIT              | https://github.com/Vanilagy/mp4-muxer     |
 | react _(peer)_          | ^18 / ^19 | MIT              | https://reactjs.org                       |
 | react-dom _(peer)_      | ^18 / ^19 | MIT              | https://reactjs.org                       |
 
 `@shiguredo/rnnoise-wasm` embeds a WebAssembly build of RNNoise (BSD-3-Clause,
 Copyright Xiph.Org Foundation, Mozilla and contributors), used by media edits to
 reduce background noise. It runs locally and downloads nothing at runtime.
+
+`mediabunny` is distributed under the Mozilla Public License 2.0. Its files are
+bundled unmodified, and their Source Code Form is available from the
+`mediabunny` npm package at the version listed above and from
+https://github.com/Vanilagy/mediabunny. The package ships the complete MPL-2.0
+text in `THIRD_PARTY_LICENSES.txt`.
 
 `@ffmpeg/core` is the separately distributed single-thread WebAssembly runtime
 used by the browser fallback and GIF encoder. It is built from the upstream
@@ -202,18 +213,16 @@ them.
 | ------------------------- | --------- | ---------- | --------------------------------------- |
 | @bendyline/squisq         | workspace | MIT        | (internal)                              |
 | @bendyline/squisq-formats | workspace | MIT        | (internal)                              |
-| @bendyline/squisq-react   | workspace | MIT        | (internal)                              |
 | @bendyline/squisq-video   | workspace | MIT        | (internal)                              |
 | commander                 | 12.1.0    | MIT        | https://github.com/tj/commander.js      |
-| playwright-core           | 1.58.2    | Apache-2.0 | https://github.com/microsoft/playwright |
-| vite                      | 8.0.14    | MIT        | https://github.com/vitejs/vite          |
+| playwright-core           | 1.63.0    | Apache-2.0 | https://github.com/microsoft/playwright |
 
 ---
 
 ## Self-Hosted Google Fonts
 
 The site package (`packages/site/public/fonts/`) includes self-hosted WOFF2
-subsets for the 15 typefaces used by the built-in theme system. All fonts are
+subsets for the 16 typefaces used by the built-in theme system. All fonts are
 sourced from [Google Fonts](https://fonts.google.com) and distributed under
 permissive licenses.
 
@@ -231,6 +240,7 @@ permissive licenses.
 | Merriweather       | OFL-1.1    | Sorkin Type — https://github.com/SorkinType/Merriweather                 |
 | Oswald             | OFL-1.1    | Vernon Adams — https://github.com/googlefonts/OswaldFont                 |
 | Playfair Display   | OFL-1.1    | Claus Eggers Sorensen — https://github.com/clauseggers/Playfair          |
+| PT Sans            | OFL-1.1    | ParaType — https://company.paratype.com                                  |
 | PT Serif           | OFL-1.1    | ParaType — https://company.paratype.com                                  |
 | Roboto             | Apache-2.0 | Google — https://github.com/googlefonts/roboto                           |
 | Source Serif 4     | OFL-1.1    | Frank Griesshammer / Adobe — https://github.com/adobe-fonts/source-serif |
@@ -248,7 +258,6 @@ https://openfontlicense.org/open-font-license-official-text/
 | pako                    | 1.0.11  | MIT AND Zlib          | jszip, pdf-lib |
 | tslib                   | 1.14.1  | 0BSD                  | pdf-lib        |
 | @pdf-lib/standard-fonts | 1.0.0   | MIT                   | pdf-lib        |
-| @pdf-lib/upng           | 1.0.1   | MIT                   | pdf-lib        |
 | @chevrotain/types       | 11.1.2  | Apache-2.0            | Mermaid parser |
 | d3                      | 7.9.0   | ISC                   | Mermaid        |
 | d3-sankey               | 0.12.3  | BSD-3-Clause          | Mermaid        |
@@ -265,10 +274,11 @@ https://openfontlicense.org/open-font-license-official-text/
 | MIT                           | Mermaid and the majority of dependencies                                                                          |
 | Apache-2.0                    | genson-js, harper.js, localforage, pdfjs-dist, playwright-core, Roboto, Chevrotain types, @shiguredo/rnnoise-wasm |
 | MPL-2.0 OR Apache-2.0         | DOMPurify (dual-licensed; Apache-2.0 option available)                                                            |
+| MPL-2.0                       | mediabunny (bundled into @bendyline/squisq-video-react)                                                           |
 | ISC                           | D3 and most current D3 modules used by Mermaid                                                                    |
 | BSD-3-Clause                  | d3-sankey and related legacy D3 modules, RNNoise (embedded in @shiguredo/rnnoise-wasm)                            |
 | Unlicense                     | robust-predicates                                                                                                 |
-| OFL-1.1                       | 14 self-hosted Google Fonts (see table above) + FontAwesome font files                                            |
+| OFL-1.1                       | 15 self-hosted Google Fonts (see table above) + FontAwesome font files                                            |
 | CC-BY-4.0                     | FontAwesome icon artwork (attribution required when redistributing icons)                                         |
 | GPL-2.0-or-later              | @ffmpeg/core WebAssembly runtime                                                                                  |
 | MIT OR GPL-3.0-or-later       | jszip (dual-licensed; MIT option used)                                                                            |

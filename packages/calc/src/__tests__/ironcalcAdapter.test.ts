@@ -10,8 +10,12 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { isCalcError } from '../errors.js';
-import type { CalcEngine } from '../types.js';
-import { createIronCalcEngine, isIronCalcAvailable } from '../ironcalc/adapter.js';
+import type { CalcCellSeed, CalcEngine } from '../types.js';
+import {
+  createIronCalcEngine,
+  isIronCalcAvailable,
+  type IronCalcEngineOptions,
+} from '../ironcalc/adapter.js';
 
 const require = createRequire(import.meta.url);
 
@@ -20,11 +24,28 @@ function wasmBytes(): Uint8Array {
   return readFileSync(jsPath.replace(/wasm\.js$/, 'wasm_bg.wasm'));
 }
 
+/** An engine holding one sheet `S`. */
+async function engineWith(
+  cells: (CalcCellSeed | null)[][],
+  options: IronCalcEngineOptions = {},
+): Promise<CalcEngine> {
+  const created = await createIronCalcEngine({ wasmSource: wasmBytes(), ...options });
+  await created.loadWorkbook({ sheets: [{ name: 'S', cells }] });
+  return created;
+}
+
+const at = (row: number, col: number) => ({ sheet: 'S', row, col });
+
 let engine: CalcEngine;
+/** Created in the same tick as `engine`, as two data cards in one document do. */
+let sibling: CalcEngine;
 
 beforeAll(async () => {
   expect(await isIronCalcAvailable()).toBe(true);
-  engine = await createIronCalcEngine({ wasmSource: wasmBytes() });
+  [sibling, engine] = await Promise.all([
+    engineWith([[{ value: 1000 }, { formula: 'A1+1' }]]),
+    createIronCalcEngine({ wasmSource: wasmBytes() }),
+  ]);
   await engine.loadWorkbook({
     sheets: [
       {
@@ -128,9 +149,112 @@ describe('IronCalc adapter', () => {
     expect(dependents).toContainEqual({ sheet: 'Q3 Notes', row: 0, col: 0 });
   });
 
-  it('declares honest capabilities', async () => {
-    expect(engine.capabilities.dynamicArrays).toBe(true);
-    expect(engine.capabilities.iterativeCalc).toBe(false);
-    expect(engine.capabilities.leapYear1900Bug).toBe(true);
+  it('keeps the workbooks of engines created at the same time apart', async () => {
+    await engine.evaluateAll();
+    await sibling.evaluateAll();
+    expect((await sibling.getCell(at(0, 1))).value).toBe(1001);
+    expect((await engine.getCell({ sheet: 'Data', row: 0, col: 2 })).value).toBe(20);
+  });
+
+  it('only stores input until evaluateAll runs', async () => {
+    const model = await engineWith([[{ value: 10 }, { formula: 'A1*2' }]]);
+    expect(await model.getCell(at(0, 1))).toMatchObject({
+      value: null,
+      staleness: 'neverEvaluated',
+    });
+    await model.evaluateAll();
+    model.setCellValue(at(0, 0), 11);
+    expect((await model.evaluateAll({ maxWorkUnits: 0 })).status).toBe('budget-exceeded');
+    expect(await model.getCell(at(0, 1))).toMatchObject({ value: 20, staleness: 'dirty' });
+    await model.evaluateAll();
+    expect((await model.getCell(at(0, 1))).value).toBe(22);
+  });
+
+  it.each([
+    ['DATE(2024,3,5)', 45356],
+    ['DATE(2024,3,1)-DATE(2024,2,1)', 29],
+    ['PMT(0.05,12,1000)', -112.825410020815],
+    ['1/7', 0.142857142857143],
+    ['123456789000+12', 123456789012],
+    ['1.23456E-7*1', 1.23456e-7],
+    ['1E+300*1', 1e300],
+    ['999999999999999', 999999999999999],
+    ['1-1E-15', 0.999999999999999],
+    ['1-1', 0],
+  ])('reads %s back as the number itself, not its display text', async (formula, expected) => {
+    const model = await engineWith([[{ formula }]]);
+    await model.evaluateAll();
+    expect((await model.getCell(at(0, 0))).value).toBe(expected);
+  });
+
+  it('returns a stored number exactly as it was seeded or set', async () => {
+    const model = await engineWith([[{ value: 1 / 3 }, { value: 123456789012 }]]);
+    model.setCellValue(at(0, 2), Number.MAX_VALUE);
+    const states = await model.getCells([at(0, 0), at(0, 1), at(0, 2)]);
+    expect(states.map((state) => state.value)).toEqual([1 / 3, 123456789012, Number.MAX_VALUE]);
+  });
+
+  it('reads numbers as numbers in a cell that held a date formula', async () => {
+    const model = await engineWith([[{ value: 10 }, { formula: 'DATE(2024,3,5)' }]]);
+    await model.evaluateAll();
+    model.setCellFormula(at(0, 1), 'A1*2');
+    await model.evaluateAll();
+    expect((await model.getCell(at(0, 1))).value).toBe(20);
+    model.setCellValue(at(0, 1), 7);
+    expect((await model.getCell(at(0, 1))).value).toBe(7);
+    expect(await model.evaluateFormula('DATE(2024,3,5)')).toBe(45356);
+    expect(await model.evaluateFormula('1+1')).toBe(2);
+  });
+
+  it('refuses the workbooks it would calculate wrongly', async () => {
+    await expect(engineWith([[]], { date1904: true })).rejects.toThrow(/1904/);
+    const model = await createIronCalcEngine({ wasmSource: wasmBytes() });
+    await expect(model.loadWorkbook({ date1904: true, sheets: [] })).rejects.toThrow(/1904/);
+    await expect(engineWith([[]], { locale: 'de' })).rejects.toThrow(/locale/);
+  });
+
+  it('has no 1900-02-29, and says so', async () => {
+    expect(await engine.evaluateFormula('DAY(60)')).toBe(28);
+    expect(engine.capabilities.leapYear1900Bug).toBe(false);
+  });
+
+  it('tells the cells of a spilled result apart', async () => {
+    const model = await engineWith([[{ formula: 'SEQUENCE(2)/3' }], [], [{ formula: '1+1' }]]);
+    await model.evaluateAll();
+    const states = await model.getCells([at(0, 0), at(1, 0), at(2, 0), at(3, 0)]);
+    expect(states.map((state) => state.spillRole)).toEqual(['anchor', 'member', 'none', 'none']);
+    expect(states[1]!.value).toBeCloseTo(2 / 3, 12);
+  });
+
+  it('recomputes volatile formulas in every batch', async () => {
+    const model = await engineWith([
+      [{ formula: 'RAND()' }, { formula: 'A1' }, { formula: '"RAND()"' }],
+    ]);
+    await model.evaluateAll();
+    const before = await model.getCells([at(0, 0), at(0, 1), at(0, 2)]);
+    expect(before.map((state) => state.volatile)).toEqual([true, false, false]);
+    await model.evaluateAll();
+    const after = await model.getCells([at(0, 0), at(0, 1)]);
+    expect(after[0]!.value).not.toBe(before[0]!.value);
+    expect(after[1]!.value).toBe(after[0]!.value);
+  });
+
+  it('reports a cycle only for a circular reference', async () => {
+    const empty = await engineWith([[{ value: 1 }, { formula: 'FILTER(A1:A1,A1:A1>100)' }]]);
+    expect(await empty.evaluateAll()).toMatchObject({ status: 'complete', cycleCells: [] });
+    const circular = await engineWith([[{ formula: 'B1' }, { formula: 'A1' }]]);
+    expect(await circular.evaluateAll()).toMatchObject({
+      status: 'cycle-error',
+      cycleCells: [at(0, 0), at(0, 1)],
+    });
+  });
+
+  it('evaluates a one-off formula as if it stood in the context cell', async () => {
+    const model = await engineWith([3, 4, 5, 6].map((value) => [{ value }]));
+    expect(await model.evaluateFormula('ROW()*100+column( )', at(4, 1))).toBe(502);
+    expect(await model.evaluateFormula('"ROW()"', at(4, 1))).toBe('ROW()');
+    expect(await model.evaluateFormula('A1:A4*2')).toBe(6);
+    expect(await model.evaluateFormula('SEQUENCE(3)')).toBe(1);
+    expect(await model.evaluateFormula('SUM(A:A)')).toBe(18);
   });
 });

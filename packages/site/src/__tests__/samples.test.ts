@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildPreviewDoc, expandDocBlocks, markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { CONTENT_SAMPLES, SAMPLE_GROUPS, getSampleLabel, SAMPLES } from '../samples.js';
 import { GENERATED_SAMPLES } from '../dataSamples.js';
@@ -24,24 +25,6 @@ describe('site samples', () => {
     }
   });
 
-  it('keeps the About SquigglySquare footer links and GitHub icon parseable', () => {
-    const astNodes = collectAstNodes(parseMarkdown(SAMPLES['about-squisq'] ?? ''));
-    const linkUrls = astNodes
-      .filter((node) => node.type === 'link')
-      .map((node) => node.url as string);
-
-    expect(linkUrls).toEqual(
-      expect.arrayContaining([
-        'https://squigglysquare.com',
-        'https://github.com/bendyline/squisq',
-        'https://github.com/bendyline/squisq/issues/new',
-      ]),
-    );
-    expect(astNodes).toContainEqual(
-      expect.objectContaining({ type: 'inlineIcon', family: 'brands', name: 'github' }),
-    );
-  });
-
   it('keeps demo image assets self-hosted', () => {
     for (const [sampleKey, source] of Object.entries(SAMPLES)) {
       const astNodes = collectAstNodes(parseMarkdown(source));
@@ -58,6 +41,13 @@ describe('site samples', () => {
         expect(imageUrl, `${sampleKey} uses a remote demo image`).not.toMatch(/^https?:\/\//i);
       }
     }
+  });
+
+  it('fills every block of the all-templates showcase', () => {
+    const doc = buildPreviewDoc(markdownToDoc(parseMarkdown(SAMPLES['all-templates'])));
+    const empty: string[] = [];
+    expandDocBlocks(doc.blocks, { onDiagnostic: (found) => empty.push(found.message) });
+    expect(empty).toEqual([]);
   });
 
   it('keeps the sample category tree in sync with the sample registries', () => {

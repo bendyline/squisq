@@ -35,25 +35,24 @@ squisq convert project.dbk --output-dir ./out --formats html,docx
 squisq convert input.md --theme cinematic --transform magazine --formats pptx
 ```
 
-| Option                | Description                                                                                                 | Default       |
-| --------------------- | ----------------------------------------------------------------------------------------------------------- | ------------- |
-| `-o, --output <file>` | **Single** output file; format inferred from its extension (cannot combine with `--formats`)                | —             |
-| `-d, --output-dir`    | Output directory (multi-format mode)                                                                        | same as input |
-| `-f, --formats`       | Comma-separated: `docx`, `pptx`, `pdf`, `html`, `htmlzip`, `epub`, `dbk`, `md`, `xlsx`, `csv`, `mp4`, `gif` | default set   |
-| `--overwrite`         | Replace existing output files (otherwise the run refuses and exits non-zero)                                | off           |
-| `-t, --theme`         | Squisq theme id — built-in or a custom theme inlined in the doc's frontmatter                               | none          |
-| `--transform`         | Transform style applied before export (e.g. `documentary`, `magazine`, `minimal`)                           | none          |
-| `--no-auto-templates` | Disable content-aware template auto-picking for unannotated headings                                        | (auto on)     |
-
-> **v1.5 breaking flag change:** `-o` is now a **single-file** destination (format inferred from the extension). The old `-o` output-**directory** behavior is now `-d, --output-dir`. A bare `convert <input>` with no `-o`/`--formats` writes a default set that deliberately excludes `md`/`xlsx`/`csv`/`mp4`/`gif`.
+| Option                | Description                                                                                                        | Default       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `-o, --output <file>` | **Single** output file; format inferred from its extension (cannot combine with `--formats`)                       | —             |
+| `-d, --output-dir`    | Output directory (multi-format mode)                                                                               | same as input |
+| `-f, --formats`       | Comma-separated: `docx`, `pptx`, `pdf`, `html`, `htmlzip`, `epub`, `dbk`, `md`, `xlsx`, `csv`, `mp4`, `gif`, `png` | default set   |
+| `--overwrite`         | Replace existing output files (otherwise the run refuses and exits non-zero)                                       | off           |
+| `-t, --theme`         | Squisq theme id — built-in or a custom theme inlined in the doc's frontmatter                                      | none          |
+| `--transform`         | Transform style applied before export (e.g. `documentary`, `magazine`, `minimal`)                                  | none          |
+| `--no-auto-templates` | Disable content-aware template auto-picking for unannotated headings                                               | (auto on)     |
 
 Notes:
 
+- **A bare `convert <input>`** (no `-o` or `--formats`) writes a default set that excludes `md`, `xlsx`, `csv`, `mp4`, `gif` and `png`.
 - **Existing files are never overwritten by default.** A bare `convert report.md` writes several files next to the input; if any already exists the run refuses up front (before converting anything) and exits 1. Pass `--overwrite` to replace them. The flag is `--overwrite`, not `-f`, because `-f` is `--formats`. There is no prompt — this stays scriptable.
 - **An unknown `--formats` id is a hard error.** `-f docx,pfd` fails with `Unknown format: "pfd" (did you mean "pdf"?)` and produces nothing, rather than warning and exiting 0 with the PDF silently missing.
 - `html` produces a single self-contained file with the standalone player inlined (static mode); `htmlzip` produces a `<name>.html.zip` archive with external assets and optional audio.
 - `epub` embeds images from the input container and, when the doc has narration segments, generates EPUB 3 Media Overlays.
-- `xlsx` export is tables-only; `csv` export emits the first table; `mp4` and `gif` require the render toolchain (see Install).
+- `xlsx` export is tables-only; `csv` export emits the first table; `mp4` and `gif` require the render toolchain (see Install), and `png`, the Dashboard image, Chromium only.
 - `dbk` re-serializes the input container as a ZIP.
 
 ### `squisq video <input> [output]`
@@ -70,30 +69,32 @@ squisq video input.md -t documentary --transform magazine --cover-preroll 1.5
 squisq video doc.json -o out.mp4
 ```
 
-| Option                             | Description                                                          | Default                   |
-| ---------------------------------- | -------------------------------------------------------------------- | ------------------------- |
-| `-o, --output`                     | Output `.mp4` or `.gif` path; extension selects the format           | `<input>.mp4`             |
-| `--format`                         | `mp4` or `gif`                                                       | inferred, otherwise `mp4` |
-| `--fps`                            | Frames per second (MP4 1–120; GIF 1–100)                             | MP4 30; GIF 10            |
-| `--quality`                        | MP4-only quality: `draft`, `normal`, or `high`                       | normal                    |
-| `--orientation`                    | `landscape` or `portrait`                                            | landscape                 |
-| `--captions`                       | `off`, `standard`, or `social`                                       | MP4 off; GIF standard     |
-| `--animations` / `--no-animations` | Enable/disable layer animations and block transitions                | MP4 enabled; GIF disabled |
-| `--loop`                           | GIF repeat count (`0` forever, `-1` no loop)                         | 0                         |
-| `--max-colors`                     | GIF palette size, 2–256                                              | 256                       |
-| `--dither`                         | GIF dithering: `bayer`, `sierra2_4a`, or `none`                      | `sierra2_4a`              |
-| `--bayer-scale`                    | Ordered Bayer strength, 0–5                                          | 3                         |
-| `-t, --theme`                      | Squisq theme id to apply                                             | none                      |
-| `--motion`                         | Motion profile: `calm`, `documentary` or `vibrant`                   | doc's, then theme's       |
-| `--transform`                      | Transform style to apply before rendering                            | none                      |
-| `--cover-preroll`                  | Seconds of cover-slide pre-roll before the story starts              | 2                         |
-| `--width` / `--height`             | Dimension overrides in pixels — **must be even**                     | MP4 1080p; GIF 960×540    |
-| `--overwrite`                      | Replace an existing output file (otherwise refuse and exit non-zero) | off                       |
-| `--no-auto-templates`              | Disable content-aware template auto-picking for unannotated headings | (auto on)                 |
-| `--frame-transport`                | MP4 frame delivery: `pipe` (stream stills to ffmpeg) or `memory`     | `pipe`                    |
-| `--capture-format`                 | MP4 still captured per frame: `png` or `jpeg` (pipe only)            | high `png`, else `jpeg`   |
-| `--frames-dir`                     | MP4 only: spool every captured still here and keep it after the run  | none                      |
-| `--resume`                         | MP4 only: reuse stills an identical render spooled in `--frames-dir` | off                       |
+| Option                             | Description                                                                    | Default                   |
+| ---------------------------------- | ------------------------------------------------------------------------------ | ------------------------- |
+| `-o, --output`                     | Output `.mp4` or `.gif` path; extension selects the format                     | `<input>.mp4`             |
+| `--format`                         | `mp4` or `gif`                                                                 | inferred, otherwise `mp4` |
+| `--fps`                            | Frames per second (MP4 1–120; GIF 1–100)                                       | MP4 30; GIF 10            |
+| `--quality`                        | MP4-only quality: `draft`, `normal`, or `high`                                 | normal                    |
+| `--orientation`                    | `landscape` or `portrait`                                                      | landscape                 |
+| `--captions`                       | `off`, `standard`, or `social`                                                 | MP4 off; GIF standard     |
+| `--animations` / `--no-animations` | Enable/disable layer animations and block transitions                          | MP4 enabled; GIF disabled |
+| `--loop`                           | GIF repeat count (`0` forever, `-1` no loop)                                   | 0                         |
+| `--max-colors`                     | GIF palette size, 2–256                                                        | 256                       |
+| `--dither`                         | GIF dithering: `bayer`, `sierra2_4a`, or `none`                                | `sierra2_4a`              |
+| `--bayer-scale`                    | Ordered Bayer strength, 0–5                                                    | 3                         |
+| `-t, --theme`                      | Squisq theme id to apply                                                       | none                      |
+| `--motion`                         | Motion profile: `calm`, `documentary` or `vibrant`                             | doc's, then theme's       |
+| `--transform`                      | Transform style to apply before rendering                                      | none                      |
+| `--cover-preroll`                  | Seconds of cover-slide pre-roll before the story starts                        | doc's, else 2             |
+| `--captions-file`                  | Also write the captions to a file: `.srt`, or `.vtt` (WebVTT) by extension     | none                      |
+| `--chapters-file`                  | Also write the chapters: `.txt` as a timestamp list, otherwise FFmpeg metadata | none                      |
+| `--width` / `--height`             | Dimension overrides in pixels — **must be even**                               | MP4 1080p; GIF 960×540    |
+| `--overwrite`                      | Replace an existing output file (otherwise refuse and exit non-zero)           | off                       |
+| `--no-auto-templates`              | Disable content-aware template auto-picking for unannotated headings           | (auto on)                 |
+| `--frame-transport`                | MP4 frame delivery: `pipe` (stream stills to ffmpeg) or `memory`               | `pipe`                    |
+| `--capture-format`                 | MP4 still captured per frame: `png` or `jpeg` (pipe only)                      | high `png`, else `jpeg`   |
+| `--frames-dir`                     | MP4 only: spool every captured still here and keep it after the run            | none                      |
+| `--resume`                         | MP4 only: reuse stills an identical render spooled in `--frames-dir`           | off                       |
 
 Notes:
 
@@ -183,27 +184,27 @@ squisq transform doc.md --ops cleanup -o cleaned.md
 squisq transform doc.md --ops condense -o compact.md
 ```
 
-| Option         | Description                                                                |
-| -------------- | -------------------------------------------------------------------------- |
-| `--ops <list>` | Comma-separated transforms, applied in order (`unwrap`, `wrap`, `cleanup`) |
-| `--width <n>`  | Column width for `wrap` (20–500, default 80)                               |
-| `-o <file>`    | Write the result to a file (refuses to overwrite without `--overwrite`)    |
-| `--in-place`   | Rewrite the input file (conflicts with `-o`)                               |
-| `--overwrite`  | Allow `-o` to replace an existing file                                     |
+| Option         | Description                                                                            |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `--ops <list>` | Comma-separated transforms, applied in order (`unwrap`, `wrap`, `cleanup`, `condense`) |
+| `--width <n>`  | Column width for `wrap` (20–500, default 80)                                           |
+| `-o <file>`    | Write the result to a file (refuses to overwrite without `--overwrite`)                |
+| `--in-place`   | Rewrite the input file (conflicts with `-o`)                                           |
+| `--overwrite`  | Allow `-o` to replace an existing file                                                 |
 
-Transforms run in strict mode: each one reparses its output and structurally compares it against the input document; if equivalence cannot be proven, the command exits `1` without emitting anything. Exit codes: `0` success, `1` transform/output failure, `2` input unreadable.
+Transforms run in strict mode: each one reparses its output and structurally compares it against the input document; if equivalence cannot be proven, the command exits `1` without emitting anything. The input must be UTF-8 text: a file in another encoding, or a binary file, is refused and left as it is. Exit codes: `0` success, `1` transform/output failure, `2` input unreadable.
 
 ## Input Formats
 
-All commands accept:
+`convert`, `video`, `image` and `validate` accept every input below; `transform` takes a Markdown file only.
 
-| Input         | Description                                                    |
-| ------------- | -------------------------------------------------------------- |
-| `.md` file    | Plain Markdown file                                            |
-| Binary docs   | `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.csv`, `.html` (`convert`) |
-| `.zip`/`.dbk` | Container archive with document + embedded media               |
-| Folder        | Directory with a Markdown file and associated media files      |
-| `.json` file  | Pre-built Doc JSON (`video` only)                              |
+| Input         | Description                                               |
+| ------------- | --------------------------------------------------------- |
+| `.md` file    | Plain Markdown file                                       |
+| Binary docs   | `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.csv`, `.html`        |
+| `.zip`/`.dbk` | Container archive with document + embedded media          |
+| Folder        | Directory with a Markdown file and associated media files |
+| `.json` file  | Pre-built Doc JSON                                        |
 
 ## Programmatic API
 
@@ -211,7 +212,7 @@ Import `@bendyline/squisq-cli/api` to use the same pipeline as a library from No
 
 ### `convert()`
 
-A pre-bound wrapper over `@bendyline/squisq-formats`' `convert()` that injects the CLI's format registry (every built-in exporter plus the CLI-only `mp4` and `gif` formats) and a default `resolvePlayerScript` (so HTML/player-embedding exports work out of the box). Both are overridable via `options`. `createCliRegistry()` returns that same registry for direct use.
+A pre-bound wrapper over `@bendyline/squisq-formats`' `convert()` that injects the CLI's format registry (every built-in exporter plus the CLI-only `mp4`, `gif` and `png` formats) and a default `resolvePlayerScript` (so HTML/player-embedding exports work out of the box). Both are overridable via `options`. `createCliRegistry()` returns that same registry for direct use.
 
 ```ts
 import { convert, createCliRegistry, ConversionError } from '@bendyline/squisq-cli/api';
@@ -243,18 +244,19 @@ const result = await renderDocToMp4(doc, container, {
   captionStyle: 'social', // 'off' | 'standard' | 'social' (default 'off')
   animationsEnabled: false, // static slide changes; media/timing remain active
   coverPreRoll: 2, // seconds of cover-slide pre-roll (default 0)
+  coverPlayback: 'preroll', // 'overlay' runs the story under the cover
   frameTransport: 'pipe', // 'pipe' (default; streams stills to ffmpeg) | 'memory'
   captureFormat: 'png', // 'png' | 'jpeg' (default: png for high quality, jpeg otherwise)
   framesDir: './frames', // optional: keep every still + manifest; with resume: true, reuse them
   onFrame: ({ index, totalFrames, captureMs, reused }) => {}, // per-frame throughput hook
   onProgress: (phase, pct) => console.log(`${phase}: ${pct}%`),
 });
-// result: { duration, frameCount, outputPath, reusedFrameCount?, framesDir?, frameFilesDir? }
+// result: { duration, coverPreRoll, frameCount, outputPath, warnings, reusedFrameCount?, framesDir?, frameFilesDir? }
 
 console.log(`Rendered ${result.frameCount} frames (${result.duration}s) → ${result.outputPath}`);
 ```
 
-The container's audio segments become the MP4's audio track; timed media clips and block videos found in the doc are embedded and mixed at their scheduled positions.
+The container's audio segments become the MP4's audio track; timed media clips and block videos found in the doc are embedded and mixed at their scheduled positions, each video with its own sound. `result.warnings` names every audio file the container does not hold or FFmpeg cannot decode, and the hosts of outside files the render did not fetch; the MP4 is made without them.
 
 The capture page loads nothing from the network, so a theme font the rendering
 machine lacks (any Google Fonts stack, such as warm-earth's `DM Sans` body)
@@ -305,11 +307,11 @@ import { renderDocToDashboardPng } from '@bendyline/squisq-cli/api';
 const result = await renderDocToDashboardPng(doc, input.container, {
   outputPath: './dashboard.png',
   resolution: 'square', // or width/height for custom pixels
-  layout: 'grid-2x2', // 'auto' (default) picks by block count
-  style: 'card', // 'basic' (default) | 'card' | 'panel' | 'accent'
+  layout: 'grid-2x2', // 'auto' picks by block count; default: the document's setting
+  style: 'card', // 'basic' | 'card' | 'panel' | 'accent'; default: the document's setting
   title: true,
 });
-// result: { bytes: Uint8Array, width, height, outputPath? }
+// result: { bytes: Uint8Array, width, height, warnings, outputPath? }
 ```
 
 Renders the Dashboard rendition to a single PNG. Needs Playwright Chromium
@@ -364,7 +366,7 @@ await extractThumbnails({
 
 ### Other exports
 
-- `readInput(inputPath)` → `{ doc: Doc, container: ContentContainer, markdownDoc?: MarkdownDocument, sourceFormat: FormatId }`
+- `readInput(inputPath)` → `{ doc: Doc, container: ContentContainer, markdownDoc?: MarkdownDocument, sourceFormat: FormatId }`, plus `diagnostics` for data files that could not be read and skipped audio
 - `MemoryContentContainer` (re-export from `@bendyline/squisq/storage`)
 - `VideoQuality`, `VideoOrientation` types (re-exports from `@bendyline/squisq-video`)
 - `DASHBOARD_RESOLUTIONS`, `DEFAULT_DASHBOARD_RESOLUTION`, `resolveDashboardDimensions`, `validateDashboardImageDimensions` (re-exports from `@bendyline/squisq-video`)

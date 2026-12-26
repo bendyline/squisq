@@ -7,15 +7,13 @@
  */
 
 import { memo } from 'react';
-import type { Block, ViewportConfig, MediaProvider, BuildCursor } from '@bendyline/squisq/schemas';
-import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
+import type { Block, ViewportConfig, MediaProvider } from '@bendyline/squisq/schemas';
 import { BlockRenderer, MediaContext } from '@bendyline/squisq-react';
 
 export interface BlockThumbnailProps {
-  buildPlayback?: 'all' | BuildCursor;
   /** A block already resolved via `resolveBlockVisual`. */
   visual: Block;
-  viewport?: ViewportConfig;
+  viewport: ViewportConfig;
   basePath?: string;
   mediaProvider?: MediaProvider | null;
 }
@@ -26,17 +24,17 @@ export interface BlockThumbnailProps {
  */
 export const BlockThumbnail = memo(function BlockThumbnail({
   visual,
-  buildPlayback = 'all',
-  viewport = VIEWPORT_PRESETS.landscape,
+  viewport,
   basePath = '/',
   mediaProvider = null,
 }: BlockThumbnailProps) {
   return (
     <MediaContext.Provider value={mediaProvider}>
       <BlockRenderer
-        buildPlayback={buildPlayback}
+        buildPlayback="all"
         block={visual}
         blockTime={0}
+        countUps="final"
         basePath={basePath}
         viewport={viewport}
       />

@@ -9,13 +9,6 @@
  * indicator, CC toggle, fullscreen toggle. Same controls as the overlay but in
  * an external bar. Like the other variants, fullscreen appears only when the
  * host wires `actions.toggleFullscreen`.
- *
- * Related Files:
- * - DocControlsOverlay.tsx -- Overlay variant (default landscape)
- * - DocControlsSidebar.tsx -- Sidebar variant (portrait)
- * - DocProgressBar.tsx -- Shared progress bar component
- * - PlayPauseIcon.tsx -- Shared play/pause glyph, with the loading ring
- * - types.ts -- PlaybackState/PlaybackActions interfaces
  */
 
 import { DocProgressBar } from './DocProgressBar';
@@ -41,8 +34,8 @@ export function DocControlsBottom({
 }: DocControlsBottomProps) {
   return (
     <div className="doc-controls-bottom">
-      {/* Restart button */}
       <button
+        type="button"
         className="bottom-ctrl-btn"
         onClick={actions.restart}
         title="Restart"
@@ -53,8 +46,8 @@ export function DocControlsBottom({
         </svg>
       </button>
 
-      {/* Play/Pause button */}
       <button
+        type="button"
         className="bottom-ctrl-btn bottom-play-btn"
         onClick={actions.toggle}
         aria-label={state.isPlaying ? 'Pause' : 'Play'}
@@ -64,12 +57,10 @@ export function DocControlsBottom({
         <PlayPauseIcon isPlaying={state.isPlaying} isBuffering={state.isBuffering} size={20} />
       </button>
 
-      {/* Time display */}
       <span className="bottom-time">
         {formatTime(state.currentTime)} / {formatTime(state.totalDuration)}
       </span>
 
-      {/* Progress bar */}
       <DocProgressBar
         state={state}
         actions={actions}
@@ -78,14 +69,13 @@ export function DocControlsBottom({
         getBlockTitle={getBlockTitle}
       />
 
-      {/* Segment indicator */}
       <span className="bottom-segment">
         {state.currentBlockIndex + 1}/{state.totalBlocks}
       </span>
 
-      {/* Caption mode cycle */}
       {state.hasCaptions && (
         <button
+          type="button"
           className={`bottom-ctrl-btn ${state.captionMode !== 'off' ? 'bottom-ctrl-btn--active' : ''}`}
           onClick={() => actions.cycleCaptionMode()}
           title={
@@ -103,9 +93,9 @@ export function DocControlsBottom({
         </button>
       )}
 
-      {/* Fullscreen toggle */}
       {actions.toggleFullscreen && (
         <button
+          type="button"
           className={`bottom-ctrl-btn ${state.isFullscreen ? 'bottom-ctrl-btn--active' : ''}`}
           onClick={actions.toggleFullscreen}
           title={state.isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}

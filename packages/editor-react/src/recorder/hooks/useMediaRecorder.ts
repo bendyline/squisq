@@ -5,10 +5,6 @@
  * the recorder lifecycle, and produces a single `Blob` on stop. Selects
  * a browser-supported MIME type via {@link resolveFormat}.
  *
- * Mirrors the shape of `useVideoExport` in `@bendyline/squisq-video-react`
- * (request → start → stop → blob), inverted for capture rather than
- * export.
- *
  * The `'screen+camera'` source is the one exception to "one stream, one
  * blob": it drives TWO `MediaRecorder`s in lockstep (screen + system audio
  * on the primary lane, camera + mic on a secondary lane), because a single
@@ -29,7 +25,7 @@ import {
 } from '../formats.js';
 import { requestMicStream } from '../sources/micStream.js';
 import { requestCameraStream } from '../sources/cameraStream.js';
-import { requestScreenStream, type ScreenStreamHandle } from '../sources/screenStream.js';
+import { openScreenStream, type ScreenStreamHandle } from '../sources/screenStream.js';
 import type { ScreenCaptureRegion } from '../sources/screenRegion.js';
 import { requestSystemAudioStream, mixSystemAudio } from '../sources/systemAudioStream.js';
 
@@ -75,7 +71,7 @@ export interface UseMediaRecorderOptions {
   screenRegion?: ScreenCaptureRegion;
   /**
    * Combined byte threshold for automatically stopping every capture lane.
-   * Defaults to 90 MiB. Browser chunk delivery can be delayed, so the final
+   * Defaults to 900 MiB. Browser chunk delivery can be delayed, so the final
    * blobs may exceed this threshold; all bytes are retained for recovery.
    */
   maxRecordingBytes?: number;
@@ -230,67 +226,52 @@ interface SecondaryLane {
   format: ResolvedFormat;
 }
 
+function stopTracks(stream: MediaStream | null | undefined): void {
+  stream?.getTracks().forEach((track) => track.stop());
+}
+
 /**
  * Acquire the right stream for a single-stream source. Returns the stream
  * plus an optional `dispose` callback for sources that own auxiliary
- * resources (e.g. the screen+mic AudioContext mixer).
+ * resources (e.g. the screen+mic AudioContext mixer). `onGranted` gets every
+ * stream the browser grants: a source may still wait for a second permission
+ * while the first capture is already live.
  */
 async function acquireStream(
   source: Exclude<RecorderSource, 'screen+camera'>,
   opts: UseMediaRecorderOptions,
+  onGranted: (stream: MediaStream) => void,
 ): Promise<{ stream: MediaStream; dispose: () => void }> {
-  switch (source) {
-    case 'mic': {
-      const audio = typeof opts.audioConstraints === 'object' ? opts.audioConstraints : undefined;
-      if (opts.systemAudio) {
-        // System audio only comes from a display capture — take it FIRST (it
-        // needs the click's transient activation), then the mic, then mix.
-        const systemAudio = await requestSystemAudioStream(opts.screenAudioConstraints);
-        let base: MediaStream;
-        try {
-          base = await requestMicStream(audio);
-        } catch (err: unknown) {
-          systemAudio?.getTracks().forEach((t) => t.stop());
-          throw err;
-        }
-        if (!systemAudio) return { stream: base, dispose: () => {} };
-        return mixSystemAudio(base, systemAudio);
-      }
-      const stream = await requestMicStream(audio);
-      return { stream, dispose: () => {} };
-    }
-    case 'camera': {
-      const video = opts.videoConstraints ?? true;
-      const audio = opts.includeMicrophone === false ? false : (opts.audioConstraints ?? true);
-      if (opts.systemAudio) {
-        const systemAudio = await requestSystemAudioStream(opts.screenAudioConstraints);
-        let base: MediaStream;
-        try {
-          base = await requestCameraStream({ video, audio });
-        } catch (err: unknown) {
-          systemAudio?.getTracks().forEach((t) => t.stop());
-          throw err;
-        }
-        if (!systemAudio) return { stream: base, dispose: () => {} };
-        return mixSystemAudio(base, systemAudio);
-      }
-      const stream = await requestCameraStream({ video, audio });
-      return { stream, dispose: () => {} };
-    }
-    case 'screen':
-    case 'screen+mic': {
-      const handle: ScreenStreamHandle = await requestScreenStream({
+  const micConstraints =
+    typeof opts.audioConstraints === 'object' ? opts.audioConstraints : undefined;
+  if (source === 'screen' || source === 'screen+mic') {
+    return openScreenStream(
+      {
         video: opts.screenVideoConstraints ?? opts.videoConstraints ?? true,
         crop: opts.screenRegion,
         systemAudio: opts.systemAudio ?? false,
         systemAudioConstraints: opts.screenAudioConstraints,
         includeMicrophone: source === 'screen+mic',
-        microphoneConstraints:
-          typeof opts.audioConstraints === 'object' ? opts.audioConstraints : undefined,
-      });
-      return { stream: handle.stream, dispose: handle.dispose };
-    }
+        microphoneConstraints: micConstraints,
+      },
+      onGranted,
+    );
   }
+  // System audio only comes from a display capture — take it FIRST (it needs
+  // the click's transient activation), then the mic or camera, then mix.
+  const systemAudio = opts.systemAudio
+    ? await requestSystemAudioStream(opts.screenAudioConstraints)
+    : null;
+  if (systemAudio) onGranted(systemAudio);
+  const base =
+    source === 'mic'
+      ? await requestMicStream(micConstraints)
+      : await requestCameraStream({
+          video: opts.videoConstraints ?? true,
+          audio: opts.includeMicrophone === false ? false : (opts.audioConstraints ?? true),
+        });
+  onGranted(base);
+  return systemAudio ? mixSystemAudio(base, systemAudio) : { stream: base, dispose: () => {} };
 }
 
 /**
@@ -308,17 +289,21 @@ async function acquireStream(
  */
 async function acquireDualStreams(
   opts: UseMediaRecorderOptions,
+  onGranted: (stream: MediaStream) => void,
   isStale: () => boolean,
 ): Promise<DualStreams | null> {
-  const screen = await requestScreenStream({
-    crop: opts.screenRegion,
-    video: opts.screenVideoConstraints ?? opts.videoConstraints ?? true,
-    systemAudio: opts.systemAudio ?? false,
-    systemAudioConstraints: opts.screenAudioConstraints,
-    includeMicrophone: false,
-  });
+  const screen = await openScreenStream(
+    {
+      crop: opts.screenRegion,
+      video: opts.screenVideoConstraints ?? opts.videoConstraints ?? true,
+      systemAudio: opts.systemAudio ?? false,
+      systemAudioConstraints: opts.screenAudioConstraints,
+      includeMicrophone: false,
+    },
+    onGranted,
+  );
   const releaseScreen = () => {
-    screen.stream.getTracks().forEach((t) => t.stop());
+    stopTracks(screen.stream);
     screen.dispose();
   };
   if (isStale()) {
@@ -336,17 +321,23 @@ async function acquireDualStreams(
     releaseScreen();
     throw err;
   }
+  onGranted(camera);
   if (isStale()) {
     releaseScreen();
-    camera.getTracks().forEach((t) => t.stop());
     return null;
   }
   return { screen, camera };
 }
 
-/** Whether the chosen source records video (vs. audio-only). */
-function captureKindFor(source: RecorderSource): CaptureKind {
-  return source === 'mic' ? 'audio' : 'video';
+/** How long a failed recorder gets to send its `stop` event before the take ends without it. */
+const STOP_EVENT_TIMEOUT_MS = 2000;
+
+function laneBlob(recorder: MediaRecorder, chunks: Blob[]): Blob {
+  // The recorded MIME type is authoritative once data is in hand: some
+  // browsers down-negotiate the format (e.g. drop the codec hint).
+  return new Blob(chunks, {
+    type: recorder.mimeType || chunks[0]?.type || 'application/octet-stream',
+  });
 }
 
 /**
@@ -355,7 +346,7 @@ function captureKindFor(source: RecorderSource): CaptureKind {
  * (e.g. headless tests) can resolve a format up front.
  */
 export function getCaptureKind(source: RecorderSource): CaptureKind {
-  return captureKindFor(source);
+  return source === 'mic' ? 'audio' : 'video';
 }
 
 export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMediaRecorderResult {
@@ -377,6 +368,9 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
   const [cameraOffsetSec, setCameraOffsetSec] = useState<number | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
+  // Every stream the browser granted since the last teardown. Some are only
+  // inputs of the stream that is recorded, or wait for a second permission.
+  const grantedRef = useRef<MediaStream[]>([]);
   const chunksRef = useRef<Blob[]>([]);
   const disposeStreamRef = useRef<(() => void) | null>(null);
   const startTimestampRef = useRef<number | null>(null);
@@ -387,11 +381,11 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
   const lifecycleRef = useRef(0);
 
   // Dual-lane (screen+camera) machinery. `secondaryRef` holds the camera
-  // recorder; `pendingLanesRef` is the onstop join counter (1 for a single
-  // source, 2 for a dual take) so the finalize step runs only once both lanes
-  // have flushed. The start-ms refs measure the lanes' skew (`cameraOffsetSec`).
+  // recorder. The start-ms refs measure the lanes' skew (`cameraOffsetSec`).
   const secondaryRef = useRef<SecondaryLane | null>(null);
-  const pendingLanesRef = useRef(0);
+  // Recorders whose `stop` event has arrived, so their last chunk is in hand.
+  const flushedRef = useRef(new Set<MediaRecorder>());
+  const failedRef = useRef(false);
   const primaryStartMsRef = useRef<number | null>(null);
   const secondaryStartMsRef = useRef<number | null>(null);
 
@@ -427,31 +421,15 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
   // the tracks themselves dismisses the browser's screen-sharing banner and
   // camera/microphone indicators.
   const deactivateCapture = useCallback(() => {
-    recorderRef.current?.stream.getTracks().forEach((track) => track.stop());
-    secondaryRef.current?.stream.getTracks().forEach((track) => track.stop());
+    for (const stream of grantedRef.current.splice(0)) stopTracks(stream);
+    stopTracks(recorderRef.current?.stream);
+    stopTracks(secondaryRef.current?.stream);
     disposeStreamRef.current?.();
     disposeStreamRef.current = null;
   }, []);
 
-  const releaseStream = useCallback(() => {
-    const s = recorderRef.current?.stream;
-    if (s) {
-      s.getTracks().forEach((t) => t.stop());
-    }
-    // Also stop whatever we last handed to setStream — it may differ
-    // from recorderRef.current.stream when stream/recorder lifecycles
-    // diverged (e.g. cancel before start).
-    setStream((current) => {
-      current?.getTracks().forEach((t) => t.stop());
-      return null;
-    });
-    disposeStreamRef.current?.();
-    disposeStreamRef.current = null;
-  }, []);
-
-  // Release the camera lane: detach handlers, stop the recorder, stop the
-  // camera tracks (they are NOT members of the primary stream, so
-  // releaseStream() can't reach them), and reset the join/skew state.
+  // Release the camera lane: detach handlers, stop the recorder and the
+  // camera tracks, and reset the join/skew state.
   const releaseSecondary = useCallback(() => {
     const lane = secondaryRef.current;
     secondaryRef.current = null;
@@ -467,9 +445,8 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
           // Already stopping — we're tearing down anyway.
         }
       }
-      lane.stream.getTracks().forEach((t) => t.stop());
+      stopTracks(lane.stream);
     }
-    pendingLanesRef.current = 0;
     primaryStartMsRef.current = null;
     secondaryStartMsRef.current = null;
     setCamera(null);
@@ -497,6 +474,68 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     }
   }, []);
 
+  /** Assemble the take once every lane has delivered its last chunk. */
+  const finishTake = useCallback(() => {
+    const rec = recorderRef.current;
+    const lane = secondaryRef.current;
+    if (!rec || stateRef.current !== 'stopping') return;
+    if (!flushedRef.current.has(rec) || (lane && !flushedRef.current.has(lane.recorder))) return;
+    let takeBlob: Blob | null = null;
+    // A recorder that failed after recording something still leaves a take to save.
+    if (!failedRef.current || recordedBytesRef.current > 0) {
+      takeBlob = laneBlob(rec, chunksRef.current);
+      setBlob(takeBlob);
+      if (lane) {
+        const cameraBlob = laneBlob(lane.recorder, lane.chunks);
+        lane.chunks = [];
+        setCamera({
+          stream: lane.stream,
+          blob: cameraBlob,
+          mimeType: lane.format.mimeType || cameraBlob.type,
+          extension: lane.format.extension,
+        });
+        const p = primaryStartMsRef.current;
+        const c = secondaryStartMsRef.current;
+        setCameraOffsetSec(p != null && c != null ? (c - p) / 1000 : null);
+      }
+    }
+    chunksRef.current = [];
+    deactivateCapture();
+    transition(takeBlob ? 'stopped' : 'error');
+    stopResolversRef.current.splice(0).forEach((resolve) => resolve(takeBlob));
+    stopPromiseRef.current = null;
+  }, [deactivateCapture, transition]);
+
+  /** Wire the events that end a lane, whether we stopped it or the browser did. */
+  const bindLaneEnd = useCallback(
+    (rec: MediaRecorder, lifecycle: number) => {
+      const isCurrent = () =>
+        lifecycle === lifecycleRef.current &&
+        (recorderRef.current === rec || secondaryRef.current?.recorder === rec);
+      const flushed = () => {
+        if (!isCurrent()) return;
+        flushedRef.current.add(rec);
+        // A recorder stops itself when its device goes away. Losing the camera
+        // of a dual take leaves the screen recording.
+        if (stateRef.current === 'recording' && recorderRef.current === rec) {
+          void stopFnRef.current?.();
+        }
+        finishTake();
+      };
+      rec.onstop = flushed;
+      rec.onerror = (event) => {
+        if (!isCurrent()) return;
+        const detail = (event as unknown as { error?: DOMException }).error;
+        setError(detail instanceof Error ? detail : new Error('Recorder error'));
+        failedRef.current = true;
+        void stopFnRef.current?.();
+        // WebKit reports a failed start without a `stop` event after it.
+        setTimeout(flushed, STOP_EVENT_TIMEOUT_MS);
+      };
+    },
+    [finishTake],
+  );
+
   const reset = useCallback(() => {
     resetByteCount();
     setBlob(null);
@@ -516,7 +555,9 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     // that killed the screen would otherwise strand the camera indicator.
     const rec = recorderRef.current;
     const secondaryLive = !secondaryRef.current || secondaryRef.current.stream.active;
-    if (rec && rec.state === 'inactive' && rec.stream.active && secondaryLive) {
+    // A take still stopping is dropped with its capture: its last events are on their way.
+    const stopping = stateRef.current === 'stopping';
+    if (!stopping && rec && rec.state === 'inactive' && rec.stream.active && secondaryLive) {
       transition('ready');
     } else {
       cancelFnRef.current?.();
@@ -538,8 +579,11 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
         // Ignore — we're tearing down anyway.
       }
     }
+    // Before the refs go, and never from a state updater: the owner may
+    // unmount in this same update, and React then runs no updater.
+    deactivateCapture();
     recorderRef.current = null;
-    releaseStream();
+    setStream(null);
     releaseSecondary();
     clearTicker();
     chunksRef.current = [];
@@ -552,7 +596,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     setDurationMs(0);
     setError(null);
     transition('idle');
-  }, [clearTicker, releaseStream, releaseSecondary, resetByteCount, transition]);
+  }, [clearTicker, deactivateCapture, releaseSecondary, resetByteCount, transition]);
 
   const request = useCallback(async () => {
     if (requestPromiseRef.current) return requestPromiseRef.current;
@@ -564,6 +608,10 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
       throw err;
     }
     const lifecycle = ++lifecycleRef.current;
+    const hold = (granted: MediaStream) => {
+      if (lifecycle === lifecycleRef.current) grantedRef.current.push(granted);
+      else stopTracks(granted);
+    };
     const requestPromise = (async () => {
       setError(null);
       transition('requesting');
@@ -571,7 +619,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
       let dual: DualStreams | null = null;
       try {
         const source = optionsRef.current.source ?? 'mic';
-        const resolved = resolveFormat(captureKindFor(source), optionsRef.current.mimeType);
+        const resolved = resolveFormat(getCaptureKind(source), optionsRef.current.mimeType);
         const recorderOptions: MediaRecorderOptions & RecorderExtendedMediaOptions = {};
         if (resolved.mimeType) recorderOptions.mimeType = resolved.mimeType;
         if (optionsRef.current.bitsPerSecond) {
@@ -597,6 +645,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
         if (source === 'screen+camera') {
           dual = await acquireDualStreams(
             optionsRef.current,
+            hold,
             () => lifecycle !== lifecycleRef.current,
           );
           if (!dual) return; // stale — acquireDualStreams already released everything
@@ -605,74 +654,6 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
           const primary = new MediaRecorder(screen.stream, recorderOptions);
           const secondary = new MediaRecorder(cameraStream, recorderOptions);
 
-          // Both lanes flush through the same join. When the pending counter
-          // hits 0 (both onstops seen), assemble both blobs, measure the skew,
-          // and land in 'stopped'.
-          const finalizeJoin = () => {
-            const primaryType = primary.mimeType || resolved.mimeType || 'application/octet-stream';
-            const primaryBlob = new Blob(chunksRef.current, { type: primaryType });
-            chunksRef.current = [];
-            setBlob(primaryBlob);
-            const lane = secondaryRef.current;
-            if (lane) {
-              const camType =
-                lane.recorder.mimeType || resolved.mimeType || 'application/octet-stream';
-              const camBlob = new Blob(lane.chunks, { type: camType });
-              lane.chunks = [];
-              setCamera({
-                stream: lane.stream,
-                blob: camBlob,
-                mimeType: resolved.mimeType || null,
-                extension: resolved.extension,
-              });
-            }
-            const p = primaryStartMsRef.current;
-            const c = secondaryStartMsRef.current;
-            setCameraOffsetSec(p != null && c != null ? (c - p) / 1000 : null);
-            deactivateCapture();
-            transition('stopped');
-            clearTicker();
-            stopResolversRef.current.splice(0).forEach((resolve) => resolve(primaryBlob));
-            stopPromiseRef.current = null;
-          };
-          const laneStopped = (rec: MediaRecorder) => {
-            if (lifecycle !== lifecycleRef.current) return;
-            if (recorderRef.current !== rec && secondaryRef.current?.recorder !== rec) return;
-            if (pendingLanesRef.current === 0) return;
-            pendingLanesRef.current -= 1;
-            if (pendingLanesRef.current > 0) return;
-            finalizeJoin();
-          };
-          const laneError = (rec: MediaRecorder, event: Event) => {
-            if (lifecycle !== lifecycleRef.current) return;
-            const isPrimary = recorderRef.current === rec;
-            const isSecondary = secondaryRef.current?.recorder === rec;
-            if (!isPrimary && !isSecondary) return;
-            // Stop/detach the sibling so it doesn't keep encoding a file we'll
-            // never surface.
-            const sibling = isPrimary ? secondaryRef.current?.recorder : primary;
-            if (sibling && sibling.state !== 'inactive') {
-              try {
-                sibling.ondataavailable = null;
-                sibling.onstart = null;
-                sibling.onstop = null;
-                sibling.onerror = null;
-                sibling.stop();
-              } catch {
-                // Already stopping.
-              }
-            }
-            const detail = (event as unknown as { error?: DOMException }).error;
-            const err = detail instanceof Error ? detail : new Error('Recorder error');
-            setError(err);
-            deactivateCapture();
-            transition('error');
-            clearTicker();
-            pendingLanesRef.current = 0;
-            stopResolversRef.current.splice(0).forEach((resolve) => resolve(null));
-            stopPromiseRef.current = null;
-          };
-
           primary.ondataavailable = (e) => {
             if (lifecycle !== lifecycleRef.current || recorderRef.current !== primary) return;
             if (e.data) recordChunk(e.data, chunksRef.current);
@@ -680,8 +661,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
           primary.onstart = () => {
             primaryStartMsRef.current = performance.now();
           };
-          primary.onstop = () => laneStopped(primary);
-          primary.onerror = (e) => laneError(primary, e);
+          bindLaneEnd(primary, lifecycle);
 
           secondary.ondataavailable = (e) => {
             const lane = secondaryRef.current;
@@ -691,8 +671,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
           secondary.onstart = () => {
             secondaryStartMsRef.current = performance.now();
           };
-          secondary.onstop = () => laneStopped(secondary);
-          secondary.onerror = (e) => laneError(secondary, e);
+          bindLaneEnd(secondary, lifecycle);
 
           recorderRef.current = primary;
           disposeStreamRef.current = screen.dispose;
@@ -731,10 +710,10 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
           return;
         }
 
-        acquired = await acquireStream(source, optionsRef.current);
+        acquired = await acquireStream(source, optionsRef.current, hold);
         const { stream: nextStream, dispose } = acquired;
         if (lifecycle !== lifecycleRef.current) {
-          nextStream.getTracks().forEach((track) => track.stop());
+          stopTracks(nextStream);
           dispose();
           return;
         }
@@ -744,35 +723,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
           if (lifecycle !== lifecycleRef.current || recorderRef.current !== recorder) return;
           if (e.data) recordChunk(e.data, chunksRef.current);
         };
-        recorder.onstop = () => {
-          if (recorderRef.current !== recorder || lifecycle !== lifecycleRef.current) return;
-          if (pendingLanesRef.current === 0) return;
-          pendingLanesRef.current -= 1;
-          if (pendingLanesRef.current > 0) return;
-          // The recorded MIME type is authoritative once data is in hand —
-          // some browsers down-negotiate the format (e.g. drop codec hint).
-          const recordedType = recorder.mimeType || resolved.mimeType || 'application/octet-stream';
-          const finalBlob = new Blob(chunksRef.current, { type: recordedType });
-          chunksRef.current = [];
-          setBlob(finalBlob);
-          deactivateCapture();
-          transition('stopped');
-          clearTicker();
-          stopResolversRef.current.splice(0).forEach((resolve) => resolve(finalBlob));
-          stopPromiseRef.current = null;
-        };
-        recorder.onerror = (event) => {
-          if (recorderRef.current !== recorder || lifecycle !== lifecycleRef.current) return;
-          const detail = (event as unknown as { error?: DOMException }).error;
-          const err = detail instanceof Error ? detail : new Error('Recorder error');
-          setError(err);
-          deactivateCapture();
-          transition('error');
-          clearTicker();
-          pendingLanesRef.current = 0;
-          stopResolversRef.current.splice(0).forEach((resolve) => resolve(null));
-          stopPromiseRef.current = null;
-        };
+        bindLaneEnd(recorder, lifecycle);
 
         recorderRef.current = recorder;
         disposeStreamRef.current = dispose;
@@ -784,7 +735,17 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
               if (stateRef.current === 'recording') void stopFnRef.current?.();
               else if (stateRef.current === 'ready') cancelFnRef.current?.();
             };
+        } else {
+          // Chromium can keep a recorder running after its device is gone.
+          for (const track of nextStream.getTracks()) {
+            track.onended = () => {
+              if (lifecycle !== lifecycleRef.current || nextStream.active) return;
+              void stopFnRef.current?.();
+            };
+          }
         }
+        // An earlier screen and camera take leaves its camera part behind.
+        releaseSecondary();
         setStream(nextStream);
         setFormat(resolved);
         setBlob(null);
@@ -792,17 +753,11 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
         transition('ready');
         acquired = null;
       } catch (err: unknown) {
-        if (acquired) {
-          acquired.stream.getTracks().forEach((track) => track.stop());
-          acquired.dispose();
-        }
-        if (dual) {
-          dual.screen.stream.getTracks().forEach((track) => track.stop());
-          dual.screen.dispose();
-          dual.camera.getTracks().forEach((track) => track.stop());
-        }
+        acquired?.dispose();
+        dual?.screen.dispose();
         const normalized = err instanceof Error ? err : new Error('Stream acquisition failed');
         if (lifecycle === lifecycleRef.current) {
+          deactivateCapture();
           setError(normalized);
           transition('error');
         }
@@ -813,7 +768,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     })();
     requestPromiseRef.current = requestPromise;
     return requestPromise;
-  }, [clearTicker, deactivateCapture, recordChunk, transition]);
+  }, [bindLaneEnd, deactivateCapture, recordChunk, releaseSecondary, transition]);
 
   const start = useCallback(() => {
     const rec = recorderRef.current;
@@ -826,6 +781,8 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     if (rec.state === 'recording') return;
     resetByteCount();
     chunksRef.current = [];
+    flushedRef.current.clear();
+    failedRef.current = false;
     if (secondaryRef.current) secondaryRef.current.chunks = [];
     setBlob(null);
     setDurationMs(0);
@@ -870,13 +827,9 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
   }, [clearTicker, deactivateCapture, resetByteCount, transition]);
 
   /**
-   * Exact take-relative elapsed time, for stamping an event as it happens.
-   *
    * A callback rather than a returned `startedAtMs` value: the start timestamp
    * lives in a ref, and reading a ref during render is only safe here by
    * coincidence (every mutation happens to coincide with a state transition).
-   * A callback has no such coupling, adds no renders, and hands the caller an
-   * unquantized value.
    */
   const getElapsedMs = useCallback((): number | null => {
     if (stateRef.current !== 'recording') return null;
@@ -887,7 +840,9 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
   const stop = useCallback((): Promise<Blob | null> => {
     if (stopPromiseRef.current) return stopPromiseRef.current;
     const rec = recorderRef.current;
-    if (!rec || rec.state === 'inactive') {
+    // Not `rec.state`: a recorder the browser stopped itself is already
+    // inactive, and its take still has to be assembled.
+    if (!rec || stateRef.current !== 'recording') {
       return Promise.resolve(blob);
     }
     transition('stopping');
@@ -895,39 +850,26 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     if (startTimestampRef.current !== null) {
       setDurationMs(Math.max(0, Date.now() - startTimestampRef.current));
     }
-    const secondary = secondaryRef.current;
-    const secondaryActive = secondary != null && secondary.recorder.state !== 'inactive';
-    pendingLanesRef.current = secondaryActive ? 2 : 1;
     const stopPromise = new Promise<Blob | null>((resolve) => {
       stopResolversRef.current.push(resolve);
-      try {
-        rec.stop();
-      } catch (err: unknown) {
-        const normalized = err instanceof Error ? err : new Error('Failed to stop recorder');
-        setError(normalized);
-        deactivateCapture();
-        transition('error');
-        clearTicker();
-        pendingLanesRef.current = 0;
-        stopResolversRef.current.splice(0).forEach((r) => r(null));
-        return;
-      }
-      if (secondaryActive) {
+      for (const lane of [rec, secondaryRef.current?.recorder]) {
+        if (!lane || lane.state === 'inactive') continue;
         try {
-          secondary!.recorder.stop();
-        } catch {
-          // Secondary won't fire its onstop — drop its lane from the join so
-          // the primary's onstop still finalizes the take.
-          pendingLanesRef.current = Math.max(0, pendingLanesRef.current - 1);
+          lane.stop();
+        } catch (err: unknown) {
+          // No `stop` event will follow; finish with the chunks already received.
+          setError(err instanceof Error ? err : new Error('Failed to stop recorder'));
+          flushedRef.current.add(lane);
         }
       }
+      finishTake();
     });
     stopPromiseRef.current = stopPromise;
     void stopPromise.finally(() => {
       if (stopPromiseRef.current === stopPromise) stopPromiseRef.current = null;
     });
     return stopPromise;
-  }, [blob, clearTicker, deactivateCapture, transition]);
+  }, [blob, clearTicker, finishTake, transition]);
 
   // Keep the latest stop/cancel callbacks reachable from the screen-track
   // `ended` handler, which is bound once at request() time.
@@ -936,39 +878,9 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     cancelFnRef.current = cancel;
   });
 
-  // Final unmount cleanup — make sure we don't leak the camera light /
-  // screen-capture indicator if the component disappears mid-recording.
-  //
-  // `stopResolversRef.current` is captured at effect-run time into a
-  // local. That ref is initialized once at construction and never
-  // reassigned, so the local handle stays a live view onto the same
-  // mutable array — entries pushed by later `stop()` calls still
-  // appear here on cleanup. Capturing keeps `react-hooks/exhaustive-deps`
-  // satisfied without changing the runtime behavior.
-  useEffect(() => {
-    const pendingResolvers = stopResolversRef.current;
-    return () => {
-      lifecycleRef.current += 1;
-      requestPromiseRef.current = null;
-      const rec = recorderRef.current;
-      if (rec && rec.state !== 'inactive') {
-        try {
-          rec.ondataavailable = null;
-          rec.onstart = null;
-          rec.onstop = null;
-          rec.onerror = null;
-          rec.stop();
-        } catch {
-          // ignore
-        }
-      }
-      releaseStream();
-      releaseSecondary();
-      clearTicker();
-      pendingResolvers.splice(0).forEach((resolve) => resolve(null));
-      stopPromiseRef.current = null;
-    };
-  }, [releaseStream, releaseSecondary, clearTicker]);
+  // Unmounting ends the capture too, so no camera light or sharing indicator
+  // outlives the component.
+  useEffect(() => cancel, [cancel]);
 
   return {
     recordedBytes,
@@ -977,7 +889,7 @@ export function useMediaRecorder(options: UseMediaRecorderOptions = {}): UseMedi
     state,
     stream,
     blob,
-    mimeType: format?.mimeType ?? null,
+    mimeType: format?.mimeType || blob?.type || null,
     extension: format?.extension ?? null,
     directory: format?.directory ?? null,
     durationMs,

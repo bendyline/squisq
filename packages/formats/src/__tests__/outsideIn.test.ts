@@ -11,7 +11,9 @@ import {
   withOutsideInMetadata,
   withOutsideInMarkdownEditing,
 } from '../outside-in/index.js';
+import { PNG } from './pngFixture.js';
 import { buildThemedDocx } from './pptxInferFixtures.js';
+import { zipPart } from './zipFixtures.js';
 
 describe('outside-in documents', () => {
   it('maps rendered files to case-preserving companions and slugged Markdown', () => {
@@ -145,19 +147,16 @@ describe('outside-in documents', () => {
   });
 
   describe('diagrams and data in rendered documents', () => {
-    /** A valid 1×1 PNG. */
-    const PNG = Uint8Array.from(
-      atob(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-      ),
-      (char) => char.charCodeAt(0),
-    );
     const SOURCE = [
       '# Plan',
       '',
       '```mermaid',
       'flowchart LR',
       '  a --> b',
+      '```',
+      '',
+      '```timeline',
+      'Milestones: ● 2019 {#a} ─────────● 2021 {#b} ───►',
       '```',
       '',
       '## Ledger {[dataTable src=plan_files/data/ledger.csv]}',
@@ -192,16 +191,10 @@ describe('outside-in documents', () => {
       return { result, kinds };
     }
 
-    async function wordXml(bytes: Uint8Array): Promise<string> {
-      const { default: JSZip } = await import('jszip');
-      const zip = await JSZip.loadAsync(bytes);
-      return (await zip.file('word/document.xml')?.async('string')) ?? '';
-    }
-
     it('gives Word a picture of each diagram and a preview of each data table', async () => {
       const { result, kinds } = await render('Plan.docx', true);
-      expect(kinds).toEqual(['mermaid']);
-      const xml = await wordXml(result.bytes);
+      expect(kinds).toEqual(['mermaid', 'timeline']);
+      const xml = await zipPart(result.bytes, 'word/document.xml');
       expect(xml).toContain('<pic:pic');
       expect(xml).not.toContain('flowchart LR');
       expect(xml).toContain('Item 100');
@@ -211,7 +204,7 @@ describe('outside-in documents', () => {
 
     it('keeps diagrams as source without a renderer', async () => {
       const { result } = await render('Plan.docx', false);
-      const xml = await wordXml(result.bytes);
+      const xml = await zipPart(result.bytes, 'word/document.xml');
       expect(xml).toContain('flowchart LR');
       expect(xml).toContain('Item 100');
     });

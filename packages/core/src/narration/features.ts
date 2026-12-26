@@ -2,14 +2,10 @@
  * Frame feature extraction: full-band RMS, speech-band energy, and
  * zero-crossing rate over hopped (possibly overlapping) frames.
  *
- * Band energy uses two cascaded RBJ biquads — a high-pass at
- * `bandLowHz` and a low-pass at `bandHighHz` (both Q = 1/√2,
- * Audio-EQ-Cookbook closed forms) — rather than an FFT or Goertzel
- * bins: a Butterworth-ish cascade gives a true maximally-flat band in
- * one O(N) pass, and the filter state persists across hops, which is
- * exactly right for streaming (no window-boundary energy jitter).
- * Goertzel measures single frequencies (DTMF-style) — wrong tool for
- * broadband speech energy.
+ * Band energy comes from a high-pass at `bandLowHz` cascaded with a
+ * low-pass at `bandHighHz` (`mediaEdit/dsp/biquad.ts`). The filter state
+ * persists across hops, so streaming has none of the energy jitter an
+ * FFT per window would add.
  */
 
 import type { FeatureConfig, FrameFeatures } from './types.js';
@@ -137,9 +133,12 @@ export function featureStep(
   const band = concatF32(state.bandCarry, banded);
   const { frameSize } = state.config;
   const frames: FrameFeatures[] = [];
+  // Above about 51 kHz a hop is longer than a frame. Waiting for the whole hop keeps
+  // the cursor inside the buffer, so no sample is counted before it has arrived.
+  const needed = Math.max(frameSize, state.hopSamples);
 
   let cursor = 0;
-  while (raw.length - cursor >= frameSize) {
+  while (raw.length - cursor >= needed) {
     frames.push(
       frameOf(raw, band, cursor, frameSize, state.carryStartSample + cursor, state.sampleRate),
     );

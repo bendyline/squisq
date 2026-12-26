@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Editor } from '@tiptap/core';
@@ -10,6 +7,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
 import { Toolbar } from '../Toolbar';
 import { tiptapToMarkdown } from '../tiptapBridge';
+import './resizeObserverStub';
 
 let currentContext: EditorContextValue | null = null;
 
@@ -64,24 +62,6 @@ function monacoWithSelection(selectedText: string) {
 
 beforeEach(() => {
   currentContext = null;
-  if (typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: () => ({
-        matches: false,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
 });
 
 describe('<Toolbar> selection conversion menu', () => {
@@ -222,7 +202,7 @@ describe('<Toolbar> selection conversion menu', () => {
 
     render(
       <EditorProvider
-        initialMarkdown="First\n\nSecond\n\nThird\n\n## After"
+        initialMarkdown={'First\n\nSecond\n\nThird\n\n## After'}
         initialView="wysiwyg"
         allowRecording={false}
       >

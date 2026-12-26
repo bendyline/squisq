@@ -1,9 +1,8 @@
 /**
  * Public speech-input (dictation) API: the provider contract a host
- * implements and the resolver. The capture engine, toolbar button, caret
- * indicator and insertion are wired by `EditorShell` (prop `speechInput`) and
- * are not part of this surface; a host drives dictation imperatively through
- * `useEditorContext().dictation`.
+ * implements, the resolver, and capture into a host-owned transcript.
+ * `EditorShell` (prop `speechInput`) wires the toolbar button, caret indicator
+ * and insertion; a host drives those through `useEditorContext().dictation`.
  */
 
 export type {

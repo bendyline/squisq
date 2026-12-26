@@ -5,19 +5,27 @@
  *
  * Order of precedence:
  *   1. Explicit `squisq.control` hint
- *   2. `format` keyword (color/date/time/datetime/markdown/textarea)
+ *   2. `format` of a string (color/date/time/date-time/markdown/textarea)
  *   3. Enum cardinality (segmented vs. combobox)
- *   4. Numeric range (slider when both min and max present)
- *   5. String length (multiline when maxLength > 200)
- *   6. Type-default (object/array/boolean/string/number)
+ *   4. `oneOf`/`anyOf` (tabs)
+ *   5. Numeric range (slider when both min and max present)
+ *   6. String length (multiline when maxLength > 200)
+ *   7. Type-default (object/array/boolean/string/number)
  */
 
 import type { ControlKind, SquisqAnnotatedSchema } from './types.js';
+import { resolveRef } from './pointer.js';
 
 const ENUM_SEGMENTED_LIMIT = 4;
 const MULTILINE_LENGTH_THRESHOLD = 200;
 
-export function chooseControl(schema: SquisqAnnotatedSchema): ControlKind {
+/**
+ * @param root - The schema that holds the `$defs` an array's `items` may refer to.
+ */
+export function chooseControl(
+  schema: SquisqAnnotatedSchema,
+  root: SquisqAnnotatedSchema = schema,
+): ControlKind {
   const hint = schema.squisq?.control;
   if (hint) return hint;
 
@@ -48,7 +56,7 @@ export function chooseControl(schema: SquisqAnnotatedSchema): ControlKind {
 
   switch (type) {
     case 'array':
-      return arrayItemKind(schema) === 'object' ? 'card-stack' : 'chip-bin';
+      return arrayItemKind(schema, root) === 'object' ? 'card-stack' : 'chip-bin';
     case 'object':
       return 'group';
     case 'boolean':
@@ -74,11 +82,14 @@ export function primaryType(schema: SquisqAnnotatedSchema): string | undefined {
   return undefined;
 }
 
-/** Inspect `items` to decide whether an array holds objects or primitives. */
-export function arrayItemKind(schema: SquisqAnnotatedSchema): 'object' | 'primitive' {
+/** Inspect `items`, following a `$ref` into `root`, to decide whether an array holds objects or primitives. */
+export function arrayItemKind(
+  schema: SquisqAnnotatedSchema,
+  root: SquisqAnnotatedSchema = schema,
+): 'object' | 'primitive' {
   const items = Array.isArray(schema.items) ? schema.items[0] : schema.items;
-  if (!items) return 'primitive';
-  return primaryType(items) === 'object' ? 'object' : 'primitive';
+  const resolved = items && resolveRef(items, root);
+  return resolved && primaryType(resolved) === 'object' ? 'object' : 'primitive';
 }
 
 function hasFiniteRange(schema: SquisqAnnotatedSchema): boolean {

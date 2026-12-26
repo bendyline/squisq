@@ -11,10 +11,13 @@
  * (and vice versa).
  *
  * Title behavior: the placeholder shows the title that
- * `inferDocumentTitle()` would derive from frontmatter or headings.
- * When the user-entered title is empty or equal to the inferred title,
- * the `title:` key is removed from frontmatter — there's no point
- * storing a redundant value.
+ * `inferDocumentTitle()` would derive from the headings alone. When the
+ * user clears the title, or enters that one, the `title:` key is removed
+ * from frontmatter — there's no point storing a redundant value. Subtitle
+ * works the same way against the cover's inferred subtitle.
+ *
+ * Save starts from the source as it is then. A field the user did not touch
+ * keeps what the source says, also when that is a value the field cannot show.
  *
  * Properties: the document's own frontmatter keys (`author`, `tags`,
  * `description`, …) are edited as name/value rows beneath the settings and
@@ -44,6 +47,7 @@ import { resolvePersistedTransformStyleId } from './transformStyleId';
 import {
   FRONTMATTER_SETTING_DEFAULTS,
   FRONTMATTER_SETTING_KEYS,
+  frontmatterText,
   omitFrontmatterDefault,
   themeFrontmatterValue,
 } from './frontmatterSettings';
@@ -58,7 +62,11 @@ import {
   validatePropertyRows,
   type PropertyRow,
 } from './frontmatterProperties';
-import { PROOF_DIALECTS, PROOF_FRONTMATTER_KEYS } from '@bendyline/squisq/proof';
+import {
+  PROOF_DIALECTS,
+  PROOF_FRONTMATTER_KEYS,
+  readProofingSettings,
+} from '@bendyline/squisq/proof';
 import { useProofingState } from './proofing/ProofingContext';
 import { OUTSIDE_IN_OUTPUT_TEMPLATE_KEY } from '@bendyline/squisq-formats/outside-in-layout';
 import {
@@ -66,8 +74,6 @@ import {
   type PageTemplateChoice,
   type PageTemplateSettings,
 } from './pageTemplates';
-
-// ── Frontmatter key constants ─────────────────────────────────────
 
 function readFm(
   fm: Record<string, unknown> | undefined,
@@ -77,6 +83,17 @@ function readFm(
   if (!fm) return '';
   const v = Object.prototype.hasOwnProperty.call(fm, canonical) ? fm[canonical] : fm[legacy];
   return typeof v === 'string' ? v : '';
+}
+
+/** Whether any of a setting's keys has a value, readable or not. */
+function isAuthored(
+  fm: Record<string, unknown> | undefined,
+  keys: { canonical: string; legacy: string | readonly string[] },
+): boolean {
+  return [keys.canonical, ...[keys.legacy].flat()].some((key) => {
+    const value = fm?.[key];
+    return value !== undefined && value !== null && value !== '';
+  });
 }
 
 const EDITOR_STYLING_OPTIONS: readonly { value: ThemeInheritance; label: string }[] = [
@@ -151,7 +168,11 @@ export function DocumentSettingsDialog({
   // are committed in a single `setFrontmatterValues` call on Save.
   const parsed = useMemo(() => parseMarkdown(markdownSource), [markdownSource]);
   const frontmatter = parsed.frontmatter;
-  const inferredTitle = useMemo(() => inferDocumentTitle(parsed), [parsed]);
+  // What the document would be titled without an explicit title.
+  const inferredTitle = useMemo(
+    () => inferDocumentTitle({ ...parsed, frontmatter: { ...parsed.frontmatter, title: null } }),
+    [parsed],
+  );
   const inferredSubtitle = useMemo(
     () =>
       markdownToDoc({
@@ -163,9 +184,8 @@ export function DocumentSettingsDialog({
     [parsed],
   );
 
-  const currentTitle = typeof frontmatter?.title === 'string' ? (frontmatter.title as string) : '';
-  const currentSubtitle =
-    typeof frontmatter?.subtitle === 'string' ? (frontmatter.subtitle as string) : '';
+  const currentTitle = frontmatterText(frontmatter?.title) ?? '';
+  const currentSubtitle = frontmatterText(frontmatter?.subtitle) ?? '';
   const currentTheme = readFrontmatterThemeId(frontmatter) ?? '';
   const currentTransform =
     resolvePersistedTransformStyleId(
@@ -188,26 +208,26 @@ export function DocumentSettingsDialog({
   const [captions, setCaptions] = useState(currentCaptions);
   const [editorStyling, setEditorStyling] = useState<ThemeInheritance>(currentEditorStyling);
   const proofingState = useProofingState();
-  const currentProofing = readFm(
-    frontmatter,
-    PROOF_FRONTMATTER_KEYS.enabled.canonical,
-    PROOF_FRONTMATTER_KEYS.enabled.legacy,
-  ).toLowerCase();
-  const currentProofDialect = readFm(
-    frontmatter,
-    PROOF_FRONTMATTER_KEYS.dialect.canonical,
-    PROOF_FRONTMATTER_KEYS.dialect.legacy,
-  );
-  const [proofingEnabled, setProofingEnabled] = useState(
-    typeof frontmatter?.[PROOF_FRONTMATTER_KEYS.enabled.canonical] === 'boolean'
-      ? String(frontmatter[PROOF_FRONTMATTER_KEYS.enabled.canonical])
-      : currentProofing === 'true' || currentProofing === 'false'
-        ? currentProofing
-        : '',
-  );
-  const [proofDialect, setProofDialect] = useState(currentProofDialect);
+  const proofing = readProofingSettings(frontmatter);
+  const currentProofing = proofing.enabled === undefined ? '' : String(proofing.enabled);
+  const currentProofDialect = proofing.dialect ?? '';
+  const [proofingEnabled, setProofingEnabled] = useState(currentProofing);
+  const [proofDialect, setProofDialect] = useState<string>(currentProofDialect);
   const currentPageTemplate = readPageTemplate(frontmatter);
   const [pageTemplate, setPageTemplate] = useState(currentPageTemplate);
+  // The values the fields opened with. The source can change while the dialog
+  // is open, so a field counts as edited against these.
+  const [loaded] = useState({
+    title,
+    subtitle,
+    theme,
+    transform,
+    captions,
+    proofingEnabled,
+    proofDialect,
+    pageTemplate,
+    properties: readCustomProperties(markdownSource),
+  });
   const [templateChoices, setTemplateChoices] = useState<{
     status: 'loading' | 'ready' | 'error';
     choices: readonly PageTemplateChoice[];
@@ -236,7 +256,7 @@ export function DocumentSettingsDialog({
   }, [pageTemplates]);
 
   const [propertyRows, setPropertyRows] = useState<PropertyRow[]>(() =>
-    rowsFromProperties(readCustomProperties(markdownSource)),
+    rowsFromProperties(loaded.properties),
   );
   // Until Save is tried, only names actually typed are checked: a row just
   // added shouldn't open with "Give this property a name".
@@ -293,66 +313,102 @@ export function DocumentSettingsDialog({
         return;
       }
 
+      const edits: Record<string, string | boolean | null> = {};
       const trimmedTitle = title.trim();
       const titleMatchesInferred = !!inferredTitle && trimmedTitle === inferredTitle;
       // Empty input OR matches the value we'd infer otherwise → no
       // explicit title needed in frontmatter.
-      const nextTitle = !trimmedTitle || titleMatchesInferred ? null : trimmedTitle;
+      if (title !== loaded.title) {
+        edits.title = !trimmedTitle || titleMatchesInferred ? null : trimmedTitle;
+      }
       const trimmedSubtitle = subtitle.trim();
       const subtitleMatchesInferred =
         !!inferredSubtitle && trimmedSubtitle === inferredSubtitle.trim();
-      const nextSubtitle = !trimmedSubtitle || subtitleMatchesInferred ? null : trimmedSubtitle;
+      if (subtitle !== loaded.subtitle) {
+        edits.subtitle = !trimmedSubtitle || subtitleMatchesInferred ? null : trimmedSubtitle;
+      }
 
-      const updates: Record<string, string | null> = {
-        title: nextTitle,
-        subtitle: nextSubtitle,
-        [FRONTMATTER_SETTING_KEYS.theme.canonical]: themeFrontmatterValue(
-          theme,
-          hostDefaultThemeId !== undefined,
-        ),
-        // Saving settings canonicalizes all older theme spellings.
-        [FRONTMATTER_SETTING_KEYS.theme.legacy[0]]: null,
-        [FRONTMATTER_SETTING_KEYS.theme.legacy[1]]: null,
-        ...(transform !== currentTransform ? { 'squisq-presentation': null } : {}),
-        [FRONTMATTER_SETTING_KEYS.transform.canonical]: omitFrontmatterDefault(
-          transform,
+      // `shown` is what the source has now, as the field shows it: '' for
+      // nothing, or for a value the field does not know, which is kept.
+      const setSetting = (
+        keys: { canonical: string; legacy: string | readonly string[] },
+        edited: boolean,
+        shown: string,
+        value: string | boolean | null,
+      ) => {
+        if (!edited && !shown && isAuthored(frontmatter, keys)) return;
+        edits[keys.canonical] = value;
+        // Saving settings canonicalizes all older spellings.
+        for (const key of [keys.legacy].flat()) edits[key] = null;
+      };
+
+      const themeEdited = theme !== loaded.theme;
+      setSetting(
+        FRONTMATTER_SETTING_KEYS.theme,
+        themeEdited,
+        currentTheme,
+        themeFrontmatterValue(themeEdited ? theme : currentTheme, hostDefaultThemeId !== undefined),
+      );
+      const transformEdited = transform !== loaded.transform;
+      if (transformEdited) edits['squisq-presentation'] = null;
+      setSetting(
+        FRONTMATTER_SETTING_KEYS.transform,
+        transformEdited,
+        currentTransform,
+        omitFrontmatterDefault<string>(
+          transformEdited ? transform : currentTransform,
           FRONTMATTER_SETTING_DEFAULTS.transform,
         ),
-        [FRONTMATTER_SETTING_KEYS.transform.legacy]: null,
-        [FRONTMATTER_SETTING_KEYS.captions.canonical]: omitFrontmatterDefault(
-          captions || FRONTMATTER_SETTING_DEFAULTS.captions,
+      );
+      const captionsEdited = captions !== loaded.captions;
+      setSetting(
+        FRONTMATTER_SETTING_KEYS.captions,
+        captionsEdited,
+        currentCaptions,
+        omitFrontmatterDefault<string>(
+          (captionsEdited ? captions : currentCaptions) || FRONTMATTER_SETTING_DEFAULTS.captions,
           FRONTMATTER_SETTING_DEFAULTS.captions,
         ),
-        [FRONTMATTER_SETTING_KEYS.captions.legacy]: null,
-      };
+      );
       // Proofing keys only when a capability exists — a doc edited in a
-      // host with no proofing shouldn't have its keys churned.
-      const proofingUpdates: Record<string, string | boolean | null> = proofingState
-        ? {
-            [PROOF_FRONTMATTER_KEYS.enabled.canonical]:
-              proofingEnabled === '' ? null : proofingEnabled === 'true',
-            [PROOF_FRONTMATTER_KEYS.enabled.legacy]: null,
-            [PROOF_FRONTMATTER_KEYS.dialect.canonical]: proofDialect || null,
-            [PROOF_FRONTMATTER_KEYS.dialect.legacy]: null,
-          }
-        : {};
+      // host with no proofing shouldn't have its keys churned. An untouched
+      // field is rewritten only to move it off the older key.
+      const proofingEdited = proofingEnabled !== loaded.proofingEnabled;
+      if (
+        proofingState &&
+        (proofingEdited || frontmatter?.[PROOF_FRONTMATTER_KEYS.enabled.legacy] !== undefined)
+      ) {
+        const enabled = proofingEdited ? proofingEnabled : currentProofing;
+        setSetting(
+          PROOF_FRONTMATTER_KEYS.enabled,
+          proofingEdited,
+          currentProofing,
+          enabled === '' ? null : enabled === 'true',
+        );
+      }
+      const dialectEdited = proofDialect !== loaded.proofDialect;
+      if (
+        proofingState &&
+        (dialectEdited || frontmatter?.[PROOF_FRONTMATTER_KEYS.dialect.legacy] !== undefined)
+      ) {
+        setSetting(
+          PROOF_FRONTMATTER_KEYS.dialect,
+          dialectEdited,
+          currentProofDialect,
+          (dialectEdited ? proofDialect : currentProofDialect) || null,
+        );
+      }
 
       // Only a host that renders through page templates owns this key.
-      const pageTemplateUpdates: Record<string, string | null> =
-        pageTemplates && pageTemplate !== currentPageTemplate
-          ? { [OUTSIDE_IN_OUTPUT_TEMPLATE_KEY]: pageTemplate || null }
-          : {};
+      if (pageTemplates && pageTemplate !== loaded.pageTemplate) {
+        edits[OUTSIDE_IN_OUTPUT_TEMPLATE_KEY] = pageTemplate || null;
+      }
 
-      const withSettings = setFrontmatterValues(markdownSource, {
-        ...updates,
-        ...proofingUpdates,
-        ...pageTemplateUpdates,
-      });
       // Settings and properties never share a key, so the property edits
-      // planned against the source still apply to the rewritten one.
+      // still apply to the source with the settings written.
       const nextSource = applyPropertyEdits(
-        withSettings,
-        planPropertyEdits(readCustomProperties(markdownSource), propertyRows),
+        setFrontmatterValues(markdownSource, edits),
+        planPropertyEdits(loaded.properties, propertyRows),
       );
       if (onEditorStylingChange && editorStyling !== currentEditorStyling) {
         onEditorStylingChange(editorStyling);
@@ -362,18 +418,23 @@ export function DocumentSettingsDialog({
     [
       propertyRows,
       propertyErrors,
+      loaded,
+      frontmatter,
       title,
       subtitle,
       theme,
+      currentTheme,
       transform,
       currentTransform,
       captions,
+      currentCaptions,
       proofingState,
       proofingEnabled,
+      currentProofing,
       proofDialect,
+      currentProofDialect,
       pageTemplates,
       pageTemplate,
-      currentPageTemplate,
       inferredTitle,
       inferredSubtitle,
       hostDefaultThemeId,

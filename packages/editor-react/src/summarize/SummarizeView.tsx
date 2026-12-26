@@ -4,8 +4,7 @@
  * Where an author chooses how the slideshow and video summarize the document:
  * None, Custom (core's `dynamic-slides`), or one of the built-in styles, from
  * the Summary style dropdown. The choice is the document's `squisq-transform`,
- * written through the preview settings exactly as the Use toolbar's old
- * Summarize dropdown wrote it.
+ * written through the preview settings.
  *
  * The choice heads one row of controls. For Custom, the built-in designer's
  * own controls (the summary length, supporting slides, Reset design, Suggest
@@ -41,7 +40,7 @@ import { usePreviewSettings } from '../PreviewControls';
 import { usePreviewProjection } from '../usePreviewProjection';
 import { documentTitleFromFileName } from '../buildPreviewDoc';
 import { templateLabel } from '../TemplatePicker';
-import { CUSTOM_SUMMARY_STYLE, SUMMARY_STYLE_OPTIONS } from './summaryStyles';
+import { CUSTOM_SUMMARY_STYLE } from './summaryStyles';
 import { SummaryStylePicker } from './SummaryStylePicker';
 import type { SummarizationAssistant } from './summarizationAssistant';
 
@@ -102,7 +101,6 @@ export function SummarizeView({
           <div className="squisq-summarize-controls">
             <SummaryStylePicker
               value={activeTransformStyle}
-              options={SUMMARY_STYLE_OPTIONS}
               onChange={setSelectedTransformStyle}
               disabled={readOnly}
               showDescription={!builtIn}
@@ -217,6 +215,7 @@ function SummarySlides({
     workspaceContainer,
     documentTitleFromFileName(fileName),
     mediaRevision,
+    true,
   );
   const playerDoc = projection?.playerDoc;
   const slides = useMemo(() => {

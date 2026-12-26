@@ -25,7 +25,8 @@ Choose it over [Cards](cards.md) with `versus` when the two things have somethin
 - **List** — three items: the two sets, each `Name: what only it has`, and one labelled `Both:` (or
   `Shared:`, `In common:`) that says what they share. The shared item may come anywhere in the
   list.
-- **Without a shared item** — the circles still overlap, with nothing written under them.
+- **Without a shared item** — the circles still overlap, with nothing written under them unless
+  `overlap=` says what the two share.
 - **Anything else** — a list that is not two sets draws as [Cards](cards.md).
 - **Layout** — each set's name sits inside its circle and its detail beside it; the second circle
   takes a second color from the theme so the overlap blends the two. On a portrait stage the three

@@ -73,7 +73,7 @@ export function normalizeChartTable(table: { headers?: unknown; rows?: unknown }
  * Parse one table cell to a number, or null when it isn't numeric.
  *
  * Handles: `$1,234.56`, `45%`, `(300)` (accounting negative), `1 234`
- * (thin-space grouping), leading `+`/`-`, a unit of measure after the
+ * (grouped by any printed space), leading `+`/`-`, a unit of measure after the
  * number (`17.6 GB`, `120 ms`, `22.5 °C`), and a value written with its
  * range or margin (`88.0 (87–89)`, `4.2 ± 0.3`), which reads as the value.
  * Placeholder cells (`—`, `--`, `N/A`, empty) and mixed text (`12 units`)
@@ -83,7 +83,7 @@ export function normalizeChartTable(table: { headers?: unknown; rows?: unknown }
  */
 export function parseCellNumber(raw: string): number | null {
   if (typeof raw !== 'string') return null;
-  let text = raw.trim();
+  let text = raw.replace(/\s/gu, ' ').trim();
   if (!text) return null;
 
   // A value with its range or margin: the value is the number.

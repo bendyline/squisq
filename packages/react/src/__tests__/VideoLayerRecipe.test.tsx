@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { parseMediaEdits } from '@bendyline/squisq/mediaEdit';
@@ -8,7 +6,7 @@ import { ProcessedAudioContext } from '../hooks/MediaContext';
 import { InlineAudioPlayer } from '../InlineAudioPlayer';
 import { InlineVideoPlayer } from '../InlineVideoPlayer';
 import { VideoLayer } from '../layers/VideoLayer';
-import { mediaCropStyle } from '../mediaRecipePlayback';
+import { mediaCropStyle, recipeLevelAt } from '../mediaRecipePlayback';
 
 /**
  * A video laid out in a slide is not a scheduled clip, so the layer applies
@@ -107,11 +105,32 @@ describe('VideoLayer — gain and fades', () => {
     expect(video.volume).toBe(0.9);
   });
 
-  it('never touches the volume of a clip with no gain or fades', () => {
-    const { container } = render(stage(layerWith({ cuts: '10-20' }), 5));
+  it.each([
+    ['gain', { gain: '-20' }, 0.1],
+    ['fade', { fadeIn: '4' }, 0],
+  ])('plays at full level again once its %s is removed', async (_name, recipe, level) => {
+    const { container, rerender } = render(stage(layerWith(recipe), 0));
     const video = container.querySelector('video')!;
-    video.volume = 0.3;
-    expect(video.volume).toBe(0.3);
+    await waitFor(() => expect(video.volume).toBeCloseTo(level, 3));
+    rerender(stage(layerWith({}), 0));
+    expect(video.volume).toBe(1);
+    video.volume = 0.4; // the viewer's own setting stays from here on
+    rerender(stage(layerWith({}), 1));
+    expect(video.volume).toBe(0.4);
+  });
+
+  it('shortens fades that are longer than the clip, as the export does', () => {
+    const fades = { fadeIn: 3, fadeOut: 3 };
+    expect(recipeLevelAt(fades, 1, 4)).toBeCloseTo(0.5, 6);
+    expect(recipeLevelAt(fades, 2, 4)).toBeCloseTo(1, 6);
+    expect(recipeLevelAt(fades, 3, 4)).toBeCloseTo(0.5, 6);
+    expect(recipeLevelAt({ fadeIn: 5 }, 2, 4)).toBeCloseTo(0.5, 6);
+  });
+
+  it('never touches the volume of a clip with no gain or fades', () => {
+    const setVolume = vi.spyOn(HTMLMediaElement.prototype, 'volume', 'set');
+    render(stage(layerWith({ cuts: '10-20' }), 5));
+    expect(setVolume).not.toHaveBeenCalled();
   });
 });
 
@@ -151,7 +170,7 @@ describe('VideoLayer — processed audio', () => {
     expect(video.volume).toBe(1);
 
     rerender(withRenders(stage(cleaned, 12, { isPlaying: false })));
-    expect(audio.pause).toHaveBeenCalled();
+    expect(vi.mocked(audio.pause).mock.contexts).toContain(audio);
   });
 
   it('skips a cut on the processed track as on the picture', async () => {
@@ -180,6 +199,17 @@ describe('VideoLayer — processed audio', () => {
   it('silences the processed track with the player', () => {
     const { container } = render(withRenders(stage(cleaned, 4, { muted: true })));
     expect(container.querySelector('audio')!.muted).toBe(true);
+  });
+
+  it('plays a picture-only clip without its sound, processed or not', () => {
+    const silent = (layer: VideoLayerType) => ({
+      ...layer,
+      content: { ...layer.content, muted: true },
+    });
+    const plain = render(stage(silent(layerWith({})), 4));
+    expect(plain.container.querySelector('video')!.muted).toBe(true);
+    const processed = render(withRenders(stage(silent(cleaned), 4)));
+    expect(processed.container.querySelector('audio')!.muted).toBe(true);
   });
 });
 

@@ -9,6 +9,8 @@
 import { escapeXml, xmlDeclaration } from '../ooxml/xmlUtils.js';
 import { NS_PML, NS_DRAWINGML, NS_R } from '../ooxml/namespaces.js';
 import {
+  NOTES_HEIGHT,
+  NOTES_WIDTH,
   SLIDE_WIDTH,
   SLIDE_HEIGHT,
   TITLE_LEFT,
@@ -28,7 +30,6 @@ export function buildPresentationXml(
   slideCount: number,
   slideRelIds: string[],
   slideMasterRelId: string,
-  _themeRelId: string,
   embeddedFonts: Array<{ typeface: string; relId: string }> = [],
   /** Present when any slide carries speaker notes. */
   notesMasterRelId?: string,
@@ -68,7 +69,7 @@ export function buildPresentationXml(
       : '') +
     `<p:sldIdLst>${sldIdList.join('')}</p:sldIdLst>` +
     `<p:sldSz cx="${SLIDE_WIDTH}" cy="${SLIDE_HEIGHT}" type="screen16x9"/>` +
-    `<p:notesSz cx="${SLIDE_HEIGHT}" cy="${SLIDE_WIDTH}"/>` +
+    `<p:notesSz cx="${NOTES_WIDTH}" cy="${NOTES_HEIGHT}"/>` +
     embeddedFontList +
     `</p:presentation>`
   );
@@ -105,7 +106,7 @@ export function buildSlideMasterXml(layoutRelId: string): string {
 /**
  * Build a minimal slide layout (slideLayout1.xml) — title + content.
  */
-export function buildSlideLayoutXml(_masterRelId: string): string {
+export function buildSlideLayoutXml(): string {
   return (
     xmlDeclaration() +
     `<p:sldLayout xmlns:a="${NS_DRAWINGML}" xmlns:r="${NS_R}" xmlns:p="${NS_PML}"` +

@@ -32,5 +32,4 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
-  external: ['ngeohash', 'localforage', 'genson-js'],
 });

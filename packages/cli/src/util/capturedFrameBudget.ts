@@ -1,10 +1,10 @@
 /**
  * Hard retained-memory ceiling for PNG frames captured before native encoding.
  *
- * The Node renderer currently keeps captured PNGs in memory while FFmpeg is
- * prepared. Bounding the actual encoded PNG bytes prevents visually complex
- * documents from exhausting the process even when their dimensions and frame
- * counts satisfy higher-level render budgets.
+ * GIF output and `frameTransport: 'memory'` keep every captured PNG in memory
+ * until FFmpeg starts. Bounding the actual encoded PNG bytes prevents visually
+ * complex documents from exhausting the process even when their dimensions and
+ * frame counts satisfy higher-level render budgets.
  */
 export const MAX_CAPTURED_FRAME_BYTES = 256 * 1024 * 1024;
 
@@ -44,14 +44,6 @@ export class CapturedFrameCollector {
         `Captured-frame byte limit must be between 1 and ${MAX_CAPTURED_FRAME_BYTES}`,
       );
     }
-  }
-
-  public get frameCount(): number {
-    return this.values.length;
-  }
-
-  public get retainedBytes(): number {
-    return this.bytes;
   }
 
   public append(frame: Uint8Array, repetitions = 1): void {

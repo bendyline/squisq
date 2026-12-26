@@ -1,7 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
-
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -13,6 +9,7 @@ import {
   presentationTitle,
 } from '../presentation/PresentationMode';
 import { PreviewSettingsProvider } from '../PreviewControls';
+import { fakePopup } from './fakePopup';
 
 function Harness({
   allowWindow,
@@ -47,24 +44,6 @@ function renderHarness(
       <Harness {...props} />
     </EditorProvider>,
   );
-}
-
-function fakePopup(popupDocument: Document) {
-  const popupEvents = new EventTarget();
-  let closed = false;
-  const popup = {
-    document: popupDocument,
-    get closed() {
-      return closed;
-    },
-    close: vi.fn(() => {
-      closed = true;
-    }),
-    focus: vi.fn(),
-    addEventListener: popupEvents.addEventListener.bind(popupEvents),
-    removeEventListener: popupEvents.removeEventListener.bind(popupEvents),
-  } as unknown as Window;
-  return { popup, popupEvents };
 }
 
 afterEach(() => {
@@ -122,6 +101,43 @@ describe('PresentationModeControl', () => {
     expect(open).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: 'Present: New window' })).toBeTruthy();
     expect(screen.queryByRole('menu', { name: 'Presentation options' })).toBeNull();
+  });
+
+  it('opens the menu above its button when there is no room below', () => {
+    // The button sits at the bottom of the window, as under toolbarPosition="bottom".
+    const buttonTop = window.innerHeight - 40;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(400, buttonTop, 30, 30),
+    );
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(170);
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation options' }));
+    const { top, maxHeight } = screen.getByRole('menu', { name: 'Presentation options' }).style;
+    expect(parseFloat(top) + parseFloat(maxHeight)).toBeLessThanOrEqual(buttonTop);
+  });
+
+  it('keeps the keyboard position in the menu when the page scrolls or resizes', () => {
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation options' }));
+    const items = screen.getAllByRole('menuitemradio');
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+    fireEvent.scroll(document.body);
+    fireEvent(window, new Event('resize'));
+    expect(document.activeElement).toBe(items[1]);
+  });
+
+  it('leaves an Escape to the menu that used it', () => {
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: 'Present: Fill canvas' }));
+    const shell = screen.getByTestId('shell');
+    const closePicker = (event: KeyboardEvent) => event.preventDefault();
+    document.addEventListener('keydown', closePicker, { once: true });
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(shell.getAttribute('data-presentation-mode')).toBe('control');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(shell.getAttribute('data-presentation-mode')).toBeNull();
   });
 
   it('presents in the canvas as soon as Fill canvas is chosen', () => {
@@ -367,6 +383,27 @@ describe('PresentationModeControl', () => {
     await waitFor(() => expect(shell.hasAttribute('data-presentation-mode')).toBe(false));
   });
 
+  it('keeps print-only and disabled stylesheets out of the audience window', async () => {
+    const popupDocument = document.implementation.createHTMLDocument('');
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup(popupDocument).popup);
+    const print = { media: { mediaText: 'print' }, disabled: false };
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([
+      { ...print, href: 'https://host.example/print.css' },
+      { ...print, href: null, cssRules: [{ cssText: 'p { display: none; }' }] },
+      { ...print, href: 'https://host.example/off.css', disabled: true },
+    ] as unknown as StyleSheetList);
+    renderHarness();
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation options' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /New window/ }));
+
+    const copied = Array.from(popupDocument.head.querySelectorAll('link, style'));
+    expect(copied.map((element) => [element.tagName, element.getAttribute('media')])).toEqual([
+      ['LINK', 'print'],
+      ['STYLE', 'print'],
+      ['STYLE', null], // the presentation's own rules
+    ]);
+  });
+
   it('reports a blocked audience window without entering presentation', async () => {
     vi.spyOn(window, 'open').mockReturnValue(null);
     renderHarness();
@@ -381,22 +418,10 @@ describe('PresentationModeControl', () => {
 
   it('cleans up when popup initialization fails after the portal is prepared', async () => {
     const popupDocument = document.implementation.createHTMLDocument('');
-    const popupEvents = new EventTarget();
-    let closed = false;
-    const popup = {
-      document: popupDocument,
-      get closed() {
-        return closed;
-      },
-      close: vi.fn(() => {
-        closed = true;
-      }),
-      focus: vi.fn(() => {
-        throw new Error('focus failed');
-      }),
-      addEventListener: popupEvents.addEventListener.bind(popupEvents),
-      removeEventListener: popupEvents.removeEventListener.bind(popupEvents),
-    } as unknown as Window;
+    const { popup } = fakePopup(popupDocument);
+    vi.mocked(popup.focus).mockImplementation(() => {
+      throw new Error('focus failed');
+    });
     vi.spyOn(window, 'open').mockReturnValue(popup);
 
     renderHarness();

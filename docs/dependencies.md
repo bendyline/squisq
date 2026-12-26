@@ -83,7 +83,7 @@ which reads publish timestamps from the npm registry itself. The changed-only
 mode is a handful of lookups; the full audit fetches one packument per distinct
 package name and takes a minute or two (results are cached under
 `node_modules/.cache/squisq/`, and publish times are immutable so a hit is
-always valid).
+always valid; a run with `--registry` does not use that cache).
 
 Useful flags: `--base <ref>`, `--min-age-days <n>`, `--json`, `--lockfile <path>`,
 `--registry <url>`, `--no-cache`. `--help` prints the full list.
@@ -94,6 +94,7 @@ Useful flags: `--base <ref>`, `--min-age-days <n>`, `--json`, `--lockfile <path>
 | ---- | ------------------------------------------------------------------------------ |
 | 0    | every checked version satisfies the cooldown                                   |
 | 1    | policy violation — a version is too young, or the registry cannot date it      |
+|      | (which includes anything installed from git, a plain URL or a local file)      |
 | 2    | operational failure — bad arguments, unreadable lockfile, registry unreachable |
 
 1 and 2 are deliberately distinct: **"we could not check" must never be
@@ -188,9 +189,9 @@ be re-checked on every upgrade.
 1. **Does it belong in that package?** See the per-package constraints below.
 2. `npm install <pkg> -w <workspace>` — `save-exact` pins it automatically.
 3. `npm run deps:cooldown` — confirm the new version is old enough.
-4. `npm run notices` — regenerate `NOTICE.md`. `tests/notice-sync.test.ts` fails
-   if any external direct or peer dependency of a workspace package is missing
-   from it.
+4. `npm run notices` — regenerate each `packages/*/NOTICE.md`. Add the package to
+   the root `NOTICE.md` by hand: `tests/notice-sync.test.ts` fails if an external
+   direct or peer dependency of a workspace package is missing from it.
 5. `npm run build` — per-package `THIRD_PARTY_LICENSES.txt` is regenerated as
    part of each package's build.
 6. `npm run test:published` — the published-shape suite is where dependency
@@ -201,7 +202,7 @@ be re-checked on every upgrade.
 1. Make the change (`npm install <pkg>@<version>`, `npm audit fix`, an
    `overrides` edit — whatever it is).
 2. `npm run deps:cooldown` — **always**, before committing the lockfile.
-3. `npm run notices` if the dependency set changed.
+3. `npm run notices` and the root `NOTICE.md` if the dependency set changed.
 4. `npm run build && npm run typecheck && npm test`.
 5. If the update touched `esbuild` or anything else in the install allowlist,
    expect the content pin to trip; re-review and re-pin.
@@ -216,16 +217,17 @@ proposal in `specs/` rather than a direct dependency change.
 | `core`         | **Zero framework dependencies and no Node-specific dependencies.** Must run in a browser and in Node.                                     |
 | `formats`      | jszip, pdf-lib, pdfjs-dist; `hyparquet` is an **optional** peer (dynamic import only); uses core's `MarkdownDocument` as the pivot format |
 | `react`        | Targets standard React; consumers may alias `preact/compat`                                                                               |
-| `editor-react` | `@tiptap` and `monaco-editor` are **peer** dependencies; `harper.js` is an **optional** peer                                              |
+| `calc`         | Zero runtime dependencies; `@ironcalc/wasm` is an **optional** peer, reached only through the `/ironcalc` subpath                         |
+| `editor-react` | `@tiptap/*` are regular dependencies; `monaco-editor` is a **peer**; `harper.js` is an **optional** peer                                  |
 | `video`        | Browser-pure, no Node deps                                                                                                                |
-| `video-react`  | `@bendyline/squisq-video`, `mp4-muxer`, `html2canvas`                                                                                     |
+| `video-react`  | `@bendyline/squisq-video`, `html2canvas`; `mp4-muxer` is a devDependency bundled into the output                                          |
 | `cli`          | `commander` + `playwright-core`                                                                                                           |
 
-**Optional peers** (`harper.js`, `@ffmpeg/*`, `hyparquet`) are reached only through a dynamic
-import, so a consumer that does not want the feature ships zero bytes of it.
-That contract is enforced by `tests/published/harperOptionalPeer.test.ts`: no
-static import in any dist JavaScript, no mention in any published declaration,
-and a manifest that declares the optional peer plus a pinned devDependency.
+**Optional peers** (`harper.js`, `hyparquet`, `@ironcalc/wasm`) are reached only through a dynamic
+import, so a consumer that does not want the feature ships zero bytes of it. For `harper.js` and
+`@ironcalc/wasm` a published-shape test enforces that contract: no static import in any dist
+JavaScript, no reference in any published declaration, and a manifest that declares the optional
+peer plus a pinned devDependency.
 
 ## Guardrails you may trip
 
@@ -239,7 +241,8 @@ Dependency changes tend to surface in the published-shape suite
 | `forbiddenImports.test.ts`              | public barrels stay free of accidental heavy static imports      |
 | `isolatedLegacyDependencies.test.ts`    | bundled deps do not leak their conflicting types or peers        |
 | `editorDeclarationDependencies.test.ts` | editor-react declares directly any module its public types name  |
-| `harperOptionalPeer.test.ts`            | the optional-peer contract above                                 |
+| `harperOptionalPeer.test.ts`            | the optional-peer contract above, for `harper.js`                |
+| `ironcalcOptionalPeer.test.ts`          | the same contract for `@ironcalc/wasm`                           |
 
 Plus, at the repo root: `tests/notice-sync.test.ts` and `tests/notices.test.ts`
 (NOTICE.md coverage), `tests/install-allowlist.test.ts` (the content pin), and
@@ -247,12 +250,12 @@ Plus, at the repo root: `tests/notice-sync.test.ts` and `tests/notices.test.ts`
 
 ## File map
 
-| Path                                        | Role                                                   |
-| ------------------------------------------- | ------------------------------------------------------ |
-| `.npmrc`                                    | `save-exact`, `ignore-scripts`, `workspaces-update`    |
-| `scripts/run-install-allowlist.mjs`         | install-script allowlist + content pins                |
-| `scripts/check-dependency-age.mjs`          | the cooldown gate                                      |
-| `scripts/generate-notices.mjs`              | `NOTICE.md` generation (`npm run notices`)             |
-| `scripts/generate-bundle-licenses.mjs`      | per-package `THIRD_PARTY_LICENSES.txt` (runs in build) |
-| `.github/workflows/dependency-cooldown.yml` | PR gate + weekly full sweep                            |
-| root `package.json` `overrides`             | forced transitive versions                             |
+| Path                                        | Role                                                                   |
+| ------------------------------------------- | ---------------------------------------------------------------------- |
+| `.npmrc`                                    | `save-exact`, `ignore-scripts`, `workspaces-update`, `min-release-age` |
+| `scripts/run-install-allowlist.mjs`         | install-script allowlist + content pins                                |
+| `scripts/check-dependency-age.mjs`          | the cooldown gate                                                      |
+| `scripts/generate-notices.mjs`              | `packages/*/NOTICE.md` generation (`npm run notices`)                  |
+| `scripts/generate-bundle-licenses.mjs`      | per-package `THIRD_PARTY_LICENSES.txt` (runs in build)                 |
+| `.github/workflows/dependency-cooldown.yml` | PR gate + weekly full sweep                                            |
+| root `package.json` `overrides`             | forced transitive versions                                             |

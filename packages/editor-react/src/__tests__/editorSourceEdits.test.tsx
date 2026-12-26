@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * The undoable source-edit actions, in Source view.
  *
  * Monaco's `setValue` clears its undo stack, so these actions must edit the
@@ -8,9 +6,9 @@
  * reverts and host-applied rewrites (an AI review "Apply") go through.
  */
 import { describe, expect, it } from 'vitest';
-import { act, render } from '@testing-library/react';
-import { EditorProvider, useEditorContext } from '../EditorContext';
+import { act } from '@testing-library/react';
 import type { EditorContextValue } from '../EditorContext';
+import { captureEditorContext } from './captureEditorContext';
 
 type MonacoDouble = Parameters<EditorContextValue['setMonacoEditor']>[0];
 
@@ -29,19 +27,8 @@ interface RecordedEdit {
 
 const DOC = '# Title\n\nFirst paragraph.\n\n## Next\n\nSecond paragraph.\n';
 
-function captureContext(layoutMode?: 'document' | 'block'): { current: EditorContextValue | null } {
-  const ref: { current: EditorContextValue | null } = { current: null };
-  function Probe() {
-    ref.current = useEditorContext();
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={DOC} layoutMode={layoutMode}>
-      <Probe />
-    </EditorProvider>,
-  );
-  return ref;
-}
+const captureContext = (layoutMode?: 'document' | 'block', source = DOC) =>
+  captureEditorContext({ initialMarkdown: source, layoutMode });
 
 /** A Monaco double over `text` that records undo stops, edits and setValue. */
 function fakeMonaco(text: string, calls: string[], edits: RecordedEdit[], cursorOffset = 0) {
@@ -181,6 +168,34 @@ describe('replaceAll in Source view', () => {
     expect(calls).not.toContain('setValue');
     // Only the differing middle is replaced.
     expect(edits[0]?.ops[0]?.text).toBe('Rewritten');
+  });
+});
+
+describe('replaceAll with an editor that holds other text', () => {
+  it.each([
+    ['a byte order mark', '\uFEFFThe word is old here.\n'],
+    ['mixed line endings', 'One\r\n\r\nTwo\r\n\r\nThe word is old here.\n'],
+  ])('gives exactly the new text in Preview for a document with %s', (_case, source) => {
+    // Monaco drops the mark and gives every line the same ending.
+    const model = source.replace('\uFEFF', '').replace(/\r?\n/g, '\r\n');
+    const calls: string[] = [];
+    const ctx = captureContext(undefined, source);
+    act(() => {
+      ctx.current?.setMonacoEditor(fakeMonaco(model, calls, []));
+      ctx.current?.setActiveView('preview');
+    });
+    const next = source.replace('old', 'NEW');
+    act(() => ctx.current?.replaceAll(next));
+    expect(ctx.current?.markdownSource).toBe(next);
+    expect(calls).toEqual([]);
+  });
+
+  it('replaces the document in a read-only Source view, whose model takes no edits', () => {
+    const ctx = captureContext();
+    const monaco = { ...fakeMonaco(DOC, [], []), executeEdits: () => false } as MonacoDouble;
+    sourceView(ctx, monaco);
+    act(() => ctx.current?.replaceAll('# Other\n'));
+    expect(ctx.current?.markdownSource).toBe('# Other\n');
   });
 });
 

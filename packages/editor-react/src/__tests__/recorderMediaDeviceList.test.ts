@@ -15,21 +15,13 @@ import {
   recorderDeviceGroups,
   recorderDeviceOptions,
 } from '../recorder/mediaDeviceList';
-
-function device(
-  deviceId: string,
-  kind: MediaDeviceKind,
-  label: string,
-  groupId = 'group-a',
-): MediaDeviceInfo {
-  return { deviceId, kind, label, groupId, toJSON: () => ({}) } as MediaDeviceInfo;
-}
+import { fakeDevice } from './fakeMediaRecorder';
 
 /** What Chromium reports for a single physical microphone. */
 const SINGLE_MIC: MediaDeviceInfo[] = [
-  device('default', 'audioinput', 'Default - Microphone (Shure MV7+)'),
-  device('communications', 'audioinput', 'Communications - Microphone (Shure MV7+)'),
-  device('real-shure', 'audioinput', 'Microphone (Shure MV7+)'),
+  fakeDevice('default', 'audioinput', 'Default - Microphone (Shure MV7+)'),
+  fakeDevice('communications', 'audioinput', 'Communications - Microphone (Shure MV7+)'),
+  fakeDevice('real-shure', 'audioinput', 'Microphone (Shure MV7+)'),
 ];
 
 describe('recorderDeviceOptions', () => {
@@ -41,7 +33,7 @@ describe('recorderDeviceOptions', () => {
 
   it('reports a choice once a second physical device exists', () => {
     const options = recorderDeviceOptions(
-      [...SINGLE_MIC, device('real-webcam-mic', 'audioinput', 'Webcam mic', 'group-b')],
+      [...SINGLE_MIC, fakeDevice('real-webcam-mic', 'audioinput', 'Webcam mic', 'group-b')],
       'audioinput',
       'Microphone',
     );
@@ -54,7 +46,7 @@ describe('recorderDeviceOptions', () => {
 
   it('drops the id-less placeholders returned before a permission grant', () => {
     const options = recorderDeviceOptions(
-      [device('', 'videoinput', ''), device('', 'videoinput', '')],
+      [fakeDevice('', 'videoinput', ''), fakeDevice('', 'videoinput', '')],
       'videoinput',
       'Camera',
     );
@@ -69,7 +61,7 @@ describe('recorderDeviceOptions', () => {
 
   it('never lets the empty "System default" selection resurrect a blank-id entry', () => {
     const options = recorderDeviceOptions(
-      [device('', 'audioinput', ''), device('real', 'audioinput', 'Real mic')],
+      [fakeDevice('', 'audioinput', ''), fakeDevice('real', 'audioinput', 'Real mic')],
       'audioinput',
       'Microphone',
       '',
@@ -80,9 +72,9 @@ describe('recorderDeviceOptions', () => {
   it('filters by kind and numbers unlabeled devices positionally', () => {
     const options = recorderDeviceOptions(
       [
-        device('mic', 'audioinput', 'A microphone'),
-        device('cam-1', 'videoinput', ''),
-        device('cam-2', 'videoinput', '', 'group-b'),
+        fakeDevice('mic', 'audioinput', 'A microphone'),
+        fakeDevice('cam-1', 'videoinput', ''),
+        fakeDevice('cam-2', 'videoinput', '', 'group-b'),
       ],
       'videoinput',
       'Camera',
@@ -95,9 +87,9 @@ describe('recorderDeviceGroups', () => {
   it('lists each hardware group once, in first-seen order', () => {
     const options = recorderDeviceOptions(
       [
-        device('a', 'audioinput', 'Desk rig mic', 'desk'),
-        device('b', 'audioinput', 'Desk rig aux', 'desk'),
-        device('c', 'audioinput', 'Laptop mic', 'laptop'),
+        fakeDevice('a', 'audioinput', 'Desk rig mic', 'desk'),
+        fakeDevice('b', 'audioinput', 'Desk rig aux', 'desk'),
+        fakeDevice('c', 'audioinput', 'Laptop mic', 'laptop'),
       ],
       'audioinput',
       'Microphone',
@@ -110,7 +102,10 @@ describe('recorderDeviceGroups', () => {
 
   it('skips devices that report no group', () => {
     const options = recorderDeviceOptions(
-      [device('a', 'videoinput', 'Grouped', 'g'), device('b', 'videoinput', 'Ungrouped', '')],
+      [
+        fakeDevice('a', 'videoinput', 'Grouped', 'g'),
+        fakeDevice('b', 'videoinput', 'Ungrouped', ''),
+      ],
       'videoinput',
       'Camera',
     );

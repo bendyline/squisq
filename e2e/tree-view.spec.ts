@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { SAMPLES } from '../packages/site/src/samples';
+import { loadSample } from './appReady';
+import { switchView } from './view-tabs';
 
 /**
  * E2E tests for the ASCII tree outline editor.
@@ -8,13 +10,6 @@ import { waitForAppReady } from './appReady';
  * it; every edit rewrites the fence (op → render). Assertions read the live
  * hidden `<pre>` (the fence text) — no view switching needed.
  */
-
-async function loadSample(page: Page, sample: string) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption(sample);
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
-}
 
 async function loadTree(page: Page, sample = 'tree-project-scaffold') {
   await loadSample(page, sample);
@@ -59,20 +54,20 @@ test.describe('ASCII tree outline editor', () => {
 
   test('untouched tree round-trips its art verbatim', async ({ page }) => {
     await loadTree(page);
-    const md = await fenceText(page);
-    expect(md).toContain('my-app/');
-    expect(md).toContain('├── src/');
-    expect(md).toContain('│       ├── Header.tsx');
+    // An edit elsewhere makes Write serialize the whole document.
+    await page.locator('.tiptap.ProseMirror > p').first().click();
+    await page.keyboard.type('EDITED');
+    await switchView(page, 'Markdown');
+    const lines = page.locator('.monaco-editor .view-lines').first();
+    await expect(lines).toContainText('EDITED');
+
+    const art = /```\n([\s\S]+?)\n```/.exec(SAMPLES['tree-project-scaffold'])![1];
+    expect((await lines.innerText()).replace(/\u00a0/g, ' ')).toContain(art);
   });
 
   test('renaming a row rewrites the fence', async ({ page }) => {
     await loadTree(page);
     const before = await fenceText(page);
-    const input = page
-      .locator('.squisq-tree-outline .squisq-tree-label')
-      .filter({ has: page.locator(':scope') })
-      .nth(0);
-    // Find the input whose value is "my-app/" and rename the root.
     const root = page.locator('.squisq-tree-label').first();
     await root.click();
     await root.fill('renamed-app/');
@@ -82,7 +77,6 @@ test.describe('ASCII tree outline editor', () => {
       expect(md).not.toBe(before);
       expect(md).toContain('renamed-app/');
     }).toPass({ timeout: 5_000 });
-    void input;
   });
 
   test('the add-item toolbar button grows the tree', async ({ page }) => {

@@ -62,10 +62,10 @@ export const PAGE_VARIANTS = ['page', 'document'] as const;
 export type PageVariant = (typeof PAGE_VARIANTS)[number];
 
 /** Relative visual weight of a section within the page. */
-export type PageEmphasis = 'lead' | 'strong' | 'standard' | 'quiet';
+export type PageEmphasis = (typeof PAGE_EMPHASES)[number];
 
 /** Which background treatment a section sits on. */
-export type PageBackground = 'base' | 'alternate' | 'accent' | 'media';
+export type PageBackground = (typeof PAGE_BACKGROUNDS)[number];
 
 // ============================================
 // Design families + tokens
@@ -91,13 +91,13 @@ export type PageDesignFamily = (typeof PAGE_DESIGN_FAMILIES)[number];
 /** How headings announce themselves across the page. */
 export interface PageHeadingTreatment {
   /** Small label above headings: none, plain kicker, "01 —" numbering, or a mono tag. */
-  eyebrow: 'none' | 'kicker' | 'numbered' | 'mono-tag';
+  eyebrow: (typeof PAGE_EYEBROWS)[number];
   /** Overall heading size register. */
-  scale: 'regular' | 'display' | 'oversized';
+  scale: (typeof PAGE_HEADING_SCALES)[number];
   /** Optional case transform for headings/eyebrows. */
-  case?: 'none' | 'uppercase';
+  case?: (typeof PAGE_HEADING_CASES)[number];
   /** Optional decoration under headings. */
-  underline?: 'none' | 'accent-bar' | 'full-rule';
+  underline?: (typeof PAGE_HEADING_UNDERLINES)[number];
 }
 
 /**
@@ -110,27 +110,27 @@ export interface PageTokens {
   /** Wide-band inner max width in px (figures, tables, feature splits). */
   wideMaxWidth: number;
   /** Vertical rhythm between sections. */
-  sectionSpacing: 'compact' | 'comfortable' | 'generous';
+  sectionSpacing: (typeof PAGE_SECTION_SPACINGS)[number];
   /** Corner radius for cards, media frames, panels (px). */
   cornerRadius: number;
   /** Divider treatment between sections. */
-  divider: 'none' | 'gap-only' | 'hairline' | 'thick-rule' | 'double-rule' | 'dotted';
+  divider: (typeof PAGE_DIVIDERS)[number];
   /** How section backgrounds vary down the page. */
-  backgroundRhythm: 'flat' | 'alternate' | 'accent-bands' | 'tinted-panels';
+  backgroundRhythm: (typeof PAGE_BACKGROUND_RHYTHMS)[number];
   /** Hero (cover/title) composition. */
-  heroStyle: 'stacked' | 'split' | 'full-bleed' | 'letterbox' | 'oversized-type';
+  heroStyle: (typeof PAGE_HERO_STYLES)[number];
   /** Heading voice across the page. */
   headingTreatment: PageHeadingTreatment;
   /** Frame treatment for photographic media. */
-  imageFraming: 'flush' | 'rounded' | 'bordered' | 'polaroid' | 'letterboxed' | 'circle-accent';
+  imageFraming: (typeof PAGE_IMAGE_FRAMINGS)[number];
   /** Shadow language for elevated elements. */
-  shadow: 'none' | 'soft' | 'crisp' | 'heavy';
+  shadow: (typeof PAGE_SHADOWS)[number];
   /** Decoration on quote sections. */
-  quoteMark: 'none' | 'oversized-glyph' | 'accent-bar';
+  quoteMark: (typeof PAGE_QUOTE_MARKS)[number];
   /** Treatment of large stat numerals. */
-  numeralStyle: 'plain' | 'oversized' | 'boxed' | 'mono';
+  numeralStyle: (typeof PAGE_NUMERAL_STYLES)[number];
   /** Optional page background pattern. */
-  pattern?: 'none' | 'dots' | 'grid' | 'diagonal' | 'noise';
+  pattern?: (typeof PAGE_PATTERNS)[number];
 }
 
 // ============================================
@@ -153,7 +153,7 @@ export interface PageSectionOverride {
 
 /** How named color schemes rotate across accent-bearing sections. */
 export interface PageAccentRotation {
-  strategy: 'primary-only' | 'cycle' | 'alternate-two' | 'none';
+  strategy: (typeof PAGE_ACCENT_STRATEGIES)[number];
   /**
    * ColorScheme names (keys of `theme.colorSchemes`) to rotate through.
    * Defaults to all schemes in insertion order.
@@ -180,7 +180,7 @@ export interface ThemePageStyle {
 }
 
 // ============================================
-// Enum sets (shared by the validator + defaults)
+// Enum sets: the types above and the theme validator
 // ============================================
 
 export const PAGE_SECTION_SPACINGS = ['compact', 'comfortable', 'generous'] as const;

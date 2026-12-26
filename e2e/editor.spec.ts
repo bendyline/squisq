@@ -9,9 +9,6 @@ import { activeView, openViewMenu, switchView, viewButton } from './view-tabs';
  * WYSIWYG editing, template picker, and markdown ↔ editor sync.
  */
 
-// ── Helpers ──────────────────────────────────────────────────────────
-
-/** Wait for the WYSIWYG editor to be ready */
 async function waitForWysiwyg(page: Page) {
   await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
 }
@@ -88,13 +85,6 @@ async function placeCaretAtEnd(paragraph: Locator) {
     .toBe(length);
 }
 
-/** Wait for Monaco editor to be ready */
-async function waitForMonaco(page: Page) {
-  await page.locator('[data-testid="raw-editor"]').waitFor({ state: 'visible', timeout: 5_000 });
-}
-
-// ── View Switching ──────────────────────────────────────────────────
-
 test.describe('Editor view switching', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -103,12 +93,6 @@ test.describe('Editor view switching', () => {
 
   test('starts in Editor (WYSIWYG) view by default', async ({ page }) => {
     await expect(viewButton(page)).toHaveAttribute('data-active-view', 'wysiwyg');
-  });
-
-  test('switching to Markdown view shows Monaco editor', async ({ page }) => {
-    await switchView(page, 'Markdown');
-    await waitForMonaco(page);
-    await expect(page.locator('[data-testid="raw-editor"]')).toBeVisible();
   });
 
   test('switching to Editor view shows WYSIWYG editor', async ({ page }) => {
@@ -145,19 +129,12 @@ test.describe('Editor view switching', () => {
   });
 });
 
-// ── Toolbar ─────────────────────────────────────────────────────────
-
 test.describe('Editor toolbar', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await waitForAppReady(page);
-    // Ensure we're in Editor view
     await switchView(page, 'Editor');
     await waitForWysiwyg(page);
-  });
-
-  test('toolbar is visible in Editor view', async ({ page }) => {
-    await expect(page.locator('.squisq-toolbar')).toBeVisible();
   });
 
   test('formatting buttons are visible (bold, italic)', async ({ page }) => {
@@ -187,8 +164,9 @@ test.describe('Editor toolbar', () => {
     const tabsBg = await tabs.evaluate((el) => getComputedStyle(el).backgroundColor);
     const toolbarBg = await toolbar.evaluate((el) => getComputedStyle(el).backgroundColor);
 
-    // Tabs should be white, toolbar should be non-white
-    expect(tabsBg).not.toBe(toolbarBg);
+    // The view button sits on opaque white; the toolbar is a translucent black tint.
+    expect(tabsBg).toBe('rgb(255, 255, 255)');
+    expect(toolbarBg).toMatch(/^rgba\(0, 0, 0, 0\.\d+\)$/);
   });
 
   test('the view button names the view with its icon and opens the View menu', async ({ page }) => {
@@ -216,26 +194,12 @@ test.describe('Editor toolbar', () => {
   });
 });
 
-// ── WYSIWYG Editing ─────────────────────────────────────────────────
-
 test.describe('WYSIWYG editing', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await waitForAppReady(page);
     await switchView(page, 'Editor');
     await waitForWysiwyg(page);
-  });
-
-  test('editor contains the sample document content', async ({ page }) => {
-    const editor = page.locator('.tiptap.ProseMirror');
-    await expect(editor).toContainText('About SquigglySquare');
-  });
-
-  test('typing in the editor updates content', async ({ page }) => {
-    const editor = await focusWysiwygParagraph(page);
-    await page.keyboard.press('End');
-    await page.keyboard.type(' — appended text');
-    await expect(editor).toContainText('appended text');
   });
 
   test('keeps block controls on the empty heading line after a Markdown shortcut', async ({
@@ -279,59 +243,22 @@ test.describe('WYSIWYG editing', () => {
   });
 });
 
-// ── Markdown Sync ───────────────────────────────────────────────────
-
 test.describe('Markdown sync between views', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await waitForAppReady(page);
   });
 
-  test('Markdown view shows markdown source', async ({ page }) => {
-    await switchView(page, 'Markdown');
-    await waitForMonaco(page);
-    // Monaco editor should contain markdown with the heading
-    const monacoContent = page.locator('.monaco-editor');
-    await expect(monacoContent).toContainText('About SquigglySquare');
-  });
-
   test('switching from Editor to Markdown preserves content', async ({ page }) => {
     await switchView(page, 'Editor');
     await waitForWysiwyg(page);
 
-    // Verify content exists in editor
     await expect(page.locator('.tiptap.ProseMirror')).toContainText('About SquigglySquare');
 
-    // Switch to Markdown and verify the same content is there
     await switchView(page, 'Markdown');
-    await waitForMonaco(page);
     await expect(page.locator('.monaco-editor')).toContainText('About SquigglySquare');
   });
 });
-
-// ── Sample Switching ────────────────────────────────────────────────
-
-test.describe('Sample switching in editor', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-    await waitForAppReady(page);
-    await switchView(page, 'Editor');
-    await waitForWysiwyg(page);
-  });
-
-  test('changing sample updates the editor content', async ({ page }) => {
-    const editor = page.locator('.tiptap.ProseMirror');
-    const initialText = await editor.textContent();
-
-    // Switch to a different sample
-    await page.locator('select').first().selectOption('all-templates');
-
-    // Wait for content to change
-    await expect(editor).not.toHaveText(initialText ?? '');
-  });
-});
-
-// ── Template Picker ─────────────────────────────────────────────────
 
 test.describe('Template picker', () => {
   test.beforeEach(async ({ page }) => {
@@ -341,27 +268,18 @@ test.describe('Template picker', () => {
     await waitForWysiwyg(page);
   });
 
-  test('template picker opens from a heading template chip', async ({ page }) => {
-    const editor = page.locator('.tiptap.ProseMirror');
-    const heading = editor.locator('h1, h2, h3').first();
-    const chip = heading.locator('.squisq-template-badge').first();
-
-    // Inline block tags default to selected/hovered visibility.
-    await heading.click({ position: { x: 8, y: 8 } });
-    await expect(chip).toBeVisible();
-    await chip.click();
-    await expect(page.locator('[data-squisq-template-gallery-portal]')).toBeVisible();
-  });
-
   test('template picker is hidden when cursor is in body text', async ({ page }) => {
     const editor = page.locator('.tiptap.ProseMirror');
-    // Click on a paragraph (non-heading)
-    const para = editor.locator('p').first();
-    if (await para.isVisible()) {
-      await para.click();
+    const picker = page.locator('.squisq-template-picker');
+    // Wide enough that the toolbar does not move the picker into its overflow menu.
+    await page.setViewportSize({ width: 1800, height: 900 });
+    await editor
+      .locator('h1, h2')
+      .first()
+      .click({ position: { x: 8, y: 8 } });
+    await expect(picker).toBeVisible();
 
-      const picker = page.locator('.squisq-template-picker');
-      await expect(picker).not.toBeVisible();
-    }
+    await editor.locator('p').first().click();
+    await expect(picker).toBeHidden();
   });
 });

@@ -95,8 +95,9 @@ How far a zoom level reaches, roughly:
   zoom keeps the place recognizable.
 - **Labels on markers are small.** They suit a few short names. Put longer descriptions in the
   caption or on the next slide.
-- **Offline viewing.** Without a connection the map area stays a plain gray. Where the app
-  showing the document blocks outside requests, it shows a notice in place of the map.
+- **Offline viewing.** Without a connection, or where the app showing the document blocks outside
+  requests, a notice takes the place of the map. The `squisq` command makes no outside requests, so
+  its images and videos show that notice too.
 
 ## Related
 

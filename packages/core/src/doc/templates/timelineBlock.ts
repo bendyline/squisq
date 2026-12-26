@@ -27,7 +27,7 @@ import {
 } from '../utils/themeUtils.js';
 import { createBackgroundLayer, estimateTextHeight } from './captionUtils.js';
 import { frame } from './conceptBlocks.js';
-import { BOLD_CHAR_WIDTH_EM, estimateTextWidth } from '../utils/textMetrics.js';
+import { estimateTextWidth } from '../utils/textMetrics.js';
 
 type EventPoint = {
   event: TimelineTemplateEvent;
@@ -192,16 +192,13 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
   const baseEventFontSize = themedFontSize(28, context, false);
   const baseDescriptionFontSize = themedFontSize(20, context, false);
 
-  // Vertical rhythm: the tracks stand together, a little above the middle of
-  // the room beneath the headline. Spread over all of it, a single track
-  // floated in the lower half of the frame.
+  // The tracks stand together, a little above the middle of the room beneath
+  // the headline.
   const trackCount = Math.max(1, tracks.length);
   // Callout type is capped so it stays in proportion to a small box. The cap
   // follows the short side of a full frame, but a box that is short only
-  // because it is wide — a timeline drawn beneath a slide's points has the
-  // full width and a third of the height — is capped by its width instead,
-  // then fitted to the room beside its axis below. Shrinking with the short
-  // side set its labels at 7–10 px in a 1080p video.
+  // because it is wide (a timeline beneath a slide's points) is capped by its
+  // width instead, or its labels would be too small to read.
   const viewportScale = Math.min(viewport.width, viewport.height) / 1080;
   const widthScale = viewport.width / 1080;
   const wideBox = viewport.width >= viewport.height * 2.2;
@@ -245,22 +242,16 @@ export function timelineBlock(input: TimelineBlockInput, context: TemplateContex
 
   const hasTrackLabels = tracks.some((track) => !!track.label);
   const outerMargin = Math.max(48, viewport.width * 0.065);
-  // The label column hugs the longest track label (plus the gap to the
-  // axis) instead of reserving a fixed 18% of the width: a short label in a
-  // wide column left the axis starting hundreds of pixels further from the
-  // left edge than the arrow ended from the right, so the lockup read as
-  // shifted right even though its bounding box was centred.
+  // The label column hugs the longest track label: with a fixed share of the
+  // width, a short label makes the lockup read as shifted right.
   const labelGap = 32;
   const longestLabel = Math.max(
     0,
-    ...tracks.map((track) =>
-      track.label ? estimateTextWidth(track.label, trackFontSize, BOLD_CHAR_WIDTH_EM) : 0,
-    ),
+    ...tracks.map((track) => (track.label ? estimateTextWidth(track.label, trackFontSize) : 0)),
   );
   const labelCap = Math.min(280, viewport.width * 0.18);
   const labelWidth = hasTrackLabels ? Math.min(labelCap, Math.ceil(longestLabel) + labelGap) : 0;
-  // A label wider than the capped column is set smaller, never broken: in a
-  // narrow panel "Milestones" wrapped as "Milest" over "ones".
+  // A label wider than the capped column is set smaller, never broken.
   const trackLabelFontSize =
     longestLabel + labelGap > labelCap && longestLabel > 0
       ? Math.max(10, Math.floor((trackFontSize * (labelCap - labelGap)) / longestLabel))

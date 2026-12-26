@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useRef } from 'react';
-import type { ViewportConfig, MediaProvider } from '@bendyline/squisq/schemas';
+import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
 import { flattenBlocks } from '@bendyline/squisq/doc';
 import { BlockRenderer, MediaContext } from '@bendyline/squisq-react';
@@ -20,17 +20,16 @@ import { useBlockPreviewItems, type BlockPreviewItem } from './useBlockPreviewIt
 export interface BlockPreviewListProps {
   /** Base path for resolving media URLs in card thumbnails. */
   basePath?: string;
-  /** Viewport used to render each card (default: landscape preset). */
-  viewport?: ViewportConfig;
   /** Resolves relative image sources inside the cards. */
   mediaProvider?: MediaProvider | null;
   /** Called after choosing a card has moved the editor to that block. */
   onNavigate?: () => void;
 }
 
+const viewport = VIEWPORT_PRESETS.landscape;
+
 export function BlockPreviewList({
   basePath = '/',
-  viewport = VIEWPORT_PRESETS.landscape,
   mediaProvider = null,
   onNavigate,
 }: BlockPreviewListProps) {
@@ -92,7 +91,7 @@ export function BlockPreviewList({
             >
               <span className="squisq-inline-preview-card-label">
                 <span className="squisq-inline-preview-card-template">
-                  {templateLabel(item.template)}
+                  {templateLabel(item.template, doc?.customTemplates)}
                 </span>
                 {item.headingText && (
                   <>
@@ -113,6 +112,7 @@ export function BlockPreviewList({
                     block={item.block}
                     buildPlayback="all"
                     blockTime={0}
+                    countUps="final"
                     basePath={basePath}
                     viewport={viewport}
                   />

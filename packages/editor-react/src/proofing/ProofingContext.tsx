@@ -8,6 +8,7 @@
  */
 
 import type { ReactNode } from 'react';
+import type { ProofFinding } from '@bendyline/squisq/proof';
 import { useEditorContext } from '../EditorContext';
 import { useProofing } from './useProofing';
 import { ProofingMenu } from './ProofingMenu';
@@ -29,19 +30,20 @@ export interface ProofingRootProps {
 
 /** Mount point for proofing orchestration + the shared suggestions menu. */
 export function ProofingRoot({ children, onLinkClick }: ProofingRootProps): JSX.Element {
-  const { colorScheme } = useEditorContext();
+  const { colorScheme, readOnly } = useEditorContext();
   const state = useProofing({ canOpenLinks: onLinkClick != null });
 
-  const menuFinding =
-    state?.menuAnchor != null
-      ? (state.findings.find((finding) => finding.id === state.menuAnchor?.findingId) ?? null)
-      : null;
+  /** The finding a surface explains; a read-only document takes no suggestion. */
+  const shownFinding = (id: string): ProofFinding | null => {
+    const finding = state?.findings.find((candidate) => candidate.id === id);
+    if (!finding) return null;
+    return readOnly ? { ...finding, suggestions: [] } : finding;
+  };
+  const menuFinding = state?.menuAnchor ? shownFinding(state.menuAnchor.findingId) : null;
   // The menu wins when both are live — it is the same explanation with
   // the full action list, opened deliberately.
   const hoverFinding =
-    state?.hoverAnchor != null && !state.menuAnchor
-      ? (state.findings.find((finding) => finding.id === state.hoverAnchor?.findingId) ?? null)
-      : null;
+    state?.hoverAnchor && !state.menuAnchor ? shownFinding(state.hoverAnchor.findingId) : null;
   // Set only when a finger or pen raised the surface on a squiggled link.
   const menuLink = state?.menuAnchor?.linkHref;
   const hoverLink = state?.hoverAnchor?.linkHref;
@@ -74,10 +76,14 @@ export function ProofingRoot({ children, onLinkClick }: ProofingRootProps): JSX.
             state.addToAppDictionary(menuFinding.id);
             state.closeMenu();
           }}
-          onAddToDocWordList={() => {
-            state.addToDocWordList(menuFinding.id);
-            state.closeMenu();
-          }}
+          onAddToDocWordList={
+            readOnly
+              ? undefined
+              : () => {
+                  state.addToDocWordList(menuFinding.id);
+                  state.closeMenu();
+                }
+          }
           canAddToAppDictionary={state.canAddToAppDictionary}
           onClose={state.closeMenu}
         />
@@ -99,10 +105,14 @@ export function ProofingRoot({ children, onLinkClick }: ProofingRootProps): JSX.
             state.addToAppDictionary(hoverFinding.id);
             state.closeHover();
           }}
-          onAddToDocWordList={() => {
-            state.addToDocWordList(hoverFinding.id);
-            state.closeHover();
-          }}
+          onAddToDocWordList={
+            readOnly
+              ? undefined
+              : () => {
+                  state.addToDocWordList(hoverFinding.id);
+                  state.closeHover();
+                }
+          }
           canAddToAppDictionary={state.canAddToAppDictionary}
           linkHref={hoverLink}
           onOpenLink={() => {

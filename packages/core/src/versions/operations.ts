@@ -34,11 +34,50 @@ async function resolveBasename(
   return getDocBasename(docPath);
 }
 
-async function resolveDocPath(container: ContentContainer): Promise<string> {
+/**
+ * The document in the container that `basename` names: the primary document or
+ * another Markdown file at the root. Null when there is none of that name.
+ */
+async function findNamedDocument(
+  container: ContentContainer,
+  basename: string,
+): Promise<string | null> {
+  const primary = await container.getDocumentPath();
+  if (primary && getDocBasename(primary) === basename) return primary;
+  const entries = await container.listFiles();
+  const named = entries.find(
+    ({ path }) => !path.includes('/') && /\.md$/i.test(path) && getDocBasename(path) === basename,
+  );
+  return named?.path ?? null;
+}
+
+/** The current text of the document `basename` names, else of the primary document. */
+async function readCurrentDocument(
+  container: ContentContainer,
+  basename: string | undefined,
+): Promise<string | null> {
+  const named = basename ? await findNamedDocument(container, basename) : null;
+  if (!named || named === (await container.getDocumentPath())) return container.readDocument();
+  const data = await container.readFile(named);
+  return data ? new TextDecoder().decode(data) : null;
+}
+
+/** The document a revert replaces; null when the caller keeps it outside the container. */
+async function resolveRevertPath(
+  container: ContentContainer,
+  options: RevertOptions,
+): Promise<string | null> {
+  const { basename } = options;
+  if (basename) {
+    const named = await findNamedDocument(container, basename);
+    if (named) return named;
+    // No file has this name, and the caller holds the live text itself: the
+    // primary document, if any, is some other file (an attached README.md).
+    if (options.snapshotCurrent === false || options.content !== undefined) return null;
+  }
   // Default to `index.md` when the container has no document yet — matches
   // `MemoryContentContainer.writeDocument`'s default.
-  const docPath = await container.getDocumentPath();
-  return docPath ?? 'index.md';
+  return (await container.getDocumentPath()) ?? 'index.md';
 }
 
 /**
@@ -73,7 +112,7 @@ export async function saveVersion(
   container: ContentContainer,
   options: SaveVersionOptions = {},
 ): Promise<SaveVersionResult> {
-  const content = options.content ?? (await container.readDocument());
+  const content = options.content ?? (await readCurrentDocument(container, options.basename));
   if (content === null || content === undefined) {
     return { saved: false, version: null, reason: 'no-document' };
   }
@@ -94,6 +133,11 @@ export async function saveVersion(
 /**
  * Revert the document to a prior snapshot. By default, the *current*
  * document is snapshotted first so the revert is itself recoverable.
+ *
+ * With a `basename`, the document of that name is replaced. When the container
+ * holds none and the caller keeps the live text itself (`content`, or
+ * `snapshotCurrent: false`), no file is written and the result names no
+ * `documentPath`: the caller applies the snapshot's text to its own copy.
  *
  * When that snapshot cannot be written, the revert is ABANDONED rather
  * than performed unrecoverably — losing the current state is a worse
@@ -127,9 +171,10 @@ export async function revertToVersion(
     snapshotted = result.version;
   }
 
-  const docPath = await resolveDocPath(container);
-  await container.writeDocument(content, docPath);
-  return { reverted: true, snapshotted };
+  const documentPath = await resolveRevertPath(container, options);
+  if (documentPath === null) return { reverted: true, snapshotted };
+  await container.writeDocument(content, documentPath);
+  return { reverted: true, snapshotted, documentPath };
 }
 
 /**

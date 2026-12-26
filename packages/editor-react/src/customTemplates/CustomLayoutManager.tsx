@@ -35,12 +35,9 @@ export interface CustomLayoutManagerProps {
  * A picked sidebar entry: `'new'` for the blank-slate designer, or an
  * existing template tagged by which pool it came from.
  *
- * `def` carries the definition directly for the just-saved case: the doc
- * re-parses on a 150ms debounce (see EditorContext), so immediately after
- * a save the doc-template list is briefly stale. Holding the saved
- * definition here lets the designer re-seed from it without waiting for —
- * or racing — that re-parse. User-initiated selections omit `def` and
- * resolve from the (by-then fresh) list.
+ * `def` carries the definition directly for the just-saved case, so the
+ * designer re-seeds from exactly what was saved. User-initiated selections
+ * omit `def` and resolve from the list.
  */
 type Selection =
   'new' | { source: 'doc' | 'library'; name: string; def?: CustomTemplateDefinition };
@@ -59,7 +56,9 @@ export function CustomLayoutManager({ onClose }: CustomLayoutManagerProps) {
       ref={overlayRef}
       className="squisq-editor-shell squisq-layout-manager-overlay"
       data-theme={colorScheme}
-      onClick={(e) => {
+      // Only a press that starts on the backdrop closes. A text drag released
+      // there also ends in a click on it.
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
@@ -129,9 +128,7 @@ function ManagerContent({
     return 'new';
   });
 
-  // Resolve the selected definition (undefined for the "new" slate). A
-  // `def` carried on the selection wins over the list lookup so a freshly
-  // saved layout shows immediately, before the doc re-parse lands.
+  // Undefined for the "new" slate. A carried `def` wins over the list.
   const selected: CustomTemplateDefinition | undefined =
     selection === 'new'
       ? undefined
@@ -144,10 +141,8 @@ function ManagerContent({
     (def: CustomTemplateDefinition, target: DesignerSaveTarget) => {
       if (target === 'doc') upsertDocTemplate(def);
       else upsertLibraryTemplate(def);
-      // After saving, select the just-saved layout so the list highlights
-      // it and further edits target the same entry (rather than the blank
-      // "new" slate). Carry the saved def so the designer re-seeds from it
-      // even while the doc re-parse (debounced) is still in flight.
+      // Select the saved layout, so the list highlights it and further edits
+      // target it rather than the blank "new" slate.
       setSelection({ source: target === 'doc' ? 'doc' : 'library', name: def.name, def });
     },
     [upsertDocTemplate, upsertLibraryTemplate],

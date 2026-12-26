@@ -1,44 +1,11 @@
-/** @vitest-environment jsdom */
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Editor } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { EditorContent } from '@tiptap/react';
+import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { MediaProvider } from '@bendyline/squisq/schemas';
-import { EditorProvider } from '../EditorContext';
-import { ImageWithMediaProvider } from '../ImageNodeView';
 import { tiptapToMarkdown } from '../tiptapBridge';
+import { mountImageNode } from './mountImageNode';
 
-const editors: Editor[] = [];
-function mountImage(
-  src: string,
-  resolve: MediaProvider['resolveUrl'],
-  title: string | null = null,
-) {
-  const provider: MediaProvider = {
-    resolveUrl: vi.fn(resolve),
-    addMedia: vi.fn(async (name) => name),
-    listMedia: vi.fn(async () => []),
-    removeMedia: vi.fn(async () => {}),
-    dispose: vi.fn(),
-  };
-  const editor = new Editor({
-    extensions: [StarterKit, ImageWithMediaProvider.configure({ inline: false })],
-    content: { type: 'doc', content: [{ type: 'image', attrs: { src, alt: 'A photo', title } }] },
-  });
-  editors.push(editor);
-  const result = render(
-    <EditorProvider initialMarkdown="" mediaProvider={provider} allowRecording={false}>
-      <EditorContent editor={editor} />
-    </EditorProvider>,
-  );
-  return { ...result, editor, provider };
-}
-
-afterEach(() => {
-  cleanup();
-  for (const editor of editors.splice(0)) editor.destroy();
-});
+const mountImage = (src: string, resolve: MediaProvider['resolveUrl'], title?: string) =>
+  mountImageNode(src, resolve, { alt: 'A photo', title });
 
 describe('image loading feedback', () => {
   it('keeps fallback/serialized DOM inert while preserving Markdown and clipboard image references', () => {

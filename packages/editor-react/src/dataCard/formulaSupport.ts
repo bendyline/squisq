@@ -14,6 +14,9 @@
  * whose engine value is `#NAME?` (a function this tier doesn't implement)
  * never overwrites its cached display.
  *
+ * Edit discipline: a cell that is back to the formula and result its file
+ * holds is not an edit, so undoing leaves nothing to save.
+ *
  * `@bendyline/squisq-calc` is a regular dependency reached only via
  * dynamic `import()` (the grid-react pattern) — code-split, and a load
  * failure just means formula cells stay locked.
@@ -63,7 +66,7 @@ export interface FormulaEditRecord {
 
 export interface XlsxFormulaSession {
   getFormula(bodyRow: number, col: number): string | undefined;
-  /** Date cells + shared-formula masters stay locked; formulas edit. */
+  /** Date cells, shared-formula masters + array ranges stay locked; formulas edit. */
   isCellLocked(bodyRow: number, col: number): boolean;
   commitFormula(
     bodyRow: number,
@@ -180,7 +183,34 @@ export async function createXlsxFormulaSession(
   /** Live formula map (starts from the file's, tracks edits). */
   const formulas = new Map(meta.formulas);
   const edits = options.edits ?? new Map<string, FormulaEditRecord>();
+  /** Values put back over formulas the file does not have, in case a running save writes one. */
+  const putBack = new Map<string, TableCellValue>();
   let disposed = false;
+
+  const recordOf = (formula: string, raw: CalcValue): FormulaEditRecord => ({
+    formula,
+    ...(!calc.isCalcError(raw) && raw !== null ? { cachedValue: raw } : {}),
+  });
+
+  /** What the engine makes of the file's own formulas: the state with nothing to save. */
+  const inFile = new Map<string, FormulaEditRecord>();
+  const fileKeys = [...formulas.keys()];
+  const fileStates = await engine.getCells(
+    fileKeys.map((key) => {
+      const [row, col] = key.split(':').map(Number) as [number, number];
+      return toAddress(row, col);
+    }),
+  );
+  fileKeys.forEach((key, index) => {
+    inFile.set(key, recordOf(formulas.get(key)!, fileStates[index]!.value));
+  });
+
+  /** The result the file stores for a cell, as the grid first showed it. */
+  const fileValue = (bodyRow: number, col: number): TableCellValue => {
+    const { sheet, row, col: sheetCol } = toAddress(bodyRow, col);
+    const cells = meta.grids.sheets.find(({ name }) => name === sheet)?.cells;
+    return cells?.[row]?.[sheetCol]?.value ?? null;
+  };
 
   /** Batch-read engine values for a set of body-cell keys — ONE round-trip
    * even when the engine lives in a worker. */
@@ -210,10 +240,10 @@ export async function createXlsxFormulaSession(
         formula !== undefined &&
         (edits.has(key) || before.get(key) !== displayValue(calc, raw))
       ) {
-        edits.set(key, {
-          formula,
-          ...(!calc.isCalcError(raw) && raw !== null ? { cachedValue: raw } : {}),
-        });
+        const record = recordOf(formula, raw);
+        const file = inFile.get(key);
+        if (file?.formula === formula && file.cachedValue === record.cachedValue) edits.delete(key);
+        else edits.set(key, record);
       }
       // Unsupported-function results never overwrite the cached display.
       if (calc.isCalcError(raw) && raw.code === '#NAME?') return;
@@ -242,13 +272,17 @@ export async function createXlsxFormulaSession(
 
     async commitFormula(bodyRow, col, formula) {
       if (disposed) return { ok: false, error: 'session disposed' };
+      const key = `${bodyRow}:${col}`;
+      // Undo hands back the file's own formula, which may use functions or
+      // syntax this engine does not know.
+      const isFileFormula = inFile.get(key)?.formula === formula;
       try {
         calc.parseFormula(formula);
       } catch (err: unknown) {
         // Our parser is only the gatekeeper for the in-house tier; an
         // injected backend may accept syntax it doesn't (structured refs,
         // LAMBDA forms) — let that engine judge the formula itself.
-        if (!injectedEngine) {
+        if (!injectedEngine && !isFileFormula) {
           return {
             ok: false,
             error: err instanceof calc.CalcParseError ? err.message : 'invalid formula',
@@ -256,7 +290,6 @@ export async function createXlsxFormulaSession(
         }
       }
 
-      const key = `${bodyRow}:${col}`;
       const address = toAddress(bodyRow, col);
       const previous = await engine.getCell(address);
       const before = await snapshotRegion();
@@ -280,22 +313,20 @@ export async function createXlsxFormulaSession(
       }
 
       formulas.set(key, formula);
+      edits.set(key, { formula }); // diffAgainst fills in the result
+      const updates = await diffAgainst(before);
       const selfRaw = (await engine.getCell(address)).value;
       if (calc.isCalcError(selfRaw) && selfRaw.code === '#NAME?') {
         // The engine can't evaluate it — honest error instead of a silent
-        // wrong display; the formula itself may still be valid Excel.
-        const record: FormulaEditRecord = { formula };
-        edits.set(key, record);
-        const updates = await diffAgainst(before);
-        updates.push({ rowId: bodyRow, col, value: '#NAME?' });
-        return { ok: true, updates };
+        // wrong display; the formula itself may still be valid Excel. For the
+        // file's own formula the stored result is the better answer.
+        updates.push({
+          rowId: bodyRow,
+          col,
+          value: isFileFormula ? fileValue(bodyRow, col) : '#NAME?',
+        });
       }
-
-      const record: FormulaEditRecord = { formula };
-      if (!calc.isCalcError(selfRaw) && selfRaw !== null) record.cachedValue = selfRaw;
-      edits.set(key, record);
-
-      return { ok: true, updates: await diffAgainst(before) };
+      return { ok: true, updates };
     },
 
     async noteValueEdit(bodyRow, col, value) {
@@ -303,7 +334,10 @@ export async function createXlsxFormulaSession(
       const key = `${bodyRow}:${col}`;
       formulas.delete(key);
       if (meta.formulas.has(key)) edits.set(key, { formula: null, value });
-      else edits.delete(key);
+      else {
+        edits.delete(key);
+        putBack.set(key, value);
+      }
       const before = await snapshotRegion();
       engine.setCellValue(toAddress(bodyRow, col), value);
       const result = await engine.evaluateAll();
@@ -338,8 +372,17 @@ export async function createXlsxFormulaSession(
     markSaved(snapshot = new Map(edits), baseline) {
       if (baseline) meta = baseline;
       for (const [key, record] of snapshot) {
+        const live = formulas.get(key);
         if (edits.get(key) === record) edits.delete(key);
+        else if (!edits.has(key)) {
+          // Undone during the save: the cell matches the file from before it.
+          if (live !== undefined) edits.set(key, { ...inFile.get(key), formula: live });
+          else edits.set(key, { formula: null, value: putBack.get(key) ?? null });
+        }
+        if (record.formula === null) inFile.delete(key);
+        else inFile.set(key, record);
       }
+      putBack.clear();
     },
 
     dispose() {

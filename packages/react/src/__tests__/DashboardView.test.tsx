@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
-import type { Doc } from '@bendyline/squisq/schemas';
+import { markdownToDoc } from '@bendyline/squisq/doc';
+import { parseMarkdown } from '@bendyline/squisq/markdown';
+import { resolveTheme, type Doc } from '@bendyline/squisq/schemas';
 import type { SquisqRenderAPI } from '../types';
 import { DashboardView } from '../DashboardView';
 
@@ -29,6 +31,14 @@ describe('DashboardView', () => {
     expect(container.querySelectorAll('.squisq-dashboard__cell')).toHaveLength(6);
     // Each cell hosts its own BlockRenderer SVG.
     expect(container.querySelectorAll('.squisq-dashboard__cell svg.block-svg')).toHaveLength(6);
+  });
+
+  it('shows the final number of a statistic, for a dashboard has no clock', () => {
+    const doc = markdownToDoc(
+      parseMarkdown('## 12,000 customers {[statHighlight]}\n\nthis year\n\n## Plain\n\nText.\n'),
+    );
+    const { container } = render(<DashboardView doc={doc} theme={resolveTheme('bold')} />);
+    expect(container.querySelector('.squisq-dashboard__cell')?.textContent).toContain('12,000');
   });
 
   it('drops overflow blocks beyond the layout capacity', () => {
@@ -94,6 +104,25 @@ describe('DashboardView', () => {
     unmount();
     expect(received[received.length - 1]).toBeNull();
   });
+
+  it('settles a seek while the browser gives no animation frames', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    try {
+      let api: SquisqRenderAPI | null = null;
+      render(
+        <DashboardView
+          doc={testDoc(1)}
+          renderMode
+          onRenderAPIReady={(ready) => {
+            api = ready;
+          }}
+        />,
+      );
+      await expect((api as SquisqRenderAPI | null)?.seekTo(0)).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 2000);
 
   it('does not publish a render API outside render mode', () => {
     const onRenderAPIReady = vi.fn();

@@ -3,9 +3,8 @@
  *
  * Spawns `workers/encode.worker.ts` and exposes the same shape as
  * `MainThreadEncoder` so `useVideoExport` can treat both backends
- * uniformly. Used as a fallback when WebCodecs H.264 isn't supported
- * (typical on Linux Chromium): the worker auto-selects its ffmpeg.wasm
- * path in that case.
+ * uniformly. Used when WebCodecs H.264 is missing or does not finish a test
+ * encode (Linux Chromium has no H.264 codec): the worker runs ffmpeg.wasm.
  */
 
 import type { MainThreadEncoder, EncoderConfig } from './mainThreadEncoder.js';
@@ -13,10 +12,9 @@ import type { MainToWorkerMessage, WorkerToMainMessage } from './workers/workerT
 import type { FfmpegWasmLoadConfig } from '@bendyline/squisq-video';
 import { validateVideoExportOptions } from '@bendyline/squisq-video';
 
-/** Resolves once the worker has reported which backend it picked. */
 export interface WorkerEncoder extends MainThreadEncoder {
-  /** Backend the worker selected ('webcodecs' or 'ffmpeg-wasm'). */
-  readonly ready: Promise<'webcodecs' | 'ffmpeg-wasm'>;
+  /** Resolves once the worker has loaded ffmpeg.wasm. */
+  readonly ready: Promise<void>;
 }
 
 export function createWorkerEncoder(
@@ -32,7 +30,7 @@ export function createWorkerEncoder(
   let fatalError: Error | null = null;
   let finalizeResolve: ((buffer: ArrayBuffer) => void) | null = null;
   let finalizeReject: ((err: Error) => void) | null = null;
-  let readyResolve: ((backend: 'webcodecs' | 'ffmpeg-wasm') => void) | null = null;
+  let readyResolve: (() => void) | null = null;
   let readyReject: ((err: Error) => void) | null = null;
   let readySettled = false;
   const frameWaiters = new Map<
@@ -40,7 +38,7 @@ export function createWorkerEncoder(
     { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void }
   >();
 
-  const ready = new Promise<'webcodecs' | 'ffmpeg-wasm'>((resolve, reject) => {
+  const ready = new Promise<void>((resolve, reject) => {
     readyResolve = resolve;
     readyReject = reject;
   });
@@ -58,9 +56,9 @@ export function createWorkerEncoder(
   worker.onmessage = (event: MessageEvent<WorkerToMainMessage>) => {
     const msg = event.data;
     switch (msg.type) {
-      case 'capabilities':
+      case 'ready':
         readySettled = true;
-        readyResolve?.(msg.backend);
+        readyResolve?.();
         readyResolve = readyReject = null;
         break;
       case 'frame-complete': {
@@ -89,7 +87,6 @@ export function createWorkerEncoder(
         worker.terminate();
         break;
       }
-      // 'progress' is informational; ignored at this layer
     }
   };
 
@@ -113,7 +110,6 @@ export function createWorkerEncoder(
     height: config.height,
     fps: config.fps,
     quality: config.quality,
-    ...(config.totalFrames !== undefined ? { totalFrames: config.totalFrames } : {}),
     ...(config.ffmpegWasm ? { ffmpegWasm: config.ffmpegWasm } : {}),
   });
 
@@ -146,8 +142,8 @@ export function createWorkerEncoder(
     },
 
     async finalize(): Promise<ArrayBuffer> {
-      if (state !== 'open') throw new Error('Encoder already closed or finalizing');
       if (fatalError) throw fatalError;
+      if (state !== 'open') throw new Error('Encoder already closed or finalizing');
       state = 'finalizing';
       await Promise.all(Array.from(frameWaiters.values(), (waiter) => waiter.promise));
       if (currentState() === 'closed') {
@@ -173,7 +169,6 @@ export function createWorkerEncoder(
       frameWaiters.clear();
       readyResolve = readyReject = null;
       finalizeResolve = finalizeReject = null;
-      post({ type: 'cancel' });
       worker.terminate();
     },
   };

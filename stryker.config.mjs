@@ -10,7 +10,10 @@ export default {
   mutate: [
     'packages/core/src/versions/snapshotStore.ts',
     'packages/formats/src/shared/officeHyperlinks.ts',
-    'packages/formats/src/shared/zipSafety.ts',
+    // The ZIP safety checks: zipSafety.ts only re-exports them.
+    'packages/formats/src/shared/zipEntryCount.ts',
+    'packages/formats/src/shared/zipLimits.ts',
+    'packages/formats/src/shared/boundedZipArchive.ts',
     'packages/formats/src/csv/index.ts',
   ],
   vitest: {

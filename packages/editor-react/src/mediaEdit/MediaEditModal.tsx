@@ -32,7 +32,7 @@ import {
 } from '@bendyline/squisq-video-react/media-edit';
 import { useEditorContext, type MediaEditTarget } from '../EditorContext';
 import { useModalDialog } from '../modal/useModalDialog';
-import { setMediaClipsInSource } from '../timelineSource';
+import { setMediaClipInSource, setMediaClipsInSource } from '../timelineSource';
 import { MediaEditAudioSection } from './MediaEditAudioSection';
 import { MediaEditCutsSection } from './MediaEditCutsSection';
 import { MediaEditVolumeSection } from './MediaEditVolumeSection';
@@ -173,6 +173,17 @@ export function MediaEditModal({ target, onClose }: MediaEditModalProps) {
   const nextEdits = item ? editsFromDraft(draft, item.edits) : null;
   const dirty = item != null && editsSignature(nextEdits) !== editsSignature(item.edits);
 
+  // A tag inside other text or markup has no line of its own to rewrite.
+  const unwritable = useMemo(
+    () =>
+      item
+        ? [item, ...companions].find(
+            (clip) => setMediaClipInSource(markdownSource, clip.sourceLine, {}) === null,
+          )
+        : undefined,
+    [item, companions, markdownSource],
+  );
+
   const apply = useCallback(() => {
     if (!item) return;
     const patches = [
@@ -183,7 +194,8 @@ export function MediaEditModal({ target, onClose }: MediaEditModalProps) {
       })),
     ];
     const next = setMediaClipsInSource(markdownSource, patches);
-    if (next != null) setMarkdownSource(next);
+    if (next === null) return;
+    setMarkdownSource(next);
     onClose();
   }, [item, companions, draft, markdownSource, setMarkdownSource, onClose]);
 
@@ -208,7 +220,8 @@ export function MediaEditModal({ target, onClose }: MediaEditModalProps) {
       ref={modalRef}
       className="squisq-media-edit-modal"
       data-testid="media-edit-modal"
-      onClick={(e) => {
+      // Not `onClick`: a crop or cut drag released out here clicks the backdrop.
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
@@ -272,6 +285,14 @@ export function MediaEditModal({ target, onClose }: MediaEditModalProps) {
               })}
             </div>
             <div className="squisq-media-edit-modal__body">
+              {unwritable && (
+                <p className="squisq-media-edit-note squisq-media-edit-note--error" role="alert">
+                  These edits cannot be saved in the document, because{' '}
+                  {unwritable === item ? 'the clip' : <>the linked clip {unwritable.src}</>} is not
+                  on a line of its own. Move its tag to its own line in the Source view, or use
+                  “Save edited copy”.
+                </p>
+              )}
               <div
                 role="tabpanel"
                 id={panelId('audio')}
@@ -370,7 +391,7 @@ export function MediaEditModal({ target, onClose }: MediaEditModalProps) {
           <button
             type="button"
             className="squisq-media-edit-modal__primary"
-            disabled={!item || !mediaEditRenders || !dirty}
+            disabled={!item || !mediaEditRenders || !dirty || unwritable !== undefined}
             onClick={apply}
           >
             Apply

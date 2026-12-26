@@ -33,7 +33,7 @@ export const FILL_HEIGHT_VAR = '--squisq-fill-height';
 const SCROLL_CONTAINER_SELECTOR = '.squisq-wysiwyg-container';
 const AUTO_GROW_SHELL_SELECTOR = '.squisq-editor-shell[data-auto-grow]';
 
-export const FILL_AVAILABLE_KEY = new PluginKey('squisq-fill-available');
+const FILL_AVAILABLE_KEY = new PluginKey('squisq-fill-available');
 
 function isHidden(el: Element): boolean {
   return getComputedStyle(el).display === 'none';
@@ -202,5 +202,3 @@ export const FillAvailableExtension = Extension.create({
     ];
   },
 });
-
-export default FillAvailableExtension;

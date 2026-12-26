@@ -52,7 +52,7 @@ export const DEFAULT_DASHBOARD_RESOLUTION: DashboardResolutionId = 'fhd';
 export const MIN_DASHBOARD_IMAGE_DIMENSION = 64;
 /** Maximum edge length for a dashboard image, in pixels (8K width). */
 export const MAX_DASHBOARD_IMAGE_DIMENSION = 7680;
-/** Maximum total pixels (4× the 1080p-based cover-image budget: 7680×4320). */
+/** Maximum total pixels (7680×4320, the same budget as the cover image). */
 export const MAX_DASHBOARD_IMAGE_PIXELS = 33_177_600;
 
 /**

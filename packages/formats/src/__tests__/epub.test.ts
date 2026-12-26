@@ -9,12 +9,9 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import JSZip from 'jszip';
 import type { MarkdownDocument, MarkdownBlockNode } from '@bendyline/squisq/markdown';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
-import { markdownDocToEpub } from '../epub/export';
+import { markdownToDoc } from '@bendyline/squisq/doc';
+import { docToEpub, markdownDocToEpub } from '../epub/export';
 import type { EpubExportOptions } from '../epub/export';
-
-// ============================================
-// Helpers
-// ============================================
 
 function makeDoc(
   children: MarkdownBlockNode[],
@@ -61,27 +58,12 @@ async function exportAndUnzip(doc: MarkdownDocument, options?: EpubExportOptions
   return JSZip.loadAsync(buffer);
 }
 
-// ============================================
-// Tests
-// ============================================
-
 describe('markdownDocToEpub', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   describe('EPUB structure', () => {
-    it('produces a valid ZIP with required EPUB files', async () => {
-      const doc = makeDoc([heading(1, 'Title'), paragraph('Content')]);
-      const zip = await exportAndUnzip(doc);
-
-      expect(zip.file('mimetype')).toBeTruthy();
-      expect(zip.file('META-INF/container.xml')).toBeTruthy();
-      expect(zip.file('OEBPS/content.opf')).toBeTruthy();
-      expect(zip.file('OEBPS/toc.xhtml')).toBeTruthy();
-      expect(zip.file('OEBPS/styles.css')).toBeTruthy();
-    });
-
     it('mimetype contains "application/epub+zip"', async () => {
       const doc = makeDoc([heading(1, 'Test')]);
       const zip = await exportAndUnzip(doc);
@@ -254,6 +236,24 @@ describe('markdownDocToEpub', () => {
       expect(ch).toContain('A quote');
     });
 
+    it('keeps the number a list starts at', async () => {
+      const zip = await exportAndUnzip(parseMarkdown('0. zero\n1. one\n\nText\n\n3. three\n'));
+      const xhtml = await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
+      expect(xhtml.match(/<ol[^>]*>/g)).toEqual(['<ol start="0">', '<ol start="3">']);
+    });
+
+    it('prints the text of raw HTML, not its entities, styles or comments', async () => {
+      const zip = await exportAndUnzip(
+        parseMarkdown(
+          '<p>Fish &amp; chips</p>\n\n<style>p{color:red}</style>\n\n' +
+            '<!-- note a > b -->\n\nInline<!-- c > d --> text\n',
+        ),
+      );
+      const xhtml = await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
+      const body = xhtml.slice(xhtml.indexOf('<body>') + 6, xhtml.indexOf('</body>')).trim();
+      expect(body.replace(/\n+/g, '')).toBe('<p>Fish &amp; chips</p><p>Inline text</p>');
+    });
+
     it('renders ordered and unordered lists', async () => {
       const doc = makeDoc([
         heading(1, 'Test'),
@@ -282,28 +282,15 @@ describe('markdownDocToEpub', () => {
       const zip = await exportAndUnzip(
         parseMarkdown('# Trip\n\n- [ ] Tent\n- [x] Map\n\n  Paper copy\n- Rope\n'),
       );
-      const chapters = Object.keys(zip.files).filter((name) => /chapter.*\.xhtml$/.test(name));
-      const xhtml = (
-        await Promise.all(chapters.map((name) => zip.file(name)!.async('string')))
-      ).join('');
+      const xhtml = await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
       expect(xhtml.match(/<li class="task">/g)).toHaveLength(2);
-      expect(xhtml).toMatch(/<span class="task-box">\u2610<\/span> (?:<p[^>]*>)?Tent/);
+      expect(xhtml).toContain('<span class="task-box">\u2610</span> Tent');
       expect(xhtml).toContain('<span class="task-box">\u2611</span> Map');
       expect(xhtml).toContain('Rope');
     });
   });
 
   describe('images', () => {
-    it('embeds provided images in the ZIP', async () => {
-      const imgData = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;
-      const doc = makeDoc([heading(1, 'Test'), imageParagraph('Logo', 'images/logo.png')]);
-      const zip = await exportAndUnzip(doc, {
-        images: new Map([['images/logo.png', imgData]]),
-      });
-
-      expect(zip.file('OEBPS/images/logo.png')).toBeTruthy();
-    });
-
     it('references images with correct relative path in XHTML', async () => {
       const imgData = new Uint8Array([0xff, 0xd8]).buffer;
       const doc = makeDoc([heading(1, 'Test'), imageParagraph('Photo', 'photo.jpg')]);
@@ -328,6 +315,15 @@ describe('markdownDocToEpub', () => {
       const zip = await exportAndUnzip(doc, { images: new Map([['photo.jpg', imgData]]) });
       const ch = await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
       expect(ch).toContain('<img src="../images/photo.jpg" alt="Photo" width="246" height="280"/>');
+    });
+
+    it('names a picture that was not supplied', async () => {
+      const zip = await exportAndUnzip(
+        makeDoc([heading(1, 'Test'), imageParagraph('A <pier>', 'gone.jpg')]),
+      );
+      const ch = await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
+      expect(ch).toContain('<em>[Image: A &lt;pier&gt;]</em>');
+      expect(ch).not.toContain('gone.jpg');
     });
 
     it('lists images in the OPF manifest', async () => {
@@ -425,7 +421,9 @@ describe('markdownDocToEpub', () => {
       const doc = makeDoc([heading(1, 'Test')]);
       const zip = await exportAndUnzip(doc);
       const opf = await zip.file('OEBPS/content.opf')!.async('string');
-      expect(opf).toContain('urn:uuid:');
+      expect(opf).toMatch(
+        /urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/,
+      );
     });
 
     it('falls back to getRandomValues when randomUUID is unavailable', async () => {
@@ -467,9 +465,11 @@ describe('markdownDocToEpub', () => {
       const doc = makeDoc([heading(1, 'Ch 1'), heading(1, 'Ch 2'), heading(1, 'Ch 3')]);
       const zip = await exportAndUnzip(doc);
       const opf = await zip.file('OEBPS/content.opf')!.async('string');
-      expect(opf).toContain('idref="chapter-001"');
-      expect(opf).toContain('idref="chapter-002"');
-      expect(opf).toContain('idref="chapter-003"');
+      expect([...opf.matchAll(/idref="(chapter-\d+)"/g)].map((match) => match[1])).toEqual([
+        'chapter-001',
+        'chapter-002',
+        'chapter-003',
+      ]);
     });
   });
 
@@ -516,7 +516,6 @@ describe('markdownDocToEpub', () => {
       const doc = makeDoc([]);
       const zip = await exportAndUnzip(doc);
 
-      // Should still produce valid EPUB structure
       expect(zip.file('mimetype')).toBeTruthy();
       expect(zip.file('OEBPS/content.opf')).toBeTruthy();
       expect(zip.file('OEBPS/chapters/chapter-001.xhtml')).toBeTruthy();
@@ -598,26 +597,6 @@ describe('markdownDocToEpub', () => {
       expect(opf.match(/href="audio\/narration\.mp3"/g)).toHaveLength(1);
     });
 
-    it('generates SMIL overlay files for each chapter', async () => {
-      const doc = makeDoc([
-        heading(1, 'Intro'),
-        paragraph('Hello'),
-        heading(1, 'Body'),
-        paragraph('World'),
-      ]);
-      const zip = await exportAndUnzip(doc, {
-        audio: new Map([
-          ['audio/intro.mp3', audioData],
-          ['audio/body.mp3', audioData],
-        ]),
-        audioSegments,
-        totalDuration: 35,
-      });
-
-      expect(zip.file('OEBPS/chapters/chapter-001.smil')).toBeTruthy();
-      expect(zip.file('OEBPS/chapters/chapter-002.smil')).toBeTruthy();
-    });
-
     it('SMIL files reference correct chapter and audio', async () => {
       const doc = makeDoc([heading(1, 'Intro'), paragraph('Content')]);
       const zip = await exportAndUnzip(doc, {
@@ -659,8 +638,40 @@ describe('markdownDocToEpub', () => {
       });
 
       const opf = await zip.file('OEBPS/content.opf')!.async('string');
-      expect(opf).toContain('media:duration');
+      expect(opf).toContain('<meta property="media:duration">0:00:35</meta>');
       expect(opf).toContain('media:active-class');
+    });
+
+    it('OPF gives each overlay its duration, with the total and the active class', async () => {
+      const doc = makeDoc([heading(1, 'Intro'), heading(1, 'Body')]);
+      const zip = await exportAndUnzip(doc, {
+        audio: new Map([
+          ['audio/intro.mp3', audioData],
+          ['audio/body.mp3', audioData],
+        ]),
+        audioSegments: [audioSegments[0]!, { ...audioSegments[1]!, duration: 20.25 }],
+      });
+      const opf = await zip.file('OEBPS/content.opf')!.async('string');
+      expect(opf.match(/<meta property="media:[^\n]*/g)).toEqual([
+        '<meta property="media:duration" refines="#chapter-001-overlay">0:00:15</meta>',
+        '<meta property="media:duration" refines="#chapter-002-overlay">0:00:20.250</meta>',
+        '<meta property="media:duration">0:00:35.250</meta>',
+        '<meta property="media:active-class">epub-media-overlay-active</meta>',
+      ]);
+    });
+
+    it('writes a clock value whose seconds round up to a minute as the next minute', async () => {
+      // 11 clips of 60/11 seconds end at 59.99999999999999.
+      const doc = makeDoc([
+        heading(1, 'Intro'),
+        ...Array.from({ length: 10 }, (_, i) => paragraph(`P${i}`)),
+      ]);
+      const zip = await exportAndUnzip(doc, {
+        audio: new Map([['audio/intro.mp3', audioData]]),
+        audioSegments: [{ ...audioSegments[0]!, duration: 60 }],
+      });
+      const smil = await zip.file('OEBPS/chapters/chapter-001.smil')!.async('string');
+      expect(smil.match(/clipEnd="[^"]*"/g)?.pop()).toBe('clipEnd="0:01:00.000"');
     });
 
     // ── Regression: dangling SMIL fragment references ──────────────
@@ -729,9 +740,10 @@ describe('markdownDocToEpub', () => {
       });
 
       const ids = await xhtmlIds(zip, 'chapter-001');
-      for (const fragment of await smilFragments(zip, 'chapter-001')) {
-        expect(ids).toContain(fragment);
-      }
+      const fragments = await smilFragments(zip, 'chapter-001');
+      // The heading, the quote, the paragraph in it, and the tail.
+      expect(fragments).toHaveLength(4);
+      for (const fragment of fragments) expect(ids).toContain(fragment);
     });
 
     it('chapter XHTML has element IDs for SMIL references', async () => {
@@ -759,11 +771,9 @@ describe('markdownDocToEpub', () => {
       const doc = makeDoc([heading(1, 'Test'), paragraph('No audio')]);
       const zip = await exportAndUnzip(doc);
 
-      // No .smil files should exist
       const smilFiles = Object.keys(zip.files).filter((f) => f.endsWith('.smil'));
       expect(smilFiles).toHaveLength(0);
 
-      // No audio directory
       const audioDir = Object.keys(zip.files).filter((f) => f.startsWith('OEBPS/audio/'));
       expect(audioDir).toHaveLength(0);
     });
@@ -799,6 +809,30 @@ describe('markdownDocToEpub', () => {
   });
 });
 
+describe('docToEpub', () => {
+  it('takes the narration and its duration from the Doc', async () => {
+    const doc = markdownToDoc(parseMarkdown('# Intro\n\nHello'));
+    doc.audio = { segments: [{ src: 'intro.mp3', name: 'intro', duration: 15, startTime: 0 }] };
+    doc.duration = 35;
+    const audio = new Map([['intro.mp3', new Uint8Array([1]).buffer]]);
+    const zip = await JSZip.loadAsync(await docToEpub(doc, { audio }));
+    const smil = await zip.file('OEBPS/chapters/chapter-001.smil')!.async('string');
+    expect(smil).toContain('src="../audio/intro.mp3"');
+    const opf = await zip.file('OEBPS/content.opf')!.async('string');
+    expect(opf).toContain('<meta property="media:duration">0:00:35</meta>');
+  });
+
+  it('uses the theme of the Doc', async () => {
+    const doc = markdownToDoc(parseMarkdown('# Intro\n\nHello'));
+    const css = async (options?: EpubExportOptions, themeId?: string) => {
+      const zip = await JSZip.loadAsync(await docToEpub({ ...doc, themeId }, options));
+      return zip.file('OEBPS/styles.css')!.async('string');
+    };
+    expect(await css({}, 'documentary')).toBe(await css({ themeId: 'documentary' }));
+    expect(await css({}, 'documentary')).not.toBe(await css({}));
+  });
+});
+
 describe('<br> in a table cell', () => {
   it('keeps the line break', async () => {
     const zip = await exportAndUnzip(
@@ -806,5 +840,153 @@ describe('<br> in a table cell', () => {
     );
     const chapter = await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
     expect(chapter).toContain('second row<br/>continued');
+  });
+});
+
+describe('archive names and URLs', () => {
+  const BYTES = new Uint8Array([1, 2, 3]).buffer;
+
+  /** Every image URL in the manifest and the first chapter, resolved as a reader resolves it. */
+  async function imageTargets(zip: JSZip): Promise<string[]> {
+    const opf = await zip.file('OEBPS/content.opf')!.async('string');
+    const chapter = await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
+    const urls = [
+      ...[...opf.matchAll(/href="(images\/[^"]*)"/g)].map((m) => `OEBPS/${m[1]}`),
+      ...[...chapter.matchAll(/src="\.\.\/(images\/[^"]*)"/g)].map((m) => `OEBPS/${m[1]}`),
+    ];
+    return urls.map((url) => decodeURIComponent(new URL(url, 'epub://book/').pathname.slice(1)));
+  }
+
+  it.each([
+    ['images/my%20photo.png', 'my photo.png'],
+    ['images/a%23b.png', 'a#b.png'],
+    ['images/50%.png', '50%.png'],
+    ['images/a%3Ab%2Fc.png', 'a_b_c.png'],
+  ])('%s is found in the archive as %s', async (url, name) => {
+    const doc = makeDoc([heading(1, 'T'), imageParagraph('p', url)]);
+    const zip = await exportAndUnzip(doc, { images: new Map([[url, BYTES]]) });
+    expect(zip.file(`OEBPS/images/${name}`)).toBeTruthy();
+    expect(await imageTargets(zip)).toEqual([`OEBPS/images/${name}`, `OEBPS/images/${name}`]);
+  });
+
+  it('encodes the name of a narration file', async () => {
+    const zip = await exportAndUnzip(makeDoc([heading(1, 'T'), paragraph('Hello')]), {
+      audio: new Map([['audio/take 1.mp3', BYTES]]),
+      audioSegments: [{ src: 'audio/take 1.mp3', name: 'take 1', duration: 5, startTime: 0 }],
+    });
+    expect(zip.file('OEBPS/audio/take 1.mp3')).toBeTruthy();
+    expect(await zip.file('OEBPS/content.opf')!.async('string')).toContain(
+      'href="audio/take%201.mp3"',
+    );
+    expect(await zip.file('OEBPS/chapters/chapter-001.smil')!.async('string')).toContain(
+      'src="../audio/take%201.mp3"',
+    );
+  });
+
+  it('packs the pictures and drawings of a footnote', async () => {
+    const zip = await exportAndUnzip(
+      parseMarkdown(
+        'Text[^a]\n\n[^a]: ![pic](a.png)\n\n    ```svg\n' +
+          '    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0h4v4z"/></svg>\n' +
+          '    ```\n',
+      ),
+      { images: new Map([['a.png', BYTES]]) },
+    );
+    const targets = await imageTargets(zip);
+    expect(targets).toHaveLength(4);
+    for (const target of targets) expect(zip.file(target), target).toBeTruthy();
+  });
+});
+
+describe('links to a heading with an id of its own', () => {
+  const markdown =
+    '# Start\n\nSee [setup](#install), [results](#2024) and [a note](#p2).\n\n' +
+    '# Install {#install}\n\nText\n\n## Results {#2024}\n\n> ### Quoted {#p2}\n';
+
+  it.each([
+    ['without narration', {}],
+    [
+      'with narration',
+      {
+        audio: new Map([['a.mp3', new Uint8Array([1]).buffer]]),
+        audioSegments: [{ src: 'a.mp3', name: 'a', duration: 4, startTime: 0 }],
+      },
+    ],
+  ])('open the chapter that holds it, %s', async (_, options) => {
+    const zip = await exportAndUnzip(parseMarkdown(markdown), options);
+    const read = (name: string) => zip.file(`OEBPS/chapters/${name}`)!.async('string');
+    const idsOf = async (name: string) =>
+      [...(await read(name)).matchAll(/ id="([^"]+)"/g)].map((match) => match[1]!);
+
+    const links = [...(await read('chapter-001.xhtml')).matchAll(/href="(chapter-[^"]+)"/g)].map(
+      (match) => match[1]!.split('#') as [string, string],
+    );
+    expect(links.map(([file]) => file)).toEqual([
+      'chapter-002.xhtml',
+      'chapter-003.xhtml',
+      'chapter-003.xhtml',
+    ]);
+    for (const [file, id] of links) expect(await idsOf(file)).toContain(id);
+    // As the author wrote it, unless it is no XML name or could be a narration id.
+    expect(links.map(([, id]) => id)).toEqual(['install', 'h-2024', 'h-p2']);
+
+    for (const name of ['chapter-001', 'chapter-002', 'chapter-003']) {
+      const ids = await idsOf(`${name}.xhtml`);
+      expect(new Set(ids).size).toBe(ids.length);
+      // An XML name cannot start with a digit.
+      for (const id of ids) expect(id).toMatch(/^[A-Za-z_][\w.-]*$/);
+      if (!('audio' in options)) continue;
+      const targets = [...(await read(`${name}.smil`)).matchAll(/<text src="[^#]*#([^"]+)"/g)];
+      expect(targets.map((match) => match[1])).toEqual(ids);
+    }
+  });
+});
+
+describe('an SVG file that cannot be used', () => {
+  it('is left out with a warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const images = new Map([['logo.svg', new TextEncoder().encode('not a drawing').buffer]]);
+    const zip = await exportAndUnzip(parseMarkdown('![Logo](logo.svg)'), { images });
+    expect(Object.keys(zip.files).filter((name) => name.endsWith('.svg'))).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/left out "logo\.svg".*alt text/));
+    warn.mockRestore();
+  });
+});
+
+describe('text only some renderers draw', () => {
+  async function chapter(markdown: string): Promise<string> {
+    const zip = await exportAndUnzip(parseMarkdown(markdown));
+    return zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string');
+  }
+
+  it('links a reference-style link to its definition', async () => {
+    const xhtml = await chapter(
+      'See [the *guide*][g] and [short].\n\n[g]: https://x.test/g\n[short]: https://x.test/s\n',
+    );
+    expect(xhtml).toContain('<a href="https://x.test/g">the <em>guide</em></a>');
+    expect(xhtml).toContain('<a href="https://x.test/s">short</a>');
+  });
+
+  it('names the person a mention points at', async () => {
+    expect(await chapter('Thanks @[Jane Doe](user:42)!\n')).toContain('Thanks @Jane Doe!');
+  });
+
+  it('keeps the content of a directive container, but not Word’s running header', async () => {
+    const xhtml = await chapter(
+      ':::docx-header\nLetterhead\n:::\n\n:::details[Packing list]\nGate code.\n:::\n',
+    );
+    expect(xhtml).toContain('<strong>Packing list</strong>');
+    expect(xhtml).toContain('<p>Gate code.</p>');
+    expect(xhtml).not.toContain('Letterhead');
+  });
+
+  it('gives the blocks of a directive container their own narration targets', async () => {
+    const zip = await exportAndUnzip(parseMarkdown('# T\n\n:::details\nInside.\n:::\n'), {
+      audio: new Map([['a.mp3', new Uint8Array([1]).buffer]]),
+      audioSegments: [{ src: 'a.mp3', name: 'a', duration: 4, startTime: 0 }],
+    });
+    expect(await zip.file('OEBPS/chapters/chapter-001.xhtml')!.async('string')).toContain(
+      '<p id="p2">Inside.</p>',
+    );
   });
 });

@@ -15,14 +15,17 @@
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import type {
   MarkdownDocument,
+  MarkdownInlineNode,
   MarkdownTable,
   MarkdownTableCell,
   MarkdownTableRow,
 } from '@bendyline/squisq/markdown';
-import { stringifyMarkdown } from '@bendyline/squisq/markdown';
+import { isHtmlLineBreak, stringifyMarkdown, findNodesByType } from '@bendyline/squisq/markdown';
 import type { Doc } from '@bendyline/squisq/schemas';
 import { MemoryContentContainer, type ContentContainer } from '@bendyline/squisq/storage';
 import { planDataSidecar, sidecarReferenceDoc } from '../data/sidecar.js';
+import { inlineToPlainText } from '../shared/text.js';
+import { sniffCsvDelimiter } from './delimiter.js';
 
 export interface CsvImportOptions {
   /** Field delimiter. Default `,`. */
@@ -123,7 +126,11 @@ function validateDelimiter(delimiter: string): string {
   return delimiter;
 }
 
-/** Parse CSV text into a grid of string cells (RFC 4180: quotes, escaped quotes). */
+/**
+ * Parse CSV text into a grid of string cells (RFC 4180: quotes, escaped
+ * quotes). A quote opens a quoted section only at the start of a field, after
+ * any spaces; anywhere else it is text (`6" pipe`).
+ */
 export function parseCsv(text: string, delimiter = ',', limits: CsvSafetyLimits = {}): string[][] {
   delimiter = validateDelimiter(delimiter);
   const maxCells = safetyInteger('maxCells', limits.maxCells ?? DEFAULT_MAX_CSV_CELLS);
@@ -173,7 +180,7 @@ export function parseCsv(text: string, delimiter = ',', limits: CsvSafetyLimits 
       }
       continue;
     }
-    if (ch === '"') {
+    if (ch === '"' && field.trim() === '') {
       inQuotes = true;
       sawAny = true;
       continue;
@@ -244,11 +251,50 @@ export async function csvToDoc(
   return markdownToDoc(await csvToMarkdownDoc(data, options));
 }
 
+const utf8Encode = (text: string): ArrayBuffer =>
+  new TextEncoder().encode(text).buffer as ArrayBuffer;
+
+/** Rewrite CSV bytes from one delimiter to another; every value keeps its bytes. */
+function changeDelimiter(
+  data: ArrayBuffer,
+  from: string,
+  to: string,
+  signal: AbortSignal | undefined,
+): ArrayBuffer {
+  const bytes = new Uint8Array(data);
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  // One character per byte, so text in any ASCII-based encoding survives.
+  // Only a delimiter outside ASCII needs the text decoded first.
+  const byteWise = from.charCodeAt(0) < 0x80;
+  let text = '';
+  if (byteWise) {
+    for (let i = bom; i < bytes.length; i += 8192) {
+      text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+  } else {
+    text = new TextDecoder().decode(bytes);
+  }
+  const rewritten = serializeCsvRows(parseCsv(text, from, { ...SIDECAR_CSV_LIMITS, signal }), {
+    delimiter: to,
+    newline: text.includes('\r\n') ? '\r\n' : '\n',
+    trailingNewline: /[\r\n]$/.test(text),
+  });
+  const body = byteWise
+    ? Uint8Array.from(rewritten, (ch) => ch.charCodeAt(0))
+    : new TextEncoder().encode(rewritten);
+  const out = new Uint8Array(bom + body.length);
+  out.set(bytes.subarray(0, bom));
+  out.set(body, bom);
+  return out.buffer;
+}
+
 /**
  * Import a CSV into a ContentContainer: the markdown document plus, when the
  * data crosses the inline thresholds (or `sidecar: 'always'`), the ORIGINAL
  * bytes as a `<docbasename>_files/data/<name>` sidecar referenced via
- * `{[dataTable src=…]}` with a body link.
+ * `{[dataTable src=…]}` with a body link. A `delimiter` the file's readers
+ * would not detect (`;`) is the exception: the sidecar is rewritten with
+ * commas, or tabs for a `.tsv`. `hasHeader: false` becomes `headerRow=false`.
  *
  * Below the thresholds the markdown is byte-identical to `csvToMarkdownDoc`'s
  * output and no sidecar is written.
@@ -265,7 +311,7 @@ export async function csvToContainer(
 
   const originalBytes: ArrayBuffer =
     typeof data === 'string'
-      ? (new TextEncoder().encode(data).buffer as ArrayBuffer)
+      ? utf8Encode(data)
       : data instanceof Blob
         ? await data.arrayBuffer()
         : data;
@@ -283,13 +329,20 @@ export async function csvToContainer(
   }
 
   const markdownDoc = spillNeeded
-    ? sidecarReferenceDoc(plan)
+    ? sidecarReferenceDoc(plan, options.hasHeader === false ? { headerRow: 'false' } : {})
     : await csvToMarkdownDoc(text, options);
 
   const container = new MemoryContentContainer();
   await container.writeDocument(stringifyMarkdown(markdownDoc), plan.markdownFilename);
   if (spillNeeded) {
-    await container.writeFile(plan.sidecarPath, originalBytes, 'text/csv');
+    const { delimiter } = options;
+    const isTsv = /\.tsv$/i.test(plan.fileName);
+    const readAs = isTsv ? '\t' : sniffCsvDelimiter(text);
+    const bytes =
+      delimiter === undefined || validateDelimiter(delimiter) === readAs
+        ? originalBytes
+        : changeDelimiter(originalBytes, delimiter, isTsv ? '\t' : ',', options.signal);
+    await container.writeFile(plan.sidecarPath, bytes, 'text/csv');
   }
   return container;
 }
@@ -352,24 +405,23 @@ function neutralizeSpreadsheetFormula(
   return `'${value}`;
 }
 
-function cellText(cell: MarkdownTableCell): string {
-  // Flatten inline children to plain text (CSV has no formatting).
-  const walk = (nodes: unknown[]): string =>
-    nodes
-      .map((n) => {
-        const node = n as { type?: string; value?: string; children?: unknown[] };
-        if (node.value !== undefined) return node.value;
-        if (Array.isArray(node.children)) return walk(node.children);
-        return '';
-      })
-      .join('');
-  return walk(cell.children);
+/** A cell as plain text. Unlike the other formats, a CSV field can hold a line break. */
+function cellText(nodes: MarkdownInlineNode[]): string {
+  return nodes
+    .map((node) => {
+      if (node.type === 'break') return '\n';
+      if (node.type === 'htmlInline' && isHtmlLineBreak(node.rawHtml)) return '\n';
+      if ('children' in node && node.children.length > 0) return cellText(node.children);
+      return inlineToPlainText(node);
+    })
+    .join('');
 }
 
 /**
  * Serialize one table in a MarkdownDocument to CSV text.
  *
- * By default the first table is exported. Documents with multiple tables can
+ * By default the first table is exported, counting those inside quotes, lists
+ * and other containers in reading order. Documents with multiple tables can
  * select another via `options.tableIndex` (zero-based). An explicit
  * `tableIndex` that is out of range throws; the implicit first-table default
  * on a table-less document returns an empty string (back-compat).
@@ -377,7 +429,7 @@ function cellText(cell: MarkdownTableCell): string {
 export function markdownDocToCsv(doc: MarkdownDocument, options: CsvExportOptions = {}): string {
   const delimiter = validateDelimiter(options.delimiter ?? ',');
   const formulaHandling = options.formulaHandling ?? 'escape';
-  const tables = doc.children.filter((n): n is MarkdownTable => n.type === 'table');
+  const tables = findNodesByType<MarkdownTable>(doc, 'table');
   const index = options.tableIndex ?? 0;
   if (
     options.tableIndex !== undefined &&
@@ -397,7 +449,10 @@ export function markdownDocToCsv(doc: MarkdownDocument, options: CsvExportOption
       if ((rowIndex & 255) === 0) options.signal?.throwIfAborted();
       return row.children
         .map((cell) =>
-          escapeCsvField(neutralizeSpreadsheetFormula(cellText(cell), formulaHandling), delimiter),
+          escapeCsvField(
+            neutralizeSpreadsheetFormula(cellText(cell.children), formulaHandling),
+            delimiter,
+          ),
         )
         .join(delimiter);
     })

@@ -140,7 +140,6 @@ function hasPackagePart(pkg: OoxmlPackage, path: string): boolean {
  *      or malformed root relationship).
  *   3. `null` — no main part; callers must fail loudly rather than return empty.
  *
- * @param pkg - The opened package.
  * @param conventionalPath - The format's by-convention main part path.
  * @returns The resolved part path within the archive, or `null` if absent.
  */
@@ -158,7 +157,6 @@ export function resolveMainPartPath(pkg: OoxmlPackage, conventionalPath: string)
 /**
  * Like {@link resolveMainPartPath}, but throws when no main part exists.
  *
- * @param pkg - The opened package.
  * @param conventionalPath - The format's by-convention main part path.
  * @param formatLabel - Human-readable format name for the error message.
  */
@@ -228,7 +226,6 @@ async function parseContentTypes(
 /**
  * Parse relationships for a specific part.
  *
- * @param pkg - The OOXML package (or the zip directly)
  * @param partPath - The part path (e.g., "word/document.xml").
  *   Use "" for root-level relationships (_rels/.rels).
  * @returns Array of relationship entries
@@ -306,7 +303,6 @@ function buildRelsPath(partPath: string): string {
 /**
  * Extract an XML part from the package and parse it as a DOM Document.
  *
- * @param pkg - The OOXML package
  * @param partPath - Path within the archive (e.g., "word/document.xml")
  * @returns Parsed XML Document, or null if the part doesn't exist
  */
@@ -320,7 +316,6 @@ export async function getPartXml(pkg: OoxmlPackage, partPath: string): Promise<D
 /**
  * Extract a binary part from the package (e.g., an image from word/media/).
  *
- * @param pkg - The OOXML package
  * @param partPath - Path within the archive
  * @returns The binary content, or null if the part doesn't exist
  */
@@ -363,7 +358,6 @@ async function readPackagePart(
 /**
  * Parse core document properties from docProps/core.xml.
  *
- * @param pkg - The OOXML package
  * @returns Parsed core properties (all fields optional)
  */
 export async function getCoreProperties(pkg: OoxmlPackage): Promise<CoreProperties> {

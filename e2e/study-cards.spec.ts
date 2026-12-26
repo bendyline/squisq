@@ -3,7 +3,7 @@ import { waitForAppReady } from './appReady';
 import { selectUseMode, selectWriteMode } from './view-tabs';
 
 /**
- * Write › Study cards on the demo site, which lends no AI: the sections of
+ * Edit › Study cards on the demo site, which lends no AI: the sections of
  * the "Study cards" sample beside their cards, a card added by hand and saved
  * into the document, a changed section's AI card kept, and the cards studied
  * in Use › Flashcards.

@@ -19,8 +19,11 @@ export class MarkupTooDeep extends Error {}
 /** Counts text as it is collected, so repeated strings cannot fill memory. */
 export class TextBudget {
   exhausted = false;
+  private left: number;
 
-  constructor(private left: number) {}
+  constructor(readonly limit: number) {
+    this.left = limit;
+  }
 
   get remaining(): number {
     return Math.max(0, this.left);

@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * A change to a heading's template badge is not an edit. ProseMirror used to
  * read a `style` written onto the badge (by a browser extension, or by
  * Playwright hiding the caret for a screenshot) as a DOM change, redraw the

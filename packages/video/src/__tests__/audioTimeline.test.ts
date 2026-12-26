@@ -3,8 +3,8 @@
  *
  * This is the core regression guard: a doc with narration (or timed media
  * audio) must never silently lose audio in the export schedule. It also pins
- * the exact placement math the CLI mix path relies on (sequential narration +
- * absolute media clips, all shifted by the cover pre-roll).
+ * the placement math both exports rely on (sequential narration + absolute
+ * media clips, all shifted by the cover pre-roll).
  */
 
 import { describe, it, expect } from 'vitest';
@@ -234,42 +234,8 @@ describe('computeAudioTimeline', () => {
     ).toEqual([]);
   });
 
-  it('combines narration and media in one timeline', () => {
-    const doc = docWith({
-      duration: 5,
-      audio: { segments: [{ src: 'audio/n.mp3', name: 'n', duration: 5, startTime: 0 }] },
-      documentMedia: [
-        {
-          id: 'bed',
-          src: 'audio/bed.mp3',
-          kind: 'audio',
-          startAt: 0,
-          clipEnd: 5,
-          anchor: 'document',
-        },
-      ],
-    });
-    const timeline = computeAudioTimeline(doc);
-    expect(timeline).toContainEqual({
-      src: 'audio/n.mp3',
-      startSec: 0,
-      sourceInSec: 0,
-      durationSec: 5,
-    });
-    expect(timeline).toContainEqual({
-      src: 'audio/bed.mp3',
-      startSec: 0,
-      sourceInSec: 0,
-      durationSec: 5,
-    });
-  });
-
-  // ── NaN safety ────────────────────────────────────────────────────
-  //
   // A malformed doc (hand-written doc.json, a bad generator) can carry a
-  // non-finite duration. `cursor += NaN` used to poison EVERY later segment's
-  // startSec, which reaches ffmpeg as `adelay=NaN` or the browser as
-  // `node.start(NaN)`. One bad segment must not corrupt the rest.
+  // non-finite duration. One bad segment must not shift or poison the rest.
   describe('non-finite inputs', () => {
     const badDurations: Array<[string, number]> = [
       ['NaN', NaN],

@@ -83,6 +83,12 @@ export function moveCutEdge(
   return cuts.map((c, i) => (i === index ? moved : { ...c }));
 }
 
+export function sameCuts(a: readonly MediaCut[], b: readonly MediaCut[]): boolean {
+  return (
+    a.length === b.length && a.every((cut, i) => cut.start === b[i].start && cut.end === b[i].end)
+  );
+}
+
 /** The cut removing `time`, if any (a cut owns its start, not its end). */
 export function cutAt(cuts: readonly MediaCut[], time: number): MediaCut | null {
   return cuts.find((cut) => time >= cut.start && time < cut.end) ?? null;
@@ -97,7 +103,7 @@ export function formatTimecode(seconds: number): string {
 
 /** A length in words: `0.8 s`, `12.4 s`, `1:05`. */
 export function formatLength(seconds: number): string {
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
+  if (Math.round(seconds * 10) < 600) return `${seconds.toFixed(1)} s`;
   const whole = Math.round(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }

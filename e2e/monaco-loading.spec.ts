@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { switchView } from './view-tabs';
 
 function isMonacoJavaScript(url: string): boolean {
@@ -6,10 +6,13 @@ function isMonacoJavaScript(url: string): boolean {
   const name = pathname.split('/').at(-1) ?? '';
   return (
     pathname.endsWith('.js') &&
-    /^(?:editor\.api|markdown(?:\.contribution)?|markdownHoverParticipant|monaco|monacoRichFeatures|monacoSuggestions)-/.test(
-      name,
-    )
+    /^(?:editor\.api|(?:markdown|monaco)(?:\.contribution)?|monacoSuggestions)-/.test(name)
   );
+}
+
+/** The shortcut key Monaco expects: it goes by the user agent, not by the machine. */
+function monacoModifier(page: Page): Promise<string> {
+  return page.evaluate(() => (navigator.userAgent.includes('Macintosh') ? 'Meta' : 'Control'));
 }
 
 test('loads the compact Markdown editor only when Source is opened', async ({ page }) => {
@@ -29,6 +32,22 @@ test('loads the compact Markdown editor only when Source is opened', async ({ pa
   await expect(page.locator('.monaco-editor')).toBeVisible();
   await page.waitForLoadState('networkidle');
 
+  // Fences in languages that have a rich service, for the check below. Their
+  // grammars are requested together with those services when those are on.
+  const grammars = Promise.all(
+    ['css', 'html', 'typescript'].map((language) =>
+      page.waitForRequest((request) => request.url().includes(`/${language}.contribution-`)),
+    ),
+  );
+  await page
+    .locator('[data-testid="raw-editor"] textarea.inputarea')
+    .press(`${await monacoModifier(page)}+a`);
+  await page.keyboard.insertText(
+    '# Fences\n\n```css\na {}\n```\n\n```html\n<b>\n```\n\n```json\n{}\n```\n\n```ts\nlet a;\n```\n',
+  );
+  await grammars;
+  await expect(page.locator('[data-testid="raw-editor"]')).toContainText('let a;');
+
   const requestedNames = requestedScripts.map(
     (url) => new URL(url).pathname.split('/').at(-1) ?? '',
   );
@@ -40,12 +59,8 @@ test('loads the compact Markdown editor only when Source is opened', async ({ pa
       (name) => name.startsWith('markdown-') || name.startsWith('markdown.contribution-'),
     ),
   ).toBe(true);
-  expect(
-    requestedNames.some(
-      (name) =>
-        name.startsWith('monacoRichFeatures-') || name.startsWith('markdownHoverParticipant-'),
-    ),
-  ).toBe(false);
+  // The CSS, HTML, JSON and TypeScript language services stay unloaded.
+  expect(requestedNames.filter((name) => name.startsWith('monaco.contribution-'))).toEqual([]);
   // Markdown uses grammar-only highlighting. Monaco can opportunistically
   // start its base editor worker (for links/word operations) depending on
   // browser scheduling, but it must not start a rich language-service worker.
@@ -76,9 +91,7 @@ test('deferred suggestions remain available when Source is followed by fenced-co
   await switchView(page, 'Markdown');
   const source = page.locator('[data-testid="raw-editor"] textarea.inputarea');
   await expect(source).toBeVisible();
-  const modifier = await page.evaluate(() =>
-    navigator.userAgent.includes('Macintosh') ? 'Meta' : 'Control',
-  );
+  const modifier = await monacoModifier(page);
   await source.press(`${modifier}+a`);
   await page.keyboard.insertText(
     '# Completion regression\n\n```javascript\nconst marker = 42;\nconsole.log(marker);\n```\n',

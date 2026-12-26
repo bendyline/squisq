@@ -33,7 +33,7 @@ export interface ProofingTooltipProps {
   /** Accept the word app-wide (host storage). */
   onAddToAppDictionary: () => void;
   /** Accept the word in this document's frontmatter word list. */
-  onAddToDocWordList: () => void;
+  onAddToDocWordList?: () => void;
   /** Hide the app-dictionary item when the host persists nothing. */
   canAddToAppDictionary: boolean;
   /** Open the full menu at these client coordinates (overflow suggestions). */
@@ -201,7 +201,7 @@ export function ProofingTooltip({
             Add to dictionary
           </button>
         )}
-        {showAddWord && (
+        {showAddWord && onAddToDocWordList && (
           <button
             type="button"
             className="squisq-proof-tooltip-action"

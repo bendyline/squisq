@@ -12,7 +12,7 @@ scales the whole drawing to fit the slide, so you never think in pixels. For box
 type as a picture, use [Diagram](diagram.md); for exact pixel placement of text and images, use
 [Layout](layout.md).
 
-```markdown preview theme=standard-dark
+```markdown preview
 ## Newsroom structure {[drawing]}
 
 ### Editor in chief {#eic} {[rectangle x=260 y=0 width=220 height=90 borderRadius=12]}
@@ -40,7 +40,7 @@ type as a picture, use [Diagram](diagram.md); for exact pixel placement of text 
 - **The block's own text** — up to three lines of prose written directly under the Drawing
   heading appear as a muted caption beneath the drawing.
 
-The drawing is scaled as a whole to fit the slide and centered with its title. In
+The drawing is scaled as a whole to fit the slide and centered beneath its title. In
 [page view](../guide/display-modes.md#page) it's drawn just as on the slide.
 
 ## Examples
@@ -68,7 +68,7 @@ Beyond rectangles and circles, a drawing knows `cylinder`, `cloud`, `diamond`, `
 
 `lineStyle`, `endStyle`, `startStyle`, and `routing` change how a connector is drawn.
 
-```markdown preview theme=standard-dark
+```markdown preview
 ## Who approves a grant {[drawing]}
 
 ### Applicant {#applicant} {[rectangle x=0 y=0 width=200 height=90]}
@@ -147,16 +147,12 @@ and `lightning`.
 
 ## Tips
 
-- **Mind the background.** A drawing paints no background of its own, so in the slideshow it
-  sits on a black backdrop. With a light theme, its title, labels, and default outlines are dark
-  on black and hard to read, which is why the examples here use the Standard Dark theme. With a
-  light theme, give shapes light fills so their labels stay readable.
 - **Sketch on a small grid.** Units are your own, so round numbers such as 0, 200, 400 keep
   shapes aligned; the drawing is scaled to fit either way.
 - **Name every shape you connect.** A connector whose `from` or `to` doesn't match an id is
   dropped and reported as a warning.
-- **Use light fills.** Labels use the shape's own `stroke` color, or else the theme's text color,
-  so pale fills keep them readable.
+- **Match fills to the theme.** Labels use the shape's own `stroke` color, or else the theme's text
+  color: pale fills keep them readable on a light theme, dark fills on a dark one.
 - **Arrange it visually.** In the editor's Write view the drawing becomes a canvas where you can
   drag, resize, and connect shapes; the sub-headings are rewritten to match.
 

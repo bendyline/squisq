@@ -15,8 +15,8 @@
  * ring.
  *
  * Related Files:
- * - DocControlsBottom.tsx, DocControlsOverlay.tsx, DocControlsSidebar.tsx --
- *   the three control layouts that render this icon
+ * - DocControlsBottom.tsx, DocControlsOverlay.tsx, DocControlsSidebar.tsx,
+ *   DocControlsCompact.tsx -- the four control layouts that render this icon
  * - hooks/useAudioSync.ts -- derives `isBuffering` from the media element
  * - types.ts -- PlaybackState.isBuffering
  */

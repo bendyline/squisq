@@ -30,11 +30,12 @@
  * (scripts/harness-server.ts), so planner, template and theme edits show on the
  * next run without rebuilding a package.
  */
-import { chromium, type Page } from '@playwright/test';
+import { chromium, type Browser, type Page } from '@playwright/test';
 import type { Plugin } from 'vite';
 import fs from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createHarnessServer, REPO_ROOT } from './harness-server.js';
 
 const HARNESS_PATH = '/scripts/deck-review/index.html';
@@ -129,7 +130,7 @@ function parseArgs(argv: string[]): Options {
     const arg = argv[i]!;
     const value = () => {
       const next = argv[++i];
-      if (!next) throw new Error(`${arg} needs a value.`);
+      if (!next || next.startsWith('--')) throw new Error(`${arg} needs a value.`);
       return next;
     };
     if (arg === '--help' || arg === '-h') options.help = true;
@@ -217,15 +218,20 @@ function fontSizes(slide: DeckSlide): number[] {
   return [...new Set(sizes)].sort((a, b) => b - a);
 }
 
-function contactSheetHtml(
-  title: string,
-  slides: DeckSlide[],
-  frame: { width: number; height: number },
-): string {
-  // Three landscape slides to a row; tall slides six to a row, at the same width.
-  const columns = frame.width >= frame.height ? 3 : 6;
-  const width = Math.floor((1648 - 8 * (columns - 1)) / columns);
-  const height = Math.round((width * frame.height) / frame.width);
+interface Frame {
+  width: number;
+  height: number;
+}
+
+/** The grid of a sheet whose rows hold `perRow` landscape slides, or twice as many tall ones. */
+function sheetGrid(frame: Frame, perRow: number, rowWidth: number, gap: number) {
+  const columns = frame.width >= frame.height ? perRow : perRow * 2;
+  const width = Math.floor((rowWidth - gap * (columns - 1)) / columns);
+  return { columns, width, height: Math.round((width * frame.height) / frame.width) };
+}
+
+function contactSheetHtml(title: string, slides: DeckSlide[], frame: Frame): string {
+  const { columns, width, height } = sheetGrid(frame, 3, 1648, 8);
   const cells = slides
     .map(
       (slide) =>
@@ -243,18 +249,19 @@ figcaption{padding:2px 0 6px;color:#aaa}
 </style><h1>${escapeHtml(title)}</h1><main>${cells}</main>`;
 }
 
-function filmStripHtml(title: string, slide: DeckSlide): string {
+function filmStripHtml(title: string, slide: DeckSlide, frame: Frame): string {
+  const { columns, width, height } = sheetGrid(frame, 4, 1634, 6);
   const cells = (slide.frames ?? [])
     .map(
-      (time, frame) =>
-        `<figure><img src="film/${String(slide.index + 1).padStart(2, '0')}-${String(frame).padStart(2, '0')}.png"><figcaption>${time.toFixed(2)} s</figcaption></figure>`,
+      (time, index) =>
+        `<figure><img src="film/${String(slide.index + 1).padStart(2, '0')}-${String(index).padStart(2, '0')}.png"><figcaption>${time.toFixed(2)} s</figcaption></figure>`,
     )
     .join('');
   return `<!doctype html><meta charset="utf-8"><style>
 body{margin:0;padding:12px;background:#1b1b1f;font:13px system-ui;color:#ddd;width:1640px}
 h1{font-size:16px;margin:0 0 10px}
-main{display:grid;grid-template-columns:repeat(4,404px);gap:6px}
-figure{margin:0}img{width:404px;height:227px;display:block;border:1px solid #333}
+main{display:grid;grid-template-columns:repeat(${columns},${width}px);gap:6px}
+figure{margin:0}img{width:${width}px;height:${height}px;display:block;border:1px solid #333}
 figcaption{padding:2px 0 4px;color:#aaa}
 </style><h1>${escapeHtml(title)}</h1><main>${cells}</main>`;
 }
@@ -267,6 +274,7 @@ async function renderFilm(
   params: URLSearchParams,
   deckDir: string,
   label: string,
+  frameSize: Frame,
 ): Promise<void> {
   const film = new URLSearchParams(params);
   film.set('film', '1');
@@ -285,11 +293,9 @@ async function renderFilm(
     const strip = path.join(deckDir, `film-${nn}.html`);
     await fs.writeFile(
       strip,
-      filmStripHtml(`${label} · slide ${slide.index + 1} · ${slide.template}`, slide),
+      filmStripHtml(`${label} · slide ${slide.index + 1} · ${slide.template}`, slide, frameSize),
     );
-    await sheet.goto(`${baseUrl}/${path.relative(REPO_ROOT, strip).split(path.sep).join('/')}`, {
-      waitUntil: 'load',
-    });
+    await sheet.goto(pathToFileURL(strip).href, { waitUntil: 'load' });
     await sheet.screenshot({ path: path.join(deckDir, `film-${nn}.png`), fullPage: true });
   }
 }
@@ -305,12 +311,13 @@ async function run(): Promise<void> {
   const outDir = path.resolve(REPO_ROOT, options.outDir);
   await fs.mkdir(outDir, { recursive: true });
   const { server, baseUrl } = await createHarnessServer([docsPlugin(docs, options.hintsDir)]);
-  const browser = await chromium.launch();
+  let browser: Browser | undefined;
   const summary: string[] = [
     '| Deck | Slides | Templates | Type sizes (px @1080p) | Smallest | High / warn issues |',
     '| --- | --- | --- | --- | --- | --- |',
   ];
   try {
+    browser = await chromium.launch();
     const frame = VIEWPORTS[options.viewport]!;
     const page = await browser.newPage({
       viewport: {
@@ -331,6 +338,7 @@ async function run(): Promise<void> {
         await fs.mkdir(deckDir, { recursive: true });
         if (state.error || !state.slides) {
           process.stderr.write(`${name}/${theme}: ${state.error ?? 'no slides'}\n`);
+          process.exitCode = 1;
           continue;
         }
         for (const slide of state.slides) {
@@ -345,15 +353,11 @@ async function run(): Promise<void> {
           contactSheetHtml(`${name} · ${theme} · ${state.density}`, state.slides, frame),
         );
         const sheet = await browser.newPage({ viewport: { width: 1680, height: 900 } });
-        await sheet.goto(
-          `${baseUrl}/${path.relative(REPO_ROOT, contact).split(path.sep).join('/')}`,
-          {
-            waitUntil: 'load',
-          },
-        );
+        // From disk: the harness server only serves the repository.
+        await sheet.goto(pathToFileURL(contact).href, { waitUntil: 'load' });
         await sheet.screenshot({ path: path.join(deckDir, 'contact.png'), fullPage: true });
         if (options.film)
-          await renderFilm(page, sheet, baseUrl, params, deckDir, `${name} · ${theme}`);
+          await renderFilm(page, sheet, baseUrl, params, deckDir, `${name} · ${theme}`, frame);
         await sheet.close();
         await fs.writeFile(path.join(deckDir, 'deck.json'), JSON.stringify(state, null, 2));
 
@@ -374,7 +378,7 @@ async function run(): Promise<void> {
     await fs.writeFile(path.join(outDir, 'summary.md'), `${summary.join('\n')}\n`);
     process.stdout.write(`Wrote ${path.relative(REPO_ROOT, outDir)}\n`);
   } finally {
-    await browser.close();
+    await browser?.close();
     await server.close();
   }
 }

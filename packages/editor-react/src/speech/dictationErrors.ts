@@ -1,5 +1,12 @@
+/** Name an error that did not come from the microphone, such as the speech provider's own. */
+export function dictationStoppedMessage(caught: unknown): string {
+  const message = caught instanceof Error ? caught.message : '';
+  return `Dictation stopped: ${message || String(caught)}`;
+}
+
 /**
- * Turn whatever dictation threw into one actionable sentence for the author.
+ * Turn a failure to open the microphone into one actionable sentence for the
+ * author. Only for those: a provider can also say "permission denied".
  * Adapted from Gezel's `humanizeNarrationError` (ChatNarrateButton), minus its
  * app-specific settings paths — the host owns its own setup UI.
  */
@@ -27,7 +34,7 @@ export function humanizeDictationError(caught: unknown): string {
   if (/getUserMedia is not available|MediaRecorder is not defined/i.test(message)) {
     return 'Voice input is unavailable in this browser.';
   }
-  return `Dictation stopped: ${message}`;
+  return dictationStoppedMessage(caught);
 }
 
 /** Shown when a session ends on a long silence that never produced any text. */

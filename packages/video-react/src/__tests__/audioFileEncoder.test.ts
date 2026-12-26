@@ -102,7 +102,6 @@ describe('createAudioFileEncoder — wav', () => {
     const right = left.map((v) => -v);
     writer.append([left.subarray(0, 500), right.subarray(0, 500)]);
     writer.append([left.subarray(500), right.subarray(500)]);
-    expect(writer.dataBytes).toBe(1_001 * 4);
     const wav = await parseWav(writer.finish());
     expect(wav.dataSize).toBe(1_001 * 4);
     expect(wav.samples[2 * 999]).toBe(Math.round(left[999] * 32767));
@@ -158,6 +157,11 @@ describe('createAudioFileEncoder — wav', () => {
     expect(MAX_WAV_DATA_BYTES).toBe(0xffffffff - 36);
     const header = new DataView(wavHeader(48_000, 2, MAX_WAV_DATA_BYTES).buffer);
     expect(header.getUint32(4, true)).toBe(0xffffffff);
+
+    const writer = createWavStreamWriter(48_000, 2);
+    // No second channel, so without the refusal the first sample already throws.
+    const tooLong = [{ length: 2 ** 30 } as Float32Array];
+    expect(() => writer.append(tooLong)).toThrow('cannot exceed 4 GiB');
   });
 });
 

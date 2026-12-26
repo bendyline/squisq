@@ -18,8 +18,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Editor } from '@tiptap/react';
 import type { Layer, Block, TextStyle } from '@bendyline/squisq/schemas';
-import { computeLayoutLayers } from '@bendyline/squisq/doc';
-import type { SceneCommand, SceneEdge } from '../commands/SceneCommand';
+import {
+  computeDrawingLayout,
+  computeLayoutLayers,
+  normalizeShapeKind,
+} from '@bendyline/squisq/doc';
+import type { SceneCommand } from '../commands/SceneCommand';
 import type { SceneTool, SceneToolContext } from '../tools/SceneTool';
 import { SelectTool } from '../tools/SelectTool';
 import { markdownToTiptap } from '../../tiptapBridge';
@@ -27,13 +31,12 @@ import { readLayersFromHeading, writeLayersToHeading } from './blockLayers';
 import {
   listLayoutChildren,
   addLayoutLayer,
-  moveLayoutLayer,
-  resizeLayoutLayer,
-  setLayoutParam,
+  setLayoutParams,
   setLayoutText,
-  removeLayoutLayer,
+  removeLayoutLayers,
 } from '../commands/layoutCommands';
 import { nodeAtOrNull } from '../nodeAtOrNull';
+import { placeShape } from '../paths/placeShape';
 
 export interface LayoutAdapterResult {
   /** Layers to pass to `<Scene layers={...} />`. */
@@ -43,17 +46,10 @@ export interface LayoutAdapterResult {
   /** Command dispatch for `<Scene onCommand={...} />`. */
   dispatch: (cmd: SceneCommand) => void;
   // ── Connector-capable adapters (drawing) set these; layout omits them ──
-  /** Connector edges to pass to `<Scene edges={...} />`. */
-  edges?: SceneEdge[];
   /** `<Scene layerFollows={...} />` — a label layer follows its shape. */
   layerFollows?: (layerId: string) => string | null;
   /** `<Scene renderExtras={...} />` — draws the connector pass behind layers. */
   renderExtras?: (ctx: SceneToolContext) => ReactNode;
-}
-
-export interface LayoutAdapterOptions {
-  /** Override the tool set (defaults to `[SelectTool]`). */
-  tools?: SceneTool[];
 }
 
 /** Viewport the layout canvas composes against (matches `SceneBlockWidget`). */
@@ -63,11 +59,7 @@ const SCENE_VIEWPORT = { width: 1920, height: 1080 };
  * Build a LayoutAdapter for the heading at `headingPos`. Subscribes to the
  * editor's transactions so the returned `layers` reflect the latest doc.
  */
-export function useLayoutAdapter(
-  editor: Editor,
-  headingPos: number,
-  options: LayoutAdapterOptions = {},
-): LayoutAdapterResult {
+export function useLayoutAdapter(editor: Editor, headingPos: number): LayoutAdapterResult {
   const [, setVersion] = useState(0);
   useEffect(() => {
     const onUpdate = () => setVersion((v) => v + 1);
@@ -88,10 +80,17 @@ export function useLayoutAdapter(
     ...(c.kind ? { template: c.kind } : {}),
     ...(Object.keys(c.params).length > 0 ? { templateOverrides: c.params } : {}),
   }));
-  const { layers } = computeLayoutLayers(blocks, SCENE_VIEWPORT);
+  const layers =
+    node && children.length === 0
+      ? readLayersFromHeading(node)
+      : computeLayoutLayers(blocks, SCENE_VIEWPORT).layers;
   // Text content comes from the child body (faithful rich HTML + plain text),
   // not the annotation — overwrite what the core derivation left empty.
   for (const l of layers) {
+    if (l.type === 'path') {
+      const block = blocks.find((b) => b.id === l.id);
+      if (block) l.position = ownBox(block);
+    }
     if (l.type !== 'text') continue;
     const c = children.find((ch) => ch.id === l.id);
     if (!c) continue;
@@ -104,7 +103,7 @@ export function useLayoutAdapter(
   // at most once: no-op when children already exist or no blob is present.
   const migratedRef = useRef(false);
   useEffect(() => {
-    if (migratedRef.current) return;
+    if (migratedRef.current || !editor.isEditable) return;
     const n = nodeAtOrNull(editor.state.doc, headingPos);
     if (!n) return;
     if (listLayoutChildren(editor, headingPos).length > 0) {
@@ -128,22 +127,27 @@ export function useLayoutAdapter(
   const dispatch = (cmd: SceneCommand) => {
     switch (cmd.kind) {
       case 'moveLayer':
-        moveLayoutLayer(editor, headingPos, cmd.id, cmd.x, cmd.y);
+      case 'resizeLayer': {
+        const block = blocks.find((b) => b.id === cmd.id);
+        if (!block) return;
+        setLayoutParams(
+          editor,
+          headingPos,
+          cmd.id,
+          placeShape(ownBox(block), cmd, pathData(block)),
+        );
         return;
-      case 'resizeLayer':
-        if (cmd.x !== undefined && cmd.y !== undefined) {
-          moveLayoutLayer(editor, headingPos, cmd.id, cmd.x, cmd.y);
-        }
-        resizeLayoutLayer(editor, headingPos, cmd.id, cmd.width, cmd.height);
-        return;
+      }
       case 'addLayer': {
         const child = layerToLayoutChild(cmd.layer);
-        const id = cmd.layer.id || nextLayoutId(editor, headingPos, child.kind);
+        // Not `cmd.layer.id`: only the headings show which ids are taken, since
+        // a child that is not a layer is not drawn.
+        const id = nextLayoutId(editor, headingPos, child.kind);
         addLayoutLayer(editor, headingPos, id, child.kind, child.params, child.bodyHtml);
         return;
       }
       case 'removeLayer':
-        removeLayoutLayer(editor, headingPos, cmd.id);
+        removeLayoutLayers(editor, headingPos, [cmd.id]);
         return;
       case 'renameLayer':
         // Layout text content lives in the body; treat a rename as a plain
@@ -160,13 +164,23 @@ export function useLayoutAdapter(
         return;
       case 'setLayerAttr': {
         const mapped = paramForLayoutPath(cmd.path);
-        if (mapped) setLayoutParam(editor, headingPos, cmd.id, mapped, String(cmd.value ?? ''));
+        if (mapped)
+          setLayoutParams(editor, headingPos, cmd.id, { [mapped]: String(cmd.value ?? '') });
         return;
       }
       case 'addEdge':
       case 'removeEdge':
         // Layouts don't model edges.
         return;
+      case 'batch': {
+        const removed: string[] = [];
+        for (const c of cmd.commands) {
+          if (c.kind === 'removeLayer') removed.push(c.id);
+          else dispatch(c);
+        }
+        removeLayoutLayers(editor, headingPos, removed);
+        return;
+      }
     }
     const _exhaustive: never = cmd;
     void _exhaustive;
@@ -174,9 +188,30 @@ export function useLayoutAdapter(
 
   return {
     layers,
-    tools: options.tools ?? [SelectTool],
+    tools: [SelectTool],
     dispatch,
   };
+}
+
+/** The `d` a path child is drawn from, if it has one. */
+function pathData(block: Block): string | undefined {
+  return normalizeShapeKind(block.template) === 'path' ? block.templateOverrides?.d : undefined;
+}
+
+/**
+ * The box a child covers. Core gives every line, arrow, path and polygon layer
+ * the whole canvas as its position. A path's data says where it is; any other
+ * child covers what a rectangle with its parameters does.
+ */
+function ownBox(block: Block): { x: number; y: number; width: number; height: number } {
+  const d = pathData(block);
+  if (d) {
+    const [path] = computeDrawingLayout([{ ...block, templateOverrides: { d } }]).shapes;
+    if (path) return { x: path.x, y: path.y, width: path.width, height: path.height };
+  }
+  const [box] = computeLayoutLayers([{ ...block, template: 'rect' }], SCENE_VIEWPORT).layers;
+  const at = (key: 'x' | 'y' | 'width' | 'height') => Number(box?.position[key] ?? 0);
+  return { x: at('x'), y: at('y'), width: at('width'), height: at('height') };
 }
 
 // ============================================

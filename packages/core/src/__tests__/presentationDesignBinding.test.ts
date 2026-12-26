@@ -133,13 +133,7 @@ describe('a slide summary', () => {
   });
 
   it('saved before it recorded its start, matches only its exact passage until it learns it', () => {
-    const legacy = suggested(balanced, 1, 'The middle of the plan', { at: undefined });
-    const { at: _at, ...withoutStart } = legacy.blocks[0]!.slides![0]!;
-    void _at;
-    const old: PresentationHints = {
-      ...legacy,
-      blocks: [{ blockId: planId, slides: [withoutStart] }],
-    };
+    const old = suggested(balanced, 1, 'The middle of the plan', { at: undefined });
     expect(createPresentationPlan(parse(EDITED), old).beats[1]!.headline).not.toBe(
       'The middle of the plan',
     );

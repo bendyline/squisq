@@ -5,29 +5,14 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { markdownToDoc, materializeBlockLayers } from '../doc/index';
-import { buildPreviewDoc } from '../doc/buildPreviewDoc';
 import { profileBlockContents, recommendTemplatesForBlock } from '../recommend/index';
 import { parseMarkdown } from '../markdown/index';
-import { VIEWPORT_PRESETS, type ViewportConfig } from '../schemas/Viewport';
+import { VIEWPORT_PRESETS } from '../schemas/Viewport';
 import type { Layer, TextLayer } from '../schemas/Doc';
+import { slideLayers } from './materializeTestUtils';
 
 const CLIP = '<video src="clips/Screen Recording 1.mp4" controls width="480"></video>';
 const STEPS = '1. Seed the bullets\n2. Expand them into prose\n3. Review the draft';
-
-function slideLayers(
-  markdown: string,
-  viewport: ViewportConfig = VIEWPORT_PRESETS.landscape,
-  mediaAspectRatios?: Record<string, number>,
-) {
-  const doc = markdownToDoc(parseMarkdown(markdown), {
-    articleId: 'media-led',
-    generateCoverBlock: false,
-  });
-  const slide = buildPreviewDoc(doc).blocks[0]!;
-  return materializeBlockLayers(slide, { persistentLayers: false, viewport, mediaAspectRatios })
-    .layers;
-}
 
 const media = (layers: Layer[]) =>
   layers.filter((layer) => ['video', 'videoEmbed', 'image'].includes(layer.type));
@@ -109,7 +94,7 @@ describe('topFeature', () => {
 
   it('stays inside a portrait slide', () => {
     const viewport = VIEWPORT_PRESETS.portrait;
-    const layers = slideLayers(`## Demo {[topFeature]}\n\n${STEPS}\n\n${CLIP}`, viewport);
+    const layers = slideLayers(`## Demo {[topFeature]}\n\n${STEPS}\n\n${CLIP}`, { viewport });
     const clipRect = rectOf(media(layers)[0]!);
     expect(clipRect.width).toBe(viewport.width);
     const body = text(layers, 'body')!;
@@ -124,8 +109,9 @@ describe('topFeature', () => {
   it('fits a measured wide clip on a portrait slide and centers the group', () => {
     const viewport = VIEWPORT_PRESETS.portrait;
     const markdown = `## Demo {[topFeature]}\n\n${STEPS}\n\n${CLIP}`;
-    const measured = slideLayers(markdown, viewport, {
-      'clips/Screen Recording 1.mp4': 16 / 9,
+    const measured = slideLayers(markdown, {
+      viewport,
+      mediaAspectRatios: { 'clips/Screen Recording 1.mp4': 16 / 9 },
     });
     const clipRect = rectOf(media(measured)[0]!);
     expect(clipRect.height).toBeCloseTo(viewport.width / (16 / 9));
@@ -134,7 +120,7 @@ describe('topFeature', () => {
     expect(titleY - (clipRect.y + clipRect.height)).toBeLessThan(viewport.height * 0.05);
 
     // An unmeasured clip's 16:9 is only a guess, so it keeps the whole band.
-    expect(rectOf(media(slideLayers(markdown, viewport))[0]!).y).toBe(0);
+    expect(rectOf(media(slideLayers(markdown, { viewport }))[0]!).y).toBe(0);
   });
 });
 

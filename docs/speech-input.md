@@ -100,7 +100,9 @@ each time the author starts dictating, and after each `requestSetup()` call, so
 a provider without `onStatus` still picks up a finished download on the next
 click (pushing through `onStatus` updates the button immediately). Until the first `status()`
 resolves the button is not rendered, so an unavailable provider never flashes
-a microphone. A `status()` rejection counts as `unavailable`. Without a
+a microphone; one that becomes unavailable while the author dictates keeps the
+button until its message is dismissed. A `status()` rejection counts as
+`unavailable`. Without a
 `requestSetup`, a `download-required` click shows the `reason` as a message.
 
 ### Audio

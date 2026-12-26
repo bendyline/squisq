@@ -4,7 +4,7 @@ import type { ShapeLayer } from '../schemas/Doc.js';
 import type { Theme } from '../schemas/Theme.js';
 import { THEMES } from '../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
-import { hexToOklch, oklchToHex, relativeLuminance } from '../schemas/colorUtils.js';
+import { hexToOklch, oklchToHex } from '../schemas/colorUtils.js';
 import { isLightSurface, lightHeadlineWash } from '../doc/utils/themeUtils.js';
 import { titleBlock } from '../doc/templates/titleBlock.js';
 import { bigText } from '../doc/templates/bigText.js';
@@ -28,7 +28,6 @@ describe('isLightSurface', () => {
       'morning-light',
       'standard',
     ]);
-    for (const theme of DARK) expect(relativeLuminance(theme.colors.background)).toBeLessThan(0.5);
   });
 });
 

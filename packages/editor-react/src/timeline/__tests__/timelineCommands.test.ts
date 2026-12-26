@@ -2,23 +2,12 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { parseAsciiTimeline } from '@bendyline/squisq/doc';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { HeadingWithTemplate } from '../../TemplateAnnotation';
 import { TIMELINE_VIEW_KEY, TimelineViewExtension } from '../TimelineViewExtension';
 import { applyTimelineCommand, isTimelineSourceSafeForSemanticEdit } from '../timelineCommands';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
-});
 
 const ART = [
   'Milestones: ● Start {#start} ─────● Review {#review} ─────►',
@@ -262,21 +251,6 @@ describe('applyTimelineCommand', () => {
       name: 'an unrecognized inline attribute',
       art: ART.replace('{#start}', '{#start mood=urgent}'),
     },
-  ])('blocks edits that would drop $name', ({ art }) => {
-    const editor = makeEditor('```timeline\n' + art + '\n```\n');
-    const before = fenceOf(editor);
-
-    expect(
-      applyTimelineCommand(editor, firstBlockId(editor), {
-        kind: 'updateEvent',
-        eventId: 'start',
-        patch: { label: 'Boot' },
-      }),
-    ).toEqual({ applied: false, reason: 'unsafe-source' });
-    expect(fenceOf(editor)).toEqual(before);
-  });
-
-  it.each([
     {
       name: 'punctuation after an otherwise valid id',
       art: ART.replace('{#start}', '{#start !!!}'),
@@ -293,6 +267,8 @@ describe('applyTimelineCommand', () => {
       name: 'a malformed metadata block',
       art: ART.replace('{#start}', '{#start side=above'),
     },
+    { name: 'a punctuation-only row', art: `${ART}\n!!!` },
+    { name: 'ignored prose whose token already exists', art: `${ART}\nStart` },
   ])('fails closed for $name', ({ art }) => {
     const editor = makeEditor('```timeline\n' + art + '\n```\n');
     const before = fenceOf(editor);
@@ -302,24 +278,6 @@ describe('applyTimelineCommand', () => {
         kind: 'updateEvent',
         eventId: 'start',
         patch: { label: 'Boot' },
-      }),
-    ).toEqual({ applied: false, reason: 'unsafe-source' });
-    expect(fenceOf(editor)).toEqual(before);
-  });
-
-  it.each([
-    { name: 'a punctuation-only row', suffix: '!!!' },
-    { name: 'ignored prose whose token already exists', suffix: 'Start' },
-  ])('fails closed for $name', ({ suffix }) => {
-    const art = `${ART}\n${suffix}`;
-    const editor = makeEditor('```timeline\n' + art + '\n```\n');
-    const before = fenceOf(editor);
-
-    expect(
-      applyTimelineCommand(editor, firstBlockId(editor), {
-        kind: 'updateEvent',
-        eventId: 'review',
-        patch: { label: 'Gate' },
       }),
     ).toEqual({ applied: false, reason: 'unsafe-source' });
     expect(fenceOf(editor)).toEqual(before);

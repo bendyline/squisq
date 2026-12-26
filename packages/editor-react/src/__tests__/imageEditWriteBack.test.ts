@@ -12,46 +12,11 @@ import {
   readWriteBackState,
   writeWriteBackSignature,
 } from '../imageEditor/writeBack';
-
-function seeded(): ImageEditDoc {
-  return {
-    version: 1,
-    canvas: { width: 3024, height: 4032, background: 'transparent' },
-    layers: [
-      {
-        id: 'base',
-        type: 'image',
-        name: 'Background',
-        position: { x: 0, y: 0, width: 3024, height: 4032 },
-        content: { src: 'assets/source.jpg', alt: '', fit: 'fill' },
-      },
-    ],
-    meta: { sourcePath: 'assets/source.jpg', createdAt: 'a', updatedAt: 'a' },
-  };
-}
-
-function withText(doc: ImageEditDoc): ImageEditDoc {
-  return {
-    ...doc,
-    layers: [
-      ...doc.layers,
-      {
-        id: 'layer-1',
-        type: 'text',
-        name: 'Text',
-        position: { x: 892, y: 872, width: 240, height: 48 },
-        content: {
-          text: 'Yess yat',
-          style: { fontSize: 320, color: '#111111', fontFamily: 'sans-serif' },
-        },
-      },
-    ],
-  };
-}
+import { seeded, withText } from './imageEditFixtures';
 
 describe('image-edit write-back bookkeeping', () => {
   it('ignores meta timestamps and key order in the signature', () => {
-    const a = withText(seeded());
+    const a = withText();
     const b: ImageEditDoc = JSON.parse(JSON.stringify(a));
     b.meta = { ...b.meta, updatedAt: 'later' };
     const [base] = b.layers;
@@ -67,8 +32,8 @@ describe('image-edit write-back bookkeeping', () => {
   });
 
   it('changes the signature when a layer changes', () => {
-    const a = withText(seeded());
-    const b = withText(seeded());
+    const a = withText();
+    const b = withText();
     const text = b.layers[1]!;
     if (text.type !== 'text') throw new Error('expected text layer');
     text.content = { ...text.content, text: 'Yes yet' };
@@ -77,9 +42,9 @@ describe('image-edit write-back bookkeeping', () => {
 
   it('treats only the untouched seed as pristine', () => {
     expect(isPristineImageEditDoc(seeded())).toBe(true);
-    expect(isPristineImageEditDoc(withText(seeded()))).toBe(false);
+    expect(isPristineImageEditDoc(withText())).toBe(false);
     const moved = seeded();
-    moved.layers[0]!.position = { x: 203, y: -591, width: 3024, height: 4032 };
+    moved.layers[0]!.position = { x: 203, y: -591, width: 300, height: 400 };
     expect(isPristineImageEditDoc(moved)).toBe(false);
     const hidden = seeded();
     hidden.layers[0]!.visible = false;
@@ -87,7 +52,7 @@ describe('image-edit write-back bookkeeping', () => {
   });
 
   it('needs a write-back for unrecorded edits, and only for changes after a record', () => {
-    const edited = withText(seeded());
+    const edited = withText();
     // Edits left by a session that closed without writing the picture.
     expect(needsWriteBack(edited, null)).toBe(true);
     expect(needsWriteBack(seeded(), null)).toBe(false);

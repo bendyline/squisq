@@ -51,9 +51,8 @@
  *
  * Related Files:
  * - schemas/Doc.ts — VideoLayer type definition
- * - shared/doc/templates/videoWithCaption.ts — template producing VideoLayers
- * - site/src/components/doc/DocPlayer.tsx — seekTo handler for video sync
- * - site/src/components/doc/layers/ImageLayer.tsx — similar foreignObject pattern
+ * - packages/core/src/doc/templates/videoWithCaption.ts — template producing VideoLayers
+ * - DocPlayer.tsx — seekTo handler for video sync
  * - utils/foreignObjectPlacement.ts — WebKit's on-screen box for the clip
  * - mediaRecipePlayback.ts — the recipe pieces shared with the inline players
  */
@@ -80,6 +79,9 @@ import {
 import { resolveValue, getAnchorOffset } from '../utils/layerUtils';
 
 const VIDEO_SYNC_DRIFT_SECONDS = 0.2;
+
+/** Less than a frame: browsers round the position they report after a seek. */
+const CLIP_END_TOLERANCE_SECONDS = 0.01;
 
 /** How a video clip plays: on the doc clock, or by the viewer's hand. */
 export type VideoClipMode = 'timed' | 'player';
@@ -182,7 +184,6 @@ export function VideoLayer({
     const video = videoRef.current;
     if (!video) return;
 
-    // Set initial time to clipStart
     video.currentTime = content.clipStart;
     hasStartedRef.current = true;
 
@@ -190,20 +191,11 @@ export function VideoLayer({
     // out-point to stop at.
     if (isPlayer) return () => video.pause();
 
-    // Start playing if doc is already playing
-    if (isPlaying) {
-      const playPromise = video.play();
-      if (playPromise) {
-        playPromise.catch(() => {
-          // Autoplay blocked — fine for Playwright seekTo mode
-        });
-      }
-    }
-
-    // Monitor timeupdate to pause at clipEnd
     const handleTimeUpdate = () => {
-      if (video.currentTime >= content.clipEnd) {
-        video.pause();
+      if (video.currentTime < content.clipEnd) return;
+      video.pause();
+      // A finished seek fires timeupdate too, so only an overrun may seek.
+      if (video.currentTime - content.clipEnd > CLIP_END_TOLERANCE_SECONDS) {
         video.currentTime = content.clipEnd;
       }
     };
@@ -213,8 +205,10 @@ export function VideoLayer({
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.pause();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- isPlaying is handled by the separate sync effect below
   }, [src, content.clipStart, content.clipEnd, isPlayer]);
+
+  // Silenced by the player, or a picture-only clip (behind a quote, say).
+  const silent = muted || content.muted === true;
 
   // The processed track starts where the picture does and stops with the layer.
   useEffect(() => {
@@ -268,6 +262,7 @@ export function VideoLayer({
     if (isPlaying) {
       for (const element of [video, audio]) {
         const playPromise = element?.play();
+        // Autoplay blocked: fine for Playwright seekTo mode.
         if (playPromise) playPromise.catch(() => {});
       }
     } else if (!isCaptureDrivenVideo(video)) {
@@ -295,8 +290,9 @@ export function VideoLayer({
   useSkipCuts(videoRef, timeMap, src);
   useSkipCuts(audioRef, companion ? timeMap : null, processedUrl);
 
-  // Gain and fades, on whichever element is heard. A clip with neither is
-  // left alone, so a viewer's own volume setting is never overwritten.
+  // Gain and fades, on whichever element is heard. A clip that never had
+  // either is left alone, so a viewer's own volume setting is not overwritten.
+  const levelledRef = useRef(new WeakSet<HTMLMediaElement>());
   const hasLevel = Boolean(edits?.gain || edits?.fadeIn || edits?.fadeOut);
   const level = !hasLevel
     ? 1
@@ -304,9 +300,11 @@ export function VideoLayer({
       ? recipeLevelAt({ gain: edits?.gain }, 0, Number.POSITIVE_INFINITY)
       : recipeLevelAt(edits ?? {}, Math.max(0, blockTime - startAt), playedDuration);
   useEffect(() => {
-    if (!hasLevel) return;
     const heard = companion ? audioRef.current : videoRef.current;
-    if (heard) applyMediaLevel(heard, level);
+    if (!heard || (!hasLevel && !levelledRef.current.has(heard))) return;
+    applyMediaLevel(heard, level);
+    if (hasLevel) levelledRef.current.add(heard);
+    else levelledRef.current.delete(heard);
   }, [hasLevel, level, companion, src, processedUrl]);
 
   // WebKit paints the composited <video> at its foreignObject's numbers read as
@@ -409,7 +407,7 @@ export function VideoLayer({
           src={src}
           poster={posterSrc}
           // With a processed track beside it, the picture's own sound is off.
-          muted={muted || companion}
+          muted={silent || companion}
           playsInline
           // Frame capture reads the crop from here; the live view crops via object-view-box.
           data-crop={edits?.crop ? serializeMediaCrop(edits.crop) : undefined}
@@ -443,7 +441,7 @@ export function VideoLayer({
             ref={audioRef}
             src={processedUrl}
             preload="auto"
-            muted={muted}
+            muted={silent}
             data-processed-audio=""
           />
         )}
@@ -451,5 +449,3 @@ export function VideoLayer({
     </g>
   );
 }
-
-export default VideoLayer;

@@ -12,13 +12,10 @@
  * - toner: Stadia/Stamen Toner (free tier)
  * - watercolor: Stadia/Stamen Watercolor (free tier)
  *
- * See docs/MAP_TILES.md for full provider details and terms.
- *
- * PRIVACY: composing a map is the only path in this package that necessarily
- * contacts a third party — a tile request discloses the viewer's IP and the
- * coordinates being viewed to the provider above. It is therefore governed by
- * the caller's `ResourcePolicy` exactly like every other document-controlled
- * URL: `LOCAL_ONLY_RESOURCE_POLICY` (or an `allowedHosts` list that omits the
+ * PRIVACY: composing a map necessarily contacts a third party — a tile request
+ * discloses the viewer's IP and the coordinates being viewed to the provider
+ * above. It is therefore governed by the caller's `ResourcePolicy`:
+ * `LOCAL_ONLY_RESOURCE_POLICY` (or an `allowedHosts` list that omits the
  * provider) blocks composition instead of leaking, and `staticSrc` remains the
  * way to render a map with zero remote requests.
  */
@@ -30,9 +27,6 @@ import {
   type ResourcePolicy,
 } from '@bendyline/squisq/markdown';
 
-/**
- * Tile provider configuration.
- */
 export interface TileProvider {
   /** URL template with {z}, {x}, {y} placeholders */
   url: string;
@@ -40,9 +34,10 @@ export interface TileProvider {
   attribution: string;
   /** Maximum zoom level */
   maxZoom: number;
-  /** Tile size in pixels (default: 256) */
-  tileSize?: number;
 }
+
+/** Every provider above serves tiles of this size (pixels). */
+const TILE_SIZE = 256;
 
 /**
  * Free tile providers for each map style.
@@ -89,38 +84,24 @@ export function latLngToTile(lat: number, lng: number, zoom: number): { x: numbe
 }
 
 /**
- * Convert tile coordinates back to lat/lng (top-left corner of tile).
- */
-export function tileToLatLng(x: number, y: number, zoom: number): { lat: number; lng: number } {
-  const n = Math.pow(2, zoom);
-  const lng = (x / n) * 360 - 180;
-  const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
-  const lat = (latRad * 180) / Math.PI;
-  return { lat, lng };
-}
-
-/**
  * Get the pixel offset within a tile for a given lat/lng.
  */
-export function getPixelOffset(
-  lat: number,
-  lng: number,
-  zoom: number,
-  tileSize: number = 256,
-): { x: number; y: number } {
+export function getPixelOffset(lat: number, lng: number, zoom: number): { x: number; y: number } {
   const n = Math.pow(2, zoom);
   const xTile = ((lng + 180) / 360) * n;
   const latRad = (lat * Math.PI) / 180;
   const yTile = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
 
   return {
-    x: (xTile - Math.floor(xTile)) * tileSize,
-    y: (yTile - Math.floor(yTile)) * tileSize,
+    x: (xTile - Math.floor(xTile)) * TILE_SIZE,
+    y: (yTile - Math.floor(yTile)) * TILE_SIZE,
   };
 }
 
 /**
  * Calculate which tiles are needed to cover a viewport centered on lat/lng.
+ * The map continues past the 180th meridian, so a column can appear twice in a
+ * view wider than the world; there is nothing beyond the top and bottom rows.
  */
 export function getTilesForViewport(
   centerLat: number,
@@ -128,49 +109,45 @@ export function getTilesForViewport(
   zoom: number,
   viewportWidth: number,
   viewportHeight: number,
-  tileSize: number = 256,
 ): Array<{ x: number; y: number; screenX: number; screenY: number }> {
   const centerTile = latLngToTile(centerLat, centerLng, zoom);
-  const pixelOffset = getPixelOffset(centerLat, centerLng, zoom, tileSize);
+  const pixelOffset = getPixelOffset(centerLat, centerLng, zoom);
 
-  // How many tiles we need in each direction
-  const tilesX = Math.ceil(viewportWidth / tileSize) + 1;
-  const tilesY = Math.ceil(viewportHeight / tileSize) + 1;
-
-  // Start tile offset
-  const startX = centerTile.x - Math.floor(tilesX / 2);
-  const startY = centerTile.y - Math.floor(tilesY / 2);
+  const worldTiles = Math.pow(2, zoom);
 
   // Screen position of the center tile
   const centerScreenX = viewportWidth / 2 - pixelOffset.x;
   const centerScreenY = viewportHeight / 2 - pixelOffset.y;
 
+  // First and last tile offsets from the center tile that reach into the view
+  const firstX = -Math.ceil(centerScreenX / TILE_SIZE);
+  const lastX = Math.ceil((viewportWidth - centerScreenX) / TILE_SIZE) - 1;
+  const firstY = Math.max(-Math.ceil(centerScreenY / TILE_SIZE), -centerTile.y);
+  const lastY = Math.min(
+    Math.ceil((viewportHeight - centerScreenY) / TILE_SIZE) - 1,
+    worldTiles - 1 - centerTile.y,
+  );
+
   const tiles: Array<{ x: number; y: number; screenX: number; screenY: number }> = [];
 
-  for (let dy = 0; dy < tilesY; dy++) {
-    for (let dx = 0; dx < tilesX; dx++) {
-      const tileX = startX + dx;
-      const tileY = startY + dy;
-      const screenX = centerScreenX + (tileX - centerTile.x) * tileSize;
-      const screenY = centerScreenY + (tileY - centerTile.y) * tileSize;
-
-      tiles.push({ x: tileX, y: tileY, screenX, screenY });
+  for (let dy = firstY; dy <= lastY; dy++) {
+    for (let dx = firstX; dx <= lastX; dx++) {
+      tiles.push({
+        x: (((centerTile.x + dx) % worldTiles) + worldTiles) % worldTiles,
+        y: centerTile.y + dy,
+        screenX: centerScreenX + dx * TILE_SIZE,
+        screenY: centerScreenY + dy * TILE_SIZE,
+      });
     }
   }
 
   return tiles;
 }
 
-/**
- * Build a tile URL from the provider template.
- */
 export function buildTileUrl(provider: TileProvider, x: number, y: number, z: number): string {
   return provider.url.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
 }
 
-/**
- * Fetch a single tile image as an HTMLImageElement.
- */
 async function fetchTileImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -181,15 +158,9 @@ async function fetchTileImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
-/**
- * Options for composing a map image.
- */
 export interface ComposeMapOptions {
-  /** Center coordinates */
   center: { lat: number; lng: number };
-  /** Zoom level */
   zoom: number;
-  /** Map tile style */
   style: MapTileStyle;
   /** Output width in pixels */
   width: number;
@@ -200,16 +171,8 @@ export interface ComposeMapOptions {
   /** Show attribution (default: true) */
   showAttribution?: boolean;
   /**
-   * Governs whether the tile host may be contacted.
-   *
-   * Tiles are remote by definition, so this is the one media path that CANNOT
-   * be satisfied locally: composing a map necessarily discloses the viewer's
-   * IP and the coordinates being viewed to the tile provider. A policy without
-   * `allowRemote` (e.g. `LOCAL_ONLY_RESOURCE_POLICY`), or one whose
-   * `allowedHosts` omits the provider, blocks composition outright rather than
-   * leaking. Authors who need a map under such a policy should supply
-   * `staticSrc` instead, which resolves through the MediaProvider.
-   *
+   * Governs whether the tile host may be contacted (see PRIVACY above); a
+   * blocking policy rejects with `ResourcePolicyError`.
    * Defaults to the interactive policy, which permits remote hosts.
    */
   policy?: ResourcePolicy;
@@ -221,12 +184,12 @@ export interface ComposeMapOptions {
  * This is the main function for generating map images for blocks.
  * It fetches all needed tiles, composites them on a canvas, and
  * returns a data URL that can be used in an SVG <image> element.
+ * A missing tile leaves a plain square; rejects when none can be drawn.
  */
 export async function composeMapImage(options: ComposeMapOptions): Promise<string> {
   const { center, zoom, style, width, height, markers = [], showAttribution = true } = options;
 
   const provider = TILE_PROVIDERS[style];
-  const tileSize = provider.tileSize || 256;
   const clampedZoom = Math.min(zoom, provider.maxZoom);
 
   // Check the provider against the policy BEFORE any request. Every tile in a
@@ -244,7 +207,6 @@ export async function composeMapImage(options: ComposeMapOptions): Promise<strin
     );
   }
 
-  // Create canvas
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -255,15 +217,15 @@ export async function composeMapImage(options: ComposeMapOptions): Promise<strin
   ctx.fillStyle = style === 'toner' ? '#ffffff' : '#e5e7eb';
   ctx.fillRect(0, 0, width, height);
 
-  // Get tiles needed
-  const tiles = getTilesForViewport(center.lat, center.lng, clampedZoom, width, height, tileSize);
+  const tiles = getTilesForViewport(center.lat, center.lng, clampedZoom, width, height);
 
-  // Fetch and draw tiles
+  let drawnTiles = 0;
   const tilePromises = tiles.map(async (tile) => {
     const url = buildTileUrl(provider, tile.x, tile.y, clampedZoom);
     try {
       const img = await fetchTileImage(url);
-      ctx.drawImage(img, tile.screenX, tile.screenY, tileSize, tileSize);
+      ctx.drawImage(img, tile.screenX, tile.screenY, TILE_SIZE, TILE_SIZE);
+      drawnTiles++;
     } catch (err: unknown) {
       // Tile failed to load - leave background color
       console.warn(`Tile load failed: ${url}`, err);
@@ -272,12 +234,15 @@ export async function composeMapImage(options: ComposeMapOptions): Promise<strin
 
   await Promise.all(tilePromises);
 
-  // Draw markers
-  for (const marker of markers) {
-    drawMarker(ctx, marker, center, clampedZoom, width, height, tileSize);
+  // An empty panel with the provider's credit on it would pass for a map.
+  if (drawnTiles === 0) {
+    throw new Error(`No map tile could be loaded for style "${style}" (${provider.url}).`);
   }
 
-  // Draw attribution
+  for (const marker of markers) {
+    drawMarker(ctx, marker, center, clampedZoom, width, height);
+  }
+
   if (showAttribution) {
     drawAttribution(ctx, provider.attribution, width, height);
   }
@@ -285,9 +250,6 @@ export async function composeMapImage(options: ComposeMapOptions): Promise<strin
   return canvas.toDataURL('image/png');
 }
 
-/**
- * Draw a marker on the canvas.
- */
 function drawMarker(
   ctx: CanvasRenderingContext2D,
   marker: MapMarker,
@@ -295,29 +257,29 @@ function drawMarker(
   zoom: number,
   width: number,
   height: number,
-  tileSize: number,
 ): void {
   // Calculate screen position of marker relative to center
   const centerTile = latLngToTile(center.lat, center.lng, zoom);
   const markerTile = latLngToTile(marker.lat, marker.lng, zoom);
 
-  const centerOffset = getPixelOffset(center.lat, center.lng, zoom, tileSize);
-  const markerOffset = getPixelOffset(marker.lat, marker.lng, zoom, tileSize);
+  const centerOffset = getPixelOffset(center.lat, center.lng, zoom);
+  const markerOffset = getPixelOffset(marker.lat, marker.lng, zoom);
 
-  const dx = (markerTile.x - centerTile.x) * tileSize + (markerOffset.x - centerOffset.x);
-  const dy = (markerTile.y - centerTile.y) * tileSize + (markerOffset.y - centerOffset.y);
+  // The world repeats sideways: take the copy of the marker nearest the center.
+  const worldWidth = Math.pow(2, zoom) * TILE_SIZE;
+  const distance = (markerTile.x - centerTile.x) * TILE_SIZE + (markerOffset.x - centerOffset.x);
+  const dx = distance - Math.round(distance / worldWidth) * worldWidth;
+  const dy = (markerTile.y - centerTile.y) * TILE_SIZE + (markerOffset.y - centerOffset.y);
 
   const screenX = width / 2 + dx;
   const screenY = height / 2 + dy;
 
-  // Draw marker
   const color = marker.color || '#ef4444';
   const icon = marker.icon || 'pin';
 
   ctx.save();
 
   if (icon === 'pin') {
-    // Draw pin shape
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(screenX, screenY - 12, 8, Math.PI, 0, false);
@@ -344,7 +306,6 @@ function drawMarker(
     ctx.fill();
   }
 
-  // Draw label if present
   if (marker.label) {
     ctx.fillStyle = '#1f2937';
     ctx.font = 'bold 12px system-ui, sans-serif';
@@ -355,9 +316,6 @@ function drawMarker(
   ctx.restore();
 }
 
-/**
- * Draw a star shape.
- */
 function drawStar(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -383,9 +341,6 @@ function drawStar(
   ctx.closePath();
 }
 
-/**
- * Draw attribution text on the canvas.
- */
 function drawAttribution(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -401,17 +356,9 @@ function drawAttribution(
   const textWidth = ctx.measureText(text).width;
   ctx.fillRect(width - textWidth - padding * 2 - 4, height - 16, textWidth + padding * 2, 14);
 
-  // Text
   ctx.fillStyle = '#374151';
   ctx.textAlign = 'right';
   ctx.fillText(text, width - padding - 4, height - 5);
 
   ctx.restore();
-}
-
-/**
- * Get attribution text for a map style.
- */
-export function getAttribution(style: MapTileStyle): string {
-  return TILE_PROVIDERS[style].attribution;
 }

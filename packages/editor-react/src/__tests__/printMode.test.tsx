@@ -1,6 +1,4 @@
-/** @vitest-environment jsdom */
-
-import { useRef } from 'react';
+import { useRef, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MediaContext } from '@bendyline/squisq-react';
@@ -32,9 +30,14 @@ function ModeToolbar() {
 function ModeChooser() {
   const settings = usePreviewSettings();
   return (
-    <button type="button" onClick={() => settings.setSelectedDisplayMode('page')}>
-      Document mode
-    </button>
+    <>
+      <button type="button" onClick={() => settings.setSelectedDisplayMode('page')}>
+        Document mode
+      </button>
+      <button type="button" onClick={() => settings.setSelectedDisplayMode('linear')}>
+        Page mode
+      </button>
+    </>
   );
 }
 
@@ -56,13 +59,13 @@ function Harness() {
   );
 }
 
-function renderHarness() {
+function renderHarness(
+  markdown = '# Print deck\n\nOpening copy.\n\n## Second slide\n\nMore copy.',
+  host: Pick<ComponentProps<typeof EditorProvider>, 'fenceRenderers' | 'wikiLinks'> = {},
+) {
   return render(
     <MediaContext.Provider value={null}>
-      <EditorProvider
-        initialMarkdown={'# Print deck\n\nOpening copy.\n\n## Second slide\n\nMore copy.'}
-        initialView="preview"
-      >
+      <EditorProvider initialMarkdown={markdown} initialView="preview" {...host}>
         <Harness />
       </EditorProvider>
     </MediaContext.Provider>,
@@ -131,4 +134,64 @@ describe('print preview mode', () => {
     expect(print).toHaveBeenCalledOnce();
     expect(document.body.classList.contains('squisq-printing')).toBe(false);
   });
+
+  async function openPrintPreview() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Print' }));
+    await screen.findByLabelText('Print preview controls');
+  }
+
+  it('prints the cover in the appearance the document chose', async () => {
+    const { container } = renderHarness(
+      '---\ntitle: Harbor plan\nsquisq-cover-template: bigText\n---\n\n# Print deck\n\nCopy.',
+    );
+    await openPrintPreview();
+
+    const cover = container.querySelector('.squisq-print-slide-cell');
+    expect(cover?.textContent).toMatch(/harbor plan/i);
+    expect(cover?.querySelector('[data-layer-id^="bigtext-"]')).not.toBeNull();
+  });
+
+  it('prints the dashboard on one sheet in Dashboard mode', async () => {
+    const { container } = renderHarness(
+      '---\ndisplay-mode: dashboard\nsquisq-dashboard-style: card\n---\n\n' +
+        '# Harbor plan\n\nOpening copy.\n\n## Second section\n\nMore copy.',
+    );
+    await openPrintPreview();
+
+    expect(container.querySelectorAll('.squisq-print-sheet')).toHaveLength(1);
+    const dashboard = container.querySelector<HTMLElement>('.squisq-print-sheet .squisq-dashboard');
+    expect(dashboard?.dataset.dashboardStyle).toBe('card');
+    expect(dashboard?.querySelectorAll('.squisq-dashboard__cell').length).toBeGreaterThan(1);
+  });
+
+  it("prints the host's fence widgets and wiki links", async () => {
+    renderHarness('# Plan\n\nSee [[Budget]].\n\n```gauge\n75\n```', {
+      fenceRenderers: { gauge: ({ value }) => <output data-testid="gauge">{value}</output> },
+      wikiLinks: { exists: async () => true, open: async () => undefined },
+    });
+    await openPrintPreview();
+    fireEvent.click(screen.getByRole('button', { name: 'Page mode' }));
+    expect((await screen.findByTestId('gauge')).textContent).toBe('75');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Document mode' }));
+    const frame = await screen.findByTestId<HTMLIFrameElement>('plain-html-preview');
+    await waitFor(() => expect(frame.srcdoc).toMatch(/<a [^>]*>Budget<\/a>/));
+  });
+
+  it.each(['2024', 'true'])(
+    'shows and prints Document mode for a document titled %s',
+    async (title) => {
+      renderHarness(`---\ntitle: ${title}\n---\n\nOpening copy.`);
+      const frameTitle = () =>
+        /<title>(.*?)<\/title>/.exec(
+          screen.queryByTestId<HTMLIFrameElement>('plain-html-preview')?.srcdoc ?? '',
+        )?.[1];
+
+      fireEvent.click(screen.getByRole('button', { name: 'Document mode' }));
+      await waitFor(() => expect(frameTitle()).toBe(title));
+      fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+      await screen.findByLabelText('Print preview controls');
+      await waitFor(() => expect(frameTitle()).toBe(title));
+    },
+  );
 });

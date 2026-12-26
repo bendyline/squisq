@@ -1,9 +1,9 @@
 /**
  * Timing Allocator
  *
- * Distributes timing (startTime, duration) across transformed blocks.
- * When the source Doc has audio, blocks are fitted to the overall duration.
- * When no audio is present, uses reading-time estimation.
+ * Distributes timing (startTime, duration) across transformed blocks. A block
+ * tied to a moment of the source keeps it and the others fill the gaps; with no
+ * such block, all are fitted to the overall duration.
  */
 
 import type { Block } from '../schemas/Doc.js';
@@ -31,25 +31,52 @@ export function allocateTiming(
   blocks: Array<Block | TemplateBlock>,
   totalDuration: number,
 ): Block[] {
+  return allocateSlideTiming(blocks, totalDuration, false);
+}
+
+/**
+ * {@link allocateTiming} for a doc whose timing is known to be a recorded voice
+ * (`narrated`) or an estimate, which may be rescaled when nothing was promoted.
+ * With `endsOnTime` playback stops at `totalDuration`, so the last slide does
+ * too, and a closing one takes the last seconds instead of following them.
+ */
+export function allocateSlideTiming(
+  blocks: Array<Block | TemplateBlock>,
+  totalDuration: number,
+  narrated: boolean,
+  endsOnTime = false,
+): Block[] {
   if (blocks.length === 0) return [];
 
   // Template blocks carrying a numeric `sourceStartTime` are ANCHORED to
   // the doc timeline — when the source doc is narration-timed
   // (`applyNarrationTiming`), those anchors are where the words are
   // actually spoken, and rescaling would tear the slides away from the
-  // voice. Anchored blocks keep their positions; floating blocks
-  // (intro/outro bookends, section headers, interleaved images) fill the
-  // gaps between anchors. With no anchors at all, behavior is the
-  // historical rescale-to-fit.
-  const hasAnchors = blocks.some(
-    (b) => isTemplateBlock(b) && typeof b.sourceStartTime === 'number',
+  // voice. So are the document's own blocks. Anchored blocks keep their
+  // positions; floating blocks (intro/outro bookends, section headers,
+  // interleaved images) fill the gaps between anchors. With no anchors at
+  // all, durations rescale to fit.
+  const hasAnchors = blocks.some((b) =>
+    narrated ? anchorOf(b) !== null : isTemplateBlock(b) && typeof b.sourceStartTime === 'number',
   );
   return hasAnchors
-    ? allocateAnchored(blocks, totalDuration)
+    ? allocateAnchored(blocks, totalDuration, narrated, endsOnTime)
     : allocateRescaled(blocks, totalDuration);
 }
 
-/** Historical behavior: scale every duration to fill the total, clamp 3–20 s. */
+/**
+ * Where a block sits on the source's timeline: a promoted slide by the words it
+ * shows, a block of the document by its own start. Null for one the transform
+ * added (a bookend, a header, a picture), which has no start yet.
+ */
+function anchorOf(block: Block | TemplateBlock): number | null {
+  if (isTemplateBlock(block) && typeof block.sourceStartTime === 'number') {
+    return block.sourceStartTime;
+  }
+  return 'startTime' in block && typeof block.startTime === 'number' ? block.startTime : null;
+}
+
+/** Scale every duration to fill the total, clamped to 3–20 s. */
 function allocateRescaled(blocks: Array<Block | TemplateBlock>, totalDuration: number): Block[] {
   const effectiveDuration = totalDuration > 0 ? totalDuration : estimateDefaultDuration(blocks);
 
@@ -84,37 +111,37 @@ function allocateRescaled(blocks: Array<Block | TemplateBlock>, totalDuration: n
 /** Minimum duration for a floating block squeezed between anchors. */
 const MIN_FLOATING_DURATION = 1;
 
+/** A slide up for this long can be read, and gives way to a voice that has moved on. */
+const READABLE_SECONDS = 5;
+
 /**
  * Anchor-aware allocation: anchored entries (template blocks with a
  * numeric `sourceStartTime`, and untransformed source Blocks with their
  * own real timing) are PLACED at their timeline positions; runs of
  * floating blocks (bookends, headers, images) distribute across the gap
  * before the next anchor. Durations then derive from consecutive starts
- * so the timeline stays CONTIGUOUS — a slide summarizing unpromoted
+ * so the timeline starts at 0 and stays CONTIGUOUS — a slide summarizing unpromoted
  * source content simply holds until the next slide begins, which is
- * what keeps every narration second covered by some block.
+ * what keeps every narration second covered by some block. A voice does not
+ * wait: when `narrated`, a slide that starts late ends on time, so the ones
+ * after it are not late as well.
  */
-function allocateAnchored(blocks: Array<Block | TemplateBlock>, totalDuration: number): Block[] {
+function allocateAnchored(
+  blocks: Array<Block | TemplateBlock>,
+  totalDuration: number,
+  narrated: boolean,
+  endsOnTime: boolean,
+): Block[] {
   interface Entry {
     block: Block | TemplateBlock;
     anchorStart: number | null;
     rawDuration: number;
   }
-  const entries: Entry[] = blocks.map((block) => {
-    if (isTemplateBlock(block)) {
-      return {
-        block,
-        anchorStart: typeof block.sourceStartTime === 'number' ? block.sourceStartTime : null,
-        rawDuration: block.duration > 0 ? block.duration : DEFAULT_BLOCK_DURATION,
-      };
-    }
-    // Untransformed source blocks carry real (possibly narration) timing.
-    return {
-      block,
-      anchorStart: block.startTime,
-      rawDuration: block.duration > 0 ? block.duration : DEFAULT_BLOCK_DURATION,
-    };
-  });
+  const entries: Entry[] = blocks.map((block) => ({
+    block,
+    anchorStart: anchorOf(block),
+    rawDuration: block.duration > 0 ? block.duration : DEFAULT_BLOCK_DURATION,
+  }));
 
   // Pass 1: starts. Anchors pin their positions (the cursor then jumps
   // past the anchor's authored span, so following floats land AFTER it).
@@ -125,17 +152,20 @@ function allocateAnchored(blocks: Array<Block | TemplateBlock>, totalDuration: n
   // (outro) run sequentially after the last anchor's span.
   const starts = new Array<number>(entries.length);
   let cursor = 0;
+  // From when the slide after the last anchored one may start.
+  let free = 0;
   let seenAnchor = false;
   let i = 0;
   while (i < entries.length) {
     const entry = entries[i];
     if (entry.anchorStart !== null) {
-      const start = Math.max(cursor, entry.anchorStart);
+      const start = Math.max(free, entry.anchorStart);
       starts[i] = start;
       const hint = isTemplateBlock(entry.block)
         ? (entry.block.sourceDuration ?? entry.rawDuration)
         : entry.rawDuration;
       cursor = start + Math.max(MIN_FLOATING_DURATION, hint);
+      free = narrated ? Math.min(cursor, start + READABLE_SECONDS) : cursor;
       seenAnchor = true;
       i++;
       continue;
@@ -145,11 +175,12 @@ function allocateAnchored(blocks: Array<Block | TemplateBlock>, totalDuration: n
     const run = entries.slice(runStart, i);
     const rawSum = run.reduce((sum, e) => sum + e.rawDuration, 0);
     const nextAnchorStart =
-      i < entries.length ? Math.max(entries[i].anchorStart ?? cursor, cursor) : null;
+      i < entries.length ? Math.max(entries[i].anchorStart ?? free, free) : null;
+    if (nextAnchorStart !== null) cursor = Math.min(cursor, nextAnchorStart);
 
     if (nextAnchorStart === null) {
       // Trailing floats: natural sizes after the last anchor's span.
-      let acc = cursor;
+      let acc = endsOnTime ? Math.min(cursor, totalDuration - rawSum) : cursor;
       for (let k = 0; k < run.length; k++) {
         starts[runStart + k] = acc;
         acc += run[k].rawDuration;
@@ -163,7 +194,7 @@ function allocateAnchored(blocks: Array<Block | TemplateBlock>, totalDuration: n
         starts[runStart + k] = acc;
         acc += rawSum > 0 ? (run[k].rawDuration / rawSum) * gap : gap / run.length;
       }
-      cursor = nextAnchorStart;
+      cursor = free = nextAnchorStart;
     } else {
       // Mid floats: end-aligned at natural size, capped by the gap.
       const gap = Math.max(0, nextAnchorStart - cursor);
@@ -173,21 +204,31 @@ function allocateAnchored(blocks: Array<Block | TemplateBlock>, totalDuration: n
         starts[runStart + k] = acc;
         acc += run[k].rawDuration * scale;
       }
-      cursor = nextAnchorStart;
+      cursor = free = nextAnchorStart;
     }
   }
 
-  // Pass 2: strictly increasing starts, then contiguous durations.
+  // Pass 2: strictly increasing starts, then contiguous durations. The first
+  // slide opens the timeline, so the slides after it stay with the voice when
+  // a preview lays them end to end.
+  starts[0] = 0;
   for (let k = 0; k < starts.length; k++) {
     const floor = k > 0 ? starts[k - 1] + MIN_FLOATING_DURATION : 0;
     if (starts[k] < floor) starts[k] = floor;
+  }
+  if (endsOnTime) {
+    // Slides crowded at the end move up, so each is seen before playback stops.
+    const least = Math.min(MIN_FLOATING_DURATION, totalDuration / starts.length);
+    for (let k = 0; k < starts.length; k++) {
+      starts[k] = Math.min(starts[k], totalDuration - (starts.length - k) * least);
+    }
   }
   const result: Block[] = [];
   for (let k = 0; k < entries.length; k++) {
     const entry = entries[k];
     let duration: number;
-    if (k + 1 < entries.length) {
-      duration = Math.max(MIN_FLOATING_DURATION, starts[k + 1] - starts[k]);
+    if (k + 1 < entries.length || endsOnTime) {
+      duration = (starts[k + 1] ?? totalDuration) - starts[k];
     } else {
       const authored = isTemplateBlock(entry.block)
         ? (entry.block.sourceDuration ?? entry.rawDuration)
@@ -246,17 +287,15 @@ function totalAtScale(durations: readonly number[], scale: number): number {
  *
  * The reachable range is [n × MIN, n × MAX]. A target outside it is
  * over-constrained — 40 blocks can never fill only 60 s with a 3 s floor —
- * and the search then saturates every block at the nearest bound. That is
- * the closest the clamp permits and matches the historical output for
- * those cases; the drift is inherent, not an artifact of the algorithm.
+ * and the search then saturates every block at the nearest bound, the
+ * closest the clamp permits.
  */
 function fitDurations(durations: number[], target: number): void {
   const rawTotal = durations.reduce((sum, d) => sum + d, 0);
   if (rawTotal <= 0) return;
 
-  // Fast path: when a plain proportional scale clamps nothing it already
-  // hits the target exactly, and skipping the search keeps the historical
-  // arithmetic bit-for-bit for the common case.
+  // Fast path: a plain proportional scale that clamps nothing already hits
+  // the target exactly, so no search is needed.
   const plain = target / rawTotal;
   const clampsNothing = durations.every((d) => {
     const scaled = d * plain;
@@ -301,7 +340,7 @@ function fitDurations(durations: number[], target: number): void {
   }
 }
 
-/** Estimate a total duration from block contents when no audio is available. */
+/** A total for a doc without one: known durations, plus the default for every other block. */
 function estimateDefaultDuration(blocks: Array<Block | TemplateBlock>): number {
   let totalSeconds = 0;
   for (const block of blocks) {

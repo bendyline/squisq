@@ -114,8 +114,10 @@ describe('Social caption layout', () => {
   });
 
   it('highlights the active word as a filled pill in the theme primary colour', () => {
+    const theme = resolveTheme('standard');
     const { container } = render(
       <CaptionOverlay
+        theme={{ ...theme, colors: { ...theme.colors, primary: '#123456' } }}
         captions={longCaptions}
         currentTime={0.1}
         captionStyle="social"
@@ -123,10 +125,27 @@ describe('Social caption layout', () => {
       />,
     );
     const active = container.querySelector<HTMLElement>('.social-caption-overlay__word.is-active');
-    expect(active).not.toBeNull();
-    expect(active!.style.background).not.toBe('transparent');
+    expect(active!.style.background).toBe('rgb(18, 52, 86)');
     expect(overlayStyle(container, 'social-caption-overlay').bottom).toBe('16%');
   });
+});
+
+it.each([
+  ['#ff0', 'rgb(17, 17, 17)'],
+  ['#ffff00', 'rgb(17, 17, 17)'],
+  ['#009', 'rgb(255, 255, 255)'],
+])('sets readable words on a %s highlight', (primary, expected) => {
+  const theme = resolveTheme('standard');
+  const { container } = render(
+    <CaptionOverlay
+      theme={{ ...theme, colors: { ...theme.colors, primary } }}
+      captions={captions}
+      currentTime={0.1}
+      captionStyle="social"
+    />,
+  );
+  const active = container.querySelector<HTMLElement>('.social-caption-overlay__word.is-active')!;
+  expect(active.style.color).toBe(expected);
 });
 
 // Three rows climbed into the middle of portrait frames, over the picture.

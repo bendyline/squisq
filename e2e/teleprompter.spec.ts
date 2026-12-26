@@ -4,11 +4,11 @@ import { TELEPROMPTER_FAKE_MIC_PATH } from './fakeMicFixture';
 import { activeView, switchView } from './view-tabs';
 
 /**
- * E2E for the Narrate (teleprompter) display mode — Phase A surface:
- * mode registration under the Use tab, script rendering, manual
- * constant-rate scrolling, mirror/font controls, fake-mic voice pacing,
- * and the popup float tier. Document-PiP and real-mic behavior are
- * covered by the manual test script (docs/teleprompter-manual-tests.md).
+ * E2E for the Narrate (teleprompter) display mode: mode registration under
+ * the Use tab, script rendering, manual constant-rate scrolling,
+ * mirror/font controls, fake-mic voice pacing, recording a take, and the popup
+ * float tier.
+ * Document-PiP and real-mic behavior need a check by hand.
  */
 
 test.use({

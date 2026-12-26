@@ -52,8 +52,8 @@ describe('createWorkerEncoder', () => {
   it('keeps frame backpressure until the worker acknowledges the frame', async () => {
     const encoder = createEncoder();
     const worker = FakeWorker.instances[0];
-    worker.emit({ type: 'capabilities', backend: 'webcodecs' });
-    await expect(encoder.ready).resolves.toBe('webcodecs');
+    worker.emit({ type: 'ready' });
+    await encoder.ready;
 
     let completed = false;
     const pending = encoder.encodeFrame(bitmap(), 7).then(() => {
@@ -93,7 +93,7 @@ describe('createWorkerEncoder', () => {
   it('does not finalize until every submitted frame has completed', async () => {
     const encoder = createEncoder();
     const worker = FakeWorker.instances[0];
-    worker.emit({ type: 'capabilities', backend: 'ffmpeg-wasm' });
+    worker.emit({ type: 'ready' });
     await encoder.ready;
 
     const frame = encoder.encodeFrame(bitmap(), 3);
@@ -107,9 +107,17 @@ describe('createWorkerEncoder', () => {
     expect(worker.posted[worker.posted.length - 1]).toEqual({ type: 'finalize' });
 
     const result = new ArrayBuffer(4);
-    worker.emit({ type: 'complete', data: result, size: result.byteLength });
+    worker.emit({ type: 'complete', data: result });
     await expect(finalized).resolves.toBe(result);
     expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it('reports the error that stopped the worker when finalizing', async () => {
+    const encoder = createEncoder();
+    const worker = FakeWorker.instances[0];
+    worker.emit({ type: 'ready' });
+    worker.emit({ type: 'error', message: 'Encoding video segment 1 failed' });
+    await expect(encoder.finalize()).rejects.toThrow('Encoding video segment 1 failed');
   });
 
   it('rejects readiness when closed during initialization', async () => {
@@ -120,14 +128,13 @@ describe('createWorkerEncoder', () => {
     encoder.close();
 
     await readiness;
-    expect(worker.posted[worker.posted.length - 1]).toEqual({ type: 'cancel' });
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
   it('rejects an in-flight finalization when closed', async () => {
     const encoder = createEncoder();
     const worker = FakeWorker.instances[0];
-    worker.emit({ type: 'capabilities', backend: 'webcodecs' });
+    worker.emit({ type: 'ready' });
     await encoder.ready;
 
     const finalized = encoder.finalize();
@@ -137,7 +144,6 @@ describe('createWorkerEncoder', () => {
     encoder.close();
 
     await expect(finalized).rejects.toThrow('Encoder closed');
-    expect(worker.posted[worker.posted.length - 1]).toEqual({ type: 'cancel' });
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 });

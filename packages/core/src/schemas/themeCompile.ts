@@ -5,7 +5,7 @@
  * a few seed colors and preset choices) into a complete, validated Theme
  * by:
  *
- *   1. Filling unspecified fields from a hardcoded `STARTER_THEME`.
+ *   1. Filling unspecified fields from `opts.base`, or `STARTER_THEME` without one.
  *   2. Deriving missing color slots from `seedColors` via OKLCh math.
  *   3. Validating the result.
  *
@@ -18,7 +18,6 @@ import type {
   ThemeColorPalette,
   ThemeColorScheme,
   ThemeSeedColors,
-  FontFamily,
 } from './Theme.js';
 import { THEME_SCHEMA_VERSION, createTheme } from './Theme.js';
 import { assertTheme } from './themeValidator.js';
@@ -33,11 +32,6 @@ import {
   isHex,
 } from './colorUtils.js';
 
-/** Internal default theme used to fill in fields the customizer doesn't expose. */
-const STARTER_BODY_FONT: FontFamily = { stackId: 'system-sans' };
-const STARTER_TITLE_FONT: FontFamily = { stackId: 'system-serif' };
-const STARTER_MONO_FONT: FontFamily = { stackId: 'system-mono' };
-
 const STARTER_COLOR_SCHEMES: Record<string, ThemeColorScheme> = {
   blue: { bg: '#1a365d', text: '#63b3ed', accent: '#90cdf4' },
   green: { bg: '#22543d', text: '#9ae6b4', accent: '#68d391' },
@@ -47,6 +41,7 @@ const STARTER_COLOR_SCHEMES: Record<string, ThemeColorScheme> = {
   teal: { bg: '#234e52', text: '#81e6d9', accent: '#4fd1c5' },
 };
 
+/** Default theme used to fill in fields the customizer doesn't expose. */
 export const STARTER_THEME: Theme = {
   schemaVersion: THEME_SCHEMA_VERSION,
   id: 'custom',
@@ -63,9 +58,9 @@ export const STARTER_THEME: Theme = {
     warning: '#fc8181',
   },
   typography: {
-    bodyFont: STARTER_BODY_FONT,
-    titleFont: STARTER_TITLE_FONT,
-    monoFont: STARTER_MONO_FONT,
+    bodyFont: { stackId: 'system-sans' },
+    titleFont: { stackId: 'system-serif' },
+    monoFont: { stackId: 'system-mono' },
     titleWeight: 'bold',
   },
   style: {
@@ -92,14 +87,12 @@ export const STARTER_THEME: Theme = {
 export function deriveColorPalette(
   seeds: ThemeSeedColors,
   partialColors: Partial<ThemeColorPalette> = {},
-  opts: { contrast?: 'subtle' | 'balanced' | 'high' } = {},
+  opts: { contrast?: ContrastPreset } = {},
 ): ThemeColorPalette {
   const spread = opts.contrast === 'high' ? 0.22 : opts.contrast === 'subtle' ? 0.08 : 0.15;
 
   const primary = seeds.primary;
   const secondary = seeds.secondary ?? oklchSetChroma(oklchLighten(primary, 0.05), 0.5);
-  const accent = seeds.accent ?? oklchLighten(primary, spread);
-
   // Decide light vs dark surface from the explicit background, the seed background,
   // or default to dark.
   const bgSeed = partialColors.background ?? seeds.background;
@@ -107,10 +100,13 @@ export function deriveColorPalette(
   if (bgSeed) {
     background = bgSeed;
   } else {
-    // Pick a dark or light background that contrasts with primary
+    // Dark either way, and near-black under a light primary.
     background = relativeLuminance(primary) > 0.5 ? '#0a0a0a' : '#1a202c';
   }
   const isLightSurface = relativeLuminance(background) > 0.5;
+  // The accent moves away from the page, so a higher contrast sets it further off.
+  const accent =
+    seeds.accent ?? (isLightSurface ? oklchDarken(primary, spread) : oklchLighten(primary, spread));
 
   const backgroundLight =
     partialColors.backgroundLight ??
@@ -150,7 +146,7 @@ export function accentToColorScheme(accent: string): ThemeColorScheme {
   return { bg: scale.darker2, text: scale.lighter2, accent: scale.base };
 }
 
-/** Map a contrast preset to numeric spread used by `deriveColorPalette`. */
+/** How far `deriveColorPalette` moves the primary off the page to make the accent. */
 export type ContrastPreset = 'subtle' | 'balanced' | 'high';
 
 export interface CompileOptions {
@@ -179,35 +175,17 @@ export function compileTheme(partial: DeepPartial<Theme>, opts: CompileOptions =
   // Record which theme this was derived from so a customizer can re-inherit.
   if (opts.base && !merged.basedOn) merged.basedOn = opts.base.id;
 
-  // Step 1b: typography fonts are discriminated unions ({stackId} | {custom}),
-  // so deep-merge would leave stale keys from the starter when the partial
-  // switches form. Replace each font wholesale when explicitly provided.
-  const partialTypography = partial.typography;
-  if (partialTypography) {
-    if (partialTypography.titleFont !== undefined) {
-      merged.typography.titleFont = partialTypography.titleFont as FontFamily;
-    }
-    if (partialTypography.bodyFont !== undefined) {
-      merged.typography.bodyFont = partialTypography.bodyFont as FontFamily;
-    }
-    if (partialTypography.monoFont !== undefined) {
-      merged.typography.monoFont = partialTypography.monoFont as FontFamily;
-    }
-    if (partialTypography.captionFont !== undefined) {
-      merged.typography.captionFont = partialTypography.captionFont as FontFamily;
-    }
-  }
-
-  // Step 1c: colorSchemes is a map the user edits wholesale (add / remove
+  // Step 1b: colorSchemes is a map the user edits wholesale (add / remove
   // accents). Deep-merge can't delete keys, so replace it outright when the
-  // partial provides it — mirroring the font replacement above. This lets a
+  // partial provides it. This lets a
   // removed accent actually disappear rather than lingering from the base.
   if (partial.colorSchemes !== undefined) {
     merged.colorSchemes = partial.colorSchemes as Record<string, ThemeColorScheme>;
   }
 
-  // Step 2: derive missing color slots from seeds, if present
-  if (merged.seedColors) {
+  // Step 2: derive the color slots the partial leaves open from its seeds. Seeds
+  // that come from the base already made the colors merged above.
+  if (partial.seedColors && merged.seedColors) {
     const partialColors = (partial.colors ?? {}) as Partial<ThemeColorPalette>;
     merged.colors = deriveColorPalette(merged.seedColors, partialColors, {
       contrast: opts.contrast,

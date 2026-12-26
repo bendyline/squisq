@@ -184,9 +184,9 @@ function flatten(blocks: Block[], out: Block[] = []): Block[] {
 export interface MediaScheduleOptions {
   /**
    * Optional lookup of a media file's intrinsic duration in seconds (e.g.
-   * probed from the decoded file). When a clip has no authored out-point
-   * (`clipEnd`) and is not locked to its block, its scheduled end is capped at
-   * this natural length instead of filling to the block/document end — so an
+   * probed from the decoded file). When a clip is not locked to its block, its
+   * scheduled end is capped at this natural length instead of filling to its
+   * out-point (`clipEnd`) or the block/document end — so an
    * unlocked video plays for its own length and then goes inactive rather than
    * holding its last frame until the timeline ends.
    *
@@ -229,22 +229,19 @@ function clipLength(clip: MediaClip): number | null {
 
 /**
  * The clip's own played length (seconds) from an externally supplied intrinsic
- * media duration, measured past its in-point. Used to cap an UNLOCKED clip that
- * has no authored out-point to its natural length. Null when the clip is locked
- * (it fills its block by design), already pins an out-point (`clipEnd`), or no
- * usable duration is known. This value is only ever applied as an upper bound on
- * a clip's end, so it can pull the end earlier but never extend the timeline.
+ * media duration: from its in-point to its out-point, or to the end of the file
+ * when that comes first. Used to cap an UNLOCKED clip at its natural length.
+ * Null when the clip is locked (it fills its block by design) or no usable
+ * duration is known.
  */
 function intrinsicPlayedLength(
   clip: MediaClip,
   opts: MediaScheduleOptions | undefined,
 ): number | null {
-  if (clip.clipEnd != null || clip.lockToBlock === true) return null;
+  if (clip.lockToBlock === true) return null;
   const intrinsic = opts?.intrinsicDuration?.(clip);
   if (intrinsic == null || !Number.isFinite(intrinsic) || intrinsic <= 0) return null;
-  const played = clip.edits?.cuts?.length
-    ? clipTimeMap(clip, intrinsic).playedDuration
-    : intrinsic - (clip.clipStart ?? 0);
+  const played = clipTimeMap(clip, intrinsic).playedDuration;
   return played > 0 ? played : null;
 }
 
@@ -397,10 +394,6 @@ export function resolveMediaSchedule(doc: Doc, opts?: MediaScheduleOptions): Sch
       } else {
         end = len != null ? Math.min(start + len, blockEnd) : blockEnd;
       }
-      // An unlocked clip with no authored out-point must not hold past the
-      // media file's own length: cap the end at its natural duration when
-      // probed. Only ever pulls the end earlier — locked clips and authored
-      // out-points are untouched, so the timeline length is unchanged.
       const natLen = intrinsicPlayedLength(clip, opts);
       if (natLen != null) end = Math.min(end, start + natLen);
       emitClip(out, clip, start, end, 'block', block.id, opts);
@@ -411,8 +404,6 @@ export function resolveMediaSchedule(doc: Doc, opts?: MediaScheduleOptions): Sch
     const start = clip.startAt;
     const len = clipLength(clip);
     let end = len != null ? start + len : docEnd;
-    // Cap an unlocked, un-pinned document video to its own probed length so it
-    // stops at its natural end rather than spanning the whole timeline.
     const natLen = intrinsicPlayedLength(clip, opts);
     if (natLen != null) end = Math.min(end, start + natLen);
     emitClip(out, clip, start, end, 'document', undefined, opts);

@@ -13,22 +13,18 @@
  *    inside the range is a legal blank result, not #REF!), and row/col 0
  *    means "the whole row/column" — returned as a range so implicit
  *    intersection or an aggregate can consume it.
- *  - INDEX/OFFSET return RANGES (reference semantics), so `SUM(OFFSET(…))`
- *    and `A1:INDEX(…)`-style consumers keep working where supported.
+ *  - INDEX/OFFSET return RANGES (reference semantics), so `SUM(OFFSET(…))` works.
  */
 
 import { NA, REF_ERROR, VALUE_ERROR, isCalcError } from '../errors.js';
-import { compareValues, hasWildcard, wildcardToRegExp } from '../coerce.js';
-import {
-  RangeView,
-  isRangeView,
-  toScalar,
-  type CalcFunctionDef,
-  type EvalContext,
-} from '../evaluate.js';
+import { compareValues, wildcardToRegExp } from '../coerce.js';
+import type { Expr } from '../ast.js';
+import { RangeView, type CalcFunctionDef, type EvalContext } from '../evaluate.js';
+import { CalcParseError } from '../lexer.js';
 import { parseFormula } from '../parser.js';
 import type { CalcValue } from '../types.js';
 import {
+  argLogical,
   argNumber,
   argRange,
   argScalar,
@@ -37,8 +33,6 @@ import {
   isMissing,
   vectorOf,
 } from './helpers.js';
-
-type Def = CalcFunctionDef;
 
 function sameType(a: CalcValue, b: CalcValue): boolean {
   return typeof a === typeof b;
@@ -61,7 +55,7 @@ function matchScan(
 ): number {
   ctx.budget.charge(length);
   const wildcard =
-    matchType === 0 && typeof lookup === 'string' && (hasWildcard(lookup) || lookup.includes('~'))
+    matchType === 0 && typeof lookup === 'string' && /[*?~]/.test(lookup)
       ? wildcardToRegExp(lookup)
       : null;
 
@@ -98,7 +92,50 @@ function matchScan(
   return best;
 }
 
-export const lookupFunctions: Record<string, Def> = {
+function parseReference(text: string): Expr | null {
+  try {
+    return parseFormula(text);
+  } catch (err: unknown) {
+    if (err instanceof CalcParseError) return null;
+    throw err;
+  }
+}
+
+/**
+ * XLOOKUP's scan: exact (0), exact or next smaller (-1) or larger (1), or
+ * wildcard (2, the only mode where `*` and `?` are special), from the first or
+ * the last cell. The binary search modes only differ in speed, on sorted data.
+ * Returns a 0-based index or -1.
+ */
+function xmatchScan(
+  length: number,
+  get: (i: number) => CalcValue,
+  lookup: CalcValue,
+  matchMode: number,
+  fromEnd: boolean,
+  ctx: EvalContext,
+): number {
+  ctx.budget.charge(length);
+  const wildcard = matchMode === 2 && typeof lookup === 'string' ? wildcardToRegExp(lookup) : null;
+  let index = -1;
+  // "Next" is by VALUE, so the candidates are compared with each other.
+  let best: CalcValue = null;
+  for (let n = 0; n < length; n++) {
+    const i = fromEnd ? length - 1 - n : n;
+    const cell = get(i);
+    if (exactMatches(cell, lookup, wildcard)) return i;
+    if (matchMode !== -1 && matchMode !== 1) continue;
+    if (cell === null || !sameType(cell, lookup)) continue;
+    if (compareValues(cell, lookup) !== matchMode) continue;
+    if (best === null || compareValues(cell, best) === -matchMode) {
+      best = cell;
+      index = i;
+    }
+  }
+  return index;
+}
+
+export const lookupFunctions: Record<string, CalcFunctionDef> = {
   MATCH: {
     minArgs: 2,
     maxArgs: 3,
@@ -109,10 +146,10 @@ export const lookupFunctions: Record<string, Def> = {
       if (isCalcError(view)) return view;
       const vector = vectorOf(view);
       if (!vector) return NA;
-      const matchType = isMissing(args[2]) ? 1 : argNumber(args[2]!, ctx);
+      const matchType = args[2] ? argNumber(args[2], ctx) : 1;
       if (isCalcError(matchType)) return matchType;
       const length = effectiveVectorLength(view);
-      const index = matchScan(length, vector.get, lookup, Math.sign(matchType), ctx);
+      const index = matchScan(length, vector, lookup, Math.sign(matchType), ctx);
       return index < 0 ? NA : index + 1;
     },
   },
@@ -126,7 +163,7 @@ export const lookupFunctions: Record<string, Def> = {
 
       const rowArg = isMissing(args[1]) ? null : argNumber(args[1]!, ctx);
       if (rowArg !== null && isCalcError(rowArg)) return rowArg;
-      const colArg = args.length < 3 || isMissing(args[2]) ? null : argNumber(args[2]!, ctx);
+      const colArg = isMissing(args[2]) ? null : argNumber(args[2]!, ctx);
       if (colArg !== null && isCalcError(colArg)) return colArg;
       // 4th arg (area number) accepted but only single-area refs exist here.
 
@@ -193,7 +230,8 @@ export const lookupFunctions: Record<string, Def> = {
       const col = Math.trunc(colIndex);
       if (col < 1) return VALUE_ERROR;
       if (col > view.cols) return REF_ERROR;
-      const approximate = isMissing(args[3]) ? true : argScalar(args[3]!, ctx) !== false;
+      const approximate = args[3] ? argLogical(args[3], ctx) : true;
+      if (isCalcError(approximate)) return approximate;
       const length = view.effectiveRows;
       const index = matchScan(length, (i) => view.get(i, 0), lookup, approximate ? 1 : 0, ctx);
       return index < 0 ? NA : view.get(index, col - 1);
@@ -213,7 +251,8 @@ export const lookupFunctions: Record<string, Def> = {
       const row = Math.trunc(rowIndex);
       if (row < 1) return VALUE_ERROR;
       if (row > view.rows) return REF_ERROR;
-      const approximate = isMissing(args[3]) ? true : argScalar(args[3]!, ctx) !== false;
+      const approximate = args[3] ? argLogical(args[3], ctx) : true;
+      if (isCalcError(approximate)) return approximate;
       const length = view.effectiveCols;
       const index = matchScan(length, (i) => view.get(0, i), lookup, approximate ? 1 : 0, ctx);
       return index < 0 ? NA : view.get(row - 1, index);
@@ -230,14 +269,14 @@ export const lookupFunctions: Record<string, Def> = {
       if (isCalcError(view)) return view;
       const vector = vectorOf(view);
       if (!vector) return NA; // array form not supported
-      const index = matchScan(effectiveVectorLength(view), vector.get, lookup, 1, ctx);
+      const index = matchScan(effectiveVectorLength(view), vector, lookup, 1, ctx);
       if (index < 0) return NA;
-      if (isMissing(args[2])) return vector.get(index);
+      if (isMissing(args[2])) return vector(index);
       const resultView = argRange(args[2]!, ctx);
       if (isCalcError(resultView)) return resultView;
       const resultVector = vectorOf(resultView);
       if (!resultVector) return NA;
-      return resultVector.get(index);
+      return resultVector(index);
     },
   },
 
@@ -254,53 +293,28 @@ export const lookupFunctions: Record<string, Def> = {
       const lookupVector = vectorOf(lookupView);
       const returnVector = vectorOf(returnView);
       if (!lookupVector || !returnVector) return VALUE_ERROR;
-      const matchMode = args.length > 4 && !isMissing(args[4]) ? argNumber(args[4]!, ctx) : 0;
-      if (isCalcError(matchMode)) return matchMode;
-
-      const length = effectiveVectorLength(lookupView);
-      let index = -1;
-      if (matchMode === 2) {
-        const wildcard = typeof lookup === 'string' ? wildcardToRegExp(lookup) : null;
-        ctx.budget.charge(length);
-        for (let i = 0; i < length; i++) {
-          if (exactMatches(lookupVector.get(i), lookup, wildcard)) {
-            index = i;
-            break;
-          }
-        }
-      } else if (matchMode === 0) {
-        index = matchScan(length, lookupVector.get, lookup, 0, ctx);
-      } else {
-        // -1: exact or next smaller; 1: exact or next larger. "Next" is by
-        // VALUE, so the best candidate is tracked by comparing candidates
-        // against each other, not by the sign of one comparison.
-        ctx.budget.charge(length);
-        let best: CalcValue = null;
-        for (let i = 0; i < length; i++) {
-          const cell = lookupVector.get(i);
-          if (cell === null || isCalcError(cell) || !sameType(cell, lookup)) continue;
-          const cmp = compareValues(cell, lookup);
-          if (isCalcError(cmp)) continue;
-          if (cmp === 0) {
-            index = i;
-            break;
-          }
-          const eligible = matchMode < 0 ? cmp < 0 : cmp > 0;
-          if (!eligible) continue;
-          const better =
-            best === null ||
-            (matchMode < 0 ? compareValues(cell, best) === 1 : compareValues(cell, best) === -1);
-          if (better) {
-            best = cell;
-            index = i;
-          }
-        }
+      if (lookupView.rows !== returnView.rows || lookupView.cols !== returnView.cols) {
+        return VALUE_ERROR;
       }
+      const matchArg = isMissing(args[4]) ? 0 : argNumber(args[4]!, ctx);
+      if (isCalcError(matchArg)) return matchArg;
+      const searchArg = isMissing(args[5]) ? 1 : argNumber(args[5]!, ctx);
+      if (isCalcError(searchArg)) return searchArg;
+      const matchMode = Math.floor(matchArg);
+      const searchMode = Math.floor(searchArg);
+      if (![-1, 0, 1, 2].includes(matchMode)) return VALUE_ERROR;
+      if (![-2, -1, 1, 2].includes(searchMode)) return VALUE_ERROR;
 
-      if (index < 0) {
-        return args.length > 3 && !isMissing(args[3]) ? argScalar(args[3]!, ctx) : NA;
-      }
-      return returnVector.get(index);
+      const index = xmatchScan(
+        effectiveVectorLength(lookupView),
+        lookupVector,
+        lookup,
+        matchMode,
+        searchMode < 0,
+        ctx,
+      );
+      if (index < 0) return isMissing(args[3]) ? NA : argScalar(args[3]!, ctx);
+      return returnVector(index);
     },
   },
 
@@ -354,19 +368,16 @@ export const lookupFunctions: Record<string, Def> = {
       const text = argText(args[0]!, ctx);
       if (isCalcError(text)) return text;
       // R1C1 mode (2nd arg FALSE) is not supported.
-      if (!isMissing(args[1])) {
-        const a1Mode = argScalar(args[1]!, ctx);
-        if (a1Mode === false) return REF_ERROR;
+      const a1Mode = args[1] ? argLogical(args[1], ctx) : true;
+      if (isCalcError(a1Mode)) return a1Mode;
+      if (!a1Mode) return REF_ERROR;
+      let target = parseReference(text);
+      if (target?.type === 'name') {
+        const source = ctx.definedName(target.name);
+        target = source === undefined ? null : ctx.parseSubFormula(source);
       }
-      let parsed;
-      try {
-        parsed = parseFormula(text);
-      } catch {
-        return REF_ERROR;
-      }
-      if (parsed.type !== 'ref' && parsed.type !== 'range') return REF_ERROR;
-      const result = ctx.evaluate(parsed);
-      return isRangeView(result) || isCalcError(result) ? result : REF_ERROR;
+      if (target?.type !== 'ref' && target?.type !== 'range') return REF_ERROR;
+      return ctx.evaluate(target);
     },
   },
 
@@ -374,7 +385,7 @@ export const lookupFunctions: Record<string, Def> = {
     minArgs: 0,
     maxArgs: 1,
     fn: (args, ctx) => {
-      if (args.length === 0 || isMissing(args[0])) return ctx.currentRow + 1;
+      if (isMissing(args[0])) return ctx.currentRow + 1;
       const view = argRange(args[0]!, ctx);
       if (isCalcError(view)) return view;
       return view.startRow + 1;
@@ -384,7 +395,7 @@ export const lookupFunctions: Record<string, Def> = {
     minArgs: 0,
     maxArgs: 1,
     fn: (args, ctx) => {
-      if (args.length === 0 || isMissing(args[0])) return ctx.currentCol + 1;
+      if (isMissing(args[0])) return ctx.currentCol + 1;
       const view = argRange(args[0]!, ctx);
       if (isCalcError(view)) return view;
       return view.startCol + 1;
@@ -413,11 +424,7 @@ export const lookupFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       // The cell VALUE is the friendly name (or the link itself) — the
       // link behavior is presentation, not calculation.
-      if (args.length > 1 && !isMissing(args[1])) return argScalar(args[1]!, ctx);
-      return argScalar(args[0]!, ctx);
+      return argScalar(args[1] ?? args[0]!, ctx);
     },
   },
 };
-
-/** Used by evaluate.ts for scalar collapse — re-exported for tests. */
-export { toScalar };

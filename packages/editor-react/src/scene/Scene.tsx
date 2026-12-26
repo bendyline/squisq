@@ -3,13 +3,13 @@
  *
  * Owns the viewport (pan/zoom), the selection state, and the active
  * tool. Tools are plain `SceneTool` objects that respond to pointer/
- * keyboard events via the `SceneToolContext` the Scene constructs each
- * render. Adapters (DiagramAdapter, LayoutAdapter, DrawingAdapter) sit
- * outside the Scene and translate `SceneCommand`s into domain edits
- * (markdown attrs, Tiptap mutations, etc).
+ * keyboard events via the `SceneToolContext` the Scene constructs. Hosts
+ * (DiagramCanvas, LayoutAdapter, DrawingAdapter) sit outside the Scene and
+ * translate `SceneCommand`s into domain edits (markdown attrs, Tiptap
+ * mutations, etc).
  *
  * The Scene is deliberately small — most of the logic lives in the hooks
- * (pan/zoom, hit-test, selection) and the tools (interaction rules).
+ * (pan/zoom, hit-test) and the tools (interaction rules).
  */
 
 import {
@@ -22,10 +22,10 @@ import {
   type ReactNode,
 } from 'react';
 import type { Layer } from '@bendyline/squisq/schemas';
-import type { SceneCommand, SceneEdge } from './commands/SceneCommand';
+import type { SceneCommand } from './commands/SceneCommand';
 import type { SceneInteractionState, SceneTool, SceneToolContext } from './tools/SceneTool';
 import { useScenePanZoom } from './hooks/useScenePanZoom';
-import { useSceneSelection } from './hooks/useSceneSelection';
+import { useZoomWheel } from './hooks/useZoomWheel';
 import { useSceneHitTest, layerBounds, type HitTestable } from './hooks/useSceneHitTest';
 import { SceneViewport } from './SceneViewport';
 import { SceneSelection, type ResizeCorner } from './SceneSelection';
@@ -41,31 +41,26 @@ export interface SceneProps {
   viewport: { width: number; height: number };
   /** Layers, back-to-front. Identity changes trigger re-render. */
   layers: readonly Layer[];
-  /** Optional edges (diagram mode). Rendered as PathLayer-style curves. */
-  edges?: readonly SceneEdge[];
-  /** Ordered list of available tools. The first is active by default. */
+  /** Available tools. The first is active when `activeToolId` names none of them. */
   tools: readonly SceneTool[];
-  /** Override the active tool id. Falls back to `tools[0].id`. */
-  activeToolId?: string;
-  /** Called when the user picks a different tool from the built-in toolbar. */
-  onActiveToolIdChange?: (id: string) => void;
+  activeToolId: string;
+  /** Called when a shortcut or a tool switches to another tool. */
+  onActiveToolIdChange: (id: string) => void;
   /** Called when a tool issues a command. */
   onCommand: (cmd: SceneCommand) => void;
   /** Called when the layer selection changes (lets a host drive a properties panel). */
   onSelectionChange?: (selectedIds: ReadonlySet<string>) => void;
+  /**
+   * Change this to clear the selection. A host does so when its own control
+   * deletes the selected layers: a survivor may take over one of their ids.
+   */
+  selectionEpoch?: number;
   /**
    * Optional renderer for non-Layer content (e.g. diagram edges, in-flight
    * connection preview). Receives the same SceneToolContext the tools do.
    * Rendered behind the layer pass so edges sit below cards.
    */
   renderExtras?: (ctx: SceneToolContext) => ReactNode;
-  /**
-   * Optional override for how individual layers render. Defaults to the
-   * SSR-identical `RenderLayer` from `packages/react/src/layers/`. Hosts
-   * that want bespoke per-layer decoration (custom diagram card shells,
-   * inline editing affordances) can replace this.
-   */
-  renderLayer?: (layer: Layer, viewport: { width: number; height: number }) => ReactNode;
   /**
    * Optional follower relationship — given a layer id, return the id of
    * the layer it "follows" (or null when independent). A follower
@@ -81,8 +76,6 @@ export interface SceneProps {
   onToggleMaximize?: () => void;
   /** Show the shared diagram zoom and fit controls. */
   showViewControls?: boolean;
-  /** Render the built-in toolbar (Select / Connect / etc.). Default true. */
-  showToolbar?: boolean;
   /**
    * Enables the shared inline text editor. When provided, double-clicking a
    * (resolvable) layer opens a Tiptap overlay over it. The host supplies
@@ -99,43 +92,32 @@ export interface SceneProps {
   onDrop?: (e: React.DragEvent<SVGSVGElement>, point: { x: number; y: number }) => void;
 }
 
+/** How far beside a thin line a press still lands on it. */
+const HIT_REACH_PX = 6;
+
 export function Scene(props: SceneProps) {
   const {
     viewport,
     layers,
-    edges = [],
     tools,
-    activeToolId: controlledActiveId,
-    onActiveToolIdChange,
+    activeToolId: activeId,
+    onActiveToolIdChange: setActiveTool,
     onCommand,
     onSelectionChange,
+    selectionEpoch,
     renderExtras,
-    renderLayer,
     layerFollows,
     showMaximize,
     maximized,
     onToggleMaximize,
     showViewControls = false,
-    showToolbar = true,
     textEditing,
     onDrop,
   } = props;
 
-  const layerRenderer = renderLayer ?? defaultRenderLayer;
-
   // Inline text editing (double-click a layer → Tiptap overlay).
   const textEdit = useSceneTextEditing(textEditing);
 
-  // ── Tool state ──────────────────────────────────────────────
-  const [internalActiveId, setInternalActiveId] = useState<string>(tools[0]?.id ?? 'select');
-  const activeId = controlledActiveId ?? internalActiveId;
-  const setActiveTool = useCallback(
-    (id: string) => {
-      if (onActiveToolIdChange) onActiveToolIdChange(id);
-      else setInternalActiveId(id);
-    },
-    [onActiveToolIdChange],
-  );
   const activeTool = useMemo(
     () => tools.find((t) => t.id === activeId) ?? tools[0],
     [tools, activeId],
@@ -145,8 +127,7 @@ export function Scene(props: SceneProps) {
   const panZoom = useScenePanZoom();
   const { fitBox, zoomAt } = panZoom;
   const [viewMode, setViewMode] = useState<'fit' | 'manual'>('fit');
-  const selection = useSceneSelection();
-  const setSceneSelection = selection.setSelection;
+  const [selection, setSceneSelection] = useState<ReadonlySet<string>>(() => new Set());
   const { hit } = useSceneHitTest();
   const interaction = useRef<SceneInteractionState>({}).current;
 
@@ -159,8 +140,15 @@ export function Scene(props: SceneProps) {
       setSceneSelection(next);
       onSelectionChange?.(next);
     },
-    [setSceneSelection, onSelectionChange],
+    [onSelectionChange],
   );
+
+  const seenEpoch = useRef(selectionEpoch);
+  useLayoutEffect(() => {
+    if (seenEpoch.current === selectionEpoch) return;
+    seenEpoch.current = selectionEpoch;
+    setSelection([]);
+  }, [selectionEpoch, setSelection]);
 
   // ── Hit-test cache ──────────────────────────────────────────
   const hitItems: HitTestable[] = useMemo(() => {
@@ -168,37 +156,31 @@ export function Scene(props: SceneProps) {
     for (const layer of layers) {
       const bounds = layerBounds(layer, viewport);
       if (!bounds) continue;
-      out.push({ id: layer.id, layer, bounds });
+      out.push({ id: layer.id, bounds });
     }
     return out;
   }, [layers, viewport]);
 
-  // ── Tool context (rebuilt every render — cheap, no allocations in hot path) ──
+  // ── Tool context ────────────────────────────────────────────
   const ctx: SceneToolContext = useMemo(
     () => ({
       interaction,
-      viewport,
       transform: panZoom.transform,
-      layers,
-      edges,
-      selection: selection.selection,
+      selection,
       hitItems,
       screenToViewport: panZoom.screenToViewport,
       viewportToScreen: panZoom.viewportToScreen,
-      hit: (p) => hit(p, hitItems),
+      hit: (p) => hit(p, hitItems, HIT_REACH_PX / panZoom.transform.scale),
       setSelection,
       dispatch: onCommand,
       setActiveTool,
       beginTextEdit: textEdit.begin,
     }),
     [
-      viewport,
       panZoom.transform,
       panZoom.screenToViewport,
       panZoom.viewportToScreen,
-      layers,
-      edges,
-      selection.selection,
+      selection,
       setSelection,
       hitItems,
       hit,
@@ -218,25 +200,13 @@ export function Scene(props: SceneProps) {
   const isPanning = useRef(false);
   const panLast = useRef<{ x: number; y: number } | null>(null);
 
-  const handleWheel = useCallback(
-    (e: React.WheelEvent<SVGSVGElement>) => {
-      // A plain mouse wheel must scroll the PAGE — the canvas is embedded in a
-      // scrolling document, so hijacking the wheel to zoom (which makes shapes
-      // appear to grow/shrink under the cursor) is surprising. Only zoom on an
-      // explicit zoom gesture: Ctrl/Cmd + wheel, which is also what a trackpad
-      // pinch emits. Otherwise let the event bubble so the page scrolls.
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const rect = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      // Negative deltaY = wheel up = zoom in.
-      const factor = Math.exp(-e.deltaY * 0.0015);
-      setViewMode('manual');
-      panZoom.zoomAt(factor, sx, sy);
-    },
-    [panZoom],
-  );
+  useZoomWheel(containerRef, (e) => {
+    const rect = (e.currentTarget as Element).getBoundingClientRect();
+    // Negative deltaY = wheel up = zoom in.
+    const factor = Math.exp(-e.deltaY * 0.0015);
+    setViewMode('manual');
+    zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
+  });
 
   // Gesture state belongs to this Scene instance and lives outside React's
   // render cycle. Bump `dragTick` while a pointer gesture is active so its
@@ -248,10 +218,9 @@ export function Scene(props: SceneProps) {
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       // Focus the SVG so it can receive keyboard events (Delete, Escape,
-      // tool shortcuts). preventDefault on focus loss is what makes the
-      // ProseMirror parent NOT steal focus back mid-gesture.
+      // tool shortcuts).
       (e.currentTarget as SVGSVGElement).focus({ preventScroll: true });
-      // Middle-button or space-modified drag → pan, regardless of tool.
+      // Middle-button or Alt-modified drag → pan, regardless of tool.
       if (e.button === 1 || (e.button === 0 && e.altKey)) {
         setViewMode('manual');
         isPanning.current = true;
@@ -267,6 +236,20 @@ export function Scene(props: SceneProps) {
     [activeTool, bumpTick],
   );
 
+  const handlePointerCancel = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      pointerActive.current = false;
+      isPanning.current = false;
+      panLast.current = null;
+      interaction.selectDrag = undefined;
+      interaction.connect = undefined;
+      activeTool?.onPointerCancel?.();
+      (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
+      bumpTick();
+    },
+    [interaction, activeTool, bumpTick],
+  );
+
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (isPanning.current && panLast.current) {
@@ -276,10 +259,12 @@ export function Scene(props: SceneProps) {
         panZoom.panBy(dx, dy);
         return;
       }
+      // A press that is not captured can be released outside, unseen.
+      if (pointerActive.current && e.buttons === 0) handlePointerCancel(e);
       activeTool?.onPointerMove?.(e, ctxRef.current);
       if (pointerActive.current) bumpTick();
     },
-    [activeTool, panZoom, bumpTick],
+    [activeTool, panZoom, bumpTick, handlePointerCancel],
   );
 
   const handlePointerUp = useCallback(
@@ -296,19 +281,6 @@ export function Scene(props: SceneProps) {
       bumpTick();
     },
     [activeTool, bumpTick],
-  );
-
-  const handlePointerCancel = useCallback(
-    (e: React.PointerEvent<SVGSVGElement>) => {
-      pointerActive.current = false;
-      isPanning.current = false;
-      panLast.current = null;
-      interaction.selectDrag = undefined;
-      interaction.connect = undefined;
-      (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
-      bumpTick();
-    },
-    [interaction, bumpTick],
   );
 
   useEffect(
@@ -451,9 +423,9 @@ export function Scene(props: SceneProps) {
   // OR if it follows a directly-selected layer via `layerFollows`.
   const wrapperFor = (layer: Layer): { transform?: string } => {
     const followsId = layerFollows?.(layer.id) ?? null;
-    const ownerId = selection.selection.has(layer.id)
+    const ownerId = selection.has(layer.id)
       ? layer.id
-      : followsId && selection.selection.has(followsId)
+      : followsId && selection.has(followsId)
         ? followsId
         : null;
     if (!ownerId) return {};
@@ -496,9 +468,11 @@ export function Scene(props: SceneProps) {
     };
   };
 
-  const handleHandlePointerDown = (e: React.PointerEvent<SVGElement>, corner: ResizeCorner) => {
-    const id = selection.selection.values().next().value as string | undefined;
-    if (!id) return;
+  const handleHandlePointerDown = (
+    e: React.PointerEvent<SVGElement>,
+    corner: ResizeCorner,
+    id: string,
+  ) => {
     const bounds = hitItems.find((it) => it.id === id)?.bounds;
     if (!bounds) return;
     const root = containerRef.current;
@@ -518,14 +492,12 @@ export function Scene(props: SceneProps) {
 
   return (
     <div className="squisq-scene-root">
-      {showToolbar && <SceneToolbar tools={tools} activeId={activeId} onSelect={setActiveTool} />}
       <SceneViewport
         ref={containerRef}
         width={containerSize?.width ?? viewport.width}
         height={containerSize?.height ?? viewport.height}
         transform={panZoom.transform}
         cursor={activeTool?.cursor}
-        onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -548,7 +520,7 @@ export function Scene(props: SceneProps) {
           if (resizedText) {
             return (
               <g key={layer.id} className={layerClassName} data-layer-id={layer.id}>
-                {layerRenderer(resizedText, viewport)}
+                <RenderLayer layer={resizedText} viewport={viewport} />
               </g>
             );
           }
@@ -559,17 +531,17 @@ export function Scene(props: SceneProps) {
               data-layer-id={layer.id}
               {...wrapperFor(layer)}
             >
-              {layerRenderer(layer, viewport)}
+              <RenderLayer layer={layer} viewport={viewport} />
             </g>
           );
         })}
         <SceneSelection
-          selection={selection.selection}
+          selection={selection}
           hitItems={hitItems}
+          scale={panZoom.transform.scale}
           liveOffset={liveOffset}
           liveResize={liveResize}
           onHandlePointerDown={showSelectionHandles ? handleHandlePointerDown : undefined}
-          showHandles={showSelectionHandles}
         />
         {activeTool?.renderOverlay?.(ctx)}
       </SceneViewport>
@@ -612,40 +584,6 @@ export function Scene(props: SceneProps) {
             />
           );
         })()}
-    </div>
-  );
-}
-
-function defaultRenderLayer(layer: Layer, viewport: { width: number; height: number }): ReactNode {
-  return <RenderLayer layer={layer} viewport={viewport} />;
-}
-
-// ── Toolbar ────────────────────────────────────────────────────
-
-function SceneToolbar({
-  tools,
-  activeId,
-  onSelect,
-}: {
-  tools: readonly SceneTool[];
-  activeId: string;
-  onSelect: (id: string) => void;
-}) {
-  if (tools.length <= 1) return null;
-  return (
-    <div className="squisq-scene-toolbar" role="toolbar" aria-label="Scene tools">
-      {tools.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          className={`squisq-scene-tool${activeId === t.id ? ' squisq-scene-tool--active' : ''}`}
-          onClick={() => onSelect(t.id)}
-          title={t.shortcut ? `${t.label} (${t.shortcut.toUpperCase()})` : t.label}
-          aria-pressed={activeId === t.id}
-        >
-          {t.icon ?? <span className="squisq-scene-tool-label">{t.label}</span>}
-        </button>
-      ))}
     </div>
   );
 }

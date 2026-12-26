@@ -73,7 +73,6 @@ interface Model {
   edgeWidth: number[];
   edgeTone: GraphTone[];
   indexOf: Map<string, number>;
-  edgeIndexOf: Map<string, number>;
   incident: number[][];
   successors: number[][];
   predecessors: number[][];
@@ -96,10 +95,6 @@ function buildModel(
   const indexOf = new Map<string, number>();
   layout.nodes.forEach((n, i) => {
     if (!indexOf.has(n.id)) indexOf.set(n.id, i);
-  });
-  const edgeIndexOf = new Map<string, number>();
-  layout.edges.forEach((e, i) => {
-    if (!edgeIndexOf.has(e.id)) edgeIndexOf.set(e.id, i);
   });
 
   const m = GRAPH_NODE_METRICS;
@@ -187,7 +182,6 @@ function buildModel(
     edgeWidth,
     edgeTone,
     indexOf,
-    edgeIndexOf,
     incident,
     successors,
     predecessors,
@@ -455,7 +449,8 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
     const [announcement, setAnnouncement] = useState('');
     const [ownSelection, setOwnSelection] = useState<string[]>([]);
     const selection = selectedIds ?? ownSelection;
-    const followIndex = useRef(0);
+    /** Where `]` and `[` go next from each node, for as long as only they move the selection. */
+    const follow = useRef({ at: '', next: new Map<string, number>() });
 
     useLayoutEffect(() => {
       const el = rootRef.current;
@@ -647,6 +642,22 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
       };
     };
 
+    const onPointerCancel = (e: ReactPointerEvent<SVGSVGElement>) => {
+      if (drag.current?.pointer !== e.pointerId) return;
+      drag.current = null;
+      setPanning(false);
+    };
+
+    const changeHover = (next: number | null) => {
+      if (next === hover) return;
+      setHover(next);
+      onHoverChange?.(next === null ? null : model.layout.nodes[next]!.id);
+    };
+
+    /** Whether a node's toggle is drawn open: a container is, unless it says otherwise. */
+    const isOpen = (i: number): boolean =>
+      model.nodeView[i]?.expanded ?? model.layout.nodes[i]!.container;
+
     const onPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
       const d = drag.current;
       if (!d || d.pointer !== e.pointerId) return;
@@ -656,7 +667,7 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
       if (!d.moved) {
         d.moved = true;
         setPanning(true);
-        setHover(null);
+        changeHover(null);
         // Captured only now: capturing on press would retarget the click and
         // double-click that follow a press without a drag to the canvas.
         try {
@@ -681,7 +692,7 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
         const view = model.nodeView[hit.i];
         if (hit.toggle && view?.expandable) {
           keepInPlace(id);
-          onContainerToggle?.(id, !view.expanded);
+          onContainerToggle?.(id, !isOpen(hit.i));
           return;
         }
         if (d.additive) {
@@ -708,17 +719,10 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
     const onPointerOver = (e: ReactPointerEvent<SVGSVGElement>) => {
       if (drag.current?.moved) return;
       const hit = hitTest(e.target);
-      const next = hit.kind === 'node' && !model.layout.nodes[hit.i]?.container ? hit.i : null;
-      if (next === hover) return;
-      setHover(next);
-      onHoverChange?.(next === null ? null : model.layout.nodes[next]!.id);
+      changeHover(hit.kind === 'node' && !model.layout.nodes[hit.i]?.container ? hit.i : null);
     };
 
-    const onPointerLeave = () => {
-      if (hover === null) return;
-      setHover(null);
-      onHoverChange?.(null);
-    };
+    const onPointerLeave = () => changeHover(null);
 
     const selectedIndex = (): number | null => {
       const id = selection[selection.length - 1];
@@ -767,6 +771,10 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
 
     const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
       if (e.target !== e.currentTarget) return;
+      // Other shortcuts are the browser's. Many keyboards type ] and [ with AltGr or Option.
+      const typed =
+        e.getModifierState('AltGraph') || (!e.ctrlKey && (e.key === ']' || e.key === '['));
+      if (e.metaKey || ((e.ctrlKey || e.altKey) && !typed)) return;
       const arrows: Record<string, [number, number]> = {
         ArrowLeft: [-1, 0],
         ArrowRight: [1, 0],
@@ -788,7 +796,14 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
           const list = e.key === ']' ? model.successors[current]! : model.predecessors[current]!;
           if (list.length === 0) return;
           e.preventDefault();
-          choose(list[followIndex.current++ % list.length]!);
+          const { at, next } = follow.current;
+          const from = model.layout.nodes[current]!.id;
+          if (at !== from) next.clear();
+          const turn = next.get(e.key + from) ?? 0;
+          next.set(e.key + from, turn + 1);
+          const to = list[turn % list.length]!;
+          follow.current.at = model.layout.nodes[to]!.id;
+          choose(to);
           return;
         }
         case 'Enter':
@@ -802,7 +817,7 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
           if (current !== null && view?.expandable) {
             e.preventDefault();
             keepInPlace(model.layout.nodes[current]!.id);
-            onContainerToggle?.(model.layout.nodes[current]!.id, !view.expanded);
+            onContainerToggle?.(model.layout.nodes[current]!.id, !isOpen(current));
           }
           return;
         }
@@ -826,8 +841,6 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
           e.preventDefault();
           zoomBy(0.8);
           return;
-        default:
-          followIndex.current = 0;
       }
     };
 
@@ -928,7 +941,7 @@ export const DiagramViewer = forwardRef<DiagramViewerHandle, DiagramViewerProps>
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerCancel={onPointerCancel}
           onPointerOver={onPointerOver}
           onPointerLeave={onPointerLeave}
           onDoubleClick={onDoubleClick}

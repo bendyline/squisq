@@ -16,11 +16,13 @@
  */
 
 import { mkdir } from 'node:fs/promises';
-import { dirname, basename, extname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { Option, type Command } from 'commander';
 import { BUILTIN_FORMAT_IDS, ConversionError } from '@bendyline/squisq-formats';
 import type { ConvertSource, FormatId } from '@bendyline/squisq-formats';
-import { readInput } from '../util/readInput.js';
+import { fileWarnings } from '../util/inputDiagnostics.js';
+import { docForRender, inputBaseName, readInput } from '../util/readInput.js';
+import type { ReadInputResult } from '../util/readInput.js';
 import { createCliRegistry } from '../registry.js';
 import { convert } from '../api.js';
 import { assertValidThemeId, assertValidTransformStyle } from '../util/applyTransformPipeline.js';
@@ -45,9 +47,8 @@ const DEFAULT_FORMATS: readonly FormatId[] = [
   'dbk',
 ];
 
-function isValidFormat(id: string): boolean {
-  return VALID_FORMATS.includes(id);
-}
+/** Formats drawn from the Doc in a browser rather than written from Markdown. */
+const RENDERED_FORMATS: ReadonlySet<FormatId> = new Set<FormatId>(['mp4', 'gif', 'png']);
 
 /**
  * Parse `--formats`, rejecting any unknown id.
@@ -66,7 +67,7 @@ function parseFormats(value: string): FormatId[] {
     throw new Error(`No formats specified. Valid: ${VALID_FORMATS.join(', ')}`);
   }
 
-  const unknown = requested.filter((r) => !isValidFormat(r));
+  const unknown = requested.filter((r) => !VALID_FORMATS.includes(r));
   if (unknown.length > 0) {
     const hints = unknown
       .map((id) => {
@@ -88,7 +89,7 @@ function parseFormats(value: string): FormatId[] {
     );
   }
 
-  return requested as FormatId[];
+  return requested;
 }
 
 /** Infer a target format id from an explicit output file path's extension. */
@@ -195,19 +196,8 @@ export function registerConvertCommand(program: Command): void {
 
 /** Resolve the set of target formats from the mutually-exclusive flags. */
 function resolveFormats(opts: ConvertOpts): FormatId[] {
-  const hasOutput = Boolean(opts.output);
-  const hasFormatSelection = Boolean(opts.formats);
-
-  if (hasOutput && hasFormatSelection) {
-    throw new Error('--output is a single-file destination and cannot be combined with --formats.');
-  }
-
-  if (hasOutput) {
-    return [formatFromOutputPath(opts.output!)];
-  }
-  if (opts.formats) {
-    return parseFormats(opts.formats);
-  }
+  if (opts.output) return [formatFromOutputPath(opts.output)];
+  if (opts.formats) return parseFormats(opts.formats);
   return [...DEFAULT_FORMATS];
 }
 
@@ -235,15 +225,31 @@ function predictOutputPath(
   );
 }
 
+/**
+ * What `convert()` reads for one target format. A document format takes the
+ * Markdown, so the auto-template option applies. A rendered format draws the
+ * Doc itself, so it takes the one that already holds the narration and data
+ * tables found beside the document.
+ */
+export async function conversionSource(
+  format: FormatId,
+  input: ReadInputResult,
+  opts: Pick<ConvertOpts, 'autoTemplates'>,
+  baseName: string,
+): Promise<ConvertSource> {
+  const { container, markdownDoc } = input;
+  return markdownDoc && !RENDERED_FORMATS.has(format)
+    ? { kind: 'markdown', markdown: markdownDoc, container, baseName }
+    : { kind: 'doc', doc: await docForRender(input, opts), container, baseName };
+}
+
 async function runConvert(inputPath: string, opts: ConvertOpts): Promise<void> {
   const resolvedInput = resolve(inputPath);
 
   const formats = resolveFormats(opts);
 
   // Base filename (used for suggested output names in multi-format mode).
-  const inputBasename = basename(resolvedInput);
-  const inputExt = extname(inputBasename);
-  const baseName = inputExt ? inputBasename.slice(0, -inputExt.length) : inputBasename;
+  const baseName = await inputBaseName(resolvedInput);
 
   // Refuse to clobber before doing any work: converting seven formats and then
   // failing on the last one would already have destroyed the first six.
@@ -271,31 +277,30 @@ async function runConvert(inputPath: string, opts: ConvertOpts): Promise<void> {
     await assertValidThemeId(opts.theme, result);
   }
 
-  // Build the convert() source once: prefer the markdown shape (so auto-
-  // templating options apply), else the pre-built Doc.
-  const source: ConvertSource = result.markdownDoc
-    ? {
-        kind: 'markdown',
-        markdown: result.markdownDoc,
-        container: result.container,
-        baseName,
-      }
-    : { kind: 'doc', doc: result.doc, container: result.container, baseName };
-
   if (opts.transform) {
     console.error(`  Applying transform: ${opts.transform}`);
   }
+
+  // The document formats name unreadable data tables themselves.
+  const data = formats.some((format) => RENDERED_FORMATS.has(format));
+  for (const warning of await fileWarnings(result, { data })) {
+    console.error(`  ⚠ ${warning}`);
+  }
+
+  const ownTitle = (result.markdownDoc ?? result.doc).frontmatter?.title;
+  const title = typeof ownTitle === 'string' && ownTitle.trim() ? ownTitle.trim() : baseName;
 
   for (const format of formats) {
     const formatOptions =
       (format === 'mp4' || format === 'gif') && opts.animations !== undefined
         ? { [format]: { animationsEnabled: opts.animations } }
         : undefined;
+    const source = await conversionSource(format, result, opts, baseName);
     const conversion = await convert(source, format, {
       themeId: opts.theme,
       transformStyle: opts.transform,
       autoTemplates: opts.autoTemplates,
-      title: baseName,
+      title,
       formatOptions,
     });
 

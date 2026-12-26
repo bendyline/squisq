@@ -39,6 +39,41 @@ describe('sampleGreatCircle', () => {
   });
 });
 
+describe('sampleGreatCircle between opposite points', () => {
+  it.each([
+    [
+      { lat: 10, lng: 20 },
+      { lat: -10, lng: -160 },
+    ],
+    [
+      { lat: 47.6, lng: -122.3 },
+      { lat: -47.6, lng: 57.7 },
+    ],
+    [
+      { lat: 0, lng: 0 },
+      { lat: 0, lng: 180 },
+    ],
+    [
+      { lat: 90, lng: 0 },
+      { lat: -90, lng: 0 },
+    ],
+    [
+      { lat: 10, lng: 20 },
+      { lat: -10.0001, lng: -160 },
+    ],
+  ])('spaces the points of one great circle evenly: %o to %o', (from, to) => {
+    const points = sampleGreatCircle(from, to, 9);
+    expect(haversineDistance(points[0], from)).toBeLessThan(0.01);
+    expect(haversineDistance(points[8], to)).toBeLessThan(0.01);
+    const step = haversineDistance(from, to) / 8;
+    for (let i = 1; i < points.length; i++) {
+      expect(haversineDistance(points[i - 1], points[i])).toBeCloseTo(step, 1);
+      // Two steps in one direction, not there and back.
+      if (i > 1) expect(haversineDistance(points[i - 2], points[i])).toBeCloseTo(step * 2, 1);
+    }
+  });
+});
+
 describe('destinationPoint', () => {
   it('lands the given distance away along the bearing', () => {
     for (const bearing of [0, 45, 90, 200, 315]) {

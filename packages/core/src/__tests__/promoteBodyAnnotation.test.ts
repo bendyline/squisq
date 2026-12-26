@@ -33,6 +33,19 @@ describe('body-annotation promotion — parse', () => {
     expect(text).not.toContain('{[');
   });
 
+  it.each(['**bold**', '[a link](https://example.com)', '`code`', '![Pier](pier.png)'])(
+    'promotes a tag right after %s',
+    (inline) => {
+      for (const gap of [' ', '\n']) {
+        const src = `# H\n\nEnds in ${inline}${gap}{[quote]}\n`;
+        const block = toDoc(src).blocks[0];
+        expect(block.template).toBe('quote');
+        expect(getBlockBodyText(block)).not.toContain('{[');
+        expect(roundTrip(src)).toBe(src);
+      }
+    },
+  );
+
   it('promotes a bare {[list]} trailing a list (icon collision resolved)', () => {
     const doc = toDoc('# Five Beaches\n\n- Utah\n- Omaha\n\n{[list]}\n');
     const block = doc.blocks[0];
@@ -62,6 +75,15 @@ describe('body-annotation promotion — lazy round-trip (unedited)', () => {
   it('keeps a trailing-token tag glued to its paragraph, byte-identical', () => {
     const src = '# D-Day\n\nThe Normandy Landings\n{[title subtitle="The Normandy Landings"]}\n';
     expect(roundTrip(src)).toBe(src);
+  });
+
+  it('puts the tag back before a clip that follows it', () => {
+    for (const tagged of ['The landings\n{[title subtitle="x"]}', 'The landings\n\n{[quote]}']) {
+      const src = `# D-Day\n\n${tagged}\n\n{[audio src=a.mp3]}\n`;
+      expect(toDoc(src).blocks[0].promotedBodyAnnotation).toBeDefined();
+      expect(roundTrip(src)).toBe(src);
+      expect(toDoc(roundTrip(src)).blocks[0].media?.map((clip) => clip.src)).toEqual(['a.mp3']);
+    }
   });
 
   it('is stable (idempotent) even for non-canonical input', () => {
@@ -103,6 +125,9 @@ describe('body-annotation promotion — non-promotion (existing behavior preserv
     const doc = toDoc('# Gallery\n\n{[quote]}\n\n{[statHighlight]}\n');
     expect(doc.blocks[0].promotedBodyAnnotation).toBeUndefined();
     expect(doc.blocks.filter((b) => b.standaloneAnnotation)).toHaveLength(2);
+
+    const glued = toDoc('# Gallery\n\nSome **words** {[quote]}\n\nMore words {[factCard]}\n');
+    expect(glued.blocks[0].promotedBodyAnnotation).toBeUndefined();
   });
 
   it('does not promote onto an already-annotated heading', () => {

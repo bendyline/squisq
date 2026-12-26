@@ -2,6 +2,13 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 import { CapturedFrameBudgetError, CapturedFrameCollector } from '../util/capturedFrameBudget.js';
 
+/** Nothing is retained: no frames, and the whole eight-byte budget is free again. */
+function expectEmpty(collector: CapturedFrameCollector): void {
+  const full = new Uint8Array(8);
+  expect(() => collector.append(full)).to.not.throw();
+  expect(collector.release()).to.deep.equal([full]);
+}
+
 describe('captured-frame memory budget', () => {
   it('rejects before retaining an over-budget frame and releases earlier frames', () => {
     const collector = new CapturedFrameCollector(8);
@@ -21,8 +28,7 @@ describe('captured-frame memory budget', () => {
       attemptedFrameBytes: 4,
       maximumBytes: 8,
     });
-    expect(collector.frameCount).to.equal(0);
-    expect(collector.retainedBytes).to.equal(0);
+    expectEmpty(collector);
   });
 
   it('releases captured frames before preserving the caller cancellation reason', () => {
@@ -40,20 +46,17 @@ describe('captured-frame memory budget', () => {
     }
 
     expect(caught).to.equal(reason);
-    expect(collector.frameCount).to.equal(0);
-    expect(collector.retainedBytes).to.equal(0);
+    expectEmpty(collector);
   });
 
   it('counts one retained cover image even when pre-roll repeats its frame reference', () => {
     const collector = new CapturedFrameCollector(8);
     const cover = new Uint8Array(5);
+    const last = new Uint8Array(3);
     collector.append(cover, 3);
+    collector.append(last);
 
-    expect(collector.frameCount).to.equal(3);
-    expect(collector.retainedBytes).to.equal(5);
-    const released = collector.release();
-    expect(released).to.deep.equal([cover, cover, cover]);
-    expect(collector.frameCount).to.equal(0);
-    expect(collector.retainedBytes).to.equal(0);
+    expect(collector.release()).to.deep.equal([cover, cover, cover, last]);
+    expectEmpty(collector);
   });
 });

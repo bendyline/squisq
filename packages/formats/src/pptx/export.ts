@@ -5,8 +5,9 @@
  * by generating PresentationML + DrawingML XML and assembling the
  * OOXML package.
  *
- * Slide segmentation: each H1 or H2 heading starts a new slide.
- * The heading becomes the slide title; content below becomes the body.
+ * `docToPptx` makes one slide per block of the slideshow projection.
+ * `markdownDocToPptx` starts a slide at each H1 or H2 heading (`slideBreak`
+ * changes that): the heading becomes the title, the content below the body.
  *
  * Supports:
  * - Theme-based styling (background, text colors, fonts from squisq themes)
@@ -23,21 +24,20 @@
  * import { markdownDocToPptx } from '@bendyline/squisq-formats/pptx';
  *
  * const md = parseMarkdown('# Slide 1\n\nHello world\n\n## Slide 2\n\nMore content');
- * const blob = await markdownDocToPptx(md, { themeId: 'documentary' });
+ * const bytes = await markdownDocToPptx(md, { themeId: 'documentary' });
  * ```
  */
 
 import type {
   Block,
   Doc,
+  ImageFocus,
   Layer,
   PathLayer,
   Position,
   ShapeLayer,
-  TableLayer,
   TextLayer,
   Transition,
-  TransitionDirection,
   TreeLayerItem,
 } from '@bendyline/squisq/schemas';
 import { ALERT_COLORS_LIGHT, alertAccents, VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
@@ -54,9 +54,11 @@ import {
   isAccessoryBlock,
   isGeometryBoundTemplate,
   isTemplateBlock,
+  resolveCoverSlideSettings,
   resolvePersistentLayers,
   resolveThemeForDoc,
   shapePath,
+  withoutHeaderFooterDirectives,
 } from '@bendyline/squisq/doc';
 import { splitIconMarkers } from '@bendyline/squisq/icon-marker';
 import type {
@@ -84,11 +86,11 @@ import {
   parseVideoEmbedUrl,
   readAlert,
   readFrontmatterThemeId,
-  withoutAccessorySections,
 } from '@bendyline/squisq/markdown';
 
 import { createPackage } from '../ooxml/writer.js';
 import { RelIdAllocator } from '../ooxml/relIds.js';
+import type { Relationship } from '../ooxml/types.js';
 import { xmlDeclaration, escapeXml } from '../ooxml/xmlUtils.js';
 import {
   buildNotesMasterXml,
@@ -101,9 +103,14 @@ import {
 import {
   buildImageShape,
   fitPicture,
+  fitPictures,
   mermaidPictureShapes,
+  photoFraming,
   svgImagePictureShapes,
   svgIslandPictureShapes,
+  withWholePhotos,
+  type EmuRect,
+  type PhotoLayer,
 } from './pictureLayers.js';
 import { readImageDimensions } from '../shared/images.js';
 import { EMU_PER_CANVAS_PX, resolveLayerRect, toEmuRect } from './geometry.js';
@@ -114,6 +121,7 @@ import {
   officeTypeface,
   parseCssColor,
   solidColorXml,
+  type LinkTarget,
 } from './drawingXml.js';
 import { planDeckBackdrops, type SlidePlan } from './backdrop.js';
 import {
@@ -136,11 +144,15 @@ import {
   photoBackgroundXml,
 } from './masters.js';
 import { estimateSlideTextScale } from './textFit.js';
-import { mergeTextFlows } from './textLists.js';
+import { annotatedTransition, buildTransitionXml, transitionNamespaces } from './transitions.js';
+import { withTextLinks, type LinkedTableLayer } from './textLinks.js';
+import { bulletXml, mergeTextFlows } from './textLists.js';
 import { inferMimeType } from '../html/imageUtils.js';
-import { stripHtmlTags, extractPlainText } from '../shared/text.js';
+import { containerBlocks, stripHtmlTags, extractPlainText } from '../shared/text.js';
 import { toOoxmlHex } from '../shared/ooxmlColor.js';
 import { sanitizeOfficeHyperlink } from '../shared/officeHyperlinks.js';
+import { resolveReferences } from '../shared/references.js';
+import { withoutBlockTags } from '../shared/blockTags.js';
 import {
   fontAwesomeFace,
   fontAwesomeFaces,
@@ -150,15 +162,12 @@ import {
 } from '../shared/fontAwesome.js';
 import {
   inlineNodesToRuns,
-  inlineNodeToRuns,
   type InlineRunHandlers,
   type InlineRunFormat,
 } from '../shared/inlineRuns.js';
 import {
   NS_PML,
-  NS_PML_2010,
   NS_DRAWINGML,
-  NS_MC,
   NS_R,
   REL_OFFICE_DOCUMENT,
   REL_SLIDE,
@@ -180,6 +189,7 @@ import {
   CONTENT_TYPE_PPTX_NOTES_SLIDE,
 } from '../ooxml/namespaces.js';
 import {
+  DEFAULT_BODY_SIZE,
   DEFAULT_FONT,
   DEFAULT_TITLE_FONT,
   DEFAULT_CODE_FONT,
@@ -225,11 +235,18 @@ export interface PptxExportOptions {
    * - `'heading'` — any heading (H1–H6) starts a slide
    */
   slideBreak?: 'h1' | 'h2' | 'heading';
-  /** Receives non-fatal export warnings. */
+  /**
+   * Receives non-fatal export warnings. Without it, a saved presentation that
+   * could not be used is reported with `console.warn`.
+   */
   onWarning?: (message: string) => void;
-  /** Default body font family. Default: "Calibri" */
+  /** Body font family, in place of the theme's. Without a theme: "Calibri" */
   defaultFont?: string;
-  /** Default body font size in points. Default: 18 */
+  /**
+   * Body font size in points for `markdownDocToPptx`. Default: 18. The slides
+   * of `docToPptx` size their own text, as in the slideshow, so it only
+   * reports the option through `onWarning`.
+   */
   defaultFontSize?: number;
   /**
    * Squisq theme ID to apply (e.g., 'documentary', 'cinematic', 'bold').
@@ -273,8 +290,8 @@ export async function markdownDocToPptx(
   options: PptxExportOptions = {},
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
-  // Accessory sections (slide summaries) are side information, never slides.
-  const doc = withoutAccessorySections(source);
+  // This also takes out accessory sections (slide summaries), never slides.
+  const doc = withoutBlockTags(resolveReferences(source));
   // Resolve theme from options or frontmatter. The frontmatter lookup
   // accepts the editor's canonical `squisq-theme` key as well as the
   // shorter legacy `themeId` / `theme` aliases — see
@@ -282,9 +299,14 @@ export async function markdownDocToPptx(
   const themeId = options.themeId ?? readFrontmatterThemeId(doc.frontmatter);
   const style = resolveSlideStyle(themeId, options, doc);
 
-  const slides = segmentIntoSlides(doc.children, options.slideBreak ?? 'h2', options.onWarning);
+  // The `:::docx-header` / `:::docx-footer` blocks of an earlier Word import
+  // are not body text.
+  const slides = segmentIntoSlides(
+    withoutHeaderFooterDirectives(doc.children),
+    options.slideBreak ?? 'h2',
+    options.onWarning,
+  );
 
-  // Ensure at least one slide
   if (slides.length === 0) {
     slides.push({ bodyNodes: [] });
   }
@@ -347,8 +369,21 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
   // Footnote definitions become speaker notes; left in, a template draws them
   // as body text on whichever slide holds them (usually the last).
   const definitions = collectDocFootnoteDefinitions(doc.blocks);
-  const visualDoc = definitions.size > 0 ? withoutDocFootnoteDefinitions(doc) : doc;
-  const slideshowDoc = needsSlideshowProjection(visualDoc) ? buildPreviewDoc(visualDoc) : visualDoc;
+  const projects = needsSlideshowProjection(doc);
+  let visualDoc = doc;
+  if (definitions.size > 0) {
+    // A saved presentation matches the whole text, so it is applied before the
+    // definitions go.
+    const { applySavedPresentation } = await import('@bendyline/squisq/transform');
+    visualDoc = withoutDocFootnoteDefinitions(projects ? applySavedPresentation(doc) : doc);
+  }
+  const slideshowDoc = projects ? buildPreviewDoc(visualDoc) : visualDoc;
+  const invalid = slideshowDoc.diagnostics?.find((item) => item.code === 'presentation-invalid');
+  if (invalid) {
+    const message = `The slides show the sections as written. ${invalid.message}`;
+    if (options.onWarning) options.onWarning(message);
+    else console.warn(message);
+  }
   const flatBlocks = flattenRenderableBlocks(slideshowDoc.blocks);
 
   // A Doc with no template blocks at all (raw authored layers, or an empty
@@ -358,7 +393,12 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
     return markdownDocToPptx(docToMarkdown(doc), effectiveOptions);
   }
 
-  const theme = resolveThemeForDoc(doc, effectiveOptions.themeId, effectiveOptions.themeRegistry);
+  if (effectiveOptions.defaultFontSize !== undefined) {
+    effectiveOptions.onWarning?.(
+      'PPTX export did not use defaultFontSize: each slide sizes its text as the slideshow does.',
+    );
+  }
+  const theme = resolveExportTheme(doc, effectiveOptions.themeId, effectiveOptions);
   const style = slideStyleFromTheme(theme, effectiveOptions);
   // Mirror the player's rule (`audioMode !== 'synthetic'`): only REAL narration
   // reshapes the block sequence. `buildPreviewDoc` synthesizes a single
@@ -381,7 +421,9 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
       mediaAspectRatios[source] = picture.width / picture.height;
     }
   }
-  const includeCover = shouldIncludeCoverSlide(doc, effectiveOptions) && !!doc.startBlock;
+  const includeCover =
+    !!doc.startBlock &&
+    (effectiveOptions.includeCoverSlide ?? resolveCoverSlideSettings(doc.frontmatter).enabled);
   // A first slide holding only the cover's words is drawn as the cover,
   // keeping its notes, rather than following it as the same words again.
   const coverIsFirstSlide =
@@ -436,6 +478,10 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
     }
   }
   slideBlocks.push(...expanded);
+  for (const [index, block] of slideBlocks.entries()) {
+    const layers = withWholePhotos(block.layers ?? [], effectiveOptions.images);
+    slideBlocks[index] = { ...block, layers };
+  }
 
   // The OOXML package contract always contains at least one slide.
   if (slideBlocks.length === 0) {
@@ -457,6 +503,21 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
   // in the way of its content (see backdrop.ts).
   const backdrops = planDeckBackdrops(slideBlocks);
 
+  // Each slide keeps its authored block's id through projection and expansion,
+  // so its links and footnotes are read from what the author wrote.
+  const authored = authoredBlocksById(doc.blocks);
+  const authoredNodes = slideBlocks.map((slide): MarkdownBlockNode[] => {
+    const source = authored.get(slide.id);
+    return [...(source?.sourceHeading ? [source.sourceHeading] : []), ...(source?.contents ?? [])];
+  });
+  const linkDefinitions = [...authored.values()].flatMap((block) =>
+    (block.contents ?? []).filter((node) => node.type === 'definition'),
+  );
+  const slideNumbers = new Map<string, number>();
+  slideBlocks.forEach(({ id }, index) => {
+    if (!slideNumbers.has(id)) slideNumbers.set(id, index + 1);
+  });
+
   const slideXmls: string[] = [];
   const slideContexts: SlideContext[] = [];
   for (let index = 0; index < slideBlocks.length; index++) {
@@ -473,22 +534,18 @@ export async function docToPptx(doc: Doc, options: PptxExportOptions = {}): Prom
     ctx.svgIslandPosters = svgIslandPosters;
     const plan = backdrops.slides[index]!;
     ctx.useLayout(plan.layout + 1);
-    slideXmls.push(buildLayerSlideXml(slideBlocks[index], ctx, plan));
+    const { children: source } = resolveReferences({
+      type: 'document',
+      children: [...linkDefinitions, ...authoredNodes[index]!],
+    });
+    const content = withTextLinks(plan.content, source, (url) => ctx.linkTo(url, slideNumbers));
+    slideXmls.push(buildLayerSlideXml(slideBlocks[index], ctx, { ...plan, content }));
     slideContexts.push(ctx);
   }
 
-  // Each slide keeps its authored block's id through projection and expansion,
-  // so its footnote references are read from what the author wrote.
-  const authored = authoredBlocksById(doc.blocks);
-  const slideNotes = slideBlocks.map((slide) => {
-    const source = authored.get(slide.id);
-    if (!source) return [];
-    const nodes = [
-      ...(source.sourceHeading ? [source.sourceHeading] : []),
-      ...(source.contents ?? []),
-    ];
-    return speakerNoteLines(footnoteIdentifiersIn(nodes), definitions);
-  });
+  const slideNotes = authoredNodes.map((nodes) =>
+    speakerNoteLines(footnoteIdentifiersIn(nodes), definitions),
+  );
 
   return buildPptxPackage(
     slideXmls,
@@ -561,6 +618,8 @@ interface SlideStyle {
   mutedColor: string;
   titleFont: string;
   bodyFont: string;
+  /** Body text size in hundredths of a point. */
+  bodySize: number;
   codeFont: string;
   codeColor: string;
   /** Each kind of alert's colour on this background, as CSS. */
@@ -581,6 +640,7 @@ function resolveSlideStyle(
       mutedColor: '666666',
       titleFont: options.defaultFont ?? DEFAULT_TITLE_FONT,
       bodyFont: options.defaultFont ?? DEFAULT_FONT,
+      bodySize: bodySizeOf(options),
       codeFont: DEFAULT_CODE_FONT,
       codeColor: '333333',
       alertColors: ALERT_COLORS_LIGHT,
@@ -588,8 +648,30 @@ function resolveSlideStyle(
     };
   }
 
-  const theme: Theme = resolveThemeForDoc(doc, themeId, options.themeRegistry);
-  return slideStyleFromTheme(theme, options);
+  return slideStyleFromTheme(resolveExportTheme(doc, themeId, options), options);
+}
+
+/** `defaultFontSize` in hundredths of a point, within what the format allows (1 to 4000 pt). */
+function bodySizeOf({ defaultFontSize }: PptxExportOptions): number {
+  return Math.round(Math.max(1, Math.min(4000, defaultFontSize || DEFAULT_BODY_SIZE)) * 100);
+}
+
+/** The document's theme, its body text in the caller's font when one is given. */
+function resolveExportTheme(
+  doc: Parameters<typeof resolveThemeForDoc>[0],
+  themeId: string | undefined,
+  options: PptxExportOptions,
+): Theme {
+  const theme = resolveThemeForDoc(doc, themeId, options.themeRegistry);
+  return options.defaultFont
+    ? {
+        ...theme,
+        typography: {
+          ...theme.typography,
+          bodyFont: { custom: { name: options.defaultFont, fallback: 'sans-serif' } },
+        },
+      }
+    : theme;
 }
 
 function slideStyleFromTheme(theme: Theme, options: PptxExportOptions): SlideStyle {
@@ -606,39 +688,13 @@ function slideStyleFromTheme(theme: Theme, options: PptxExportOptions): SlideSty
     titleColor: toOoxmlHex(c.highlight || c.secondary || c.text, '333333'),
     mutedColor: toOoxmlHex(c.textMuted || c.text, '666666'),
     titleFont: officeTypeface(theme.typography?.titleFont, DEFAULT_TITLE_FONT),
-    bodyFont: officeTypeface(theme.typography?.bodyFont, options.defaultFont || DEFAULT_FONT),
+    bodyFont: officeTypeface(theme.typography?.bodyFont, DEFAULT_FONT),
+    bodySize: bodySizeOf(options),
     codeFont: officeTypeface(theme.typography?.monoFont, DEFAULT_CODE_FONT),
     codeColor: toOoxmlHex(c.textMuted || c.text, '333333'),
     alertColors: alertAccents(theme),
     hasTheme: true,
   };
-}
-
-function shouldIncludeCoverSlide(doc: Doc, options: PptxExportOptions): boolean {
-  if (options.includeCoverSlide !== undefined) return options.includeCoverSlide;
-  const frontmatterValue =
-    doc.frontmatter?.['squisq-cover-slide'] ?? doc.frontmatter?.['cover-slide'];
-  if (typeof frontmatterValue === 'boolean') return frontmatterValue;
-  if (typeof frontmatterValue === 'string') {
-    const normalized = frontmatterValue.trim().toLowerCase();
-    if (
-      normalized === 'false' ||
-      normalized === 'no' ||
-      normalized === 'off' ||
-      normalized === '0'
-    ) {
-      return false;
-    }
-    if (
-      normalized === 'true' ||
-      normalized === 'yes' ||
-      normalized === 'on' ||
-      normalized === '1'
-    ) {
-      return true;
-    }
-  }
-  return true;
 }
 
 // ============================================
@@ -647,7 +703,6 @@ function shouldIncludeCoverSlide(doc: Doc, options: PptxExportOptions): boolean 
 
 interface SlideData {
   title?: MarkdownInlineNode[];
-  titleDepth?: number;
   transition?: Transition;
   bodyNodes: MarkdownBlockNode[];
 }
@@ -673,8 +728,9 @@ function segmentIntoSlides(
       }
       current = {
         title: node.children,
-        titleDepth: node.depth,
-        transition: node.attributes?.blockMeta?.transition,
+        transition:
+          node.attributes?.blockMeta?.transition ??
+          annotatedTransition(node.templateAnnotation?.params),
         bodyNodes: [],
       };
     } else {
@@ -705,6 +761,8 @@ interface EmbeddedImage {
   data: ArrayBuffer;
   contentType: string;
   alt: string;
+  /** Relationship id of the link around the image. */
+  linkId?: string;
 }
 
 class SlideContext {
@@ -716,12 +774,7 @@ class SlideContext {
    */
   private readonly relIds = new RelIdAllocator();
 
-  readonly relationships: Array<{
-    id: string;
-    type: string;
-    target: string;
-    targetMode?: 'External';
-  }> = [];
+  readonly relationships: Relationship[] = [];
 
   readonly style: SlideStyle;
   readonly images: Map<string, ArrayBuffer> | undefined;
@@ -734,6 +787,7 @@ class SlideContext {
   readonly slideIndex: number;
   readonly embeddedImages: EmbeddedImage[] = [];
   private nextShapeId = 4; // 1=group, 2=title, 3=body
+  private readonly linkTargets = new Map<string, LinkTarget | null>();
   private readonly allowRelativeHyperlinks: boolean;
   readonly signal: AbortSignal | undefined;
   /** Font Awesome families referenced by semantic or materialized text runs. */
@@ -751,10 +805,7 @@ class SlideContext {
     this.slideIndex = slideIndex;
     this.allowRelativeHyperlinks = allowRelativeHyperlinks;
     this.signal = signal;
-    // Every slide relates to the shared layout. Allocate it from this slide's
-    // own counter (first, so it keeps the conventional rId1) rather than
-    // hardcoding an id in the package builder alongside a separate counter —
-    // that split is exactly what let fixed and dynamic rels collide.
+    // Allocated first, so the layout keeps the conventional rId1.
     this.relationships.push({
       id: this.allocRelId(),
       type: REL_SLIDE_LAYOUT,
@@ -790,15 +841,48 @@ class SlideContext {
     return id;
   }
 
+  /**
+   * Where a link in a slide's text leads: the web, or for `#id` the slide made
+   * from that heading. One relationship serves every link to the same place.
+   */
+  linkTo(url: string, slideNumbers: ReadonlyMap<string, number>): LinkTarget | null {
+    const known = this.linkTargets.get(url);
+    if (known !== undefined) return known;
+    let target: LinkTarget | null = null;
+    if (url.startsWith('#')) {
+      const id = url.slice(1);
+      const slide = slideNumbers.get(id) ?? slideNumbers.get(id.toLowerCase());
+      if (slide !== undefined) {
+        target = { relId: this.allocRelId(), slide: true };
+        this.relationships.push({
+          id: target.relId,
+          type: REL_SLIDE,
+          target: `slide${slide}.xml`,
+        });
+      }
+    } else {
+      const relId = this.addHyperlink(url);
+      target = relId ? { relId } : null;
+    }
+    this.linkTargets.set(url, target);
+    return target;
+  }
+
   /** Register an embedded image and return its relationship ID */
-  addImage(src: string, data: ArrayBuffer, alt: string): string {
+  addImage(src: string, data: ArrayBuffer, alt: string, linkId?: string): string {
     const relId = this.allocRelId();
-    const ext = inferExtension(src);
+    const ext = imageExtension(src, data);
+    // The same file again on this slide is the same part.
+    const same = this.embeddedImages.find((image) => image.data === data);
+    if (same) {
+      this.embeddedImages.push({ ...same, alt, linkId });
+      return same.relId;
+    }
     const contentType = inferMimeType(ext);
     const imgIndex = this.embeddedImages.length + 1;
     const mediaPath = `ppt/media/image_s${this.slideIndex}_${imgIndex}.${ext}`;
 
-    this.embeddedImages.push({ relId, mediaPath, data, contentType, alt });
+    this.embeddedImages.push({ relId, mediaPath, data, contentType, alt, linkId });
     this.relationships.push({
       id: relId,
       type: REL_IMAGE,
@@ -826,71 +910,39 @@ function buildSlideXml(slide: SlideData, ctx: SlideContext): string {
 
   // Convert body blocks and collect any image-only paragraphs
   const bodyParas = convertBodyBlocks(slide.bodyNodes, ctx);
-  const hasImages = ctx.embeddedImages.length > 0;
-  const hasText = bodyParas.length > 0;
-
-  if (hasText && hasImages) {
-    // Split: text in top half of body area, images below
-    const textHeight = Math.round(BODY_HEIGHT * 0.45);
-    const imgTop = BODY_TOP + textHeight + 91440; // 0.1" gap
-    const imgHeight = BODY_HEIGHT - textHeight - 91440;
-    shapes.push(buildBodyShapeCustom(bodyParas, BODY_TOP, textHeight, ctx.style));
-    shapes.push(
-      buildImageShape(
-        ctx.embeddedImages[0],
-        ctx.allocShapeId(),
-        BODY_LEFT,
-        imgTop,
-        BODY_WIDTH,
-        imgHeight,
-      ),
-    );
-  } else if (hasImages && !hasText) {
-    // Full content area for image
-    shapes.push(
-      buildImageShape(
-        ctx.embeddedImages[0],
-        ctx.allocShapeId(),
-        BODY_LEFT,
-        BODY_TOP,
-        BODY_WIDTH,
-        BODY_HEIGHT,
-      ),
-    );
-  } else {
-    // Text only (or empty)
+  const pictures = ctx.embeddedImages;
+  // Text over pictures: the text in the top half of the body, the pictures below.
+  const textHeight =
+    pictures.length === 0 ? BODY_HEIGHT : bodyParas ? Math.round(BODY_HEIGHT * 0.45) : 0;
+  if (textHeight > 0) {
     shapes.push(
       buildBodyShapeCustom(
         bodyParas || `<a:p><a:endParaRPr lang="en-US"/></a:p>`,
-        BODY_TOP,
-        BODY_HEIGHT,
+        textHeight,
         ctx.style,
       ),
     );
   }
+  const picturesTop = textHeight > 0 ? textHeight + 91440 : 0; // 0.1" gap
+  const rects = fitPictures(
+    {
+      x: BODY_LEFT,
+      y: BODY_TOP + picturesTop,
+      width: BODY_WIDTH,
+      height: BODY_HEIGHT - picturesTop,
+    },
+    pictures.map((picture) => readImageDimensions(picture.data)),
+  );
+  pictures.forEach((picture, index) => {
+    const { x, y, width, height } = rects[index]!;
+    shapes.push(buildImageShape(picture, ctx.allocShapeId(), x, y, width, height, picture.linkId));
+  });
 
-  // Additional images beyond the first get placed as extra shapes
-  for (let i = 1; i < ctx.embeddedImages.length; i++) {
-    shapes.push(
-      buildImageShape(
-        ctx.embeddedImages[i],
-        ctx.allocShapeId(),
-        BODY_LEFT,
-        BODY_TOP,
-        BODY_WIDTH,
-        BODY_HEIGHT,
-      ),
-    );
-  }
-
-  // Build background
   const bgXml = ctx.style.hasTheme
     ? `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${ctx.style.background}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`
     : '';
   const transitionXml = buildTransitionXml(slide.transition);
-  const extensionAttrs = transitionXml.includes('p14:')
-    ? ` xmlns:mc="${NS_MC}" xmlns:p14="${NS_PML_2010}" mc:Ignorable="p14"`
-    : '';
+  const extensionAttrs = transitionNamespaces(transitionXml);
 
   return (
     xmlDeclaration() +
@@ -999,9 +1051,7 @@ function buildLayerSlideXml(block: Block, ctx: SlideContext, plan: SlidePlan): s
   }
 
   const transitionXml = buildTransitionXml(block.transition);
-  const extensionAttrs = transitionXml.includes('p14:')
-    ? ` xmlns:mc="${NS_MC}" xmlns:p14="${NS_PML_2010}" mc:Ignorable="p14"`
-    : '';
+  const extensionAttrs = transitionNamespaces(transitionXml);
 
   return (
     xmlDeclaration() +
@@ -1038,27 +1088,10 @@ function convertLayerToShapes(layer: Layer, ctx: SlideContext, textBottom?: numb
       if (picture) return picture;
       const data = svg ? undefined : ctx.images?.get(layer.content.src);
       if (data) {
-        const image = ctx.addImage(layer.content.src, data, layer.content.alt);
-        // Fitted as the player fits it: covered and cropped, or shown whole.
-        const { rect, srcRect } = fitPicture(
-          toEmuRect(resolveLayerRect(layer.position, 1920, 1080)),
-          readImageDimensions(data),
-          layer.content.fit,
-        );
-        const embedded = ctx.embeddedImages.find((candidate) => candidate.relId === image)!;
-        return [
-          buildImageShape(
-            embedded,
-            ctx.allocShapeId(),
-            rect.x,
-            rect.y,
-            rect.width,
-            rect.height,
-            null,
-            undefined,
-            srcRect,
-          ),
-        ];
+        const { src, alt, fit } = layer.content;
+        const { dimmed }: PhotoLayer = layer;
+        const position = photoFraming(layer, readImageDimensions(data))?.position;
+        return [fittedImageShape({ src, data, alt }, area, ctx, { fit, position, dimmed })];
       }
       return [
         buildLayerTextShape(
@@ -1098,11 +1131,9 @@ function convertLayerToShapes(layer: Layer, ctx: SlideContext, textBottom?: numb
       const staticSrc = layer.content.staticSrc;
       const data = staticSrc ? ctx.images?.get(staticSrc) : undefined;
       if (staticSrc && data) {
-        const relId = ctx.addImage(staticSrc, data, 'Map');
-        const embedded = ctx.embeddedImages.find((candidate) => candidate.relId === relId)!;
-        const rect = toEmuRect(resolveLayerRect(layer.position, 1920, 1080));
+        const area = toEmuRect(resolveLayerRect(layer.position, 1920, 1080));
         return [
-          buildImageShape(embedded, ctx.allocShapeId(), rect.x, rect.y, rect.width, rect.height),
+          fittedImageShape({ src: staticSrc, data, alt: 'Map' }, area, ctx, { fit: 'cover' }),
         ];
       }
       return [
@@ -1120,12 +1151,9 @@ function convertLayerToShapes(layer: Layer, ctx: SlideContext, textBottom?: numb
       const poster = layer.content.posterSrc;
       const data = poster && !isSvgImageSource(poster) ? ctx.images?.get(poster) : undefined;
       if (poster && data) {
-        const relId = ctx.addImage(poster, data, layer.content.alt);
-        const embedded = ctx.embeddedImages.find((candidate) => candidate.relId === relId)!;
-        const rect = toEmuRect(resolveLayerRect(layer.position, 1920, 1080));
-        return [
-          buildImageShape(embedded, ctx.allocShapeId(), rect.x, rect.y, rect.width, rect.height),
-        ];
+        const { alt, fit = 'cover' } = layer.content;
+        const area = toEmuRect(resolveLayerRect(layer.position, 1920, 1080));
+        return [fittedImageShape({ src: poster, data, alt }, area, ctx, { fit })];
       }
       return [
         buildLayerTextShape(
@@ -1146,26 +1174,22 @@ function convertLayerToShapes(layer: Layer, ctx: SlideContext, textBottom?: numb
       const poster =
         embed && (thumbnail ?? ctx.videoPosters?.videoPosterPng(embed.aspectRatio < 1)?.data);
       if (embed && poster) {
-        const label = layer.content.title || `${embed.providerName} video`;
-        const relId = ctx.addImage(
-          thumbnail ? (embed.thumbnailUrl ?? 'poster.jpg') : 'video-poster.png',
-          poster,
-          label,
-        );
-        const embedded = ctx.embeddedImages.find((candidate) => candidate.relId === relId)!;
+        const src = thumbnail ? (embed.thumbnailUrl ?? 'poster.jpg') : 'video-poster.png';
+        const alt = layer.content.title || `${embed.providerName} video`;
         const area = toEmuRect(resolveLayerRect(layer.position, 1920, 1080));
         const width = Math.min(area.width, Math.round(area.height * embed.aspectRatio));
         const height = Math.round(width / embed.aspectRatio);
+        const frame = {
+          x: area.x + Math.round((area.width - width) / 2),
+          y: area.y + Math.round((area.height - height) / 2),
+          width,
+          height,
+        };
         return [
-          buildImageShape(
-            embedded,
-            ctx.allocShapeId(),
-            area.x + Math.round((area.width - width) / 2),
-            area.y + Math.round((area.height - height) / 2),
-            width,
-            height,
-            ctx.addHyperlink(embed.watchUrl),
-          ),
+          fittedImageShape({ src, data: poster, alt }, frame, ctx, {
+            fit: 'cover',
+            linkId: ctx.addHyperlink(embed.watchUrl),
+          }),
         ];
       }
       return [
@@ -1207,7 +1231,39 @@ function convertLayerToShapes(layer: Layer, ctx: SlideContext, textBottom?: numb
   }
 }
 
-function buildTableLayerShapes(layer: TableLayer, ctx: SlideContext): string[] {
+/** A picture in `area`, fitted as the player fits it: covered and cropped, or shown whole. */
+function fittedImageShape(
+  { src, data, alt }: { src: string; data: ArrayBuffer; alt: string },
+  area: EmuRect,
+  ctx: SlideContext,
+  options: {
+    fit?: 'cover' | 'contain' | 'fill';
+    position?: ImageFocus;
+    linkId?: string | null;
+    dimmed?: boolean;
+  },
+): string {
+  const { rect, srcRect } = fitPicture(
+    area,
+    readImageDimensions(data),
+    options.fit,
+    options.position,
+  );
+  return buildImageShape(
+    { relId: ctx.addImage(src, data, alt), alt },
+    ctx.allocShapeId(),
+    rect.x,
+    rect.y,
+    rect.width,
+    rect.height,
+    options.linkId,
+    undefined,
+    srcRect,
+    options.dimmed,
+  );
+}
+
+function buildTableLayerShapes(layer: LinkedTableLayer, ctx: SlideContext): string[] {
   // A live table layer can scroll through a larger preview window. PPTX has
   // no equivalent nested scroll surface, so preserve the initial slide view:
   // the header followed by the first visible body rows.
@@ -1225,6 +1281,7 @@ function buildTableLayerShapes(layer: TableLayer, ctx: SlideContext): string[] {
         ...(layer.content.align
           ? { align: layer.content.align.map((value) => value ?? null) }
           : {}),
+        links: layer.content.links,
       },
       ctx.allocShapeId(),
     ),
@@ -1375,189 +1432,6 @@ function markerXml(tag: 'headEnd' | 'tailEnd', marker: PathLayer['content']['end
   return `<a:${tag} type="${type}" w="med" len="med"/>`;
 }
 
-interface TransitionXml {
-  xml: string;
-}
-
-function buildTransitionXml(transition: Transition | undefined): string {
-  if (!transition || transition.type === 'cut') return '';
-
-  const child = buildTransitionChildXml(transition);
-  const spd = pptxSpeedForDuration(transition.duration);
-  return `<p:transition spd="${spd}">${child.xml}</p:transition>`;
-}
-
-function buildTransitionChildXml(transition: Transition): TransitionXml {
-  const type = transition.type;
-  switch (type) {
-    case 'fade':
-    case 'morph':
-      return p('fade');
-    case 'dissolve':
-      return p('dissolve');
-    case 'push':
-      return p('push', ` dir="${sideDir(transition.direction, 'left')}"`);
-    case 'slideLeft':
-      return p('push', ` dir="l"`);
-    case 'slideRight':
-      return p('push', ` dir="r"`);
-    case 'slideUp':
-      return p('push', ` dir="u"`);
-    case 'slideDown':
-      return p('push', ` dir="d"`);
-    case 'wipe':
-      return p('wipe', ` dir="${sideDir(transition.direction, 'left')}"`);
-    case 'split':
-      return p('split', ` orient="${orientation(transition.direction)}" dir="out"`);
-    case 'randomBars':
-    case 'randomBar':
-      return p('randomBar', ` dir="${orientation(transition.direction)}"`);
-    case 'shape':
-    case 'circle':
-      return p('circle');
-    case 'diamond':
-      return p('diamond');
-    case 'plus':
-      return p('plus');
-    case 'uncover':
-    case 'pull':
-      return p('pull', ` dir="${sideDir(transition.direction, 'left')}"`);
-    case 'cover':
-      return p('cover', ` dir="${sideDir(transition.direction, 'left')}"`);
-    case 'checkerboard':
-    case 'checker':
-      return p('checker', ` dir="${orientation(transition.direction)}"`);
-    case 'blinds':
-      return p('blinds', ` dir="${orientation(transition.direction)}"`);
-    case 'comb':
-      return p('comb', ` dir="${orientation(transition.direction)}"`);
-    case 'clock':
-    case 'wheel':
-      return p('wheel', ` spokes="4"`);
-    case 'wheelReverse':
-      return p14('wheelReverse');
-    case 'newsflash':
-      return p('newsflash');
-    case 'random':
-      return p('random');
-    case 'strips':
-      return p('strips', ` dir="${cornerDir(transition.direction)}"`);
-    case 'wedge':
-      return p('wedge');
-    case 'zoom':
-    case 'box':
-      return p('zoom', ` dir="${inOutDir(transition.direction, 'in')}"`);
-    case 'flash':
-      return p14('flash');
-    case 'vortex':
-    case 'orbit':
-    case 'rotate':
-      return p14('vortex');
-    case 'switch':
-    case 'cube':
-      return p14('switch');
-    case 'flip':
-    case 'fallOver':
-      return p14('flip');
-    case 'ripple':
-      return p14('ripple');
-    case 'glitter':
-    case 'prestige':
-      return p14('glitter');
-    case 'honeycomb':
-      return p14('honeycomb');
-    case 'prism':
-      return p14('prism');
-    case 'doors':
-    case 'drape':
-    case 'curtains':
-      return p14('doors');
-    case 'window':
-      return p14('window');
-    case 'shred':
-    case 'fracture':
-    case 'crush':
-      return p14('shred');
-    case 'ferris':
-    case 'ferrisWheel':
-      return p14('ferris');
-    case 'flythrough':
-    case 'flyThrough':
-    case 'airplane':
-    case 'origami':
-      return p14('flythrough');
-    case 'warp':
-    case 'pageCurl':
-    case 'pageCurlDouble':
-    case 'pageCurlSingle':
-    case 'peelOff':
-      return p14('warp');
-    case 'gallery':
-      return p14('gallery');
-    case 'conveyor':
-      return p14('conveyor');
-    case 'pan':
-    case 'wind':
-      return p14('pan');
-    case 'reveal':
-      return p14('reveal');
-    default:
-      return p('fade');
-  }
-}
-
-function p(tag: string, attrs: string = ''): TransitionXml {
-  return { xml: `<p:${tag}${attrs}/>` };
-}
-
-function p14(tag: string, attrs: string = ''): TransitionXml {
-  return { xml: `<p14:${tag}${attrs}/>` };
-}
-
-function pptxSpeedForDuration(duration: number | undefined): 'fast' | 'med' | 'slow' {
-  if (duration != null && duration <= 0.5) return 'fast';
-  if (duration != null && duration >= 1.2) return 'slow';
-  return 'med';
-}
-
-function sideDir(
-  direction: TransitionDirection | undefined,
-  fallback: TransitionDirection,
-): string {
-  switch (direction ?? fallback) {
-    case 'right':
-      return 'r';
-    case 'up':
-      return 'u';
-    case 'down':
-      return 'd';
-    case 'left':
-    default:
-      return 'l';
-  }
-}
-
-function cornerDir(direction: TransitionDirection | undefined): string {
-  switch (direction) {
-    case 'right':
-    case 'down':
-      return 'rd';
-    case 'up':
-      return 'lu';
-    case 'left':
-    default:
-      return 'ld';
-  }
-}
-
-function orientation(direction: TransitionDirection | undefined): string {
-  return direction === 'vertical' || direction === 'up' || direction === 'down' ? 'vert' : 'horz';
-}
-
-function inOutDir(direction: TransitionDirection | undefined, fallback: 'in' | 'out'): string {
-  return direction === 'out' ? 'out' : direction === 'in' ? 'in' : fallback;
-}
-
 function buildTitleShape(title: MarkdownInlineNode[], ctx: SlideContext): string {
   const runs = inlineNodesToRuns(title, titleRunHandlers(ctx));
   return (
@@ -1582,39 +1456,52 @@ function buildTitleShape(title: MarkdownInlineNode[], ctx: SlideContext): string
   );
 }
 
-function titleRunHandlers(ctx: SlideContext): InlineRunHandlers {
-  const handlers: InlineRunHandlers = {
-    run: (text, format) => makeTitleRun(text, format, ctx.style),
-    link: (node, format) => inlineNodesToRuns(node.children, handlers, format),
-    image: (node, format) => makeTitleRun(node.alt ?? '', format, ctx.style),
-    icon: (node, format) => makeTitleIconRun(node, format, ctx),
+/** `linkId` is the relationship id of the link the runs are inside. */
+function titleRunHandlers(ctx: SlideContext, linkId?: string): InlineRunHandlers {
+  return {
+    run: (text, format) => makeTitleRun(text, format, ctx.style, linkId),
+    link: (node, format) =>
+      inlineNodesToRuns(
+        node.children,
+        titleRunHandlers(ctx, ctx.addHyperlink(node.url) ?? undefined),
+        format,
+      ),
+    image: (node, format) => makeTitleRun(node.alt ?? '', format, ctx.style, linkId),
+    icon: (node, format) => makeTitleIconRun(node, format, ctx, linkId),
     lineBreak: () => `<a:br/>`,
   };
-  return handlers;
 }
 
-function makeTitleRun(text: string, format: InlineFormat, style: SlideStyle): string {
+/** The click hyperlink of a run, the last of the `a:rPr` children written here. */
+function linkClickXml(linkId: string | undefined): string {
+  return linkId ? `<a:hlinkClick r:id="${linkId}"/>` : '';
+}
+
+function makeTitleRun(
+  text: string,
+  format: InlineRunFormat,
+  style: SlideStyle,
+  linkId?: string,
+): string {
   if (!text) return '';
-  const attrs = [`lang="en-US"`, `dirty="0"`, `sz="${DEFAULT_TITLE_SIZE}"`];
-  if (format.bold) attrs.push(`b="1"`);
-  if (format.italic) attrs.push(`i="1"`);
-  if (format.strike) attrs.push(`strike="sngStrike"`);
+  const attrs = [...runAttributes(format), `sz="${DEFAULT_TITLE_SIZE}"`];
   const typeface = format.code ? style.codeFont : style.titleFont;
   return (
     `<a:r><a:rPr ${attrs.join(' ')}>` +
     `<a:solidFill><a:srgbClr val="${style.titleColor}"/></a:solidFill>` +
-    `<a:latin typeface="${escapeXml(typeface)}"/></a:rPr>` +
+    `<a:latin typeface="${escapeXml(typeface)}"/>${linkClickXml(linkId)}</a:rPr>` +
     `<a:t>${escapeXml(text)}</a:t></a:r>`
   );
 }
 
 function makeTitleIconRun(
   node: MarkdownInlineIcon,
-  format: InlineFormat,
+  format: InlineRunFormat,
   ctx: SlideContext,
+  linkId?: string,
 ): string {
   const glyph = fontAwesomeGlyph(node.family, node.name);
-  if (!glyph) return makeTitleRun(`{[${node.token}]}`, format, ctx.style);
+  if (!glyph) return makeTitleRun(`{[${node.token}]}`, format, ctx.style, linkId);
 
   const face = fontAwesomeFace(node.family);
   ctx.iconFamilies.add(node.family);
@@ -1623,21 +1510,20 @@ function makeTitleIconRun(
   return (
     `<a:r><a:rPr ${attrs.join(' ')}>` +
     `<a:solidFill><a:srgbClr val="${ctx.style.titleColor}"/></a:solidFill>` +
-    `<a:latin typeface="${escapeXml(face.typeface)}"/></a:rPr>` +
+    `<a:latin typeface="${escapeXml(face.typeface)}"/>${linkClickXml(linkId)}</a:rPr>` +
     `<a:t>${escapeXml(glyph)}</a:t></a:r>`
   );
 }
 
-function buildBodyShapeCustom(
-  bodyContent: string,
-  top: number,
-  height: number,
-  style: SlideStyle,
-): string {
-  // Set default text color for the body via defRPr
-  const defRPr = style.hasTheme
-    ? `<a:defRPr><a:solidFill><a:srgbClr val="${style.text}"/></a:solidFill><a:latin typeface="${escapeXml(style.bodyFont)}"/></a:defRPr>`
-    : '';
+function buildBodyShapeCustom(bodyContent: string, height: number, style: SlideStyle): string {
+  // The body's own text style, for each list level.
+  const fill = style.hasTheme ? `<a:solidFill><a:srgbClr val="${style.text}"/></a:solidFill>` : '';
+  const defRPr =
+    `<a:defRPr sz="${style.bodySize}">${fill}` +
+    `<a:latin typeface="${escapeXml(style.bodyFont)}"/></a:defRPr>`;
+  const levels = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    .map((level) => `<a:lvl${level}pPr>${defRPr}</a:lvl${level}pPr>`)
+    .join('');
 
   return (
     `<p:sp>` +
@@ -1647,14 +1533,12 @@ function buildBodyShapeCustom(
     `<p:nvPr><p:ph idx="1"/></p:nvPr>` +
     `</p:nvSpPr>` +
     `<p:spPr>` +
-    `<a:xfrm><a:off x="${BODY_LEFT}" y="${top}"/>` +
+    `<a:xfrm><a:off x="${BODY_LEFT}" y="${BODY_TOP}"/>` +
     `<a:ext cx="${BODY_WIDTH}" cy="${height}"/></a:xfrm>` +
     `</p:spPr>` +
     `<p:txBody>` +
     `<a:bodyPr/>` +
-    `<a:lstStyle>` +
-    `<a:lvl1pPr>${defRPr}</a:lvl1pPr>` +
-    `</a:lstStyle>` +
+    `<a:lstStyle>${levels}</a:lstStyle>` +
     bodyContent +
     `</p:txBody>` +
     `</p:sp>`
@@ -1695,6 +1579,10 @@ function convertBlock(node: MarkdownBlockNode, ctx: SlideContext, listDepth: num
       return convertHtmlBlock(node, ctx);
     case 'math':
       return convertMathBlock(node);
+    case 'containerDirective':
+      return containerBlocks(node)
+        .map((child) => convertBlock(child, ctx, listDepth))
+        .join('');
     default:
       return '';
   }
@@ -1702,7 +1590,8 @@ function convertBlock(node: MarkdownBlockNode, ctx: SlideContext, listDepth: num
 
 function convertHeading(node: MarkdownHeading, ctx: SlideContext): string {
   const size = headingSizeForDepth(node.depth);
-  const runs = convertInlines(node.children, ctx, { bold: true });
+  // The runs name the color too: a run's own color wins over the paragraph's.
+  const runs = convertInlines(node.children, ctx, { bold: true, color: ctx.style.titleColor });
   return (
     `<a:p>` +
     `<a:pPr>` +
@@ -1787,32 +1676,51 @@ function convertInset(nodes: MarkdownBlockNode[], ctx: SlideContext, italic: boo
 
 function convertList(node: MarkdownList, ctx: SlideContext, depth: number): string {
   const parts: string[] = [];
-  for (const item of node.children) {
-    parts.push(convertListItem(item, ctx, node.ordered ?? false, depth));
-  }
+  let startAt = node.start ?? 1;
+  node.children.forEach((item, index) => {
+    const bullet = bulletXml({
+      ordered: node.ordered ?? false,
+      startAt,
+      checked: item.checked ?? undefined,
+    });
+    parts.push(convertListItem(item, ctx, bullet, depth));
+    // PowerPoint starts counting again after anything but a numbered line, so
+    // the items after one say where the count stands.
+    if (!isOneLineItem(item)) startAt = (node.start ?? 1) + index + 1;
+  });
   return parts.join('');
+}
+
+/** Whether a list item is one paragraph, with at most lists of such items under it. */
+function isOneLineItem(item: MarkdownListItem): boolean {
+  const [first, ...rest] = item.children;
+  return (
+    first?.type === 'paragraph' &&
+    rest.every((child) => child.type === 'list' && child.children.every(isOneLineItem))
+  );
 }
 
 function convertListItem(
   item: MarkdownListItem,
   ctx: SlideContext,
-  ordered: boolean,
+  bullet: string,
   depth: number,
 ): string {
   const parts: string[] = [];
+  let marked = false;
   for (const child of item.children) {
     if (child.type === 'paragraph') {
       const runs = convertInlines(child.children, ctx);
-      const bullet = ordered ? `<a:buAutoNum type="arabicPeriod"/>` : `<a:buChar char="\u2022"/>`;
       const indent = 457200 * (depth + 1);
       parts.push(
         `<a:p>` +
-          `<a:pPr lvl="${depth}" marL="${indent}" indent="-228600">` +
-          bullet +
-          `</a:pPr>` +
+          (marked
+            ? `<a:pPr lvl="${depth}" marL="${indent}" indent="0"><a:buNone/></a:pPr>`
+            : `<a:pPr lvl="${depth}" marL="${indent}" indent="-228600">${bullet}</a:pPr>`) +
           runs +
           `</a:p>`,
       );
+      marked = true;
     } else if (child.type === 'list') {
       parts.push(convertList(child, ctx, depth + 1));
     } else {
@@ -1857,7 +1765,7 @@ function convertTableRow(row: MarkdownTableRow, ctx: SlideContext, isHeader: boo
     cells.push(extractPlainText(cell.children));
   }
   const text = cells.join('  |  ');
-  const format: InlineFormat = isHeader ? { bold: true } : {};
+  const format: InlineRunFormat = isHeader ? { bold: true } : {};
   return `<a:p>${makeRun(text, format, ctx.style)}</a:p>`;
 }
 
@@ -1890,22 +1798,17 @@ function convertMathBlock(node: MarkdownMathBlock): string {
 // ============================================
 
 /**
- * Formatting state threaded down by the shared walker in
- * `shared/inlineRuns.ts`. An alias rather than a copy, so a newly threaded
- * format (vertical alignment, say) can't go unnoticed here.
- */
-type InlineFormat = InlineRunFormat;
-
-/**
  * PPTX leaf handlers for the shared run-based inline walker. The traversal
  * (format threading) lives in `shared/inlineRuns.ts`; these emit DrawingML.
+ * `linkId` is the relationship id of the link the runs are inside: DrawingML
+ * has no element around a link's runs, so each of them carries it.
  */
-function pptxRunHandlers(ctx: SlideContext): InlineRunHandlers {
+function pptxRunHandlers(ctx: SlideContext, linkId?: string): InlineRunHandlers {
   return {
-    run: (text, format) => makeRun(text, format, ctx.style),
+    run: (text, format) => makeRun(text, format, ctx.style, linkId),
     link: (node, format) => convertLink(node, ctx, format),
-    image: (node, format) => convertImage(node, format, ctx),
-    icon: (node, format) => makeIconRun(node, format, ctx),
+    image: (node, format) => convertImage(node, format, ctx, linkId),
+    icon: (node, format) => makeIconRun(node, format, ctx, linkId),
     lineBreak: () => `<a:br/>`,
   };
 }
@@ -1913,43 +1816,52 @@ function pptxRunHandlers(ctx: SlideContext): InlineRunHandlers {
 function convertInlines(
   nodes: MarkdownInlineNode[],
   ctx: SlideContext,
-  format: InlineFormat = {},
+  format: InlineRunFormat = {},
 ): string {
   return inlineNodesToRuns(nodes, pptxRunHandlers(ctx), format);
 }
 
-function convertInline(node: MarkdownInlineNode, ctx: SlideContext, format: InlineFormat): string {
-  return inlineNodeToRuns(node, pptxRunHandlers(ctx), format);
-}
-
-function makeRun(text: string, format: InlineFormat, style: SlideStyle): string {
-  if (!text) return '';
-
-  const rPrParts: string[] = [`lang="en-US"`, `dirty="0"`];
-
-  if (format.bold) rPrParts.push(`b="1"`);
-  if (format.italic) rPrParts.push(`i="1"`);
-  if (format.strike) rPrParts.push(`strike="sngStrike"`);
+/** The `a:rPr` attributes of a run's format. */
+function runAttributes(format: InlineRunFormat): string[] {
+  const attributes = [`lang="en-US"`, `dirty="0"`];
+  if (format.bold) attributes.push(`b="1"`);
+  if (format.italic) attributes.push(`i="1"`);
+  if (format.strike) attributes.push(`strike="sngStrike"`);
   // DrawingML expresses vertical alignment as a `baseline` OFFSET in
   // thousandths of a percent of the font size, not as an enum — the values
   // PowerPoint itself writes for its Superscript/Subscript buttons.
   if (format.vertAlign) {
-    rPrParts.push(`baseline="${format.vertAlign === 'superscript' ? 30000 : -25000}"`);
+    attributes.push(`baseline="${format.vertAlign === 'superscript' ? 30000 : -25000}"`);
   }
+  return attributes;
+}
+
+function makeRun(
+  text: string,
+  format: InlineRunFormat,
+  style: SlideStyle,
+  linkId?: string,
+): string {
+  if (!text) return '';
+
+  const rPrParts = runAttributes(format);
 
   // `a:rPr` children must follow the ECMA-376 `CT_TextCharacterProperties`
   // sequence: ln → EG_FillProperties (solidFill) → EG_EffectProperties →
-  // highlight → underline groups → latin → ea → cs → … The fill group must
-  // precede `a:latin`; PowerPoint is lenient, strict validators are not.
-  let innerParts = '';
-
+  // highlight → underline groups → latin → ea → cs → … → hlinkClick. The fill
+  // group must precede `a:latin`; PowerPoint is lenient, strict validators are
+  // not.
+  const fill = linkId
+    ? HYPERLINK_COLOR
+    : format.code
+      ? style.codeColor
+      : (format.color ?? (style.hasTheme ? style.text : undefined));
+  let innerParts = fill ? `<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>` : '';
   if (format.code) {
-    innerParts += `<a:solidFill><a:srgbClr val="${style.codeColor}"/></a:solidFill>`;
     innerParts += `<a:latin typeface="${escapeXml(style.codeFont)}"/>`;
     rPrParts.push(`sz="${DEFAULT_CODE_SIZE}"`);
-  } else if (style.hasTheme) {
-    innerParts += `<a:solidFill><a:srgbClr val="${style.text}"/></a:solidFill>`;
   }
+  innerParts += linkClickXml(linkId);
 
   return (
     `<a:r>` +
@@ -1959,72 +1871,52 @@ function makeRun(text: string, format: InlineFormat, style: SlideStyle): string 
   );
 }
 
-function makeIconRun(node: MarkdownInlineIcon, format: InlineFormat, ctx: SlideContext): string {
+function makeIconRun(
+  node: MarkdownInlineIcon,
+  format: InlineRunFormat,
+  ctx: SlideContext,
+  linkId?: string,
+): string {
   const glyph = fontAwesomeGlyph(node.family, node.name);
-  if (!glyph) return makeRun(`{[${node.token}]}`, format, ctx.style);
+  if (!glyph) return makeRun(`{[${node.token}]}`, format, ctx.style, linkId);
 
   const face = fontAwesomeFace(node.family);
   ctx.iconFamilies.add(node.family);
   const attrs = [`lang="en-US"`, `dirty="0"`];
   if (format.strike) attrs.push(`strike="sngStrike"`);
-  const fill = ctx.style.hasTheme
-    ? `<a:solidFill><a:srgbClr val="${ctx.style.text}"/></a:solidFill>`
-    : '';
+  const color = format.color ?? (ctx.style.hasTheme ? ctx.style.text : undefined);
+  const fill = color ? `<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>` : '';
   return (
     `<a:r><a:rPr ${attrs.join(' ')}>` +
     fill +
     `<a:latin typeface="${escapeXml(face.typeface)}"/>` +
+    linkClickXml(linkId) +
     `</a:rPr><a:t>${escapeXml(glyph)}</a:t></a:r>`
   );
 }
 
-function convertLink(node: MarkdownLink, ctx: SlideContext, format: InlineFormat): string {
-  const rId = ctx.addHyperlink(node.url);
-  if (!rId) return convertInlines(node.children, ctx, format);
-  const parts: string[] = [];
-
-  for (const child of node.children) {
-    if (child.type === 'text') {
-      parts.push(makeHyperlinkRun(child.value, rId, format));
-    } else {
-      parts.push(convertInline(child, ctx, format));
-    }
-  }
-
-  return parts.join('');
+function convertLink(node: MarkdownLink, ctx: SlideContext, format: InlineRunFormat): string {
+  const linkId = ctx.addHyperlink(node.url) ?? undefined;
+  return inlineNodesToRuns(node.children, pptxRunHandlers(ctx, linkId), format);
 }
 
-function makeHyperlinkRun(text: string, rId: string, format: InlineFormat): string {
-  if (!text) return '';
-
-  const rPrParts: string[] = [`lang="en-US"`, `dirty="0"`];
-  if (format.bold) rPrParts.push(`b="1"`);
-  if (format.italic) rPrParts.push(`i="1"`);
-
-  return (
-    `<a:r>` +
-    `<a:rPr ${rPrParts.join(' ')}>` +
-    `<a:solidFill><a:srgbClr val="${HYPERLINK_COLOR}"/></a:solidFill>` +
-    `<a:hlinkClick r:id="${rId}"/>` +
-    `</a:rPr>` +
-    `<a:t>${escapeXml(text)}</a:t>` +
-    `</a:r>`
-  );
-}
-
-function convertImage(node: MarkdownImage, format: InlineFormat, ctx: SlideContext): string {
+function convertImage(
+  node: MarkdownImage,
+  format: InlineRunFormat,
+  ctx: SlideContext,
+  linkId?: string,
+): string {
   // For inline images (not image-only paragraphs), try to embed
   if (ctx.images) {
     const data = isSvgImageSource(node.url) ? undefined : ctx.images.get(node.url);
     if (data) {
       // Register for rendering as a shape; return empty text
-      ctx.addImage(node.url, data, node.alt || '');
+      ctx.addImage(node.url, data, node.alt || '', linkId);
       return '';
     }
   }
-  // Fallback: placeholder text
   const alt = node.alt || node.url;
-  return makeRun(`[Image: ${alt}]`, { ...format, italic: true }, ctx.style);
+  return makeRun(`[Image: ${alt}]`, { ...format, italic: true }, ctx.style, linkId);
 }
 
 // ============================================
@@ -2044,7 +1936,7 @@ interface DeckStructure {
 
 /** The semantic path's structure: one Title and Content layout, Office's theme. */
 const SEMANTIC_DECK_STRUCTURE: DeckStructure = {
-  layoutXmls: [buildSlideLayoutXml('')],
+  layoutXmls: [buildSlideLayoutXml()],
   masterXml: ([layoutRelId]) => buildSlideMasterXml(layoutRelId!),
   themeXml: buildThemeXml(),
 };
@@ -2063,9 +1955,7 @@ async function buildPptxPackage(
 
   // One allocator, keyed by rels part — see `RelIdAllocator`. The slide,
   // slideMaster and theme rels all live in ppt/_rels/presentation.xml.rels,
-  // so they must share a counter. Previously slides counted up from rId1
-  // while slideMaster/theme were hardcoded to rId100/rId101, which meant a
-  // 100-slide deck emitted a duplicate rId100 and PowerPoint rejected it.
+  // so they must share a counter.
   const relIds = new RelIdAllocator();
   const PRESENTATION_PART = 'ppt/presentation.xml';
   const SLIDE_MASTER_PART = 'ppt/slideMasters/slideMaster1.xml';
@@ -2091,7 +1981,6 @@ async function buildPptxPackage(
     slideCount,
     slideRelIds,
     slideMasterRelId,
-    themeRelId,
     embeddedIconFonts.map(({ face, relId }) => ({ typeface: face.typeface, relId })),
     notesMasterRelId,
     structure.firstSlideNumber,
@@ -2126,17 +2015,10 @@ async function buildPptxPackage(
         target: `../notesSlides/notesSlide${i + 1}.xml`,
       });
     }
-    for (const rel of ctx.relationships) {
-      pkg.addRelationship(slidePath, {
-        id: rel.id,
-        type: rel.type,
-        target: rel.target,
-        ...(rel.targetMode ? { targetMode: rel.targetMode } : {}),
-      });
-    }
+    for (const rel of ctx.relationships) pkg.addRelationship(slidePath, rel);
 
-    // Embed image binary parts
-    for (const img of ctx.embeddedImages) {
+    const parts = new Map(ctx.embeddedImages.map((img) => [img.mediaPath, img]));
+    for (const img of parts.values()) {
       pkg.addBinaryPart(img.mediaPath, img.data, img.contentType);
     }
   }
@@ -2249,12 +2131,24 @@ async function buildPptxPackage(
 // Helpers
 // ============================================
 
-function inferExtension(path: string): string {
-  const dot = path.lastIndexOf('.');
-  if (dot === -1) return 'png';
-  const ext = path
-    .substring(dot + 1)
-    .toLowerCase()
-    .split('?')[0];
-  return ext || 'png';
+/**
+ * The extension an embedded picture's part takes: its file name's, or the one
+ * its bytes ask for when the name (a URL, chiefly) has no picture extension.
+ */
+function imageExtension(src: string, data: ArrayBuffer): string {
+  const name = src.split(/[?#]/)[0]!.split('/').pop() ?? '';
+  const ext = /\.(\w+)$/.exec(name)?.[1]?.toLowerCase();
+  if (ext && inferMimeType(ext).startsWith('image/')) return ext;
+  switch (new Uint8Array(data)[0]) {
+    case 0xff:
+      return 'jpg';
+    case 0x47:
+      return 'gif';
+    case 0x52:
+      return 'webp';
+    case 0x42:
+      return 'bmp';
+    default:
+      return 'png';
+  }
 }

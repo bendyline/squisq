@@ -2,10 +2,10 @@
  * TreeViewExtension — Tiptap/ProseMirror plugin that turns code blocks
  * containing ASCII file-tree / outline art into interactive outline editors.
  *
- * Structurally identical to AsciiDiagramExtension (position registry, stable
- * synthetic ids, hysteresis, self-rewrite-survival via the decoration key);
- * only the detect/parse gates and class names differ. The fence text stays
- * the source of truth — every edit re-renders the tree art.
+ * Built like AsciiDiagramExtension (position registry, stable synthetic ids,
+ * hysteresis, self-rewrite-survival via the decoration key), without its
+ * source toggle and text channel. The fence text stays the source of truth —
+ * every edit re-renders the tree art.
  *
  * Mutual exclusion with the diagram extension: a fence with ≥2 closed boxes
  * is a diagram, never a tree (checked in both gates), so at most one
@@ -24,8 +24,6 @@ import {
   detectTree,
   isEligibleTreeFenceLang,
   isExplicitTreeLang,
-  parseAsciiDiagram,
-  parseTree,
   type Tree,
 } from '@bendyline/squisq/doc';
 import { TreeOutlineWidget } from './TreeOutlineWidget';
@@ -48,12 +46,6 @@ const parseCache = new WeakMap<PMNode, Tree | null>();
 function fenceLangOf(node: PMNode): string | null {
   const lang = (node.attrs as { language?: string | null }).language;
   return typeof lang === 'string' ? lang : null;
-}
-
-function countTreeNodes(nodes: readonly Tree['roots'][number][]): number {
-  let n = 0;
-  for (const node of nodes) n += 1 + countTreeNodes(node.children);
-  return n;
 }
 
 /** Full-detection gate for NEW blocks: lang allowlist + tree thresholds. */
@@ -79,15 +71,11 @@ export function parseTreeForNode(node: PMNode): Tree | null {
   if (node.type.name !== 'codeBlock') return null;
   const cached = parseCache.get(node);
   if (cached !== undefined) return cached;
-  let result: Tree | null = null;
-  if (isEligibleTreeFenceLang(fenceLangOf(node))) {
-    const text = node.textContent;
-    // Box-diagram fences belong to the diagram extension, never here.
-    if (parseAsciiDiagram(text).nodes.length < 2) {
-      const parsed = parseTree(text);
-      if (countTreeNodes(parsed.roots) > 0) result = parsed;
-    }
-  }
+  // The same check a `tree`-tagged fence gets, so the edits made here keep to
+  // what is read as a tree when the document is opened again.
+  const result = isEligibleTreeFenceLang(fenceLangOf(node))
+    ? (detectTree(node.textContent, { explicit: true }).tree ?? null)
+    : null;
   parseCache.set(node, result);
   return result;
 }
@@ -222,5 +210,3 @@ export const TreeViewExtension = Extension.create<TreeViewExtensionOptions>({
     ];
   },
 });
-
-export default TreeViewExtension;

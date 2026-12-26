@@ -11,6 +11,7 @@ import type { Block, MediaProvider } from '@bendyline/squisq/schemas';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { BlockRenderer } from '../BlockRenderer';
 import { MediaContext } from '../hooks/MediaContext';
+import { isLocalSvgUrl, sanitizedSvgImageUrl } from '../svgIsland/svgImageUrl';
 
 const HOSTILE =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" onload="alert(1)"><script>alert(2)</script><rect width="120" height="60" opacity="0"><animate attributeName="opacity" to="1" dur="1s" fill="freeze"/></rect></svg>';
@@ -79,6 +80,28 @@ describe('attached SVG images in markdown', () => {
       expect(container.querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/svg/),
     );
     expect(fetchStub).toHaveBeenCalledWith('./logo.svg');
+  });
+
+  it('are read again after a read that failed', async () => {
+    const answers = [
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.resolve(new Response('', { status: 503 })),
+      () => Promise.resolve(new Response(HOSTILE)),
+    ];
+    const fetchStub = vi.fn(() => answers[fetchStub.mock.calls.length - 1]!());
+    vi.stubGlobal('fetch', fetchStub);
+    expect(await sanitizedSvgImageUrl('/blip.svg')).toBe('');
+    expect(await sanitizedSvgImageUrl('/blip.svg')).toBe('');
+    expect(await sanitizedSvgImageUrl('/blip.svg')).toMatch(/^data:image\/svg/);
+    expect(await sanitizedSvgImageUrl('/blip.svg')).toMatch(/^data:image\/svg/);
+    expect(fetchStub).toHaveBeenCalledTimes(3);
+  });
+
+  it('are read only when their address is on this site', () => {
+    expect(['logo.svg', '/logo.svg', 'blob:x', 'data:x'].map(isLocalSvgUrl)).not.toContain(false);
+    expect(
+      ['//host/x.svg', '/\\host/x.svg', '\\/host/x.svg', 'https:x.svg'].map(isLocalSvgUrl),
+    ).not.toContain(true);
   });
 
   it('leave a remote SVG on its own URL and raster images alone', () => {

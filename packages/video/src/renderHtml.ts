@@ -140,13 +140,27 @@ const MIME_MAP: Record<string, string> = {
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
   ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
   mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  // Chromium refuses a `video/quicktime` data URL but plays the same bytes as MP4.
+  mov: 'video/mp4',
   webm: 'video/webm',
+  ogv: 'video/ogg',
 };
 
 function inferMimeType(filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
-  return MIME_MAP[ext] ?? 'application/octet-stream';
+  const byExtension = (name: string) => MIME_MAP[name.split('.').pop()?.toLowerCase() ?? ''];
+  // `clip.mp4#t=2` and `logo.svg?v=2` name the file with a URL suffix.
+  return (
+    byExtension(filename) ??
+    byExtension(filename.split(/[?#]/, 1)[0] ?? '') ??
+    'application/octet-stream'
+  );
 }
 
 // ── Base64 Encoding (browser-pure) ────────────────────────────────
@@ -178,19 +192,11 @@ function arrayBufferToDataUrl(buffer: ArrayBuffer | Uint8Array, mimeType: string
 // ── Escaping ───────────────────────────────────────────────────────
 
 /**
- * Prevent `</script>` from prematurely closing the script tag.
+ * Escape text for an inline `<script>`: `</script>` would close it, and
+ * `<!--` with a later `<script` would hide the tag that does.
  */
 function escapeForScript(str: string): string {
-  return str.replace(/<\/(script)/gi, '<\\/$1');
-}
-
-/** Escape HTML special characters. */
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return str.replace(/<(?=!--|\/?script)/gi, '\\u003c');
 }
 
 // ── Font Faces ─────────────────────────────────────────────────────
@@ -280,7 +286,6 @@ export function generateRenderHtml(doc: Doc, options: RenderHtmlOptions): string
       ? '\n  if (document.fonts) document.fonts.forEach(function (face) { face.load().catch(function () {}); });'
       : '';
 
-  // Build base64 image map
   const imageMap: Record<string, string> = {};
   if (images) {
     for (const [path, buffer] of images.entries()) {
@@ -288,7 +293,6 @@ export function generateRenderHtml(doc: Doc, options: RenderHtmlOptions): string
     }
   }
 
-  // Build base64 audio map
   const audioMap: Record<string, string> = {};
   let hasAudio = false;
   if (audio) {
@@ -325,7 +329,7 @@ export function generateRenderHtml(doc: Doc, options: RenderHtmlOptions): string
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=${width}, height=${height}">
-<title>${escapeHtml('Squisq Video Render')}</title>
+<title>Squisq Video Render</title>
 <style>
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;padding:0;width:${width}px;height:${height}px;overflow:hidden;background:#000}

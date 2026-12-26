@@ -17,7 +17,8 @@ This page is about the chrome palette.
 ## The short version
 
 ```css
-.my-app {
+:root,
+[data-theme] {
   --squisq-accent: #b0724c;
   --squisq-accent-hover: #996142;
   --squisq-accent-strong: #8a5537;
@@ -38,7 +39,8 @@ Add the neutral ramp and the editor stops reading as an embedded foreign
 product:
 
 ```css
-.my-app {
+:root,
+[data-theme] {
   --squisq-surface: #fdfaf4; /* panels, menus, cards */
   --squisq-surface-hover: #f1e9e1;
   --squisq-surface-raised: #e8dfd7;
@@ -50,12 +52,19 @@ product:
 }
 ```
 
-## Scoping — why one plain class is enough
+## Scoping — which elements to bind on
 
 Every token in `styles/chrome.css` is declared inside `:where()`, which has
-**zero specificity**. Your `.my-app { … }` (specificity 0,1,0) beats it, and
-so does anything else. You never have to out-specify `.squisq-editor-shell`,
-and you never need `!important`.
+**zero specificity**. Any rule of yours that matches the same element beats
+it. You never have to out-specify `.squisq-editor-shell`, and you never need
+`!important`.
+
+Bind on `:root` **and** on `[data-theme]`, as above. The editor shell and its
+menus and dialogs each carry `data-theme`, and the palette is declared again
+on every one of them. A value on the element itself beats an inherited one, so
+a class on a wrapper around the editor (`.my-app { … }`) changes nothing
+inside it. For different values in dark, add a `[data-theme='dark'] { … }`
+rule after it.
 
 Light values bind on `:root` and on `[data-theme='light']`. Dark values bind
 on **any** `[data-theme='dark']` element. That second point matters more than
@@ -103,15 +112,16 @@ control edge) · `--squisq-border-strong` (an edge that must be seen).
 
 ### State families
 
-`accent`, `danger`, `warning` and `success` share one shape:
+`accent`, `danger`, `warning` and `success` are named alike:
 
 - `--squisq-<state>` — the fill, and the color of a state icon
-- `--squisq-<state>-hover`
-- `--squisq-<state>-strong` — state-colored **text** on a light ground, which
-  needs more contrast than the fill does
-- `--squisq-<state>-soft` — tinted fill behind selected/flagged content
-- `--squisq-<state>-subtle` — the faintest wash, for a hovered row
 - `--squisq-<state>-border`
+- `--squisq-<state>-hover` (not `success`)
+- `--squisq-<state>-strong` — state-colored **text** on a light ground, which
+  needs more contrast than the fill does (not `success`)
+- `--squisq-<state>-soft` — tinted fill behind selected/flagged content (not
+  `success`)
+- `--squisq-accent-subtle` — the faintest wash, for a hovered row
 - `--squisq-text-on-accent` / `--squisq-text-on-danger`
 
 `--squisq-focus-ring` defaults to the accent; point it somewhere else if your
@@ -157,14 +167,16 @@ surface to differ from the rest of the chrome.
 
 ## Exceptions worth knowing
 
-- **The image editor is a dark room in both themes.** A photo is judged
-  against a neutral dark field; a light surround shifts perceived exposure.
-  It keeps `--squisq-image-editor-*`, which you can still rebind — they simply
-  do not follow `--squisq-surface`.
+- **The image editor keeps a dark field around the picture in both themes.** A
+  photo is judged against a neutral dark field; a light surround shifts
+  perceived exposure. The toolbar and panels around that field do follow the
+  light or dark theme. None of it follows `--squisq-surface`: to change the
+  colors, set `--squisq-image-editor-*` on `.squisq-image-editor` (the field is
+  `--squisq-image-editor-workspace-bg`).
 - **The teleprompter's float window is a separate document.** Its CSS is
   injected into a Document-PiP or popup window that never loads the editor
-  stylesheet, so it carries literal fallbacks by necessity. Theme it through
-  `--squisq-prompter-*`.
+  stylesheet, so it carries literal fallbacks by necessity. Every prompter
+  surface takes its colors from the document's `Theme`.
 - **The document is not chrome.** Links, headings and prose inside the page
   come from the `Theme`, not from these tokens. If you want the edited
   document recolored, change the theme.

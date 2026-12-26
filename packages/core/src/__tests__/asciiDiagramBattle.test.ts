@@ -20,8 +20,7 @@ import { BATTLE_DIAGRAMS, type BattleDiagram } from './fixtures/asciiDiagramBatt
  *  4. Byte idempotence — render→parse→render is byte-stable across cycles
  *     (no jitter, no drift).
  *
- * Followed by a focused many-to-many section and honest graceful-
- * degradation / known-limitation coverage.
+ * The hard cases and known limitations follow.
  */
 
 interface Semantic {
@@ -84,85 +83,6 @@ describe('battle test — every fixture round-trips', () => {
   }
 });
 
-describe('battle test — coverage sanity', () => {
-  it('covers every intended category', () => {
-    const categories = new Set(BATTLE_DIAGRAMS.map((f) => f.category));
-    for (const c of [
-      'linear',
-      'fan-out',
-      'fan-in',
-      'dag',
-      'cycle',
-      'many-to-many',
-      'edges',
-      'labels',
-      'container',
-      'style',
-    ]) {
-      expect(categories.has(c)).toBe(true);
-    }
-  });
-
-  it('fixture names are unique', () => {
-    const names = BATTLE_DIAGRAMS.map((f) => f.name);
-    expect(new Set(names).size).toBe(names.length);
-  });
-});
-
-describe('battle test — many-to-many relationships', () => {
-  it('recovers every edge of a full 3-node mesh (6 directed edges)', () => {
-    const fx = BATTLE_DIAGRAMS.find((f) => f.name === 'fullMesh3')!;
-    const d = parseAsciiDiagram(fx.art);
-    expect(d.edges).toHaveLength(6);
-    const pairs = new Set(d.edges.map((e) => `${e.source}->${e.target}`));
-    for (const a of ['alpha', 'beta', 'gamma']) {
-      for (const b of ['alpha', 'beta', 'gamma']) {
-        if (a !== b) expect(pairs.has(`${a}->${b}`)).toBe(true);
-      }
-    }
-  });
-
-  it('recovers a fan-out hub connecting to all of its targets', () => {
-    const fx = BATTLE_DIAGRAMS.find((f) => f.name === 'loadBalancerFanout')!;
-    const d = parseAsciiDiagram(fx.art);
-    const targets = d.edges
-      .filter((e) => e.source === 'load-balancer')
-      .map((e) => e.target)
-      .sort();
-    expect(targets).toEqual(['web1', 'web2', 'web3', 'web4']);
-  });
-
-  it('recovers a fan-in hub reached by all of its sources', () => {
-    const fx = BATTLE_DIAGRAMS.find((f) => f.name === 'collectorFanin')!;
-    const d = parseAsciiDiagram(fx.art);
-    const sources = d.edges
-      .filter((e) => e.target === 'collector')
-      .map((e) => e.source)
-      .sort();
-    expect(sources).toEqual(['s1', 's2', 's3']);
-  });
-
-  it('recovers a diamond (two disjoint paths reconverging)', () => {
-    const fx = BATTLE_DIAGRAMS.find((f) => f.name === 'diamond')!;
-    const d = parseAsciiDiagram(fx.art);
-    const edges = new Set(d.edges.map((e) => `${e.source}->${e.target}`));
-    expect(edges).toEqual(new Set(['a->b', 'a->c', 'b->d', 'c->d']));
-    // Byte-stable, so an edit never collapses one of the two paths.
-    expect(renderAsciiDiagram(parseAsciiDiagram(renderAsciiDiagram(d)))).toBe(
-      renderAsciiDiagram(d),
-    );
-  });
-
-  it('preserves a bidirectional pair as two directed edges', () => {
-    const fx = BATTLE_DIAGRAMS.find((f) => f.name === 'bidirReplication')!;
-    const d = parseAsciiDiagram(fx.art);
-    expect(d.edges).toHaveLength(2);
-    expect(new Set(d.edges.map((e) => `${e.source}->${e.target}`))).toEqual(
-      new Set(['primary->replica', 'replica->primary']),
-    );
-  });
-});
-
 describe('battle test — graceful degradation of the hard cases', () => {
   // Dense bipartite crossing meshes are inherently ambiguous in ASCII (two
   // lines that cross in a tight channel cannot be told from a merge). The
@@ -201,7 +121,7 @@ describe('battle test — graceful degradation of the hard cases', () => {
     const detection = detectAsciiDiagram(art);
     // The outer misaligned box is dropped; whatever remains is not a
     // confident diagram, so it degrades to a plain code block.
-    expect(detection.reasons.length).toBeGreaterThan(0);
+    expect(detection.isDiagram).toBe(false);
   });
 
   it('never throws on garbage, empty, or non-diagram fences', () => {

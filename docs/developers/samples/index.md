@@ -26,7 +26,7 @@ Every package name above is in the `@bendyline` scope: `squisq-react` means `@be
 
 ## How the samples are written
 
-- Each `package.json` pins exact versions, the ones these pages were tested with: `@bendyline/squisq` 2.13.6, `@bendyline/squisq-react` 2.12.18, `@bendyline/squisq-formats` 2.8.7, `@bendyline/squisq-editor-react` 2.13.11, and `@bendyline/squisq-video-react` 2.5.19, with React 18.3.1, Vite 8.3.4, and TypeScript 5.9.3. Newer releases should work too; if one doesn't, these versions are the known-good starting point.
+- Each `package.json` pins exact versions, the ones these pages were tested with: `@bendyline/squisq` 2.15.2, `@bendyline/squisq-react` 2.13.2, `@bendyline/squisq-formats` 2.9.2, `@bendyline/squisq-editor-react` 2.15.2, and `@bendyline/squisq-video-react` 2.5.50, with React 18.3.1, Vite 8.3.4, and TypeScript 5.9.3. Newer releases should work too; if one doesn't, these versions are the known-good starting point.
 - The TypeScript samples use `strict` mode and `"moduleResolution": "bundler"`, and every one passes `tsc --noEmit`.
 - Node scripts are TypeScript run directly with [tsx](https://tsx.is), so there is no build step. The no-build player's scripts are plain JavaScript modules you run with `node`.
 - A label line above each code block gives the file's path inside the project.

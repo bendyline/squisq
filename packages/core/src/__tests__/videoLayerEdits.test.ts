@@ -52,6 +52,26 @@ describe('a slide’s body video carries its recipe', () => {
     expect(layer.content.edits).toEqual({ gain: -3 });
   });
 
+  it('gives two parts of one file a layer each, with its own recipe', () => {
+    const part = (attributes: string) => `<video src="a.mp4" ${attributes}></video>`;
+    const parts = [
+      part('data-squisq-video-clip-end="5" data-squisq-video-gain="-3"'),
+      part('data-squisq-video-clip-start="60" data-squisq-video-clip-end="120"'),
+    ].join('\n\n');
+    for (const template of ['', ' {[videoWithCaption]}']) {
+      const [block] = markdownToDoc(parseMarkdown(`# Demo${template}\n\n${parts}\n`)).blocks;
+      const layers = materializeBlockLayers(block, { persistentLayers: false }).layers;
+      const windows = layers
+        .filter((layer): layer is VideoLayer => layer.type === 'video')
+        .map(({ content }) => [content.clipStart, content.clipEnd, content.edits]);
+      expect(windows).toEqual([
+        [0, 5, { gain: -3 }],
+        [60, 120, undefined],
+      ]);
+      expect(block.duration).toBe(60);
+    }
+  });
+
   it('adds nothing to an unedited clip', () => {
     const layer = videoLayer('controls');
     expect(layer.content.edits).toBeUndefined();

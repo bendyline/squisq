@@ -124,11 +124,9 @@ export function validateZipArchive(zip: JSZip, limits: ZipSafetyLimits = {}): Va
     files.push({
       path: relativePath,
       entry,
-      ...(metadata.uncompressedSize !== undefined
-        ? { declaredSize: metadata.uncompressedSize }
-        : {}),
-      ...(metadata.compressedSize !== undefined ? { compressedSize: metadata.compressedSize } : {}),
-      ...(metadata.crc32 !== undefined ? { crc32: metadata.crc32 } : {}),
+      declaredSize: metadata.uncompressedSize,
+      compressedSize: metadata.compressedSize,
+      crc32: metadata.crc32,
     });
   });
 
@@ -262,11 +260,7 @@ function compressedMetadata(
   ) {
     throw invalidMetadataError(path);
   }
-  return {
-    ...(uncompressedSize !== undefined ? { uncompressedSize } : {}),
-    ...(compressedSize !== undefined ? { compressedSize } : {}),
-    ...(crc32 !== undefined ? { crc32 } : {}),
-  };
+  return { uncompressedSize, compressedSize, crc32 };
 }
 
 function isValidMetadataInteger(value: number): boolean {

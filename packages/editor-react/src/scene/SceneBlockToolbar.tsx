@@ -1,7 +1,7 @@
 /**
- * SceneBlockToolbar — the shared chrome that sits *above* a diagram /
- * drawing / layout canvas (right-aligned, outside the canvas box) and
- * hosts the tools for CRUDing the block's shapes.
+ * SceneBlockToolbar — the shared chrome beside a diagram / drawing /
+ * layout canvas, outside the canvas box, which hosts the tools for CRUDing
+ * the block's shapes. `SceneSideToolbar` places it.
  *
  * It renders two groups:
  *   - **Tools** — mode buttons that drive the Scene's `activeToolId`
@@ -11,10 +11,10 @@
  *   - **Actions** — one-shot buttons (Create a shape, Delete the
  *     selection, …). These are domain commands, not modes.
  *
- * Each host (DiagramWidget / SceneBlockWidget) owns the active-tool and
- * selection state and supplies the tools + actions appropriate to its
- * block type, so the bar looks and behaves consistently everywhere while
- * the vocabulary differs per block.
+ * Each host (the scene, ASCII diagram, Mermaid and SVG widgets) owns the
+ * active-tool and selection state and supplies the tools + actions
+ * appropriate to its block type, so the bar looks and behaves consistently
+ * everywhere while the vocabulary differs per block.
  */
 
 import type { ReactNode } from 'react';
@@ -35,7 +35,7 @@ export interface SceneAlignment {
 export interface SceneBlockAction {
   id: string;
   label: string;
-  /** Optional glyph/icon; falls back to the label text. */
+  /** Optional glyph/icon, shown before the label. */
   icon?: ReactNode;
   title?: string;
   onClick: () => void;
@@ -68,8 +68,6 @@ export interface SceneBlockToolbarProps {
    * from the button in the toolbar.
    */
   toolPopover?: { toolId: string; content: ReactNode };
-  /** Extra controls rendered at the start of the bar (e.g. a shape palette). */
-  leading?: ReactNode;
 }
 
 const H_ALIGNS: { value: HAlign; icon: string; label: string }[] = [
@@ -111,16 +109,14 @@ export function SceneBlockToolbar({
   alignment,
   properties,
   toolPopover,
-  leading,
 }: SceneBlockToolbarProps) {
   // A single mode (e.g. layout's Select) isn't worth a button — there's
-  // nothing to switch to. Still render the bar for its actions/leading.
+  // nothing to switch to. Still render the bar for its actions.
   const showTools = tools.length > 1;
-  if (!showTools && actions.length === 0 && !leading && !alignment && !properties) return null;
+  if (!showTools && actions.length === 0 && !alignment && !properties) return null;
 
   return (
     <div className="squisq-scene-block-toolbar" role="toolbar" aria-label="Canvas tools">
-      {leading}
       {alignment && (
         <div className="squisq-scene-block-tools" aria-label="Text alignment">
           {H_ALIGNS.map((a) => (
@@ -163,7 +159,7 @@ export function SceneBlockToolbar({
                 title={t.shortcut ? `${t.label} (${t.shortcut.toUpperCase()})` : t.label}
                 aria-pressed={activeToolId === t.id}
               >
-                {t.icon ?? <span className="squisq-scene-tool-label">{t.label}</span>}
+                <span className="squisq-scene-tool-label">{t.label}</span>
               </button>
             );
             // Anchor a dropdown (e.g. the shape palette) below this button.
@@ -212,5 +208,3 @@ export function SceneBlockToolbar({
     </div>
   );
 }
-
-export default SceneBlockToolbar;

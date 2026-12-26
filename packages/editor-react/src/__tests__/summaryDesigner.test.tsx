@@ -1,7 +1,5 @@
 /**
- * @vitest-environment jsdom
- *
- * The Custom summary designer (Write › Summarize, Custom). It saves the
+ * The Custom summary designer (Edit › Summaries, Custom). It saves the
  * author's intent in the document as each change is made — the density as a
  * frontmatter key, a section's layout on its heading, wording, AI suggestions
  * and hidden slides as `{[summary]}` blocks under the section — follows the
@@ -9,7 +7,8 @@
  * the old way on its first change, and offers "Suggest with AI" only when a
  * host lends a `SummarizationAssistant`.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
@@ -34,18 +33,7 @@ import type {
   SummarizationAssistant,
   SuggestSlidesOptions,
 } from '../summarize/summarizationAssistant';
-
-beforeEach(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
-});
+import './resizeObserverStub';
 
 afterEach(cleanup);
 
@@ -60,6 +48,17 @@ function SourceProbe() {
   return null;
 }
 
+/** The parts of SummarizeView the designer needs: its controls row and the named region. */
+function DesignerHost(props: { assistant?: SummarizationAssistant; readOnly?: boolean }) {
+  const [controlsSlot, setControlsSlot] = useState<HTMLElement | null>(null);
+  return (
+    <div role="region" aria-label="Summarization designer">
+      <div ref={setControlsSlot} />
+      <SummaryDesigner {...props} controlsSlot={controlsSlot} />
+    </div>
+  );
+}
+
 function renderDesigner(
   markdown: string,
   options: {
@@ -71,7 +70,7 @@ function renderDesigner(
   return render(
     <EditorProvider initialMarkdown={markdown} workspaceContainer={options.container}>
       <SourceProbe />
-      <SummaryDesigner assistant={options.assistant} readOnly={options.readOnly} />
+      <DesignerHost assistant={options.assistant} readOnly={options.readOnly} />
     </EditorProvider>,
   );
 }
@@ -898,6 +897,24 @@ describe('SummaryDesigner with an assistant', () => {
     fireEvent.blur(points);
   };
 
+  it('shows why a run failed after it saved a suggestion', async () => {
+    const assistant: SummarizationAssistant = {
+      readiness: () => null,
+      suggestSlides: async (plan: PresentationPlan, options: SuggestSlidesOptions) => {
+        options.onBeat(0, { ...plan.beats[0]!, headline: 'Reworded opening' });
+        throw new Error('The model stopped answering.');
+      },
+    };
+    renderDesigner(DECK, { assistant });
+    const suggest = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Suggest with AI',
+    });
+    await waitFor(() => expect(suggest.disabled).toBe(false));
+    fireEvent.click(suggest);
+    await waitFor(() => expect(source.latest).toContain('Reworded opening'));
+    expect(screen.getByRole('alert').textContent).toContain('The model stopped answering.');
+  });
+
   it('makes AI wording on any slide yours when you change it, and suggesting again keeps it', async () => {
     const wording = { text: 'Suggested middle' };
     renderDesigner(STORY, { assistant: middleAssistant(wording) });
@@ -1057,6 +1074,17 @@ describe('SummaryDesigner with a block on the slide before it', () => {
     ).toBeTruthy();
   });
 
+  it('shows the slides when a timing file cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const container = new MemoryContentContainer();
+    vi.spyOn(container, 'readFile').mockRejectedValue(new Error('Access denied'));
+    renderDesigner(WITH_TERMS, { container });
+    await waitFor(() => expect(slides().length).toBeGreaterThan(1));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('previews a block that reads its rows from a file', async () => {
     const sidecar = 'report_files/data/report.csv';
     const container = new MemoryContentContainer();
@@ -1101,7 +1129,7 @@ describe('SummaryDesigner with a block on the slide before it', () => {
     await waitFor(() => expect(suggest.disabled).toBe(false));
     fireEvent.click(suggest);
     await waitFor(() => expect(source.latest).toContain('origin=ai'));
-    await waitFor(() => expect(statuses()).toContain('Kept automatic summaries for 1 slides'));
+    await waitFor(() => expect(statuses()).toContain('Kept the automatic summary for 1 slide'));
     const regionPart = source.latest.slice(
       source.latest.indexOf('## By region'),
       source.latest.indexOf('## Terms'),

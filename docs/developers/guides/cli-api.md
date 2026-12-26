@@ -64,6 +64,7 @@ readInput(inputPath: string, options?): Promise<ReadInputResult>
 | `container`    | `ContentContainer` | The document plus its media and data files                |
 | `markdownDoc`  | `MarkdownDocument` | The parsed Markdown; absent for Doc JSON input            |
 | `sourceFormat` | `string`           | A registry format id, or `md`, `json`, `dbk`, or `folder` |
+| `diagnostics`  | `DocDiagnostic[]`  | Data files that could not be read, and skipped audio      |
 
 For a bare Markdown file, the container holds only what the document references, a `timing.json`
 and per-file `<audio>.timing.json` sidecars if present, and audio files sitting beside it — not the
@@ -91,10 +92,10 @@ formats, and a `resolvePlayerScript` that loads the bundled player, so `html` an
 without setup. Every other option, source shape, and error behaves as described in
 [Converting formats](conversion.md), and you can override either default through `options`.
 
-When `readInput` gave you a `markdownDoc`, pass it as a `markdown` source, as `squisq convert`
-does. For video and images, call the render functions below with `doc` instead: `convert()` parses
-a `markdown` source again, so the data-file previews `readInput` resolved don't reach the `mp4`,
-`gif`, or `png` export.
+When `readInput` gave you a `markdownDoc`, pass it as a `markdown` source for document formats. For
+`mp4`, `gif` and `png`, pass `{ kind: 'doc', doc, container }` or call the render functions below:
+`convert()` parses a `markdown` source again, so the narration timing and data-file previews
+`readInput` resolved don't reach those exports. `squisq convert` makes the same choice.
 
 The extra formats take their settings through `formatOptions`:
 
@@ -138,7 +139,9 @@ renderDocToMp4(
 ```
 
 The player renders each frame in headless Chromium, and FFmpeg encodes H.264 video, with the
-document's narration and audio clips mixed into an AAC track.
+document's narration, its audio clips and the sound of its video clips mixed into an AAC track. The
+slides are the ones the editor's preview shows: the function runs `buildPreviewDoc` on a document
+that isn't a slide sequence yet.
 
 | Option              | Default                          | Effect                                                                           |
 | ------------------- | -------------------------------- | -------------------------------------------------------------------------------- |
@@ -151,6 +154,7 @@ document's narration and audio clips mixed into an AAC track.
 | `motion`            | the document's, then the theme's | Motion profile: `'calm'`, `'documentary'`, `'vibrant'`, or a profile object      |
 | `animationsEnabled` | `true`                           | Layer animations and block transitions                                           |
 | `coverPreRoll`      | `0`                              | Seconds of cover slide before the story, when the document has a cover           |
+| `coverPlayback`     | `'preroll'`                      | `'overlay'` starts the story under the cover, so the video is no longer          |
 | `frameTransport`    | `'pipe'`                         | `'pipe'` streams frames into FFmpeg; `'memory'` holds them all first             |
 | `captureFormat`     | `'png'` for high, else `'jpeg'`  | Still format captured per frame (pipe transport)                                 |
 | `framesDir`         | —                                | Keep every captured still in this folder (pipe transport)                        |
@@ -159,8 +163,12 @@ document's narration and audio clips mixed into an AAC track.
 | `onProgress`        | —                                | Called with `(phase, percent)`                                                   |
 | `signal`            | —                                | Cancels the render and stops the browser and FFmpeg                              |
 
-It resolves to `{ duration, frameCount, outputPath, reusedFrameCount?, framesDir?, frameFilesDir? }`.
-`duration` includes the pre-roll. Pass the spool root `framesDir` back to resume. Read the
+It resolves to
+`{ duration, coverPreRoll, frameCount, outputPath, warnings, reusedFrameCount?, framesDir?, frameFilesDir? }`.
+`warnings` names the audio files the container doesn't hold or FFmpeg can't decode, and the hosts of
+outside files such as map tiles, which a render never fetches; the video is made without them.
+`duration` includes the pre-roll. `coverPreRoll` is the seconds of cover before the story: add it to
+a time in the document, such as a caption's, to get the time in the video. Pass the spool root `framesDir` back to resume. Read the
 numbered stills from `frameFilesDir`, the subdirectory for this render. The root's
 `manifest.json` records the active subdirectory in `generation`. Legacy flat spools recapture
 on first use. You can remove older generations once their renders have finished.
@@ -168,8 +176,8 @@ on first use. You can remove older generations once their renders have finished.
 To theme the video, set the theme on the doc you pass: `{ ...doc, themeId: 'documentary' }`.
 
 > [!TIP]
-> The `squisq video` command defaults `--cover-preroll` to 2 seconds; this function defaults to 0,
-> so you get exactly the duration you ask for.
+> Without `--cover-preroll`, the `squisq video` command uses the document's cover settings, else 2
+> seconds; this function defaults to 0, so you get exactly the duration you ask for.
 
 Keep `'pipe'` unless you depend on the older in-memory behavior: `'memory'` holds every frame
 until capture ends and fails with a `CapturedFrameBudgetError` past `MAX_CAPTURED_FRAME_BYTES`
@@ -198,6 +206,7 @@ Renders the document to an animated GIF with a shared palette tuned for slides. 
 | `motion`            | the document's, then the theme's    | As for MP4                                         |
 | `animationsEnabled` | `false`                             | Layer animations and block transitions             |
 | `coverPreRoll`      | `0`                                 | Seconds of cover slide before the story            |
+| `coverPlayback`     | `'preroll'`                         | As for MP4                                         |
 | `loop`              | `0`                                 | Repeats; `0` loops forever, `-1` plays once        |
 | `maxColors`         | `256`                               | Palette size, 2 to 256                             |
 | `dither`            | `'sierra2_4a'`                      | `'sierra2_4a'`, `'bayer'`, or `'none'`             |
@@ -205,8 +214,8 @@ Renders the document to an animated GIF with a shared palette tuned for slides. 
 | `onProgress`        | —                                   | Called with `(phase, percent)`                     |
 | `signal`            | —                                   | Cancels the render                                 |
 
-The result adds `warnings` to the MP4 result's fields; it notes when the document had audio that
-the GIF left out.
+The result has the MP4 result's fields; `warnings` notes when the document had audio that the GIF
+left out.
 
 ## Render images: `renderDocToDashboardPng` and `renderDocCoverToPng`
 
@@ -256,8 +265,8 @@ console.log(image.width, image.height); // 1280 720
 (1920×1080 by default, at least 64 each), `animationsEnabled` (default `false`), `outputPath`,
 `onProgress`, and `signal`, and throws when the document has no cover.
 
-Both resolve to `{ bytes, width, height, outputPath? }`; `bytes` is the PNG whether or not you
-asked for a file.
+Both resolve to `{ bytes, width, height, warnings, outputPath? }`; `bytes` is the PNG whether or not
+you asked for a file, and `warnings` names the hosts of outside files that were not fetched.
 
 ## Thumbnails: `extractThumbnails`
 
@@ -323,7 +332,8 @@ registry types.
 `convert` and `prepareConversion` throw `ConversionError`; see
 [Converting formats](conversion.md#errors-and-warnings). The render functions throw ordinary
 errors with actionable messages — FFmpeg not found, Chromium not installed, the player failing to
-start — and a `RangeError` for impossible sizes or palette settings, before any browser work starts.
+start. Impossible sizes or palette settings are refused before any browser work starts, with a
+`RangeError` everywhere but in `renderDocCoverToPng`, which throws a plain `Error`.
 Every long-running function takes a `signal`; aborting stops the browser and FFmpeg and rejects with
 the signal's reason.
 

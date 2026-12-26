@@ -14,8 +14,8 @@ import {
   PRESENTATION_HINTS_KEY,
   defaultPresentationHints,
   presentationHintsEqual,
-  presentationPassageKey,
   presentationSections,
+  presentationSlideKey as keyOf,
   serializePresentationHints,
   type PresentationHints,
 } from '../transform/presentationHints.js';
@@ -28,14 +28,10 @@ import {
   resetPresentationHints,
   writePresentationHints,
 } from '../transform/presentationHintsSource.js';
-import type { PresentationPlan } from '../transform/presentationPlan.js';
+import { presentationDesignToChange } from '../transform/presentationSuggest.js';
 
 const parse = (text: string) => markdownToDoc(parseMarkdown(text));
 const read = (text: string) => readPresentationHints(parse(text));
-const keyOf = (plan: PresentationPlan, index: number) =>
-  presentationPassageKey(
-    plan.sourceText.slice(plan.beats[index]!.sourceStart, plan.beats[index]!.sourceEnd),
-  );
 const realIds = (text: string) => flattenContentBlocks(parse(text).blocks).map((b) => b.id);
 const narration = (text: string) => buildNarrationScript(parse(text)).sourceText;
 
@@ -296,7 +292,7 @@ describe('what cannot be written', () => {
     const out = writePresentationHints(STORY, {
       ...defaultPresentationHints(),
       blocks: [
-        { blockId: start!, slides: [{ headline: 'Ends in {braces}' }] },
+        { blockId: start!, slides: [{ headline: 'Ends in {#settings}' }] },
         { blockId: visual!, slides: [{ headline: 'Fine' }] },
       ],
     });
@@ -304,6 +300,25 @@ describe('what cannot be written', () => {
       ['summary-invalid', start],
     ]);
     expect(out.hints.blocks).toEqual([{ blockId: visual, slides: [{ headline: 'Fine' }] }]);
+  });
+
+  it('reports the opening summary as well as the settings of the same section', () => {
+    const out = writePresentationHints('Some opening text.\n\n## Next\n\nMore text.\n', {
+      ...defaultPresentationHints(),
+      blocks: [
+        { blockId: 'preamble', layout: 'cards', slides: [{ headline: 'Ends in {#settings}' }] },
+      ],
+    });
+    expect(out.rejected.map((issue) => issue.code)).toEqual(['setting-invalid', 'summary-invalid']);
+    expect(out.result).not.toContain('Ends in');
+  });
+
+  it('writes a headline that ends in braces which are not settings', () => {
+    const blocks = [{ blockId: start!, slides: [{ headline: 'Ends in {braces}' }] }];
+    const out = writePresentationHints(STORY, { ...defaultPresentationHints(), blocks });
+    expect(out.rejected).toEqual([]);
+    expect(out.hints.blocks).toEqual(blocks);
+    expect(realIds(out.result)).toEqual(realIds(STORY));
   });
 
   it('cannot put settings on a setext heading or the text before the first heading', () => {
@@ -382,5 +397,36 @@ describe('converting a legacy design', () => {
     const after = parse(out.result);
     expect(readPresentationHints(after).format).toBe('blocks');
     expect(createPresentationPlan(after, readPresentationHints(after).hints)).toEqual(before);
+  });
+
+  it('keeps the design of a document that has outgrown a presentation', () => {
+    const body = Array.from({ length: 310 }, (_, i) => `## Part ${i}\n\nNote ${i} is short.`);
+    const text = body.join('\n\n');
+    const sections = presentationSections(parse(text));
+    const legacy: PresentationHints = {
+      ...defaultPresentationHints(),
+      density: 'concise',
+      blocks: [
+        {
+          blockId: sections[3]!.blockId,
+          layout: 'quote',
+          wording: { source: sections[3]!.text, headline: 'Mine' },
+        },
+      ],
+    };
+    const doc = parse(
+      `---\n${PRESENTATION_HINTS_KEY}: ${serializePresentationHints(legacy)}\n---\n${text}`,
+    );
+    expect(() => createPresentationPlan(doc, legacy)).toThrow('at most 300');
+    expect(presentationDesignToChange(doc)).toEqual({
+      converted: true,
+      hints: {
+        ...defaultPresentationHints(),
+        density: 'concise',
+        blocks: [
+          { blockId: sections[3]!.blockId, layout: 'quote', slides: [{ headline: 'Mine' }] },
+        ],
+      },
+    });
   });
 });

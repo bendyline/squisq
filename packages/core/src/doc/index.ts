@@ -63,6 +63,7 @@ export {
   type VideoDurationLookup,
 } from './videoTiming.js';
 export { docToMarkdown } from './docToMarkdown.js';
+export { readableDoc } from './readableDoc.js';
 export {
   buildPreviewDoc,
   documentTitleFromFileName,

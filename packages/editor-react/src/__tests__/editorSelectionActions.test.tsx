@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * The host-facing selection actions.
  *
  * These exist so a host can read and replace a selection without reaching into
@@ -13,24 +11,14 @@ import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
 import { markdownToTiptap } from '../tiptapBridge';
-import { act, render } from '@testing-library/react';
-import { EditorProvider, useEditorContext } from '../EditorContext';
+import { act } from '@testing-library/react';
 import type { EditorContextValue } from '../EditorContext';
+import { captureEditorContext } from './captureEditorContext';
 
-/** Capture the live context so a test can drive the actions directly. */
-function captureContext(): { current: EditorContextValue | null } {
-  const ref: { current: EditorContextValue | null } = { current: null };
-  function Probe() {
-    ref.current = useEditorContext();
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={'# Title\n\nFirst paragraph.\n\nSecond paragraph.\n'}>
-      <Probe />
-    </EditorProvider>,
-  );
-  return ref;
-}
+const captureContext = () =>
+  captureEditorContext({
+    initialMarkdown: '# Title\n\nFirst paragraph.\n\nSecond paragraph.\n',
+  });
 
 /** A Monaco double carrying only what these actions touch. */
 function fakeMonaco(selectedText: string, calls: string[]) {
@@ -149,9 +137,9 @@ describe('EditorContext selection actions', () => {
   });
 });
 
-// Write › Summarize keeps the Write editor mounted behind its view, hidden as it
+// Edit › Summaries keeps the Write editor mounted behind its view, hidden as it
 // is behind Use. Its selection is out of sight, so it is not there to act on.
-it('reports nothing to act on, and refuses to replace, in Write › Summarize', () => {
+it('reports nothing to act on, and refuses to replace, in Edit › Summaries', () => {
   const editor = new Editor({
     extensions: [StarterKit.configure({ heading: false }), HeadingWithTemplate],
     content: markdownToTiptap('First paragraph.'),

@@ -31,16 +31,28 @@ Three packages are involved:
 
 Export renders a `Doc`, the parsed form of a document, the way the slideshow plays it. Build it with
 `markdownToDoc`, and when the document has recorded narration, run `resolveAudioMapping` so audio
-files and their timing sidecars are linked to the blocks they voice. A media provider resolves the
-document's relative image and audio paths.
+files and their timing sidecars are linked to the blocks they voice. Then `buildPreviewDoc` turns the
+sections into the slides the editor's preview shows; without it, a section with no template tag
+exports as its heading alone. A media provider resolves the document's relative image and audio
+paths. When the document reads data files (`{[dataTable src=…]}`), fill in their rows first with
+[`resolveDataReferences`](../concepts/projections.md).
 
 ```ts
-import { markdownToDoc, resolveAudioMapping } from '@bendyline/squisq/doc';
+import { buildPreviewDoc, markdownToDoc, resolveAudioMapping } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { createMediaProviderFromContainer, type ContentContainer } from '@bendyline/squisq/storage';
 
 export async function prepareForExport(markdown: string, container: ContentContainer) {
-  const doc = await resolveAudioMapping(markdownToDoc(parseMarkdown(markdown)), container);
+  const source = await resolveAudioMapping(markdownToDoc(parseMarkdown(markdown)), container);
+  const slides = buildPreviewDoc(source);
+  // Narration may outlast the slides.
+  const soundEnds = source.audio.segments.map((segment) => segment.startTime + segment.duration);
+  const doc = {
+    ...slides,
+    duration: Math.max(slides.duration, ...soundEnds),
+    // Without narration, the slides carry a clock segment that names no audio file.
+    audio: slides.presentationApplied ? slides.audio : source.audio,
+  };
   const media = createMediaProviderFromContainer(container);
   return { doc, media };
 }
@@ -178,7 +190,7 @@ are captured.
 | `width`, `height`                                         | 1920 × 1080 (MP4), 960 × 540 (GIF) | Swapped for portrait. Must be even.                                                                                                          |
 | `captionMode`                                             | `'off'` (MP4), `'standard'` (GIF)  | `'off'`, `'standard'`, or `'social'`.                                                                                                        |
 | `animationsEnabled`                                       | `true` (MP4), `false` (GIF)        | Layer animations and slide transitions. Media and timing are unaffected.                                                                     |
-| `audioPolicy`                                             | `'require'`                        | `'require'` fails the export when audio cannot be included; `'best-effort'` allows a silent video; `'omit'` skips audio.                     |
+| `audioPolicy`                                             | `'require'`                        | `'require'` fails the export when audio cannot be included; `'best-effort'` mixes what it can load, or nothing; `'omit'` skips audio.        |
 | `mediaProvider`, `images`, `audio`                        | —                                  | Where media comes from. `resourcePolicy` limits provider URLs.                                                                               |
 | `theme`                                                   | the document's                     | A `Theme` override.                                                                                                                          |
 | `showCoverSlide`, `coverDuration`, `coverPlayback`        | the document's frontmatter         | The managed cover: whether it shows, for how long (2 s fallback), and whether the story waits (`'preroll'`) or plays under it (`'overlay'`). |
@@ -189,8 +201,8 @@ are captured.
 ## How encoding works
 
 - **MP4 video** encodes on the main thread with WebCodecs H.264 when the browser supports it for
-  the requested size. Otherwise it falls back to an encoder worker running ffmpeg.wasm, which needs
-  `SharedArrayBuffer`. Linux Chromium is the common fallback case: it has `VideoEncoder` but no
+  the requested size. Otherwise it falls back to an encoder worker running ffmpeg.wasm. Linux
+  Chromium is the common fallback case: it has `VideoEncoder` but no
   H.264.
 - **MP4 audio** mixes narration, document and block clips, and the audio of scheduled video on the
   document's timeline. It is encoded as AAC inside the muxer when WebCodecs AAC is available,
@@ -202,19 +214,21 @@ are captured.
 ## Hosting requirements
 
 The WebCodecs path needs nothing special. Everything that touches ffmpeg.wasm — the MP4 fallback,
-the second-pass audio mux, and every GIF — needs three things from your host.
+the second-pass audio mux, and every GIF — needs these things from your host.
 
-**1. Cross-origin isolation.** `SharedArrayBuffer` exists only on cross-origin-isolated pages, so
-serve the app with:
+**1. Cross-origin isolation, only for a multithreaded core.** The `@ffmpeg/core` package below is
+single-threaded and runs on any page. A multithreaded core, which you configure with a `workerURL`,
+needs `SharedArrayBuffer`, which exists only on cross-origin-isolated pages. For such a core, serve
+the app with:
 
 ```text
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: credentialless
 ```
 
-Use `credentialless` rather than `require-corp`: frame capture uses `blob:` URL frames, which
-`require-corp` blocks. A GIF export on a page without `SharedArrayBuffer` fails before capturing any
-frames.
+Use `credentialless` rather than `require-corp`, which also blocks every cross-origin image served
+without a `Cross-Origin-Resource-Policy` header. With a multithreaded core on a page without
+`SharedArrayBuffer`, an export fails before capturing any frames.
 
 **2. A same-origin ffmpeg.wasm core.** Squisq never fetches ffmpeg from a CDN. Copy
 `node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js` and `ffmpeg-core.wasm` into your static assets
@@ -443,7 +457,7 @@ const { bytes, width, height } = await renderDocToDashboardPng(
 `readInput` reads Markdown, a JSON `Doc`, a `.zip` or `.dbk` container, a folder, or an importable
 file such as a `.docx`, and resolves narration and data sidecars. Apply a theme by setting
 `themeId` on the doc, as above. One default differs from the command line: `coverPreRoll` is 0 in
-the API but 2 seconds in `squisq video`. [CLI API](cli-api.md) documents every function and option,
+the API, while `squisq video` uses the document's cover settings, else 2 seconds. [CLI API](cli-api.md) documents every function and option,
 including `renderDocToGif`,
 `renderDocCoverToPng`, frame spooling with `framesDir` and `resume`, and the native frame encoders.
 
@@ -456,10 +470,11 @@ including `renderDocToGif`,
   browsers that need the fallback, and on every GIF. Configure it from the start.
 - **Silent narration.** With the default `audioPolicy: 'require'`, a document whose audio cannot be
   loaded fails to export. Check that the media provider resolves the audio paths; use
-  `'best-effort'` only when a silent video is acceptable, and show `audioSkippedReason` when
-  `audioIncluded` is false.
-- **No isolation headers in production.** Dev servers are easy to configure and production hosts are
-  easy to forget. Check `self.crossOriginIsolated` in the deployed app.
+  `'best-effort'` only when a video with some or all of its sound missing is acceptable, and show
+  `audioSkippedReason` whenever it is set: it names the files a partial mix left out.
+- **A multithreaded core without isolation headers in production.** Dev servers are easy to
+  configure and production hosts are easy to forget. If you configure a `workerURL`, check
+  `self.crossOriginIsolated` in the deployed app.
 
 ## Related
 

@@ -56,6 +56,7 @@ export function CanvasSection({ section }: CanvasSectionProps) {
       <BlockRenderer
         block={visualBlock}
         blockTime={0}
+        countUps="final"
         basePath={basePath}
         viewport={{ width: aspect.width, height: aspect.height }}
         animationsEnabled={animationsEnabled}

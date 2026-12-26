@@ -4,10 +4,8 @@
  * The ten concept templates draw a handful of ideas, and every product that
  * lets an author choose one has to say the same things about it: how many
  * items it takes, how an item is written, what order they come in, and what
- * the template draws when it is given something else. Those facts used to be
- * restated wherever they were needed (a prompt's "3–5", a validator's table,
- * a picker's help text, each template's own fallback) and the copies drifted.
- * This module is the one statement of them:
+ * the template draws when it is given something else. This module is the one
+ * statement of those facts:
  *
  * - {@link CONCEPT_SPECS}: per template, the items an author should write and
  *   the inputs it takes beyond them. The authoring guide renders its counts

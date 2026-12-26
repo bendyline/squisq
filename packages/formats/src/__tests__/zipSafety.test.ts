@@ -4,6 +4,7 @@ import { getPartXml, openPackage } from '../ooxml/reader';
 import type { OoxmlPackage } from '../ooxml/types';
 import { openBoundedZipArchive, validateZipArchive, ZipSafetyError } from '../shared/zipSafety';
 import { declaredZipEntryCount } from '../shared/zipEntryCount';
+import { makeZip } from './zipFixtures';
 
 interface InstrumentedStream {
   pause(): InstrumentedStream;
@@ -13,20 +14,13 @@ interface StreamableEntry {
   internalStream(type: 'uint8array'): InstrumentedStream;
 }
 
-async function makeZip(
-  files: Record<string, string | Uint8Array>,
-  compression: 'STORE' | 'DEFLATE' = 'DEFLATE',
-): Promise<Uint8Array> {
-  const zip = new JSZip();
-  for (const [path, data] of Object.entries(files)) zip.file(path, data);
-  return zip.generateAsync({ type: 'uint8array', compression });
-}
-
 function patchMemberMetadata(
   source: Uint8Array,
   path: string,
-  patch: { uncompressedSize?: number; crc32?: number },
+  patch: { uncompressedSize?: number; crc32?: number; name?: string },
 ): Uint8Array {
+  // A name of another length would shift the archive.
+  expect((patch.name ?? path).length).toBe(path.length);
   const bytes = source.slice();
   const view = new DataView(bytes.buffer);
   let patchedCentral = false;
@@ -58,6 +52,7 @@ function patchMemberMetadata(
       view.setUint32(uncompressedSizeOffset, patch.uncompressedSize, true);
     }
     if (patch.crc32 !== undefined) view.setUint32(crcOffset, patch.crc32, true);
+    bytes.set(new TextEncoder().encode(patch.name ?? path), nameOffset);
     if (signature === 0x02014b50) patchedCentral = true;
   }
 
@@ -65,33 +60,10 @@ function patchMemberMetadata(
   return bytes;
 }
 
-function renameZipMember(source: Uint8Array, from: string, to: string): Uint8Array {
-  expect(to.length).toBe(from.length);
-  const bytes = source.slice();
-  const view = new DataView(bytes.buffer);
-  const replacement = new TextEncoder().encode(to);
-  let renamedCentral = false;
-  for (let offset = 0; offset <= bytes.byteLength - 4; offset++) {
-    const signature = view.getUint32(offset, true);
-    const isCentral = signature === 0x02014b50;
-    const isLocal = signature === 0x04034b50;
-    if (!isCentral && !isLocal) continue;
-    const nameLengthOffset = offset + (isCentral ? 28 : 26);
-    const nameOffset = offset + (isCentral ? 46 : 30);
-    const nameLength = view.getUint16(nameLengthOffset, true);
-    const name = new TextDecoder().decode(bytes.subarray(nameOffset, nameOffset + nameLength));
-    if (name !== from) continue;
-    bytes.set(replacement, nameOffset);
-    if (isCentral) renamedCentral = true;
-  }
-  expect(renamedCentral).toBe(true);
-  return bytes;
-}
-
 describe('bounded JSZip reads', () => {
   it('preflights duplicate central records before JSZip collapses their names', async () => {
     const valid = await makeZip({ 'one.txt': '1', 'two.txt': '2' }, 'STORE');
-    const duplicate = renameZipMember(valid, 'two.txt', 'one.txt');
+    const duplicate = patchMemberMetadata(valid, 'two.txt', { name: 'one.txt' });
     const parsed = await JSZip.loadAsync(duplicate);
     expect(Object.values(parsed.files).filter((entry) => !entry.dir)).toHaveLength(1);
 

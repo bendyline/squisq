@@ -1,40 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument } from 'pdf-lib';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownDocToPdf, type PdfExportOptions } from '../pdf/export';
+import { drawnText, pageContent } from './pdfFixtures';
+import { PNG } from './pngFixture';
 
 /** Each page's decoded content stream, in page order. */
 async function pageContents(markdown: string, options: PdfExportOptions = {}): Promise<string[]> {
   const pdf = await PDFDocument.load(await markdownDocToPdf(parseMarkdown(markdown), options));
-  return pdf.getPages().map((page) => {
-    const contents = page.node.Contents();
-    const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
-    return streams
-      .map((ref) => {
-        const stream = page.doc.context.lookup(ref);
-        if (!(stream instanceof PDFRawStream)) throw new Error('Expected a saved PDF stream');
-        return new TextDecoder().decode(decodePDFRawStream(stream).decode());
-      })
-      .join('\n');
-  });
+  return pdf.getPages().map(pageContent);
 }
 
-/** The text a content stream draws, in drawing order. */
-function drawnText(content: string): string {
-  return [...content.matchAll(/<([0-9A-F]*)> Tj/g)]
-    .map(([, hex]) =>
-      (hex!.match(/../g) ?? []).map((byte) => String.fromCharCode(parseInt(byte, 16))).join(''),
-    )
-    .join('');
-}
-
-/** A real 1×1 PNG; the image map gives it its display size, as a diagram's would. */
-const PNG = Uint8Array.from(
-  atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  ),
-  (c) => c.charCodeAt(0),
-);
 /** 600 × 400 CSS px: 450 × 300 pt, a typical rendered diagram. */
 const DIAGRAM: PdfExportOptions = {
   images: new Map([['flow.png', { data: PNG, contentType: 'image/png', width: 600, height: 400 }]]),
@@ -81,6 +57,37 @@ describe('PDF headings', () => {
     );
     expect(rest).toHaveLength(0);
     expect(drawnText(first!)).toContain('Decision flow');
+  });
+});
+
+describe('PDF lists', () => {
+  it.each(['1. a\n2.\n3. c', '1. a\n2.\n\nc'])(
+    'gives an item without content a line of its own: %j',
+    async (markdown) => {
+      const [page] = await pageContents(markdown);
+      const lines = [...page!.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm/g)].map((match) => match[1]);
+      expect(drawnText(page!)).toMatch(/^1\.a2\.(3\.)?c$/);
+      expect(new Set(lines).size).toBe(3);
+    },
+  );
+
+  it('draws a picture that opens an item on the page of its marker', async () => {
+    for (let lines = 14; lines <= 26; lines++) {
+      const pages = await pageContents(`${filler(lines)}\n\n99. ![Flow](flow.png)`, DIAGRAM);
+      const markerPage = pages.find((page) => drawnText(page).endsWith('99.'));
+      expect(markerPage, `${lines} filler lines`).toMatch(/\/Image-\d+ Do\b/);
+    }
+  });
+});
+
+describe('PDF margins', () => {
+  // 2 cm: the room left on a page can round to just under what fills it.
+  it.each([
+    ['a long code block', '```\n' + 'line\n'.repeat(100) + '```'],
+    ['a picture as tall as the page', '<img src="flow.png" width="600" height="6000">'],
+  ])('starts %s on the first page', async (_, markdown) => {
+    const [first] = await pageContents(markdown, { ...DIAGRAM, margin: 56.693 });
+    expect(first).toMatch(/ Tj| Do\b/);
   });
 });
 

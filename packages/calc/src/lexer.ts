@@ -47,8 +47,8 @@ const ERROR_LITERALS = [
 ];
 
 const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9';
-const isIdentStart = (ch: string): boolean => /[A-Za-z_$\\]/.test(ch);
-const isIdentPart = (ch: string): boolean => /[A-Za-z0-9_.$\\]/.test(ch);
+/** Letters of any script: `Übersicht!A1` needs no quotes. */
+const IDENT = /[\p{L}_$\\][\p{L}\p{M}\p{N}_.$\\]*/uy;
 
 export function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
@@ -147,10 +147,11 @@ export function tokenize(source: string): Token[] {
       continue;
     }
 
-    if (isIdentStart(ch)) {
-      const start = i;
-      while (i < n && isIdentPart(source[i]!)) i++;
-      tokens.push({ kind: 'ident', text: source.slice(start, i), pos: start });
+    IDENT.lastIndex = i;
+    const ident = IDENT.exec(source)?.[0];
+    if (ident) {
+      tokens.push({ kind: 'ident', text: ident, pos: i });
+      i += ident.length;
       continue;
     }
 

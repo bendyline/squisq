@@ -14,6 +14,26 @@ import type { MediaProvider, MediaEntry } from '../schemas/MediaProvider.js';
 import type { ContentContainer } from './ContentContainer.js';
 
 /**
+ * The stored paths a document's reference may name: as written, then without
+ * its `?query` and `#fragment`, then percent-decoded.
+ */
+function storedPathCandidates(reference: string): string[] {
+  if (/^([a-z][a-z\d+.-]*:|[\\/]{2})/i.test(reference)) return [reference];
+  const path = reference.split(/[?#]/, 1)[0]!;
+  const names = [path];
+  try {
+    names.push(decodeURIComponent(path));
+  } catch {
+    // A bare `%` is part of the name.
+  }
+  const candidates = [reference, ...names]
+    .flatMap((name) => [name, name.replace(/^\.\//, '')])
+    // An encoded `..` must not reach outside the container.
+    .filter((name) => name && !/(^|[\\/])\.\.([\\/]|$)/.test(name));
+  return [...new Set([reference, ...candidates])];
+}
+
+/**
  * Create a MediaProvider backed by a ContentContainer.
  *
  * @param container — The ContentContainer to read/write media from
@@ -33,7 +53,7 @@ export function createMediaProviderFromContainer(container: ContentContainer): M
     blobUrlCache.delete(path);
   }
 
-  function resolveUrl(relativePath: string): Promise<string> {
+  function resolveStored(relativePath: string): Promise<string> {
     if (disposed) return Promise.resolve(relativePath);
     const cached = blobUrlCache.get(relativePath);
     if (cached) return Promise.resolve(cached);
@@ -43,11 +63,11 @@ export function createMediaProviderFromContainer(container: ContentContainer): M
     const work = (async () => {
       const data = await container.readFile(relativePath);
       if (disposed) return relativePath;
-      if ((generations.get(relativePath) ?? 0) !== generation) return resolveUrl(relativePath);
+      if ((generations.get(relativePath) ?? 0) !== generation) return resolveStored(relativePath);
       const entries = data ? await container.listFiles() : [];
       if (disposed) return relativePath;
       // A read begun before a write must never refill the new cache.
-      if ((generations.get(relativePath) ?? 0) !== generation) return resolveUrl(relativePath);
+      if ((generations.get(relativePath) ?? 0) !== generation) return resolveStored(relativePath);
       if (!data) return relativePath;
       const mimeType = entries.find((e) => e.path === relativePath)?.mimeType;
       const url = URL.createObjectURL(
@@ -60,6 +80,14 @@ export function createMediaProviderFromContainer(container: ContentContainer): M
     });
     pending.set(relativePath, work);
     return work;
+  }
+
+  async function resolveUrl(reference: string): Promise<string> {
+    for (const path of storedPathCandidates(reference)) {
+      const url = await resolveStored(path);
+      if (url !== path) return url;
+    }
+    return reference;
   }
 
   return {

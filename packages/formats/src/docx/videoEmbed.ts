@@ -119,7 +119,8 @@ export function buildWordVideoRun(parts: WordVideoDrawingParts): string {
 /** A provider's stock or empty title is not an author's label. */
 const GENERIC_TITLE_RE = /^(?:(?:[\w .-]+[ -])?(?:video[ -])?player|video|online video|picture)$/i;
 
-function firstDescendant(el: Element, localName: string): Element | null {
+/** Recursively find the first descendant element with the given local name. */
+export function firstDescendant(el: Element, localName: string): Element | null {
   for (const child of Array.from(el.children)) {
     if (child.localName === localName) return child;
     const found = firstDescendant(child, localName);

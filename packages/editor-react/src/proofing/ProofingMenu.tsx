@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import type { ProofFinding } from '@bendyline/squisq/proof';
+import { computeMenuStyle } from '../menuStyle';
 import { useEscapeDismissal } from '../useEscapeDismissal';
 import { proofMessageText, proofSuggestionLabel } from './findingText';
 import type { ProofingMenuAnchor } from './useProofing';
@@ -22,7 +23,7 @@ export interface ProofingMenuProps {
   /** Accept the word app-wide (host storage). */
   onAddToAppDictionary: () => void;
   /** Accept the word in this document's frontmatter word list. */
-  onAddToDocWordList: () => void;
+  onAddToDocWordList?: () => void;
   /** Hide the app-dictionary item when the host persists nothing. */
   canAddToAppDictionary: boolean;
   /**
@@ -34,24 +35,6 @@ export interface ProofingMenuProps {
 }
 
 const MAX_SUGGESTIONS = 5;
-
-/** Place the menu at the pointer, flipping above / clamping to the viewport. */
-function computeStyle(anchor: ProofingMenuAnchor, element?: HTMLElement | null): CSSProperties {
-  const rect = element?.getBoundingClientRect();
-  const width = rect?.width ?? 220;
-  const height = rect?.height ?? 160;
-  const margin = 8;
-  const gap = 4;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-
-  let top = anchor.y + gap;
-  if (top + height + margin > vh && anchor.y - height - gap >= margin) {
-    top = anchor.y - height - gap;
-  }
-  const left = Math.min(Math.max(margin, anchor.x), Math.max(margin, vw - width - margin));
-  return { position: 'fixed', top, left, zIndex: 9999 };
-}
 
 export function ProofingMenu({
   anchor,
@@ -66,11 +49,11 @@ export function ProofingMenu({
   onClose,
 }: ProofingMenuProps): JSX.Element {
   const menuRef = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<CSSProperties>(() => computeStyle(anchor));
+  const [style, setStyle] = useState<CSSProperties>(() => computeMenuStyle(anchor));
   const [focusIndex, setFocusIndex] = useState(0);
 
   useEffect(() => {
-    requestAnimationFrame(() => setStyle(computeStyle(anchor, menuRef.current)));
+    requestAnimationFrame(() => setStyle(computeMenuStyle(anchor, menuRef.current)));
   }, [anchor]);
 
   useEscapeDismissal(true, onClose);
@@ -83,13 +66,17 @@ export function ProofingMenu({
     const onPress = (event: PointerEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) onClose();
     };
-    const onScrollOrResize = () => onClose();
-    const id = requestAnimationFrame(() => document.addEventListener('pointerdown', onPress));
+    const onScrollOrResize = (event: Event) => {
+      // A menu taller than the window scrolls its own items.
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      onClose();
+    };
+    const id = requestAnimationFrame(() => document.addEventListener('pointerdown', onPress, true));
     window.addEventListener('scroll', onScrollOrResize, true);
     window.addEventListener('resize', onScrollOrResize);
     return () => {
       cancelAnimationFrame(id);
-      document.removeEventListener('pointerdown', onPress);
+      document.removeEventListener('pointerdown', onPress, true);
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
@@ -113,7 +100,7 @@ export function ProofingMenu({
     ...(showAddWord && canAddToAppDictionary
       ? [{ key: 'add-app', label: 'Add to dictionary', run: onAddToAppDictionary }]
       : []),
-    ...(showAddWord
+    ...(showAddWord && onAddToDocWordList
       ? [
           {
             key: 'add-doc',

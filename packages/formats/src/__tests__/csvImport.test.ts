@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { MarkdownDocument, MarkdownTable, MarkdownText } from '@bendyline/squisq/markdown';
+import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { csvToMarkdownDoc, markdownDocToCsv, parseCsv } from '../csv/index';
 
 function cellValue(table: MarkdownTable, row: number, col: number): string {
@@ -25,6 +26,17 @@ describe('parseCsv', () => {
       ['a', 'b', 'c'],
       ['x,y', 'he said "hi"', 'z'],
     ]);
+  });
+
+  it('keeps a quote inside an unquoted field as text', () => {
+    expect(parseCsv('Size,Qty\n6" pipe,10\n8" pipe,20\n')).toEqual([
+      ['Size', 'Qty'],
+      ['6" pipe', '10'],
+      ['8" pipe', '20'],
+    ]);
+    expect(parseCsv('Size,Qty\n6" pipe,10\nfoo,20')).toHaveLength(3);
+    // A space after the delimiter still lets a quoted field open.
+    expect(parseCsv('"a", "b,c"')).toEqual([['a', ' b,c']]);
   });
 
   it('handles CRLF line endings', () => {
@@ -72,6 +84,22 @@ describe('csvToMarkdownDoc', () => {
   });
 });
 
+describe('markdownDocToCsv cell text', () => {
+  it('keeps line breaks, mentions and image text in a cell', () => {
+    const doc = parseMarkdown(
+      [
+        '| Stop | Note |',
+        '| --- | --- |',
+        '| London<br>Paris | ![red flag](images/flag.png) |',
+        '| **Oslo<br/>Rome** | {[emoji-flag]} |',
+      ].join('\n'),
+    );
+    expect(markdownDocToCsv(doc)).toBe(
+      'Stop,Note\r\n"London\nParis",red flag\r\n"Oslo\nRome",{[emoji-flag]}',
+    );
+  });
+});
+
 describe('markdownDocToCsv tableIndex', () => {
   async function docWithTwoTables(): Promise<MarkdownDocument> {
     const first = await csvToMarkdownDoc('a,b\r\n1,2');
@@ -98,6 +126,24 @@ describe('markdownDocToCsv tableIndex', () => {
     expect(() => markdownDocToCsv(doc, { tableIndex: -1 })).toThrow('out of range');
   });
 
+  it('counts tables inside quotes and lists', () => {
+    const doc = parseMarkdown(
+      [
+        '> | a | b |',
+        '> | - | - |',
+        '> | 1 | 2 |',
+        '',
+        '- item',
+        '',
+        '  | c |',
+        '  | - |',
+        '  | 3 |',
+      ].join('\n'),
+    );
+    expect(markdownDocToCsv(doc)).toBe('a,b\r\n1,2');
+    expect(markdownDocToCsv(doc, { tableIndex: 1 })).toBe('c\r\n3');
+  });
+
   it('returns an empty string for a table-less document with the implicit default', () => {
     const doc: MarkdownDocument = { type: 'document', children: [] };
     expect(markdownDocToCsv(doc)).toBe('');
@@ -108,11 +154,11 @@ describe('markdownDocToCsv tableIndex', () => {
 describe('markdownDocToCsv spreadsheet safety', () => {
   it('neutralizes formula-like cells by default', async () => {
     const doc = await csvToMarkdownDoc(
-      'Value\r\n=HYPERLINK("https://example.test","Click")\r\n+1\r\n-2\r\n@SUM(A1:A2)',
+      'Value\r\n"=HYPERLINK(""https://example.test"",""Click"")"\r\n+1\r\n-2\r\n@SUM(A1:A2)',
     );
     const csv = markdownDocToCsv(doc);
 
-    expect(csv).toContain(`'=HYPERLINK(https://example.test,Click)`);
+    expect(csv).toContain(`"'=HYPERLINK(""https://example.test"",""Click"")"`);
     expect(csv).toContain("'+1");
     expect(csv).toContain("'-2");
     expect(csv).toContain("'@SUM(A1:A2)");

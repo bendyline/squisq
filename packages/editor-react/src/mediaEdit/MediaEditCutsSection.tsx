@@ -36,6 +36,7 @@ import {
   formatTimecode,
   moveCutEdge,
   removeCut,
+  sameCuts,
   type TimeRange,
 } from './cutList';
 import { cutSeconds, formatClock, type RecipeDraft } from './mediaEditDraft';
@@ -182,16 +183,29 @@ export function MediaEditCutsSection({
     (next: MediaCut[]) => onChange({ ...draftRef.current, cuts: next }),
     [onChange],
   );
-  const snapshot = useCallback(() => {
-    const before = draftRef.current.cuts.map((cut) => ({ ...cut }));
-    setHistory((entries) => [...entries.slice(1 - HISTORY_LIMIT), before]);
+  /** Whether the next change opens an undo step of its own; an edge drag is one step. */
+  const newStepRef = useRef(true);
+  const changeCuts = useCallback(
+    (next: MediaCut[]) => {
+      if (sameCuts(next, cutsRef.current)) return;
+      if (newStepRef.current) {
+        const before = draftRef.current.cuts.map((cut) => ({ ...cut }));
+        setHistory((entries) => [...entries.slice(1 - HISTORY_LIMIT), before]);
+      }
+      newStepRef.current = false;
+      writeCuts(next);
+    },
+    [writeCuts],
+  );
+  const startUndoStep = useCallback(() => {
+    newStepRef.current = true;
   }, []);
   const commitCuts = useCallback(
     (next: MediaCut[]) => {
-      snapshot();
-      writeCuts(next);
+      startUndoStep();
+      changeCuts(next);
     },
-    [snapshot, writeCuts],
+    [startUndoStep, changeCuts],
   );
   const undo = useCallback(() => {
     const previous = history[history.length - 1];
@@ -333,12 +347,12 @@ export function MediaEditCutsSection({
       const range = boundsRef.current;
       if (!range) return;
       const next = moveCutEdge(cutsRef.current, index, edge, time, range);
-      writeCuts(next);
+      changeCuts(next);
       // Scrub with the edge, so a video shows the frame the cut lands on.
       const moved = next[index];
       if (moved) seek(moved[edge]);
     },
-    [writeCuts, seek],
+    [changeCuts, seek],
   );
   const previewCut = (cut: MediaCut) => {
     if (!bounds) return;
@@ -559,7 +573,7 @@ export function MediaEditCutsSection({
           describedBy={hintId}
           onSeek={seek}
           onSelect={setSelection}
-          onEdgeEditStart={snapshot}
+          onEdgeEditStart={startUndoStep}
           onMoveEdge={moveEdge}
           onRemoveCut={restoreCut}
           onKeyDown={onTimelineKeyDown}

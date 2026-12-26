@@ -7,9 +7,10 @@
  * - VideoExportModal: Full modal UI for configure → export → download
  * - VideoExportButton: Drop-in button that opens the modal
  * - useVideoExport: Low-level hook for custom UIs
- * - useFrameCapture: Frame capture via hidden iframe + html2canvas
+ * - useFrameCapture: Frame capture via a hidden in-page DocPlayer + html2canvas
  *
- * Encoding: WebCodecs (H.264 via hardware-accelerated VideoEncoder, Chrome 94+)
+ * Encoding: WebCodecs H.264 (Chrome or Edge 94+, current Safari), else an
+ * ffmpeg.wasm worker.
  */
 
 // ── Components ─────────────────────────────────────────────────────

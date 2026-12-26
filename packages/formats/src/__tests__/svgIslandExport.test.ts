@@ -14,6 +14,7 @@ import { markdownDocToDocx } from '../docx/export';
 import { docToPptx } from '../pptx/export';
 import { SVG_BLIP_EXT_URI } from '../shared/officeSvgBlip';
 import { docHasSvgIslands, svgIslandImage, svgIslandsAsImages } from '../shared/svgIslands';
+import { PNG } from './pngFixture';
 
 const ICON =
   '<svg viewBox="0 0 24 12"><title>Badge</title><rect width="24" height="12" fill="currentColor"/></svg>';
@@ -45,13 +46,6 @@ const SOURCE = [
   '',
 ].join('\n');
 
-/** A valid 1×1 PNG. */
-const PNG = Uint8Array.from(
-  atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  ),
-  (char) => char.charCodeAt(0),
-);
 const picture = async (): Promise<DiagramPicture> => ({ data: PNG, width: 240, height: 120 });
 
 function decodeDataUrl(url: string): string {

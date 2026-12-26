@@ -15,6 +15,8 @@ import remarkFrontmatter from 'remark-frontmatter';
 import type { MarkdownDocument, ParseOptions } from './types.js';
 import { fromMdast } from './convert.js';
 import { remarkDollarMathRules } from './dollarMath.js';
+import { keepRichTableCellSource } from './richTableCell.js';
+import { remarkTextDirectiveRules } from './textDirectives.js';
 import { parseFrontmatter } from './utils.js';
 import { assertMarkdownDocumentWithinLimits, assertMarkdownSourceWithinLimits } from './limits.js';
 
@@ -26,10 +28,6 @@ let defaultProcessor: any;
  *
  * All extensions (GFM, math, directives) are enabled by default.
  * Use the `options` parameter to disable specific extensions.
- *
- * @param markdown - The markdown source text
- * @param options - Parser options (extensions, HTML parsing)
- * @returns A MarkdownDocument representing the parsed markdown
  *
  * @example
  * ```ts
@@ -61,6 +59,7 @@ export function parseMarkdown(markdown: string, options?: ParseOptions): Markdow
         .use(remarkMath)
         .use(remarkDollarMathRules)
         .use(remarkDirective)
+        .use(remarkTextDirectiveRules)
         .use(remarkFrontmatter, ['yaml']);
     }
     processor = defaultProcessor;
@@ -77,7 +76,7 @@ export function parseMarkdown(markdown: string, options?: ParseOptions): Markdow
       processor = processor.use(remarkMath).use(remarkDollarMathRules);
     }
     if (options?.directive !== false) {
-      processor = processor.use(remarkDirective);
+      processor = processor.use(remarkDirective).use(remarkTextDirectiveRules);
     }
     if (options?.frontmatter !== false) {
       processor = processor.use(remarkFrontmatter, ['yaml']);
@@ -90,13 +89,12 @@ export function parseMarkdown(markdown: string, options?: ParseOptions): Markdow
     children?: Array<{ type: string; value?: string }>;
   };
 
-  // Convert mdast → MarkdownDocument
+  keepRichTableCellSource(mdastTree, markdown);
   const doc = fromMdast(mdastTree as Parameters<typeof fromMdast>[0], {
     parseHtml: options?.parseHtml,
   });
   assertMarkdownDocumentWithinLimits(doc, options?.limits, options?.signal);
 
-  // Extract YAML frontmatter if present
   if (options?.frontmatter !== false) {
     const yamlNode = mdastTree.children?.find((n) => n.type === 'yaml');
     if (yamlNode?.value) {

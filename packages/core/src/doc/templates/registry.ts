@@ -8,6 +8,8 @@ import type {
 } from '../../schemas/BlockTemplates.js';
 import type { CustomTemplateDefinition } from '../../schemas/CustomTemplates.js';
 import { makeCustomTemplateFn } from './customTemplate.js';
+import { resolveTemplateName } from './templateNames.js';
+import { ownEntry } from '../utils/ownEntry.js';
 
 import { titleBlock } from './titleBlock.js';
 import { sectionHeader } from './sectionHeader.js';
@@ -88,7 +90,7 @@ export const GEOMETRY_BOUND_TEMPLATES: ReadonlySet<string> = new Set([
 
 /** Whether a template's text must keep its authored size (see {@link GEOMETRY_BOUND_TEMPLATES}). */
 export function isGeometryBoundTemplate(template: string | undefined): boolean {
-  return template !== undefined && GEOMETRY_BOUND_TEMPLATES.has(template);
+  return template !== undefined && GEOMETRY_BOUND_TEMPLATES.has(resolveTemplateName(template));
 }
 
 /** Built-in templates keyed by the ids used in document annotations. */
@@ -164,7 +166,7 @@ export function buildRegistry(
   };
   if (custom) {
     for (const definition of custom) {
-      if (merged[definition.name]) continue;
+      if (ownEntry(merged, definition.name)) continue;
       merged[definition.name] = makeCustomTemplateFn(
         definition,
       ) as unknown as RuntimeTemplateRegistry[string];

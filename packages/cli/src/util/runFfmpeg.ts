@@ -27,13 +27,14 @@ const FFMPEG_ERRORISH =
  * informative of the three.
  *
  * Also strips the heap addresses FFmpeg stamps into component tags
- * (`[libx264 @ 0x55d3…]` → `[libx264]`) since they are noise in an error
- * message and make output non-deterministic across runs.
+ * (`[libx264 @ 0x55d3…]` → `[libx264]`; Windows prints them without `0x`)
+ * since they are noise in an error message and make output non-deterministic
+ * across runs.
  */
 export function lastMeaningfulFfmpegLine(stderr: string): string | null {
   const lines = stderr
     .split(/\r?\n/)
-    .map((line) => line.replace(/ @ 0x[0-9a-f]+/gi, '').trimEnd())
+    .map((line) => line.replace(/ @ (?:0x)?[0-9a-f]+(?=\])/gi, '').trimEnd())
     .filter((line) => line.trim().length > 0 && !FFMPEG_NOISE.test(line));
   if (lines.length === 0) return null;
   const errorish = lines.find((line) => FFMPEG_ERRORISH.test(line));

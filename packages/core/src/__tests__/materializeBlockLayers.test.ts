@@ -15,8 +15,9 @@ import type {
   VideoLayer,
 } from '../schemas/Doc.js';
 import type { DocBlock, TemplateBlock } from '../schemas/BlockTemplates.js';
+import { resolveTheme } from '../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
-import { BOLD_CHAR_WIDTH_EM, estimateTextWidth } from '../doc/utils/textMetrics.js';
+import { estimateTextWidth } from '../doc/utils/textMetrics.js';
 
 const titleBlock: TemplateBlock = {
   template: 'title',
@@ -243,7 +244,7 @@ describe('materializeBlockLayers', () => {
     const label = words.find((layer) => layer.content.text === 'Milestones');
     if (!label) throw new Error('no track label');
     expect(label.position.width as number).toBeGreaterThanOrEqual(
-      estimateTextWidth('Milestones', label.content.style.fontSize, BOLD_CHAR_WIDTH_EM),
+      estimateTextWidth('Milestones', label.content.style.fontSize),
     );
   });
 
@@ -509,6 +510,19 @@ Supporting copy.
     expect(scheduled.layers?.some((layer) => layer.type === 'video')).toBe(true);
   });
 
+  it('uses the picture treatment written in the tag of a block that is not a slide yet', () => {
+    const [block] = markdownToDoc(
+      parseMarkdown('## Pic {[content imageTreatment=none]}\n\nWords.\n\n![Pier](pier.png)\n'),
+    ).blocks;
+    const { layers } = materializeBlockLayers(block as DocBlock, {
+      theme: resolveTheme('documentary'),
+      persistentLayers: false,
+    });
+    const picture = layers.find((layer): layer is ImageLayer => layer.type === 'image');
+    expect(picture?.content.src).toBe('pier.png');
+    expect(picture?.content.treatment).toBeUndefined();
+  });
+
   it('auto-selects the video template without duplicating its derived layer', () => {
     const doc = markdownToDoc(
       parseMarkdown('# Demo\n\n<video src="clips/demo.mp4"><source src="ignored.webm"></video>'),
@@ -605,6 +619,12 @@ Supporting copy.
     error.mockRestore();
   });
 
+  it('reports a template named like an object member as unknown', () => {
+    const block = { ...titleBlock, template: 'constructor' } as unknown as TemplateBlock;
+    const result = materializeBlockLayers(block, { persistentLayers: false });
+    expect(result.diagnostic?.code).toBe('unknown-template');
+  });
+
   it('supports an explicit empty failure policy', () => {
     const unknown = { ...titleBlock, template: 'not-registered' } as unknown as TemplateBlock;
     const result = materializeBlockLayers(unknown, {
@@ -635,6 +655,28 @@ Supporting copy.
 
     expect(inherited.layers[0]?.id).toContain('solid');
     expect(disabled.layers[0]?.id).not.toContain('solid');
+  });
+
+  it('shows the place in the deck only when it knows the number of slides', () => {
+    const persistentLayers = {
+      topLayers: [
+        {
+          template: 'progressIndicator' as const,
+          config: {
+            type: 'progressIndicator' as const,
+            style: 'fraction' as const,
+            position: 'top' as const,
+          },
+        },
+      ],
+    };
+    const progress = (position: { blockIndex?: number; totalBlocks?: number }) =>
+      materializeBlockLayers(titleBlock, { persistentLayers, ...position })
+        .layers.filter((layer) => layer.id === 'persistent-progress')
+        .map((layer) => (layer as TextLayer).content.text);
+
+    expect(progress({ blockIndex: 2, totalBlocks: 12 })).toEqual(['3 / 12']);
+    expect(progress({ blockIndex: 2 })).toEqual([]);
   });
 
   it('is the only materialization path used by timed expansion', () => {

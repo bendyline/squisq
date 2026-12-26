@@ -168,6 +168,16 @@ export const AlertExtension = Extension.create({
             blockquote: (node, view, getPos) => new QuoteView(node, view, getPos),
           },
         },
+        // `setEditable` changes no node, so no node view hears of it.
+        view: ({ editable }) => ({
+          update(view) {
+            if (view.editable === editable) return;
+            editable = view.editable;
+            view.dom
+              .querySelectorAll<HTMLSelectElement>('.squisq-write-alert-kind')
+              .forEach((select) => (select.disabled = !editable));
+          },
+        }),
       }),
     ];
   },

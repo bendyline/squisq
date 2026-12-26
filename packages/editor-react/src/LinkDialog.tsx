@@ -87,6 +87,7 @@ export function LinkDialog({
   const [docQuery, setDocQuery] = useState('');
   const [docResults, setDocResults] = useState<DocumentLinkCandidate[]>([]);
   const [docLoading, setDocLoading] = useState(false);
+  const [docFailed, setDocFailed] = useState(false);
   const textRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const docSearchRef = useRef<HTMLInputElement>(null);
@@ -110,12 +111,14 @@ export function LinkDialog({
       .then((results) => {
         if (!cancelled) {
           setDocResults(results);
+          setDocFailed(false);
           setDocLoading(false);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setDocResults([]);
+          setDocFailed(true);
           setDocLoading(false);
         }
       });
@@ -194,6 +197,7 @@ export function LinkDialog({
     setUrl(candidate.path);
     setText((existing) => existing || candidate.label);
     setTab('url');
+    setTimeout(() => urlRef.current?.focus(), 0);
   }, []);
 
   return (
@@ -301,6 +305,14 @@ export function LinkDialog({
                   className="squisq-link-dialog-input"
                   value={docQuery}
                   onChange={(e) => setDocQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                    // Enter picks the best match; it does not submit the form.
+                    e.preventDefault();
+                    if (docQuery.trim() && !docLoading && docResults[0]) {
+                      handlePickCandidate(docResults[0]);
+                    }
+                  }}
                   placeholder="Type to filter…"
                   spellCheck={false}
                   autoComplete="off"
@@ -314,6 +326,10 @@ export function LinkDialog({
               >
                 {docLoading && docResults.length === 0 ? (
                   <div className="squisq-link-dialog-doc-empty">Loading…</div>
+                ) : docFailed ? (
+                  <div className="squisq-link-dialog-doc-empty" role="alert">
+                    The documents could not be searched.
+                  </div>
                 ) : docResults.length === 0 ? (
                   <div className="squisq-link-dialog-doc-empty">
                     {docQuery.trim() ? `No matches for "${docQuery.trim()}"` : 'No documents'}

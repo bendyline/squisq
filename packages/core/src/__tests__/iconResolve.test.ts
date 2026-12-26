@@ -5,6 +5,7 @@ import {
   looksLikeIconToken,
   suggestIcons,
 } from '../icons/resolve';
+import { ICONS } from '../icons/iconData';
 
 describe('resolveIcon — bare tokens', () => {
   it('resolves a name that is unique across families', () => {
@@ -65,28 +66,30 @@ describe('canonicalIconToken', () => {
     const icon = resolveIcon('fa-solid:user')!;
     expect(canonicalIconToken(icon)).toBe('fa-solid:user');
   });
+
+  it('emits the qualified form for a name that core reads as a block tag', () => {
+    expect(canonicalIconToken(resolveIcon('list')!)).toBe('fa-solid:list');
+  });
 });
 
 describe('suggestIcons', () => {
   it('ranks "starts with" matches above "contains" matches', () => {
     const results = suggestIcons('git');
-    // `github` (brands) starts with "git" → score 0; `digital-tachograph`
+    // `github` (brands) starts with "git" → score 0; `tachograph-digital`
     // contains "git" → score 1. The first must outrank the latter.
     const githubIdx = results.findIndex((r) => r.entry.name === 'github');
     const containsIdx = results.findIndex(
       (r) => r.entry.name.includes('git') && !r.entry.name.startsWith('git'),
     );
     expect(githubIdx).toBeGreaterThanOrEqual(0);
-    if (containsIdx >= 0) {
-      expect(githubIdx).toBeLessThan(containsIdx);
-    }
+    expect(containsIdx).toBeGreaterThan(githubIdx);
   });
 
   it('returns canonical tokens (bare when unique, qualified otherwise)', () => {
     const results = suggestIcons('user');
     const userTokens = results.filter((r) => r.entry.name === 'user').map((r) => r.token);
     // `user` is ambiguous — each match must be qualified.
-    expect(userTokens.every((t) => t.startsWith('fa-'))).toBe(true);
+    expect(userTokens).toEqual(['fa-solid:user', 'fa-regular:user']);
   });
 
   it('matches by keyword too', () => {
@@ -98,12 +101,19 @@ describe('suggestIcons', () => {
     expect(suggestIcons('e', 5)).toHaveLength(5);
   });
 
-  it('returns nothing useful for whitespace-only queries', () => {
-    // Empty / whitespace queries return the first N icons (score 3
-    // bucket) — useful as a "browse the catalog" affordance in pickers.
-    const results = suggestIcons('   ', 10);
-    expect(results).toHaveLength(10);
-    expect(results.every((r) => r.score === 3)).toBe(true);
+  it('ranks short queries against the whole catalog', () => {
+    const names = (query: string) => suggestIcons(query).map((r) => r.entry.name);
+    expect(names('tr').slice(0, 3)).toEqual(['tree', 'train', 'trash']);
+    expect(names('wa')).toEqual(expect.arrayContaining(['water', 'wallet', 'warehouse']));
+    expect(suggestIcons('t').every((r) => r.score === 0)).toBe(true);
+  });
+
+  it('offers common icons, then the catalog, for whitespace-only queries', () => {
+    const results = suggestIcons('   ');
+    expect(results).toHaveLength(50);
+    expect(results.every((r) => r.score === 3 && r.entry.family === 'solid')).toBe(true);
+    expect(results.slice(0, 3).map((r) => r.token)).toEqual(['check', 'xmark', 'fa-solid:star']);
+    expect(suggestIcons('', ICONS.length + 1)).toHaveLength(ICONS.length);
   });
 });
 

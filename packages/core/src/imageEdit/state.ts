@@ -61,7 +61,7 @@ export function removeLayer(doc: ImageEditDoc, layerId: string): ImageEditDoc {
 
 /**
  * Reorder a layer to a new index in the stack. The index is clamped to
- * the valid range; out-of-range / missing layers are no-ops.
+ * the valid range. No-op if the layer is missing or already there.
  */
 export function reorderLayer(doc: ImageEditDoc, layerId: string, toIndex: number): ImageEditDoc {
   const fromIndex = doc.layers.findIndex((l) => l.id === layerId);

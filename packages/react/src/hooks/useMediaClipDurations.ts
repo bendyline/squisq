@@ -9,8 +9,9 @@
  *
  * A media file's real length is not part of the pure `Doc` model, so it can only
  * be learned in the browser. This hook mirrors {@link useMediaUrl}'s resolution
- * (MediaProvider → basePath fallback, resource-policy gated), loads metadata from
- * a throwaway `<video>`, and caches each result by resolved URL for the session.
+ * (the MediaProvider, or basePath without one; resource-policy gated), loads
+ * metadata from a throwaway `<video>`, and caches each result by resolved URL for
+ * the session.
  *
  * Only video clips are probed — an over-scheduled audio clip merely goes silent,
  * which is not the visible "frozen frame" bug this addresses.
@@ -44,7 +45,8 @@ const PROBE_TIMEOUT_MS = 8000;
 /**
  * Resolve a clip `src` to a playable URL the same way {@link useMediaUrl} does,
  * but imperatively (for N sources at once). Returns '' when the resource policy
- * rejects the URL.
+ * rejects the URL, or when the provider has no such file: a workspace path must
+ * not become a request against the page origin.
  */
 async function resolveMediaUrl(
   src: string,
@@ -57,9 +59,11 @@ async function resolveMediaUrl(
   const gate = (url: string) => (isResourceUrlAllowed(url, policy) ? url : '');
   if (isAbsolute || !provider) return gate(fallback);
   try {
-    return gate(await provider.resolveUrl(src));
+    const resolved = await provider.resolveUrl(src);
+    // Providers return the original path when the asset is absent.
+    return resolved === src ? '' : gate(resolved);
   } catch {
-    return gate(fallback);
+    return '';
   }
 }
 

@@ -1,13 +1,11 @@
-/** @vitest-environment jsdom */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, waitFor } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import { WysiwygEditor } from '../WysiwygEditor';
 import { tiptapToMarkdown } from '../tiptapBridge';
 import { forgetMediaCopy } from '../mediaClipboard';
+import { mountWriteView } from './mountWriteView';
 
 /** Files behind the fake `blob:` URLs the providers below resolve to. */
 const servedFiles = new Map<string, Blob>();
@@ -53,20 +51,8 @@ const png = (...bytes: number[]) => new Blob([new Uint8Array(bytes)], { type: 'i
 
 const PHOTO = '<img src="images/photo.png" alt="Harbor at dusk" width="320">';
 
-async function mountWriteView(markdown: string, mediaProvider: MediaProvider): Promise<Editor> {
-  const live: { editor: Editor | null } = { editor: null };
-  function Probe() {
-    live.editor = useEditorContext().tiptapEditor;
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={markdown} initialView="wysiwyg" mediaProvider={mediaProvider}>
-      <WysiwygEditor />
-      <Probe />
-    </EditorProvider>,
-  );
-  await waitFor(() => expect(live.editor).toBeTruthy());
-  return live.editor!;
+async function mountEditor(markdown: string, mediaProvider: MediaProvider): Promise<Editor> {
+  return (await mountWriteView(markdown, { mediaProvider })).editor;
 }
 
 function mediaNodes(editor: Editor): Array<{ node: ProseMirrorNode; pos: number }> {
@@ -177,7 +163,7 @@ function serveFetch(): void {
 describe('copying an image, video or audio clip in the Write view', () => {
   it('copies a selected image as its reference, tagged for a paste to recognize', async () => {
     serveFetch();
-    const editor = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': png(1, 2) }));
+    const editor = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(1, 2) }));
     selectMedia(editor);
 
     const data = copy(editor);
@@ -190,7 +176,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
   it('pastes the same reference back into its own document, storing nothing', async () => {
     serveFetch();
     const provider = fakeProvider({ 'images/photo.png': png(1, 2) });
-    const editor = await mountWriteView(`${PHOTO}\n\nAfter the photo.`, provider);
+    const editor = await mountEditor(`${PHOTO}\n\nAfter the photo.`, provider);
     selectMedia(editor);
     const data = copy(editor);
 
@@ -210,7 +196,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
   it('cuts the image, and a paste puts the same reference back', async () => {
     serveFetch();
     const provider = fakeProvider({ 'images/photo.png': png(1, 2) });
-    const editor = await mountWriteView(`Before.\n\n${PHOTO}`, provider);
+    const editor = await mountEditor(`Before.\n\n${PHOTO}`, provider);
     selectMedia(editor);
 
     const data = copy(editor, 'cut');
@@ -226,8 +212,8 @@ describe('copying an image, video or audio clip in the Write view', () => {
     serveFetch();
     const source = fakeProvider({ 'images/photo.png': png(1, 2, 3) });
     const target = fakeProvider();
-    const from = await mountWriteView(PHOTO, source);
-    const to = await mountWriteView('Another document.', target);
+    const from = await mountEditor(PHOTO, source);
+    const to = await mountEditor('Another document.', target);
     selectMedia(from);
     const data = copy(from);
 
@@ -247,7 +233,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
 
   it('undoes a paste into another document in one step', async () => {
     serveFetch();
-    const from = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': png(1) }));
+    const from = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(1) }));
     const target = fakeProvider();
     // Slower than the history's grouping window, as a large file or a host
     // bridge is, so the stored path lands as a change of its own.
@@ -256,7 +242,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
       return store(...args);
     });
-    const to = await mountWriteView('Another document.', target);
+    const to = await mountEditor('Another document.', target);
     selectMedia(from);
     const data = copy(from);
     caretAtEnd(to);
@@ -281,9 +267,9 @@ describe('copying an image, video or audio clip in the Write view', () => {
 
   it('keeps the reference when the other document already holds the same file there', async () => {
     serveFetch();
-    const from = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': png(7, 7) }));
+    const from = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(7, 7) }));
     const target = fakeProvider({ 'images/photo.png': png(7, 7) });
-    const to = await mountWriteView('Same folder, same picture.', target);
+    const to = await mountEditor('Same folder, same picture.', target);
     selectMedia(from);
     const data = copy(from);
 
@@ -301,7 +287,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
     // paste once the original's document is renamed, moved or deleted.
     serveFetch();
     const original = png(4, 5, 6);
-    const from = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': original }));
+    const from = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': original }));
     const target = fakeProvider();
     const ownResolve = target.resolveUrl;
     target.resolveUrl = async (path) => {
@@ -309,7 +295,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
       servedFiles.set('blob:test/elsewhere/images/photo.png', original);
       return 'blob:test/elsewhere/images/photo.png';
     };
-    const to = await mountWriteView('Beside the original.', target);
+    const to = await mountEditor('Beside the original.', target);
     selectMedia(from);
     const data = copy(from);
 
@@ -325,9 +311,9 @@ describe('copying an image, video or audio clip in the Write view', () => {
 
   it('reuses the copy an earlier paste stored instead of storing the file again', async () => {
     serveFetch();
-    const from = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': png(3, 1, 4) }));
+    const from = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(3, 1, 4) }));
     const target = fakeProvider();
-    const to = await mountWriteView('Pasted twice.', target);
+    const to = await mountEditor('Pasted twice.', target);
     selectMedia(from);
     const data = copy(from);
 
@@ -353,9 +339,9 @@ describe('copying an image, video or audio clip in the Write view', () => {
 
   it('never overwrites a different file of the same name in the other document', async () => {
     serveFetch();
-    const from = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': png(1) }));
+    const from = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(1) }));
     const target = fakeProvider({ 'media/photo.png': png(9) });
-    const to = await mountWriteView('Has its own photo.png.', target);
+    const to = await mountEditor('Has its own photo.png.', target);
     selectMedia(from);
     const data = copy(from);
 
@@ -368,15 +354,48 @@ describe('copying an image, video or audio clip in the Write view', () => {
     ]);
   });
 
+  it('never overwrites the file there when the stored files cannot be listed', async () => {
+    serveFetch();
+    const from = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(1) }));
+    const target = fakeProvider({ 'media/photo.png': png(9) });
+    target.listMedia = async () => Promise.reject(new Error('Too many entries'));
+    const to = await mountEditor('Has its own photo.png.', target);
+    selectMedia(from);
+    const data = copy(from);
+
+    caretAtEnd(to);
+    paste(to, data);
+
+    await waitFor(() =>
+      expect(mediaNodes(to)[0]?.node.attrs.src).toMatch(/^media\/photo-.+\.png$/),
+    );
+    expect(target.files.size).toBe(2);
+    expect([...new Uint8Array(await target.files.get('media/photo.png')!.arrayBuffer())]).toEqual([
+      9,
+    ]);
+  });
+
+  it('keeps the link of a picture cut along with the text around it', async () => {
+    const markdown = 'Before.\n\n[![CI](ci.svg)](https://example.com/ci "Build")\n\nAfter.';
+    const editor = await mountEditor(markdown, fakeProvider());
+    act(() => {
+      editor.commands.selectAll();
+    });
+    const data = copy(editor, 'cut');
+    expect(mediaNodes(editor)).toHaveLength(0);
+    paste(editor, data);
+    expect(tiptapToMarkdown(editor.getHTML()).trim()).toBe(markdown);
+  });
+
   it("falls back to the clipboard's PNG when the original cannot be read", async () => {
-    // No fetch stub: the copy cannot read its file.
+    // fetch refuses: the copy cannot read its file.
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => Promise.reject(new TypeError('refused'))),
     );
-    const from = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': png(1) }));
+    const from = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(1) }));
     const target = fakeProvider();
-    const to = await mountWriteView('Another document.', target);
+    const to = await mountEditor('Another document.', target);
     selectMedia(from);
     const data = copy(from);
 
@@ -391,12 +410,12 @@ describe('copying an image, video or audio clip in the Write view', () => {
   it('carries a video into another document as a stored file', async () => {
     serveFetch();
     const clip = new Blob([new Uint8Array([5, 6])], { type: 'video/mp4' });
-    const from = await mountWriteView(
+    const from = await mountEditor(
       'Intro.\n\n<video src="media/demo.mp4" controls width="480"></video>',
       fakeProvider({ 'media/demo.mp4': clip }),
     );
     const target = fakeProvider();
-    const to = await mountWriteView('Another document.', target);
+    const to = await mountEditor('Another document.', target);
     selectMedia(from);
     const data = copy(from);
 
@@ -408,6 +427,27 @@ describe('copying an image, video or audio clip in the Write view', () => {
     expect(mediaNodes(to)[0]!.node.attrs.src).toBe('media/demo.mp4');
     expect(target.addMedia).toHaveBeenCalledWith('demo.mp4', clip, 'video/mp4');
     expect(tiptapToMarkdown(to.getHTML())).toContain('<video src="media/demo.mp4"');
+  });
+
+  it('keeps the reference of a clip the other document cannot store', async () => {
+    serveFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = fakeProvider({ 'video/clip.mp4': new Blob(['v'], { type: 'video/mp4' }) });
+    const source = await mountEditor(
+      'Intro.\n\n<video src="video/clip.mp4" controls></video>',
+      first,
+    );
+    selectMedia(source);
+    const data = copy(source);
+
+    const second = fakeProvider();
+    second.addMedia.mockRejectedValue(new Error('the storage is full'));
+    const target = await mountEditor('Intro', second);
+    caretAtEnd(target);
+    paste(target, data);
+    await waitFor(() => expect(mediaNodes(target)).toHaveLength(1));
+    expect(mediaNodes(target)[0]!.node.attrs.src).toBe('video/clip.mp4');
+    warn.mockRestore();
   });
 
   it('writes the picture itself for other applications: a PNG and an <img> of its data', async () => {
@@ -423,7 +463,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
     );
     const write = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { write }, configurable: true });
-    const editor = await mountWriteView(PHOTO, fakeProvider({ 'images/photo.png': png(1, 2) }));
+    const editor = await mountEditor(PHOTO, fakeProvider({ 'images/photo.png': png(1, 2) }));
     selectMedia(editor);
 
     const data = copy(editor);
@@ -443,7 +483,7 @@ describe('copying an image, video or audio clip in the Write view', () => {
   it('pastes a clipboard image from elsewhere as an upload, as before', async () => {
     serveFetch();
     const provider = fakeProvider();
-    const editor = await mountWriteView('Notes.', provider);
+    const editor = await mountEditor('Notes.', provider);
     caretAtEnd(editor);
 
     paste(editor, new Map([['text/html', '<img src="https://example.com/a.png">']]), [
@@ -455,12 +495,12 @@ describe('copying an image, video or audio clip in the Write view', () => {
 
   it('forgets a copied clip once text is copied instead', async () => {
     serveFetch();
-    const from = await mountWriteView(
+    const from = await mountEditor(
       `${PHOTO}\n\nWords to copy.`,
       fakeProvider({ 'images/photo.png': png(1) }),
     );
     const target = fakeProvider();
-    const to = await mountWriteView('Another document.', target);
+    const to = await mountEditor('Another document.', target);
     selectMedia(from);
     const imageCopy = copy(from);
     act(() => {

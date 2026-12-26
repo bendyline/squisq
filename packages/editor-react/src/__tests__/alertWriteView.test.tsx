@@ -1,10 +1,8 @@
-import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
-import { WysiwygEditor } from '../WysiwygEditor';
 import { applyAlert } from '../alerts/alertCommands';
+import { mountWriteView } from './mountWriteView';
 
 beforeAll(() => {
   // jsdom ranges cannot say where they are; ProseMirror asks when it scrolls.
@@ -15,28 +13,12 @@ beforeAll(() => {
 afterEach(cleanup);
 
 async function mountWrite(markdown: string) {
-  const ref: { ctx: EditorContextValue | null; editor: Editor | null } = {
-    ctx: null,
-    editor: null,
-  };
-  function Probe() {
-    const ctx = useEditorContext();
-    ref.ctx = ctx;
-    ref.editor = ctx.tiptapEditor;
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={markdown} initialView="wysiwyg">
-      <WysiwygEditor />
-      <Probe />
-    </EditorProvider>,
-  );
-  await waitFor(() => expect(ref.editor).not.toBeNull());
-  await waitFor(() => expect(ref.editor?.getText().length).toBeGreaterThan(0));
-  const editor = ref.editor!;
+  const live = await mountWriteView(markdown);
+  const { editor } = live;
+  await waitFor(() => expect(editor.getText().length).toBeGreaterThan(0));
   return {
     editor,
-    source: () => ref.ctx?.markdownSource ?? '',
+    source: () => live.ctx.markdownSource,
     /** Put the caret in the block that holds `text`. */
     caretIn: (text: string) => {
       let at = -1;
@@ -98,6 +80,23 @@ describe('alerts in the Write view', () => {
     await waitFor(() => expect(source()).toContain('Just Press Ctrl+K'));
     expect(source()).toMatch(/> \[!TIP\] {1,3}Shortcut\n> [-*] Just Press Ctrl\+K\n/);
     expect(source()).toContain('> [!note]\n> Needs __version 24__.');
+  });
+
+  it('offers its controls only while the document can be edited', async () => {
+    const { editor } = await mountWrite(
+      '> [!NOTE]\n> Mind the step.\n\n<audio src="clip.mp3" controls></audio>\n',
+    );
+    const pickerDisabled = () => screen.getByLabelText<HTMLSelectElement>('Alert type').disabled;
+    const mediaEdit = () => document.querySelector('.squisq-audio-node-toolbar');
+    await waitFor(() => expect(mediaEdit()).not.toBeNull());
+
+    act(() => editor.setEditable(false));
+    expect(pickerDisabled()).toBe(true);
+    expect(mediaEdit()).toBeNull();
+
+    act(() => editor.setEditable(true));
+    expect(pickerDisabled()).toBe(false);
+    expect(mediaEdit()).not.toBeNull();
   });
 
   it('changes the kind from the panel, and undoes it', async () => {

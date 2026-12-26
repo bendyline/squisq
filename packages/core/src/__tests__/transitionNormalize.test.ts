@@ -7,16 +7,8 @@ import {
 } from '../schemas/Transitions';
 
 describe('normalizeTransitionType', () => {
-  it('returns exact canonical types unchanged', () => {
-    expect(normalizeTransitionType('fade')).toBe('fade');
-    expect(normalizeTransitionType('checkerboard')).toBe('checkerboard');
-    expect(normalizeTransitionType('slideLeft')).toBe('slideLeft');
-  });
-
   it('resolves case / punctuation variants of canonical types', () => {
-    // These have NO explicit alias entry — they round-trip through the
-    // case-insensitive `NORMALIZED_TRANSITION_TYPES` fallback. This guards the
-    // removal of the redundant self-aliases (checkerboard/shape/uncover).
+    // Resolved by the case-insensitive fallback, except fly-through, which has an alias.
     expect(normalizeTransitionType('Checkerboard')).toBe('checkerboard');
     expect(normalizeTransitionType('CHECKERBOARD')).toBe('checkerboard');
     expect(normalizeTransitionType('Shape')).toBe('shape');
@@ -37,6 +29,7 @@ describe('normalizeTransitionType', () => {
   it('returns null for unknown values', () => {
     expect(normalizeTransitionType('definitely-not-a-transition')).toBeNull();
     expect(normalizeTransitionType('')).toBeNull();
+    expect(normalizeTransitionType('constructor')).toBeNull();
   });
 
   it('every canonical type normalizes to itself', () => {

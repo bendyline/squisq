@@ -16,6 +16,7 @@ import { markdownDocToPlainHtml } from '../html/plainHtml';
 import { markdownDocToXlsx } from '../xlsx/export';
 import { markdownDocToPptx, docToPptx } from '../pptx/export';
 import { generateInlineHtml } from '../html/htmlTemplate';
+import { zipText } from './zipFixtures';
 
 /** Appears only inside the summaries. */
 const MARK = 'Zanzibarsummary';
@@ -80,14 +81,6 @@ function withAccessory(type: string): string {
   ].join('\n');
 }
 
-async function zipText(bytes: ArrayBuffer, suffix: string): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  const names = Object.keys(zip.files)
-    .filter((name) => name.endsWith(suffix))
-    .sort();
-  return (await Promise.all(names.map((name) => zip.file(name)!.async('string')))).join('\n');
-}
-
 async function zipNames(bytes: ArrayBuffer): Promise<string[]> {
   return Object.keys((await JSZip.loadAsync(bytes)).files).sort();
 }
@@ -101,19 +94,19 @@ describe.each(Object.keys(ACCESSORY_BLOCK_TYPES))('accessory blocks (%s) in expo
   });
 
   it('are not in Word', async () => {
-    const xml = await zipText(await markdownDocToDocx(parseMarkdown(WITH_SUMMARIES)), '.xml');
+    const xml = await zipText(await markdownDocToDocx(parseMarkdown(WITH_SUMMARIES)), /\.xml$/);
     expect(xml).not.toContain(MARK);
     expect(xml).toContain('The editor and the exporter ship together.');
     const fromDoc = await zipText(
       await docToDocx(markdownToDoc(parseMarkdown(WITH_SUMMARIES))),
-      '.xml',
+      /\.xml$/,
     );
     expect(fromDoc).not.toContain(MARK);
   });
 
   it('are not in EPUB', async () => {
     const bytes = await markdownDocToEpub(parseMarkdown(WITH_SUMMARIES));
-    const xhtml = await zipText(bytes, '.xhtml');
+    const xhtml = await zipText(bytes, /\.xhtml$/);
     expect(xhtml).not.toContain(MARK);
     expect(xhtml).toContain('The editor and the exporter ship together.');
     expect(await zipNames(bytes)).toEqual(
@@ -148,13 +141,13 @@ describe.each(Object.keys(ACCESSORY_BLOCK_TYPES))('accessory blocks (%s) in expo
 
   it('are not slides or speaker notes in PowerPoint', async () => {
     const fromMarkdown = await markdownDocToPptx(parseMarkdown(WITH_SUMMARIES));
-    expect(await zipText(fromMarkdown, '.xml')).not.toContain(MARK);
+    expect(await zipText(fromMarkdown, /\.xml$/)).not.toContain(MARK);
     expect(await zipNames(fromMarkdown)).toEqual(
       await zipNames(await markdownDocToPptx(parseMarkdown(PLAIN))),
     );
 
     const fromDoc = await docToPptx(markdownToDoc(parseMarkdown(WITH_SUMMARIES)));
-    expect(await zipText(fromDoc, '.xml')).not.toContain(MARK);
+    expect(await zipText(fromDoc, /\.xml$/)).not.toContain(MARK);
     expect(await zipNames(fromDoc)).toEqual(
       await zipNames(await docToPptx(markdownToDoc(parseMarkdown(PLAIN)))),
     );

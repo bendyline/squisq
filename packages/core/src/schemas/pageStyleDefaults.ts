@@ -25,18 +25,18 @@ import type {
 } from './PageStyle.js';
 
 /** renderStyle.name → design family. Unknown names fall back to 'clean'. */
-const FAMILY_BY_RENDER_STYLE: Record<string, PageDesignFamily> = {
-  standard: 'clean',
-  minimalist: 'clean',
-  documentary: 'documentary',
-  magazine: 'editorial',
-  bold: 'brutalist',
-  'tech-dark': 'terminal',
-  cinematic: 'cinematic',
-  'warm-earth': 'organic',
-  'morning-light': 'soft',
-  gezellig: 'soft',
-};
+const FAMILY_BY_RENDER_STYLE = new Map<string, PageDesignFamily>([
+  ['standard', 'clean'],
+  ['minimalist', 'clean'],
+  ['documentary', 'documentary'],
+  ['magazine', 'editorial'],
+  ['bold', 'brutalist'],
+  ['tech-dark', 'terminal'],
+  ['cinematic', 'cinematic'],
+  ['warm-earth', 'organic'],
+  ['morning-light', 'soft'],
+  ['gezellig', 'soft'],
+]);
 
 interface FamilyDefaults {
   sectionSpacing: PageTokens['sectionSpacing'];
@@ -166,7 +166,7 @@ function derivePattern(theme: Theme): PageTokens['pattern'] {
  * (callers check before deriving — see `resolvePageStyle`).
  */
 export function defaultPageStyle(theme: Theme): ThemePageStyle {
-  const family = FAMILY_BY_RENDER_STYLE[theme.renderStyle?.name ?? ''] ?? 'clean';
+  const family = FAMILY_BY_RENDER_STYLE.get(theme.renderStyle?.name ?? '') ?? 'clean';
   const defaults = FAMILY_DEFAULTS[family];
 
   const cornerRadius = theme.style?.borderRadius ?? 6;

@@ -2,15 +2,12 @@
  * Advanced options for the dev harness — currently one lever: which
  * calculation engine backs XLSX formula editing in the data-card grid.
  *
- *  - **In-house** (default): the pure-TS tier from `@bendyline/squisq-calc`
- *    (~85 functions, zero downloads).
- *  - **IronCalc**: the full-fidelity wasm engine (~462 functions incl.
- *    SUMIFS/XLOOKUP/LET/dynamic arrays), downloaded on first use.
- *
  * The choice persists in localStorage and remounts the editor so open data
  * cards rebuild their formula sessions on the selected engine.
  */
 
+import { useRef } from 'react';
+import { useModalDialog } from '@bendyline/squisq-react';
 import type { CalcEngineChoice } from './calcEngineChoice';
 
 export interface AdvancedOptionsDialogProps {
@@ -25,7 +22,7 @@ const ENGINE_OPTIONS: { value: CalcEngineChoice; label: string; description: str
     value: 'in-house',
     label: 'In-house engine',
     description:
-      'Pure TypeScript, ~85 functions covering real-world lookup/aggregate/text/date ' +
+      'Pure TypeScript, ~120 functions covering real-world lookup/aggregate/text/date ' +
       'formulas. Always available, nothing to download.',
   },
   {
@@ -43,8 +40,13 @@ export function AdvancedOptionsDialog({
   onCalcEngineChange,
   onClose,
 }: AdvancedOptionsDialogProps) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog({ rootRef: overlayRef, dialogRef, onClose });
+
   return (
     <div
+      ref={overlayRef}
       role="presentation"
       data-testid="advanced-options-overlay"
       onClick={(event) => {
@@ -61,8 +63,11 @@ export function AdvancedOptionsDialog({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Advanced options"
+        tabIndex={-1}
         data-testid="advanced-options-dialog"
         style={{
           width: 440,

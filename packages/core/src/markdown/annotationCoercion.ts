@@ -74,11 +74,7 @@ export interface BlockMetaKeyDescriptor {
   valueHint?: string;
 }
 
-/**
- * Ordered descriptors for every key in `KNOWN_BLOCK_META_KEYS`. Order is the
- * suggestion display order: the transition family first (the most common
- * authoring case), then timeline timing, then diagram geometry/links.
- */
+/** Descriptors for every key in `KNOWN_BLOCK_META_KEYS`, in the order suggestions show them. */
 export const BLOCK_META_KEY_DESCRIPTORS: readonly BlockMetaKeyDescriptor[] = [
   { key: 'build', description: 'Progressive reveal grouping', values: BUILD_MODES },
   { key: 'buildEffect', description: 'Build entrance effect', values: BUILD_EFFECTS },
@@ -288,13 +284,13 @@ export function parseNumber(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-const TIME_BARE_RE = /^\d+(?:\.\d+)?$/;
-const TIME_MS_RE = /^(\d+(?:\.\d+)?)ms$/;
+const TIME_BARE_RE = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+const TIME_MS_RE = /^(\d+(?:\.\d+)?)ms$/i;
 const TIME_MMSS_RE = /^(\d+):(\d{1,2})(?:\.(\d+))?$/;
 
 /**
  * Parse a time value to seconds. Accepts:
- * - bare number: `5` → 5, `5.5` → 5.5
+ * - bare number: `5` → 5, `5.5` → 5.5, `.5` → 0.5
  * - `mm:ss`: `01:30` → 90
  * - `mm:ss.ms`: `01:30.500` → 90.5
  * - `1500ms` → 1.5

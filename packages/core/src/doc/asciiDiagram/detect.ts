@@ -175,7 +175,8 @@ export function isAsciiDiagramFence(node: MarkdownCodeBlock): boolean {
   return detectAsciiDiagram(node.value, { explicit: isExplicitDiagramLang(node.lang) }).isDiagram;
 }
 
-function isLattice(diagram: {
+/** A grid of touching boxes, at least 2×2: the shape of a query result. */
+export function isLattice(diagram: {
   nodes: ReadonlyArray<{
     col: number;
     row: number;

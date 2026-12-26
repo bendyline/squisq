@@ -5,31 +5,16 @@ import { scriptFromMarkdown } from './narrationTestSignals';
 
 /**
  * Repro of the browser flow: 1024-sample worklet hops (exactly one
- * frameSize) fed one at a time into a live session. Guards the carry /
- * aliasing path that only this hop pattern exercises.
+ * frameSize) fed one at a time into a live session.
  */
 describe('narration session with worklet-sized hops', () => {
-  it('featureStep reports real RMS for steady 1024-sample hops', () => {
-    let state = createFeatureState(48000);
-    let lastRms = -1;
-    for (let k = 0; k < 30; k++) {
-      const hop = new Float32Array(1024);
-      for (let i = 0; i < 1024; i++) {
-        hop[i] = 0.6 * Math.sin(((k * 1024 + i) * 2 * Math.PI * 700) / 48000);
-      }
-      const step = featureStep(state, hop);
-      state = step.state;
-      for (const frame of step.frames) lastRms = frame.rms;
-    }
-    expect(lastRms).toBeGreaterThan(0.3);
-  });
-
   it('survives callers that recycle hop buffers after each step', () => {
     // Chrome invalidates buffers transferred out of an AudioWorklet once
     // the message handler returns. The carry must OWN its memory (slice,
-    // not subarray) or later frames silently read zeros.
+    // not subarray) or the next frame silently reads zeros. Every frame of a
+    // steady tone has the same RMS, 0.425.
     let state = createFeatureState(48000);
-    let lastRms = -1;
+    let minRms = Infinity;
     for (let k = 0; k < 30; k++) {
       const hop = new Float32Array(1024);
       for (let i = 0; i < 1024; i++) {
@@ -38,9 +23,9 @@ describe('narration session with worklet-sized hops', () => {
       const step = featureStep(state, hop);
       state = step.state;
       hop.fill(0); // simulate the buffer being recycled
-      for (const frame of step.frames) lastRms = frame.rms;
+      for (const frame of step.frames) minRms = Math.min(minRms, frame.rms);
     }
-    expect(lastRms).toBeGreaterThan(0.3);
+    expect(minRms).toBeGreaterThan(0.42);
   });
 
   it('narrationSessionStep exposes real lastFrame rms for the same hops', () => {

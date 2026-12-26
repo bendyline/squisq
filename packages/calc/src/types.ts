@@ -16,7 +16,7 @@
  *    spill, iterative calculation — `CalcEngineCapabilities` names what a
  *    backend actually does so hosts can degrade honestly.
  *  - **Batch evaluation with staleness**, never per-cell `evaluateCell`
- *    loops — the Phase-0 spike measured per-cell feeding at ~10× overhead.
+ *    loops: per-cell feeding measured ~10× overhead.
  */
 
 // ── Values ───────────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ export interface CalcRangeAddress {
   sheet: string;
   startRow: number;
   startCol: number;
-  /** Inclusive. `Number.POSITIVE_INFINITY` marks a whole-column/row axis. */
+  /** Inclusive. A whole column runs from 0 to MAX_ROW_INDEX, a whole row from 0 to MAX_COL_INDEX. */
   endRow: number;
   endCol: number;
 }
@@ -184,8 +184,9 @@ export interface CalcEngine {
    * Evaluate one formula against the CURRENT cell values without touching
    * the workbook — the values-context path the cached-value oracle uses,
    * and what a host uses for a preview of an uncommitted formula edit.
-   * `context` anchors relative behavior (ROW()/COLUMN(), implicit
-   * intersection); it defaults to A1 of the first sheet.
+   * `context` anchors relative behavior: ROW()/COLUMN(), and implicit
+   * intersection in an engine without dynamic arrays. It defaults to A1 of
+   * the first sheet.
    */
   evaluateFormula(formula: string, context?: CalcCellAddress): Promise<CalcValue>;
 

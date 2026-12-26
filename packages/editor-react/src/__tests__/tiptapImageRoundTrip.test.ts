@@ -7,18 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { tiptapToMarkdown } from '../tiptapBridge';
 
 /**
- * The actual end-to-end question the chat composer hinges on:
- *
- *   when a pasted / uploaded image is inserted into the tiptap
- *   editor via `setImage({src, alt})`, does the markdown we serialize
- *   out (via `getHTML()` + `tiptapToMarkdown`) contain
- *   `![alt](src)` — the shape the downstream service's image-attachment
- *   extractor expects?
- *
- * Unit tests on the regex alone have been green the whole time, and
- * yet the production app kept sending image-less messages. This test
- * exercises the real tiptap editor in jsdom so the HTML tiptap
- * actually emits is what we check, not a hand-synthesized string.
+ * An image inserted into a real editor must serialize to `![alt](src)`. The
+ * check runs on `getHTML()` output, because tests on hand-written HTML stayed
+ * green while images were being dropped.
  */
 
 function makeEditor() {

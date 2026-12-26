@@ -36,7 +36,7 @@ describe('toPointer', () => {
     expect(toPointer('/')).toBe('/');
   });
   it('escapes ~ and / per RFC 6901', () => {
-    // dotted form does not allow / inside a segment; we test pointer-form decoding instead.
+    expect(toPointer('a/b.c~d')).toBe('/a~1b/c~0d');
     expect(pointerSegments('/a~1b')).toEqual(['a/b']);
     expect(pointerSegments('/a~0b')).toEqual(['a~b']);
   });
@@ -145,5 +145,17 @@ describe('resolveRef', () => {
   });
   it('returns undefined for unknown refs', () => {
     expect(resolveRef({ $ref: '#/$defs/Nope' }, root)).toBeUndefined();
+  });
+  it('follows a reference to a reference, and gives up on a circle', () => {
+    const chained = {
+      $defs: {
+        ...root.$defs,
+        Alias: { $ref: '#/$defs/Pet' },
+        Ping: { $ref: '#/$defs/Pong' },
+        Pong: { $ref: '#/$defs/Ping' },
+      },
+    };
+    expect(resolveRef({ $ref: '#/$defs/Alias' }, chained)).toBe(root.$defs.Pet);
+    expect(resolveRef({ $ref: '#/$defs/Ping' }, chained)).toBeUndefined();
   });
 });

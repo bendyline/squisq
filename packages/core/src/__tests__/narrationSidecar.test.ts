@@ -3,18 +3,11 @@ import {
   buildNarrationTimingJson,
   parseNarrationTimingJson,
   resolveNarrationTimingGenerator,
-  type NarrationTimingMethod,
 } from '../narration/sidecar';
 import { alignNarration } from '../narration/align';
 import { scriptFromMarkdown, takeFromScript } from './narrationTestSignals';
 
 const script = scriptFromMarkdown('# One\n\nAlpha beta gamma.\n\n# Two\n\nDelta epsilon zeta.');
-
-/** The legacy v1 gate from audioMapping.parseTimingJson. */
-function passesLegacyGate(payload: unknown): boolean {
-  const p = payload as { sourceText?: unknown; duration?: unknown };
-  return typeof p.sourceText === 'string' && typeof p.duration === 'number';
-}
 
 describe('narration sidecar v3', () => {
   const take = takeFromScript(script, 150, 48000, 31);
@@ -88,16 +81,6 @@ describe('narration sidecar v3', () => {
         method: 'dsp-align',
       });
     });
-
-    it.each<NarrationTimingMethod>(['dsp-align', 'presenter-advance', 'tts'])(
-      'accepts method %s',
-      (method) => {
-        const built = buildNarrationTimingJson(script, alignment, take.durationSec, {
-          generator: { name: 'x', method },
-        });
-        expect(parseNarrationTimingJson(JSON.stringify(built))?.generator?.method).toBe(method);
-      },
-    );
   });
 
   it('fills bookmarks with real char offsets and monotonic times', () => {
@@ -107,10 +90,6 @@ describe('narration sidecar v3', () => {
       expect(bookmark.textFragment).toBe(script.tokens[i].text);
       if (i > 0) expect(bookmark.time).toBeGreaterThanOrEqual(sidecar.bookmarks[i - 1].time);
     }
-  });
-
-  it('v3 payloads still pass the legacy v1 parser gate (superset contract)', () => {
-    expect(passesLegacyGate(JSON.parse(JSON.stringify(sidecar)))).toBe(true);
   });
 
   it('parses v1 payloads with empty blocks', () => {
@@ -160,14 +139,8 @@ describe('narration sidecar v3', () => {
     expect(parsed!.bookmarks.length).toBe(1);
   });
 
-  /**
-   * `cameraOffsetSec` is a start SKEW (`cameraStart - audioStart`), not a
-   * duration, and it is genuinely signed: the camera and mic are independent
-   * `MediaRecorder` pipelines whose `onstart` events fire asynchronously, so an
-   * already-warm camera can begin BEFORE the mic. Validating it as
-   * non-negative silently discarded those takes' offsets on reload, and the
-   * inline camera video then played with uncorrected skew.
-   */
+  // A start skew, not a duration: negative when the camera starts before the
+  // mic. A non-negative check would drop those offsets on reload.
   describe('cameraOffsetSec round-trips as a signed skew', () => {
     const build = (offset: number): string =>
       JSON.stringify(

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { createEmptyImageEditDoc } from '@bendyline/squisq/imageEdit';
+import { LayersPanel } from '../imageEditor/LayersPanel';
 import { SidePanelDrawer } from '../imageEditor/SidePanelDrawer';
+import { clickAt, drag, pointer } from './pointerGestures';
 
 const BODY_WIDTH = 320;
 const PANEL_WIDTH = 264;
@@ -10,17 +13,7 @@ afterEach(() => {
 });
 
 function rect(width: number, height = 600): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    width,
-    height,
-    right: width,
-    bottom: height,
-    toJSON: () => ({}),
-  };
+  return new DOMRect(0, 0, width, height);
 }
 
 function renderDrawer({ bodyWidth = BODY_WIDTH }: { bodyWidth?: number } = {}) {
@@ -62,45 +55,32 @@ function renderDrawer({ bodyWidth = BODY_WIDTH }: { bodyWidth?: number } = {}) {
   };
 }
 
-let now = 0;
-
-/** jsdom has no PointerEvent; a MouseEvent carrying the pointer fields stands in. */
-function pointer(
-  type: string,
-  target: Element,
-  x: number,
-  y: number,
-  { elapsed = 16, pointerType = 'touch' }: { elapsed?: number; pointerType?: string } = {},
-): void {
-  now += elapsed;
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-  Object.defineProperties(event, {
-    pointerType: { value: pointerType },
-    pointerId: { value: 1 },
-    isPrimary: { value: true },
-    timeStamp: { value: now },
-  });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-}
-
-/** A slow drag, so distance rather than a flick decides the release. */
-function drag(target: Element, points: ReadonlyArray<readonly [number, number]>): void {
-  const [first, ...rest] = points;
-  pointer('pointerdown', target, first[0], first[1]);
-  for (const [x, y] of rest) pointer('pointermove', target, x, y, { elapsed: 400 });
-}
-
-function clickAt(target: Element): void {
-  const event = new MouseEvent('click', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'timeStamp', { value: now + 20 });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-}
-
 describe('SidePanelDrawer', () => {
+  it('leaves Escape to a menu that is open inside it', () => {
+    render(
+      <div>
+        <SidePanelDrawer>
+          <LayersPanel
+            doc={createEmptyImageEditDoc(64, 48)}
+            selectedLayerId={null}
+            dispatch={() => {}}
+            onAddLayer={() => {}}
+          />
+        </SidePanelDrawer>
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show layers and properties' }));
+    const trigger = screen.getByRole('button', { name: 'Add layer' });
+    fireEvent.click(trigger);
+    const drawer = screen.getByTestId('image-editor-drawer');
+
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(drawer.dataset.state).toBe('open');
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(drawer.dataset.state).toBe('closed');
+  });
+
   it('starts closed with its tab showing and its content hidden', () => {
     const { drawer, tab } = renderDrawer();
     expect(drawer.dataset.state).toBe('closed');

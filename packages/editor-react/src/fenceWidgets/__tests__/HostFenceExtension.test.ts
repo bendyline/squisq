@@ -1,8 +1,7 @@
-/** @vitest-environment jsdom */
-
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import type { FenceRendererMap } from '@bendyline/squisq/fence';
 import { markdownToTiptap, tiptapToMarkdown } from '../../tiptapBridge';
 import { CODE_SNIPPET_KEY, CodeSnippetExtension } from '../../codeSnippet/CodeSnippetExtension';
@@ -12,28 +11,23 @@ import {
   findHostFenceBlockPos,
   replaceHostFenceText,
 } from '../HostFenceExtension';
+import { trackEditor } from '../../__tests__/testEditors';
 
 const RENDERERS: FenceRendererMap = {
   'gezel-action': () => null,
 };
 
-const editors: Editor[] = [];
-
-function makeEditor(markdown: string, renderers: FenceRendererMap | null = RENDERERS): Editor {
-  const editor = new Editor({
-    extensions: [
-      StarterKit,
-      CodeSnippetExtension.configure({
-        reservedLanguages: renderers ? Object.keys(renderers) : [],
-      }),
-      HostFenceExtension.configure({
-        renderers: () => renderers ?? undefined,
-      }),
-    ],
-    content: markdownToTiptap(markdown),
-  });
-  editors.push(editor);
-  return editor;
+function makeEditor(markdown: string): Editor {
+  return trackEditor(
+    new Editor({
+      extensions: [
+        StarterKit,
+        CodeSnippetExtension.configure({ reservedLanguages: Object.keys(RENDERERS) }),
+        HostFenceExtension.configure({ renderers: () => RENDERERS }),
+      ],
+      content: markdownToTiptap(markdown),
+    }),
+  );
 }
 
 function hostEntriesOf(editor: Editor) {
@@ -43,11 +37,6 @@ function hostEntriesOf(editor: Editor) {
 function snippetEntriesOf(editor: Editor) {
   return CODE_SNIPPET_KEY.getState(editor.state)?.entries ?? [];
 }
-
-afterEach(() => {
-  for (const editor of editors) editor.destroy();
-  editors.length = 0;
-});
 
 describe('HostFenceExtension', () => {
   it('claims registered fence languages and leaves the rest alone', () => {
@@ -60,15 +49,16 @@ describe('HostFenceExtension', () => {
   });
 
   it('without reservedLanguages, CodeSnippet claims the custom language (the land-grab this fixes)', () => {
-    const editor = new Editor({
-      extensions: [
-        StarterKit,
-        CodeSnippetExtension,
-        HostFenceExtension.configure({ renderers: () => RENDERERS }),
-      ],
-      content: markdownToTiptap('```gezel-action\nkind: fire-craftbook\n```\n'),
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        extensions: [
+          StarterKit,
+          CodeSnippetExtension,
+          HostFenceExtension.configure({ renderers: () => RENDERERS }),
+        ],
+        content: markdownToTiptap('```gezel-action\nkind: fire-craftbook\n```\n'),
+      }),
+    );
     expect(snippetEntriesOf(editor)).toHaveLength(1);
   });
 
@@ -89,6 +79,30 @@ describe('HostFenceExtension', () => {
     expect(tiptapToMarkdown(editor.getHTML())).toContain('```gezel-action\nkind: apply-edits\n```');
   });
 
+  it('shows the fence itself while its renderer throws, and the widget once it can', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let editor!: Editor;
+    await act(async () => {
+      editor = trackEditor(
+        new Editor({
+          extensions: [
+            StarterKit,
+            HostFenceExtension.configure({
+              renderers: () => ({ chart: ({ value }) => `Title: ${JSON.parse(value).title}` }),
+            }),
+          ],
+          content: markdownToTiptap('```chart\n{bad\n```\n'),
+        }),
+      );
+    });
+    const [entry] = hostEntriesOf(editor);
+    const widget = () => editor.view.dom.querySelector('.squisq-host-fence-widget-host')!;
+    expect(widget().querySelector('pre')?.textContent).toBe('{bad');
+    await act(async () => void replaceHostFenceText(editor, entry.id, '{"title":"Sales"}'));
+    expect(widget().textContent).toBe('Title: Sales');
+    errors.mockRestore();
+  });
+
   it('refuses writes when the editor is read-only', () => {
     const editor = makeEditor('```gezel-action\nkind: create-task\n```\n');
     const [entry] = hostEntriesOf(editor);
@@ -97,11 +111,12 @@ describe('HostFenceExtension', () => {
   });
 
   it('is inert without a renderers getter', () => {
-    const editor = new Editor({
-      extensions: [StarterKit, HostFenceExtension],
-      content: markdownToTiptap('```gezel-action\nkind: fire-craftbook\n```\n'),
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        extensions: [StarterKit, HostFenceExtension],
+        content: markdownToTiptap('```gezel-action\nkind: fire-craftbook\n```\n'),
+      }),
+    );
     expect(HOST_FENCE_KEY.getState(editor.state)).toBeUndefined();
   });
 });

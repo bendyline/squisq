@@ -210,7 +210,7 @@ function ImageFileEditorSession({
       if (!doc || !format) return;
       enqueue(async () => {
         if (!needsWriteBack(doc, writtenRef.current)) return;
-        const blob = await exportImageEditDoc(doc, container, { format });
+        const blob = await exportImageEditDoc(doc, container, { format, pngFallback: true });
         await writeBack(blob, format, doc, 'leave');
       }).catch((err: unknown) => {
         console.warn(
@@ -225,7 +225,7 @@ function ImageFileEditorSession({
   if (phase === 'unavailable' || !format) return <>{fallback}</>;
   if (phase === 'preparing') {
     return (
-      <div className="squisq-image-editor" style={tokens.style}>
+      <div className="squisq-image-editor" style={tokens}>
         <div className="squisq-image-editor-loading" role="status">
           Loading image…
         </div>

@@ -19,6 +19,28 @@ describe('normalizeDocfxMarkdown', () => {
       'Unsupported DocFX',
     );
   });
+  it.each(['Use `<!--` to open.', '```html\n<!--\n```', 'Text <!-- done --> then `<!--`'])(
+    'converts what follows a comment opener in code: %s',
+    (before) => {
+      const reference = (_kind: string, target: string) => `[Source](${target})`;
+      const source = `${before}\n\n:::image source="a.png" alt-text="x":::\n\n:::row:::\n    :::column:::\n        Text.\n    :::column-end:::\n:::row-end:::\n\n<xref:A.B>\n`;
+      const output = normalizeDocfxMarkdown(source, { reference });
+      expect(output.startsWith(before)).toBe(true);
+      expect(output).toContain('![x](a.png)');
+      expect(output).toContain('\nText.\n');
+      expect(output).toContain('[Source](A.B)');
+      expect(output).not.toContain(':::');
+    },
+  );
+  it('labels a code directive in words, as it labels the link form', () => {
+    const reference = (_kind: string, target: string, label: string) => `[${label}](${target})`;
+    for (const source of [
+      ':::code language="csharp" source="a.cs":::\n',
+      ':::code source="a.cs" :::\n',
+      '[!code-csharp[](a.cs)]\n',
+    ])
+      expect(normalizeDocfxMarkdown(source, { reference })).toBe('[Code example](a.cs)\n');
+  });
   it('handles images inside table cells while leaving comments intact', () => {
     const source =
       '| Item | :::image source="x.png" alt-text="Diagram"::: |\n\n<!-- :::image source="unused.png"::: -->\n';

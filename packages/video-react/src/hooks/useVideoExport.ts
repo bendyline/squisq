@@ -1,14 +1,11 @@
 /**
  * useVideoExport — Main orchestration hook for browser video export.
  *
- * Coordinates frame capture (hidden iframe + html2canvas) with
+ * Coordinates frame capture (hidden in-page DocPlayer + html2canvas) with
  * main-thread WebCodecs encoding via mp4-muxer. Manages the full
  * lifecycle: prepare → capture + encode → download.
  *
- * Encoding runs on the main thread because frame capture via html2canvas
- * (~100-200ms per frame) is the bottleneck, not encoding (~1ms per frame
- * with hardware-accelerated WebCodecs). Worker offloading would add
- * complexity with minimal benefit.
+ * Encoding runs on the main thread; mainThreadEncoder.ts says why.
  *
  * Usage:
  *   const { state, progress, phase, startExport, cancel, downloadUrl } = useVideoExport();
@@ -39,7 +36,7 @@ import {
   type CoverSlidePlayback,
 } from '@bendyline/squisq/doc';
 import type { VideoQuality, VideoOrientation, FfmpegWasmLoadConfig } from '@bendyline/squisq-video';
-import { resolveDimensions, resolveFfmpegWasmLoad, QUALITY_PRESETS } from '@bendyline/squisq-video';
+import { frameCountFor, resolveDimensions, QUALITY_PRESETS } from '@bendyline/squisq-video';
 import type { CaptionMode } from '@bendyline/squisq-react';
 import {
   createEncoder,
@@ -57,6 +54,7 @@ import {
   encodeAacTrack,
   audioBufferToWav,
   muxAudioWithFfmpegWasm,
+  undecodableAudioMessage,
   EXPORT_AUDIO_SAMPLE_RATE,
   EXPORT_AUDIO_CHANNELS,
 } from '../audioTrack.js';
@@ -65,10 +63,13 @@ import {
   loadAudioTimelineSources,
   mixAudioTimeline,
 } from '../documentAudio.js';
+import { ffmpegWasmProblem } from '../ffmpegSupport.js';
 import { transcodeMp4ToGifWithFfmpegWasm } from '../gifTranscode.js';
 import { useFrameCapture } from './useFrameCapture.js';
 
 const MAX_EXPORT_MEDIA_FILES = 256;
+/** Bound for a media file whose size the provider did not state: a long recording fits. */
+const UNLISTED_MEDIA_MAX_BYTES = 1024 * 1024 * 1024;
 /**
  * Bounds the whole H.264 probe: capability checks plus up to two short test
  * encodes (High, then Baseline where High stalls, as on WebKit).
@@ -155,7 +156,7 @@ export function settleWithin<T>(
     };
     const cleanup = (): void => {
       clearDeadline();
-      activityDocument?.removeEventListener('visibilitychange', handleVisibilityChange);
+      activityDocument?.removeEventListener('visibilitychange', armDeadline);
     };
     const fail = (): void => {
       timeout = null;
@@ -175,11 +176,8 @@ export function settleWithin<T>(
       }
       timeout = globalThis.setTimeout(fail, budgetMs);
     };
-    function handleVisibilityChange(): void {
-      armDeadline();
-    }
 
-    activityDocument?.addEventListener('visibilitychange', handleVisibilityChange);
+    activityDocument?.addEventListener('visibilitychange', armDeadline);
     armDeadline();
 
     void operation.then(
@@ -390,11 +388,8 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 /**
  * Resolve the fetch policy for one provider-backed export asset.
  *
- * Browser export used to impose a fixed 64 MiB per-file ceiling (plus a
- * 256 MiB aggregate ceiling). Long camera and screen recordings routinely
- * exceed those numbers. Use the provider's declared size as the default bound
- * instead, so the complete known asset can load without making the fetch
- * unbounded. A caller-supplied maxBytes remains authoritative.
+ * Long recordings exceed the default `maxBytes`, so the provider's declared
+ * size raises it and the fetch stays bounded. A caller-supplied `maxBytes` wins.
  */
 export function resolveExportMediaResourcePolicy(
   declaredSize: number,
@@ -437,13 +432,16 @@ export function collectDocumentMediaReferences(doc: Doc): Set<string> {
 /**
  * Read one audio source for the export mix from (in order) the pre-collected
  * audio map, the images map, then the MediaProvider. A source that can't be
- * resolved reads as null — the caller decides whether that fails the export.
+ * resolved reads as null, and `failures` gets the reason — the caller decides
+ * whether that fails the export.
  */
 function exportMediaReader(sources: {
   audio?: Map<string, ArrayBuffer>;
   images?: Map<string, ArrayBuffer>;
   mediaProvider?: MediaProvider;
   resourcePolicy?: ResourcePolicy;
+  signal: AbortSignal;
+  failures: Map<string, string>;
 }): (src: string) => Promise<ArrayBuffer | null> {
   return async (src) => {
     const data = sources.audio?.get(src) ?? sources.images?.get(src);
@@ -451,10 +449,13 @@ function exportMediaReader(sources: {
     if (!sources.mediaProvider) return null;
     try {
       const url = await sources.mediaProvider.resolveUrl(src);
-      const resource = await fetchResourceBytes(url, { policy: sources.resourcePolicy });
+      const resource = await fetchResourceBytes(url, {
+        policy: resolveExportMediaResourcePolicy(UNLISTED_MEDIA_MAX_BYTES, sources.resourcePolicy),
+        signal: sources.signal,
+      });
       return toArrayBuffer(resource.bytes);
-    } catch {
-      // Unresolvable source; reported as missing.
+    } catch (err: unknown) {
+      sources.failures.set(src, err instanceof Error ? err.message : String(err));
       return null;
     }
   };
@@ -475,8 +476,8 @@ export interface VideoExportConfig {
   /**
    * How authored MP4 audio is handled. `require` (default) fails before
    * capture when audio cannot be loaded/decoded and fails the export if later
-   * encoding or muxing fails. `best-effort` explicitly permits video-only
-   * degradation; `omit` intentionally skips audio.
+   * encoding or muxing fails. `best-effort` mixes the files that load and
+   * permits a video without sound; `omit` intentionally skips audio.
    */
   audioPolicy?: VideoAudioPolicy;
   /**
@@ -499,12 +500,12 @@ export interface VideoExportConfig {
   height?: number;
   /**
    * Map of relative image paths to binary data.
-   * Used to embed images into the render HTML.
+   * The capture player looks here first, then asks `mediaProvider`.
    */
   images?: Map<string, ArrayBuffer>;
   /**
    * Map of audio segment names to binary data.
-   * Used to embed audio into the render HTML.
+   * The audio mix looks here first, then in `images` and `mediaProvider`.
    */
   audio?: Map<string, ArrayBuffer>;
   /** MediaProvider to resolve media URLs (alternative to passing images directly) */
@@ -537,7 +538,7 @@ export interface VideoExportConfig {
    * Seconds to hold an enabled managed cover before story frame zero.
    */
   coverPreRoll?: number;
-  /** Player IIFE bundle (unused in browser export, kept for CLI/Playwright path) */
+  /** @deprecated Has no effect: frames are captured from a live in-page DocPlayer. */
   playerScript?: string;
   /** Optional self-hosted ffmpeg.wasm core URLs for fallback/offline/CSP use. */
   ffmpegWasm?: FfmpegWasmLoadConfig;
@@ -608,8 +609,8 @@ export function resolveVideoCoverFramePlan(
   fps: number,
   cover: ResolvedVideoExportCover,
 ): VideoCoverFramePlan {
-  const coverFrameCount = Math.ceil(cover.coverDuration * fps);
-  const storyFrameCount = Math.ceil(docDuration * fps);
+  const coverFrameCount = frameCountFor(cover.coverDuration, fps);
+  const storyFrameCount = frameCountFor(docDuration, fps);
   const prerollFrameCount = cover.coverPlayback === 'preroll' ? coverFrameCount : 0;
   const totalFrames = prerollFrameCount + storyFrameCount;
   return {
@@ -655,10 +656,10 @@ export interface VideoExportResult {
    */
   audioIncluded: boolean;
   /**
-   * Why audio is absent, when `audioIncluded` is false. `null` means the doc
-   * simply had no audio (not a failure); a non-null string explains a genuine
-   * capability shortfall or runtime failure. The default `require` policy
-   * fails the export instead of returning a misleading video-only success.
+   * Why audio is absent, or which files a `best-effort` mix left out while
+   * `audioIncluded` is true. `null` means nothing is missing (the doc may
+   * simply have no audio). The default `require` policy fails the export
+   * instead of returning a misleading success.
    */
   audioSkippedReason: string | null;
   /** Error message (populated when state === 'error') */
@@ -719,7 +720,6 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
   const [estimatedRemaining, setEstimatedRemaining] = useState(0);
 
   const encoderRef = useRef<MainThreadEncoder | null>(null);
-  const gifAbortRef = useRef<AbortController | null>(null);
   const runRef = useRef<AbortController | null>(null);
   const downloadUrlRef = useRef<string | null>(null);
   const startTimeRef = useRef<number>(0);
@@ -735,7 +735,6 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
     releaseWakeLockRef.current = null;
   }, []);
 
-  // Clean up on unmount
   useEffect(() => {
     return () => {
       runRef.current?.abort();
@@ -748,7 +747,6 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
       if (encoderRef.current) {
         encoderRef.current.close();
       }
-      gifAbortRef.current?.abort();
       frameCapture.destroy();
     };
   }, [frameCapture, releaseWakeLock]);
@@ -765,8 +763,6 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
       encoderRef.current.close();
       encoderRef.current = null;
     }
-    gifAbortRef.current?.abort();
-    gifAbortRef.current = null;
     frameCapture.destroy();
     setState('idle');
     setProgress(0);
@@ -796,17 +792,19 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
       encoderRef.current.close();
       encoderRef.current = null;
     }
-    gifAbortRef.current?.abort();
-    gifAbortRef.current = null;
     frameCapture.destroy();
     setState('idle');
     setProgress(0);
     setPhase('Cancelled');
+    setCurrentFrameTime(null);
+    setProcessingFps(null);
+    setBackend(null);
+    setElapsed(0);
+    setEstimatedRemaining(0);
   }, [frameCapture, releaseWakeLock]);
 
   const startExport = useCallback(
     async (doc: Doc, config: VideoExportConfig) => {
-      // Clear previous state
       cancel();
       const run = new AbortController();
       runRef.current = run;
@@ -814,9 +812,6 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
       // Requested before the first await, while the Export click still
       // counts as a user gesture for platforms that require one.
       releaseWakeLockRef.current = holdScreenWakeLock(document);
-      const finishRun = (): void => {
-        if (runRef.current === run) releaseWakeLock();
-      };
       if (downloadUrlRef.current) {
         URL.revokeObjectURL(downloadUrlRef.current);
         downloadUrlRef.current = null;
@@ -861,24 +856,18 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
         });
         // ── Check browser support ─────────────────────────────────
         const webCodecsAvailable = supportsWebCodecs();
-        const sharedArrayBufferAvailable = typeof SharedArrayBuffer !== 'undefined';
-        if (effectiveOutputFormat === 'gif' && !sharedArrayBufferAvailable) {
+        // Checked before any capture: finding out that ffmpeg.wasm cannot run
+        // after capturing every frame wastes the whole export. A GIF always
+        // finishes with an ffmpeg.wasm palette pass.
+        const ffmpegProblem = ffmpegWasmProblem(
+          config.ffmpegWasm,
+          effectiveOutputFormat === 'gif' ? 'Animated GIF export' : 'The ffmpeg.wasm fallback',
+        );
+        if (effectiveOutputFormat === 'gif' && ffmpegProblem) throw new Error(ffmpegProblem);
+        if (!webCodecsAvailable && ffmpegProblem) {
           throw new Error(
-            'Animated GIF export requires ffmpeg.wasm and SharedArrayBuffer ' +
-              '(Cross-Origin-Isolation headers).',
-          );
-        }
-        // GIF always finishes with an ffmpeg.wasm palette pass. Validate its
-        // runtime assets now: discovering an unconfigured core after capturing
-        // every frame wastes the whole export.
-        if (effectiveOutputFormat === 'gif') {
-          resolveFfmpegWasmLoad(config.ffmpegWasm, 'Animated GIF export');
-        }
-        if (!webCodecsAvailable && !sharedArrayBufferAvailable) {
-          throw new Error(
-            'No video encoder available. WebCodecs requires Chrome 94+ / Edge 94+, ' +
-              'and the ffmpeg.wasm fallback requires SharedArrayBuffer ' +
-              '(Cross-Origin-Isolation headers).',
+            'No video encoder available. WebCodecs requires Chrome 94+, Edge 94+ or a ' +
+              `current Safari. ${ffmpegProblem}`,
           );
         }
 
@@ -889,7 +878,6 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
         setElapsed(0);
         setEstimatedRemaining(0);
 
-        // Start elapsed timer
         startTimeRef.current = performance.now();
         if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
         elapsedTimerRef.current = setInterval(() => {
@@ -937,7 +925,6 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
             // media it cannot list (beside the document, or read from disk for
             // a document opened on its own); the capture asks it for those.
             ...(config.mediaProvider ? { mediaProvider: config.mediaProvider } : {}),
-            audio: config.audio,
             width,
             height,
             animationsEnabled,
@@ -1008,7 +995,7 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
         const tierDecision = selectAudioTier({
           hasClips: timeline.length > 0,
           aacSupported,
-          sharedArrayBufferAvailable,
+          ffmpegProblem,
           canUseMainThreadWebCodecs: canUseWebCodecs,
         });
 
@@ -1023,6 +1010,7 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
         if (tierDecision.tier === 1 || tierDecision.tier === 2) {
           setPhase('Preparing audio…');
           try {
+            const failures = new Map<string, string>();
             const { buffers, missing: missingSources } = await loadAudioTimelineSources(
               timeline,
               exportMediaReader({
@@ -1030,25 +1018,37 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
                 images,
                 mediaProvider: config.mediaProvider,
                 resourcePolicy: config.resourcePolicy,
+                signal: run.signal,
+                failures,
               }),
+              run.signal,
             );
             try {
               if (cancelled()) return;
               if (missingSources.length > 0) {
-                audioReasonLocal = `Audio files could not be loaded: ${missingSources.join(', ')}`;
+                const named = missingSources.map((src) => {
+                  const reason = failures.get(src);
+                  return reason ? `${src} (${reason})` : src;
+                });
+                audioReasonLocal = `Audio files could not be loaded: ${named.join(', ')}`;
                 if (audioPolicy === 'require') throw new Error(audioReasonLocal);
               }
               if (buffers.size === 0) {
                 audioReasonLocal ??= 'Audio files for this document could not be loaded.';
               } else {
+                const undecodable: string[] = [];
                 renderedAudio = await mixAudioTimeline(
-                  timeline,
+                  timeline.filter((clip) => buffers.has(clip.src)),
                   buffers,
                   exportDuration,
                   EXPORT_AUDIO_SAMPLE_RATE,
+                  audioPolicy === 'require' ? undefined : (src) => undecodable.push(src),
                 );
                 if (cancelled()) return;
-                if (!renderedAudio) {
+                if (undecodable.length > 0) {
+                  const reason = undecodableAudioMessage(undecodable);
+                  audioReasonLocal = audioReasonLocal ? `${audioReasonLocal}. ${reason}` : reason;
+                } else if (!renderedAudio) {
                   audioReasonLocal = 'No included video source contained a decodable audio track.';
                 }
               }
@@ -1092,7 +1092,7 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
           });
           encoderRef.current = encoder;
           setBackend('webcodecs');
-        } else if (sharedArrayBufferAvailable) {
+        } else if (!ffmpegProblem) {
           setProgress(6);
           setPhase('Loading export engine…');
           const workerEncoder = createWorkerEncoder({
@@ -1100,14 +1100,13 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
             height,
             fps,
             quality,
-            totalFrames,
             ffmpegWasm: config.ffmpegWasm,
           });
           encoder = workerEncoder;
           // Publish ownership before awaiting readiness so Cancel can stop a
           // worker that is still loading/compiling ffmpeg.wasm.
           encoderRef.current = workerEncoder;
-          const selectedBackend = await settleWithin(
+          await settleWithin(
             workerEncoder.ready,
             ENCODER_START_TIMEOUT_MS,
             'The browser export engine did not start within 60 seconds.',
@@ -1115,12 +1114,9 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
             document,
           );
           if (cancelled()) return;
-          setBackend(selectedBackend);
+          setBackend('ffmpeg-wasm');
         } else {
-          throw new Error(
-            'WebCodecs H.264 is unavailable in this browser and the ffmpeg.wasm ' +
-              'fallback requires SharedArrayBuffer (Cross-Origin-Isolation headers).',
-          );
+          throw new Error(`This browser cannot encode H.264 video. ${ffmpegProblem}`);
         }
 
         // Encode inline AAC before frame capture, then drop the multi-minute
@@ -1420,18 +1416,12 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
                 ? outputBytes
                 : new Uint8Array(outputBytes);
           if (cancelled()) return;
-          const gifAbort = new AbortController();
-          gifAbortRef.current = gifAbort;
-          try {
-            outputBytes = await transcodeMp4ToGifWithFfmpegWasm(
-              videoOnly,
-              { width, height, loop: 0 },
-              config.ffmpegWasm,
-              gifAbort.signal,
-            );
-          } finally {
-            if (gifAbortRef.current === gifAbort) gifAbortRef.current = null;
-          }
+          outputBytes = await transcodeMp4ToGifWithFfmpegWasm(
+            videoOnly,
+            { width, height, loop: 0 },
+            config.ffmpegWasm,
+            run.signal,
+          );
         } else if (useFfmpegAudio && renderedAudio) {
           // Video is finalized; add audio in a single copy-video pass.
           setPhase('Muxing audio…');
@@ -1449,6 +1439,7 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
               wav,
               audioBitrate,
               config.ffmpegWasm,
+              run.signal,
             );
             audioIncludedLocal = true;
           } catch (audioErr: unknown) {
@@ -1485,16 +1476,13 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
         setOutputBlob(blob);
         setFileSize(blob.size);
         setAudioIncluded(audioIncludedLocal);
-        setAudioSkippedReason(
-          effectiveOutputFormat === 'gif' || audioIncludedLocal ? null : audioReasonLocal,
-        );
+        setAudioSkippedReason(effectiveOutputFormat === 'gif' ? null : audioReasonLocal);
         setState('complete');
         setProgress(100);
         setPhase('Export complete');
         setEstimatedRemaining(0);
         if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
 
-        // Clean up
         frameCapture.destroy();
       } catch (err: unknown) {
         if (cancelled()) return;
@@ -1504,16 +1492,13 @@ export function useVideoExport(options: UseVideoExportOptions = {}): VideoExport
         setError(message);
         setPhase('Export failed');
 
-        // Clean up on error
         if (encoderRef.current) {
           encoderRef.current.close();
           encoderRef.current = null;
         }
-        gifAbortRef.current?.abort();
-        gifAbortRef.current = null;
         frameCapture.destroy();
       } finally {
-        finishRun();
+        if (runRef.current === run) releaseWakeLock();
       }
     },
     [frameCapture, cancel, releaseWakeLock],

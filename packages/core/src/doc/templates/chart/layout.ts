@@ -5,6 +5,7 @@
  */
 
 import type { ChartSeries } from './types.js';
+import { tableRowsHeight } from '../captionUtils.js';
 
 export interface PxRect {
   x: number;
@@ -52,9 +53,11 @@ export function computeChartFrame(options: ChartFrameOptions): ChartFrame {
   let tableBand: PxRect | undefined;
   let tableHeight = 0;
   if (options.tableRowCount > 0) {
-    // dataTable's natural-height heuristic, clamped so the chart keeps
-    // at least ~60% of the space below the title.
-    tableHeight = Math.min(H * 0.4, (options.tableRowCount + 1) * options.tableFontSize * 2.4);
+    // The table's own height, capped at 40% of the frame's so the chart keeps room.
+    tableHeight = Math.min(
+      H * 0.4,
+      tableRowsHeight(options.tableRowCount, true, options.tableFontSize),
+    );
   }
 
   const legendHeight = options.legendRows > 0 ? options.legendRows * options.legendRowHeight : 0;
@@ -140,10 +143,6 @@ export interface LegendLayout {
 }
 
 /**
- * Wrap legend entries into centered rows. Width estimation uses the same
- * character-width heuristic as comparisonBar (~0.58 × fontSize per char).
- */
-/**
  * Average advance width per character, in em, used wherever a chart has to
  * reserve room for text it cannot measure. Themed body faces run wide
  * (Merriweather-class serifs average ~0.62 em), so this errs generous: an
@@ -151,6 +150,7 @@ export interface LegendLayout {
  */
 export const CHART_CHAR_WIDTH_EM = 0.62;
 
+/** Wrap legend entries into centered rows. */
 export function layoutLegend(labels: string[], fontSize: number, maxWidth: number): LegendLayout {
   const swatchSize = fontSize * 0.9;
   const gap = fontSize * 2.2;

@@ -14,7 +14,8 @@
 import { videoEmbedIframeAttributes, type VideoEmbed } from '@bendyline/squisq/markdown';
 import { upngEncoder } from '../pdf/upng.js';
 
-export interface VideoPosterImage {
+/** A generated PNG that stands in for something an Office reader may not draw. */
+export interface PosterImage {
   data: ArrayBuffer;
   contentType: 'image/png';
   width: number;
@@ -23,7 +24,7 @@ export interface VideoPosterImage {
 
 const LONG_EDGE = 640;
 const SHORT_EDGE = 360;
-const posterCache = new Map<string, VideoPosterImage | null>();
+const posterCache = new Map<string, PosterImage>();
 
 /** Linear 0..1 mix of two RGB triples. */
 function mix(a: readonly number[], b: readonly number[], t: number): number[] {
@@ -35,13 +36,11 @@ function mix(a: readonly number[], b: readonly number[], t: number): number[] {
  * button and a white triangle, anti-aliased by 4×4 supersampling inside the
  * button's bounds. Null when the PNG encoder is unavailable.
  */
-export function videoPosterPng(portrait: boolean): VideoPosterImage | null {
+export function videoPosterPng(portrait: boolean): PosterImage | null {
   const key = portrait ? 'portrait' : 'landscape';
-  if (posterCache.has(key)) return posterCache.get(key) ?? null;
-  if (!upngEncoder) {
-    posterCache.set(key, null);
-    return null;
-  }
+  const cached = posterCache.get(key);
+  if (cached) return cached;
+  if (!upngEncoder) return null;
 
   const width = portrait ? SHORT_EDGE : LONG_EDGE;
   const height = portrait ? LONG_EDGE : SHORT_EDGE;
@@ -108,7 +107,7 @@ export function videoPosterPng(portrait: boolean): VideoPosterImage | null {
   }
 
   const data = upngEncoder.encode([rgba.buffer], width, height, 0);
-  const poster: VideoPosterImage = { data, contentType: 'image/png', width, height };
+  const poster: PosterImage = { data, contentType: 'image/png', width, height };
   posterCache.set(key, poster);
   return poster;
 }

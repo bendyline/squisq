@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * Hosted-video embeds in the editor: VideoEmbedExtension claims top-level
  * paragraphs that are only a link (or bare URL, or provider `<iframe>` line)
@@ -10,7 +8,7 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 import { LinkWithTitle } from '../WysiwygEditor';
@@ -23,26 +21,26 @@ import { pasteVideoEmbedCode } from '../videoEmbed/videoEmbedPaste';
 import { videoEmbedMarkdown } from '../videoEmbed/videoEmbedParagraph';
 import { VideoEmbedDialog } from '../videoEmbed/VideoEmbedDialog';
 import { videoEmbedAtCaret } from '../videoEmbed/useVideoEmbedDialog';
-import { insertVideoEmbedReference, type MediaInsertionTarget } from '../mediaInsertion';
+import { insertVideoEmbedReference } from '../mediaInsertion';
+import { fakeMonaco, wysiwygTarget } from './mediaInsertionTargets';
+import { trackEditor } from './testEditors';
 
 const YT = 'dQw4w9WgXcQ';
 const WATCH = `https://www.youtube.com/watch?v=${YT}`;
 const EMBED_SRC = `https://www.youtube-nocookie.com/embed/${YT}`;
 const IFRAME_LINE = `<iframe width="560" height="315" src="https://www.youtube.com/embed/${YT}?si=x" title="Our demo" allowfullscreen></iframe>`;
 
-const editors: Editor[] = [];
-
 function makeEditor(markdown: string): Editor {
-  const editor = new Editor({
-    extensions: [
-      StarterKit,
-      LinkWithTitle.configure({ openOnClick: false, autolink: false }),
-      VideoEmbedExtension,
-    ],
-    content: markdownToTiptap(markdown),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      extensions: [
+        StarterKit,
+        LinkWithTitle.configure({ openOnClick: false, autolink: false }),
+        VideoEmbedExtension,
+      ],
+      content: markdownToTiptap(markdown),
+    }),
+  );
 }
 
 function entriesOf(editor: Editor) {
@@ -56,11 +54,6 @@ function iframes(editor: Editor): HTMLIFrameElement[] {
 function markdownOf(editor: Editor): string {
   return tiptapToMarkdown(editor.getHTML());
 }
-
-afterEach(() => {
-  for (const editor of editors) editor.destroy();
-  editors.length = 0;
-});
 
 const DOC = [
   '# Talks',
@@ -158,6 +151,13 @@ describe('VideoEmbedExtension', () => {
     expect(iframes(editor)).toHaveLength(1);
   });
 
+  it('leaves a document that became read-only alone', () => {
+    const editor = makeEditor(IFRAME_LINE);
+    editor.setEditable(false);
+    editor.view.dom.querySelector<HTMLButtonElement>('.squisq-video-embed-host-convert')?.click();
+    expect(markdownOf(editor).trim()).toBe(IFRAME_LINE);
+  });
+
   it('converts by id only while the block is still embed code', () => {
     const editor = makeEditor(`[Launch keynote](${WATCH})`);
     expect(convertVideoEmbedToLink(editor.view, entriesOf(editor)[0]!.id)).toBe(false);
@@ -189,54 +189,46 @@ describe('pasting embed code', () => {
     );
     expect(pasteVideoEmbedCode(editor.view, `https://youtu.be/${YT}`)).toBe(false);
   });
-});
 
-/** Just enough of a Monaco editor for an edit over `lines`. */
-function fakeMonaco(lines: string[], line: number, column: number) {
-  const edits: Array<{ text: string; range: unknown }> = [];
-  const selection = {
-    startLineNumber: line,
-    startColumn: column,
-    endLineNumber: line,
-    endColumn: column,
-  };
-  const monaco = {
-    getSelection: () => selection,
-    getModel: () => ({
-      getLineContent: (n: number) => lines[n - 1] ?? '',
-      getLineCount: () => lines.length,
-      getLineMaxColumn: (n: number) => (lines[n - 1] ?? '').length + 1,
-    }),
-    executeEdits: (_source: string, ops: Array<{ text: string; range: unknown }>) => {
-      edits.push(...ops);
-      return true;
-    },
-    focus: () => undefined,
-  };
-  return { monaco: monaco as unknown as MediaInsertionTarget['monacoEditor'], edits };
-}
+  it('puts the paragraph after a selected top-level block', () => {
+    const editor = makeEditor('One\n\n---\n\nTwo');
+    editor.commands.setNodeSelection(5);
+    expect(pasteVideoEmbedCode(editor.view, IFRAME_LINE)).toBe(true);
+    expect(markdownOf(editor).trim().split(/\n+/)).toEqual([
+      'One',
+      '---',
+      `[Our demo](${WATCH})`,
+      'Two',
+    ]);
+  });
+
+  it.each([
+    ['an untitled video', '<iframe src="https://player.vimeo.com/video/76979871"></iframe>'],
+    ['a titled video', IFRAME_LINE],
+  ])('leaves the caret on the line after %s', (_name, code) => {
+    const editor = makeEditor('');
+    pasteVideoEmbedCode(editor.view, code);
+    const pasted = markdownOf(editor).trim();
+    editor.view.dispatch(editor.state.tr.insertText('hello'));
+    expect(iframes(editor)).toHaveLength(1);
+    expect(markdownOf(editor).trim()).toBe(`${pasted}\n\nhello`);
+  });
+});
 
 describe('insertVideoEmbedReference', () => {
   it('adds its own paragraph in the Write view', () => {
     const editor = makeEditor('Intro');
     editor.commands.focus('end');
-    insertVideoEmbedReference(
-      { activeView: 'wysiwyg', tiptapEditor: editor, monacoEditor: null, appendMarkdown: vi.fn() },
-      WATCH,
-      'Launch [v2] keynote',
-    );
+    insertVideoEmbedReference(wysiwygTarget(editor), WATCH, 'Launch [v2] keynote');
     // Balanced brackets are legal link text; the bridge keeps them as written.
     expect(markdownOf(editor).trim()).toBe(`Intro\n\n[Launch [v2] keynote](${WATCH})`);
     expect(iframes(editor)).toHaveLength(1);
   });
 
   it('writes the bare URL as its own paragraph in the Source view', () => {
-    const { monaco, edits } = fakeMonaco(['Intro text'], 1, 11);
-    insertVideoEmbedReference(
-      { activeView: 'raw', tiptapEditor: null, monacoEditor: monaco, appendMarkdown: vi.fn() },
-      WATCH,
-    );
-    expect(edits.map((e) => e.text)).toEqual([`\n\n${WATCH}`]);
+    const { target, edits } = fakeMonaco(['Intro text'], 1, 11);
+    insertVideoEmbedReference(target, WATCH);
+    expect(edits).toEqual([`\n\n${WATCH}`]);
   });
 
   it('builds the canonical markdown', () => {
@@ -322,8 +314,16 @@ describe('VideoEmbedDialog', () => {
 
   it('takes the title from pasted embed code until the author types one', () => {
     renderDialog();
+    const titleField = screen.getByLabelText('Title (optional)') as HTMLInputElement;
     fireEvent.change(urlField(), { target: { value: IFRAME_LINE } });
-    expect((screen.getByLabelText('Title (optional)') as HTMLInputElement).value).toBe('Our demo');
+    expect(titleField.value).toBe('Our demo');
+    // Another video does not keep the title of the first one.
+    fireEvent.change(urlField(), { target: { value: 'https://vimeo.com/76979871' } });
+    expect(titleField.value).toBe('');
+
+    fireEvent.change(titleField, { target: { value: 'Mine' } });
+    fireEvent.change(urlField(), { target: { value: IFRAME_LINE } });
+    expect(titleField.value).toBe('Mine');
   });
 
   it('opens in edit mode with the current video', () => {

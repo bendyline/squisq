@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * DataCardExtension: claims paragraphs that are entirely one link to a
  * relative data file, leaves prose links and non-data links alone, and —

@@ -10,10 +10,10 @@
  *   with `{study=flashcard}` / `{study=multiple-choice-flashcard}`.
  *
  * A document holding any study card block is studied from its study cards
- * and its marked cards; without one, cards are inferred from its headings as
- * they always have been. The projection keeps rich Markdown nodes and nested
- * blocks intact so React and future exporters can render the same authored
- * content without reducing cards to strings.
+ * and its marked cards; without one, cards are inferred from its headings.
+ * The projection keeps rich Markdown nodes and nested blocks intact so React
+ * and future exporters can render the same authored content without reducing
+ * cards to strings.
  */
 
 import type { Block, Doc } from '../../schemas/Doc.js';
@@ -144,9 +144,8 @@ export function resolveFlashcardMarker(block: Block): FlashcardMarker | undefine
     if (classMarker) return classMarker;
   }
 
-  // Programmatic Docs and early adopters may already use template-like names.
-  // Admit those as semantic aliases, but the canonical Markdown authoring form
-  // remains `{study=...}` so visual templates and study behavior stay separate.
+  // Programmatic Docs may use template-like names: admit those as aliases.
+  // The authored form is `{study=...}`.
   // A name that marks an accessory block (`{[flashcard]}`, `{[quiz]}`) is a
   // study card kept with its section, read by `readStudyCards`, never this.
   if (isAccessoryBlockType(block.template)) return undefined;

@@ -224,5 +224,3 @@ export const MermaidDiagramExtension = Extension.create<MermaidDiagramExtensionO
     ];
   },
 });
-
-export default MermaidDiagramExtension;

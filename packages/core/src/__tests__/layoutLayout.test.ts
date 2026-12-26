@@ -1,18 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { computeLayoutLayers } from '../doc/templates/layoutLayout.js';
-import { parseMarkdown } from '../markdown/parse.js';
+import { child } from './sceneTestUtils.js';
 import type { ShapeLayer, TextLayer, ImageLayer, PathLayer } from '../schemas/Doc.js';
 
 const VP = { width: 1920, height: 1080 };
-
-function child(id: string, template: string, params: Record<string, string> = {}, bodyMd = '') {
-  return {
-    id,
-    template,
-    templateOverrides: params,
-    ...(bodyMd ? { contents: parseMarkdown(bodyMd).children } : {}),
-  };
-}
 
 describe('computeLayoutLayers', () => {
   it('maps a text child to an absolutely-positioned TextLayer (body text + style)', () => {
@@ -46,6 +37,21 @@ describe('computeLayoutLayers', () => {
     expect(t.content.style.textAlign).toBe('center');
     expect(t.content.style.verticalAlign).toBe('middle');
     expect(t.content.style.color).toBe('#1e293b');
+  });
+
+  it('reads w and h on every kind of layer', () => {
+    const size = { x: '0', y: '0', w: '900', h: '100' };
+    const { layers } = computeLayoutLayers(
+      [
+        child('t', 'text', size, 'Words'),
+        child('i', 'image', { ...size, src: 'a.png' }),
+        child('r', 'rect', size),
+      ],
+      VP,
+    );
+    expect(layers.map((l) => [l.position.width, l.position.height])).toEqual(
+      Array.from({ length: 3 }, () => [900, 100]),
+    );
   });
 
   it('maps rectangle/circle children to ShapeLayers', () => {

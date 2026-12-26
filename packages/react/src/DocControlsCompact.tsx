@@ -22,10 +22,6 @@
  *
  * The time and the counter are as wide as their longest values, so the
  * timeline neither shifts nor resizes as the clock runs.
- *
- * Related Files:
- * - DocControlsOverlay.tsx -- The overlay variant, and PlaybackControlsProps
- * - DocProgressBar.tsx -- The timeline
  */
 
 import type { CSSProperties } from 'react';

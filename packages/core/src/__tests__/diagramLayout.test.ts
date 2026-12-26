@@ -1,15 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { computeDiagramLayout } from '../doc/templates/diagramLayout.js';
-import type { Block } from '../schemas/Doc.js';
-
-function makeBlock(overrides: Partial<Block> & { id: string }): Block {
-  return {
-    startTime: 0,
-    duration: 0,
-    audioSegment: 0,
-    ...overrides,
-  } as Block;
-}
+import { makeBlock } from './sceneTestUtils.js';
 
 describe('computeDiagramLayout', () => {
   it('keeps explicit x/y positions intact', () => {
@@ -44,10 +35,8 @@ describe('computeDiagramLayout', () => {
       makeBlock({ id: 'a', title: 'A' }),
       makeBlock({ id: 'b', title: 'B' }),
     ]);
-    expect(layout.nodes[0].pinned).toBe(false);
-    expect(layout.nodes[1].pinned).toBe(false);
-    expect(layout.nodes[0].x).toBeGreaterThanOrEqual(0);
-    expect(layout.nodes[0].y).toBeGreaterThanOrEqual(0);
+    expect(layout.nodes[0]).toMatchObject({ x: 80, y: 80, pinned: false });
+    expect(layout.nodes[1]).toMatchObject({ x: 340, y: 80, pinned: false });
   });
 
   it('extracts edges from connectsTo, including connection types', () => {

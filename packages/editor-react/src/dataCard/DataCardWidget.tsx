@@ -3,10 +3,9 @@
  *
  * ALWAYS-GRID contract: every `{[dataTable src=…]}` block mounts the real
  * virtualized grid (`@bendyline/squisq-grid-react`, lazily imported), with
- * the summary card's identity strip (icon, name, size, rows×cols,
- * Show-in-Files) as the grid's header. The compact preview card remains
- * ONLY as the runtime fallback when the grid module fails to load — plus
- * the unchanged missing/metadata error states.
+ * the card's identity strip (icon, name, Show in Attachments) as the grid's
+ * header. The compact preview card remains ONLY as the runtime fallback when
+ * the grid module fails to load — plus the missing/metadata error states.
  *
  * View state (sort/filter) binds to the OWNING heading's annotation params
  * when the heading really owns this sidecar (see viewStateBinding.ts);
@@ -20,24 +19,27 @@
  * ordinary PM-undoable transaction path.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type RefObject,
+} from 'react';
 import type { Editor } from '@tiptap/react';
 import type { MediaProvider } from '@bendyline/squisq/schemas';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import type { TableViewState } from '@bendyline/squisq/table';
 import { EMPTY_TABLE_VIEW_STATE } from '@bendyline/squisq/table';
 import { DATA_CARD_KEY, dataLinkHrefOf } from './DataCardExtension';
-import {
-  dataExtensionOf,
-  loadDataPreview,
-  loadDataPreviewCached,
-  type DataPreview,
-} from './dataPreview';
+import { dataExtensionOf, loadDataPreview, type DataPreview } from './dataPreview';
 import { XLSX_LOCKED_REASON, ingestSidecarBytes, type IngestedSidecar } from './ingestAdapters';
 
 /** Lock tooltip when the calc engine IS active (formulas edit; these don't). */
 const XLSX_SESSION_LOCKED_REASON =
-  'Date cells and shared-formula masters stay locked; other formulas are editable';
+  'Date cells, shared-formula masters, array formulas and data tables stay locked; other formulas are editable';
 import {
   readHeadingViewBinding,
   viewStateFromBinding,
@@ -85,8 +87,11 @@ function useCardLink(editor: Editor, blockId: string): CardLink | null {
   useEffect(() => {
     const bump = () => setVersion((v) => v + 1);
     editor.on('transaction', bump);
+    // `setEditable` emits `update` without a transaction.
+    editor.on('update', bump);
     return () => {
       editor.off('transaction', bump);
+      editor.off('update', bump);
     };
   }, [editor]);
 
@@ -103,15 +108,20 @@ function useCardLink(editor: Editor, blockId: string): CardLink | null {
 }
 
 /** Watch the media revision getter without re-rendering per keystroke. */
-function useMediaRevision(getMediaRevision: () => number): number {
+function useMediaRevision(
+  getMediaRevision: () => number,
+  card: RefObject<HTMLElement | null>,
+): number {
   const [revision, setRevision] = useState(() => getMediaRevision());
   useEffect(() => {
     const timer = window.setInterval(() => {
+      // A new revision reloads the grid, and what is typed in an open cell with it.
+      if (card.current?.querySelector('.squisq-grid-editor')) return;
       const next = getMediaRevision();
       setRevision((prev) => (prev === next ? prev : next));
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [getMediaRevision]);
+  }, [getMediaRevision, card]);
   return revision;
 }
 
@@ -140,12 +150,18 @@ interface GridState {
   journal: InstanceType<GridModule['EditJournal']>;
   ingested: IngestedSidecar;
   bytes: ArrayBuffer;
-  headers: string[];
   /** Calc-engine session for XLSX formula editing (null = values only). */
   formulaSession: XlsxFormulaSession | null;
   mediaProvider: MediaProvider;
   container: ContentContainer | null;
   path: string;
+}
+
+/** Unsaved formulas. The journal counts values, and a recalculated formula is not an edit. */
+function countFormulaEdits({ formulaSession, ingested }: GridState): number {
+  return [...(formulaSession?.formulaEdits() ?? [])].filter(
+    ([key, { formula }]) => formula !== null && formula !== ingested.xlsx?.formulas.get(key),
+  ).length;
 }
 
 type CardState =
@@ -167,7 +183,8 @@ export function DataCardWidget({
   getCalcEngineFactory,
 }: DataCardWidgetProps): ReactElement | null {
   const link = useCardLink(editor, blockId);
-  const revision = useMediaRevision(getMediaRevision);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const revision = useMediaRevision(getMediaRevision, cardRef);
   const [state, setState] = useState<CardState>({ kind: 'loading' });
   const [view, setView] = useState<TableViewState>(EMPTY_TABLE_VIEW_STATE);
   const [viewPersisted, setViewPersisted] = useState(false);
@@ -241,15 +258,15 @@ export function DataCardWidget({
         const ext = dataExtensionOf(href);
 
         const module = await loadGridModule();
+        const binding = readHeadingViewBinding(editor, cardPos, href);
+        const { sheet, anchor, headerRow } = binding.params;
+        const source = {
+          ...(sheet ? { sheet } : {}),
+          ...(anchor ? { anchor } : {}),
+          ...(headerRow !== undefined ? { headerRow: headerRow !== 'false' } : {}),
+        };
         if (module) {
-          const binding = readHeadingViewBinding(editor, cardPos, href);
-          const ingested = await ingestSidecarBytes(bytes, ext, {
-            ...(binding.params.sheet ? { sheet: binding.params.sheet } : {}),
-            ...(binding.params.anchor ? { anchor: binding.params.anchor } : {}),
-            ...(binding.params.headerRow !== undefined
-              ? { headerRow: binding.params.headerRow !== 'false' }
-              : {}),
-          });
+          const ingested = await ingestSidecarBytes(bytes, ext, source);
           if (cancelled) return;
           const container = activeContainer;
           const region = JSON.stringify(
@@ -321,7 +338,6 @@ export function DataCardWidget({
             journal,
             ingested,
             bytes,
-            headers: ingested.ingest.headers,
             formulaSession,
             mediaProvider: provider,
             container,
@@ -334,15 +350,13 @@ export function DataCardWidget({
           setView(viewStateFromBinding(binding, ingested.ingest.headers));
           setViewPersisted(binding.persisted);
           setSaveNotice(null);
-          setFormulaDirty(formulaSession?.dirtyCount ?? 0);
+          setFormulaDirty(countFormulaEdits(grid));
           setState({ kind: 'grid', size, grid });
           return;
         }
 
         // Grid module unavailable — the compact preview card is the fallback.
-        const preview = await loadDataPreviewCached(href, revision, () =>
-          loadDataPreview(bytes, ext),
-        );
+        const preview = await loadDataPreview(bytes, ext, source);
         if (cancelled) return;
         setState({ kind: 'meta', size, preview });
       } catch (err: unknown) {
@@ -391,7 +405,7 @@ export function DataCardWidget({
     const grid = gridRef.current;
     const provider = grid?.mediaProvider;
     if (!grid || !provider || !href || (!grid.ingested.csv && !grid.ingested.xlsx)) return;
-    if (savingRef.current) return;
+    if (savingRef.current || !editor.isEditable) return;
     savingRef.current = true;
     setSaving(true);
     try {
@@ -440,7 +454,7 @@ export function DataCardWidget({
         }
         grid.formulaSession?.markSaved(formulaSnapshot, grid.ingested.xlsx);
         if (gridRef.current === grid) {
-          setFormulaDirty(grid.formulaSession?.dirtyCount ?? 0);
+          setFormulaDirty(countFormulaEdits(grid));
           onMediaSaved?.();
         }
       }
@@ -451,7 +465,7 @@ export function DataCardWidget({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [href, onMediaSaved]);
+  }, [editor, href, onMediaSaved]);
 
   if (!link || !href) return null;
   // Split before decoding, so an encoded `%2F` stays inside the file name.
@@ -460,11 +474,14 @@ export function DataCardWidget({
   const grid = state.kind === 'grid' ? state.grid : null;
   const xlsxMeta = grid?.ingested.xlsx;
   const editableGrid = Boolean(grid?.ingested.csv || xlsxMeta) && editor.isEditable;
+  const heldEdits =
+    grid !== null && !editor.isEditable && grid.journal.dirtyCount + formulaDirty > 0;
   const readOnlyReason = grid?.ingested.readOnlyReason;
   const fillsSpareHeight = (grid?.ingested.ingest.cells.length ?? 0) > NATURAL_VISIBLE_ROWS;
 
   return (
     <div
+      ref={cardRef}
       className={`squisq-data-card${state.kind === 'missing' ? ' squisq-data-card--missing' : ''}`}
       data-proof-exempt="true"
       data-fills={fillsSpareHeight ? 'true' : undefined}
@@ -486,6 +503,7 @@ export function DataCardWidget({
             state.kind === 'missing' ? 'not found in this document’s files' : null,
             state.kind === 'loading' ? 'loading…' : null,
             state.kind === 'meta' && !state.preview && size !== null ? formatBytes(size) : null,
+            heldEdits ? 'unsaved edits are kept until the document can be edited' : null,
             saveNotice,
           ]
             .filter(Boolean)
@@ -532,7 +550,7 @@ export function DataCardWidget({
                   getFormula: grid.formulaSession.getFormula,
                   commitFormula: async (rowId, col, formula) => {
                     const result = await grid.formulaSession!.commitFormula(rowId, col, formula);
-                    if (result.ok) setFormulaDirty(grid.formulaSession!.dirtyCount);
+                    if (result.ok) setFormulaDirty(countFormulaEdits(grid));
                     return result;
                   },
                 }
@@ -540,7 +558,11 @@ export function DataCardWidget({
           }
           onCellEdited={
             grid.formulaSession
-              ? (edit) => grid.formulaSession!.noteValueEdit(edit.rowId, edit.col, edit.value)
+              ? async ({ rowId, col, value }) => {
+                  const updates = await grid.formulaSession!.noteValueEdit(rowId, col, value);
+                  setFormulaDirty(countFormulaEdits(grid));
+                  return updates;
+                }
               : undefined
           }
           extraDirtyCount={formulaDirty}
@@ -577,8 +599,7 @@ export function DataCardWidget({
               ))}
             </tbody>
           </table>
-          {/* With the strip stats gone, this footer is the card's one stats
-              line — mirror the grid's status-bar shape (rows, columns). */}
+          {/* Mirrors the grid's status-bar shape (rows, columns). */}
           {state.preview.totalRows !== null && (
             <div className="squisq-data-card-truncation">
               {state.preview.totalRows > state.preview.rows.length
@@ -601,5 +622,3 @@ export function DataCardWidget({
     </div>
   );
 }
-
-export default DataCardWidget;

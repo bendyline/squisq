@@ -79,8 +79,8 @@ export interface TransformStyleConfig {
   templateMap?: Partial<Record<ExtractionType, string>>;
 
   /**
-   * Theme this style pairs best with. Consumers (CLI, editor preview)
-   * apply it only when the doc doesn't already declare a `themeId`.
+   * Theme this style pairs best with. `applyTransform` uses it only when
+   * neither its `themeId` option nor the doc names one.
    */
   suggestedThemeId?: string;
 
@@ -88,13 +88,12 @@ export interface TransformStyleConfig {
   pacing?: {
     /** Prepend a `title` block built from the doc's title. */
     intro?: boolean;
-    /** Append a closing beat (best unused quote/impact line, else a sectionHeader). */
+    /** Append a `sectionHeader` with the doc's title. */
     outro?: boolean;
   };
 
   /**
-   * Duration-based slide budget (folded in from the since-removed
-   * `generateSlideshow`): caps promoted template blocks at roughly
+   * Duration-based slide budget: caps promoted template blocks at roughly
    * `slidesPerMinute` of doc duration (default: uncapped — only
    * `transformRatio` applies).
    */

@@ -1,56 +1,23 @@
 /**
- * @vitest-environment jsdom
- *
  * Source edits applied while the Write view is showing.
  *
  * An external change used to reload the whole Tiptap document, which reset
  * the caret and remounted every diagram widget. It now replaces only the
  * range that changed, as one undo step of its own.
  */
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, waitFor } from '@testing-library/react';
 import type { Editor } from '@tiptap/react';
 import { TextSelection } from '@tiptap/pm/state';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import type { EditorContextValue } from '../EditorContext';
-import { WysiwygEditor } from '../WysiwygEditor';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { insertLayoutBlock } from '../toolbar/sceneBlockInserts';
+import { mountWriteView } from './mountWriteView';
+import './resizeObserverStub';
 
 afterEach(cleanup);
 
-beforeAll(() => {
-  // jsdom has no ResizeObserver; the layout canvas widget observes its host.
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-});
-
 const DOC = '## Plan\n\nFirst paragraph.\n\nSecond paragraph.\n\n## Next\n\nThird paragraph.\n';
 
-async function mountWrite(markdown = DOC) {
-  const ref: { ctx: EditorContextValue | null; editor: Editor | null } = {
-    ctx: null,
-    editor: null,
-  };
-  function Probe() {
-    const ctx = useEditorContext();
-    ref.ctx = ctx;
-    ref.editor = ctx.tiptapEditor;
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={markdown} initialView="wysiwyg">
-      <WysiwygEditor />
-      <Probe />
-    </EditorProvider>,
-  );
-  await screen.findByTestId('wysiwyg-editor');
-  await waitFor(() => expect(ref.editor).not.toBeNull());
-  // Return the live ref: the context object changes on every render.
-  return ref as { ctx: EditorContextValue; editor: Editor };
-}
+const mountWrite = (markdown = DOC) => mountWriteView(markdown);
 
 /** Put the caret inside the first top-level block whose text includes `text`. */
 function caretIn(editor: Editor, text: string): number {

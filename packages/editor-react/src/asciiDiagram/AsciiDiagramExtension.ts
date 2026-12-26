@@ -15,8 +15,7 @@
  * session id (`ascii-N`); on every doc change old positions are remapped
  * through `tr.mapping` and matched against the new doc walk. Same id →
  * same widget decoration key → ProseMirror keeps the DOM + React root
- * alive (pan/zoom survives), exactly like the heading-key trick the
- * legacy DiagramExtension used.
+ * alive (pan/zoom survives).
  *
  * Hysteresis: a NEW block must pass full detection (`detectAsciiDiagram`,
  * ≥2 boxes + thresholds); an already-registered block stays interactive
@@ -312,5 +311,3 @@ export const AsciiDiagramExtension = Extension.create<AsciiDiagramExtensionOptio
     ];
   },
 });
-
-export default AsciiDiagramExtension;

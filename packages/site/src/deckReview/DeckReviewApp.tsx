@@ -34,6 +34,7 @@ import {
 } from '@bendyline/squisq/transform';
 import { VIEWPORT_PRESETS, resolveTheme, type Block, type Theme } from '@bendyline/squisq/schemas';
 import '@bendyline/squisq-react/styles';
+import { waitForMermaid } from '../reviewWaits';
 import { measureFrame, type SwatchMetrics } from '../swatches/measure';
 
 type ReviewViewport = (typeof VIEWPORT_PRESETS)[keyof typeof VIEWPORT_PRESETS];
@@ -126,7 +127,9 @@ async function buildDeck(
     const deck = buildPreviewDoc(doc, { omitUntouchedPlaceholders: true });
     // One block at a time, as the player expands them: against the preview's
     // audio track, expandDocBlocks dropped ten of a 22-slide deck.
-    const blocks = deck.blocks.flatMap((block) => expandDocBlocks([block], { theme, viewport }));
+    const blocks = deck.blocks.flatMap((block) =>
+      expandDocBlocks([block], { theme, viewport, customTemplates: doc.customTemplates }),
+    );
     return {
       theme,
       blocks,
@@ -159,6 +162,7 @@ async function buildDeck(
     theme,
     viewport,
     audioSegments: deck.audio.segments,
+    customTemplates: doc.customTemplates,
   });
   const slides = blocks.map((block, index): DeckReviewSlide => {
     const beat = plan.beats.find((item) => item.id === block.id);
@@ -213,22 +217,6 @@ function seekFilmFrames(): void {
 const twoFrames = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
-function waitForMermaid(deadlineMs: number): Promise<void> {
-  const frames = Array.from(document.querySelectorAll('.block-layer--mermaid'));
-  if (frames.length === 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    const started = performance.now();
-    const tick = () => {
-      const settled = frames.every(
-        (f) => f.querySelector('svg') || f.querySelector('[data-error]'),
-      );
-      if (settled || performance.now() - started > deadlineMs) resolve();
-      else window.setTimeout(tick, 100);
-    };
-    tick();
-  });
-}
-
 export function DeckReviewApp() {
   const name = query('doc');
   const themeId = query('theme');
@@ -260,7 +248,7 @@ export function DeckReviewApp() {
     if (!deck) return;
     let cancelled = false;
     Promise.race([document.fonts.ready, new Promise((r) => window.setTimeout(r, 5000))])
-      .then(() => waitForMermaid(8000))
+      .then(() => waitForMermaid(document, 8000))
       .then(twoFrames)
       .then(() => new Promise((resolve) => window.setTimeout(resolve, 150)))
       .then(twoFrames)

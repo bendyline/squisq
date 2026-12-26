@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { markdownToDoc } from '@bendyline/squisq/doc';
+import { parseMarkdown } from '@bendyline/squisq/markdown';
 import {
   readHeadingLineTransition,
   setHeadingLineTransition,
@@ -117,6 +119,37 @@ describe('setHeadingLineTransition', () => {
     const next = { type: 'wipe', direction: 'right', duration: '0.5' };
     const line = setHeadingLineTransition('## Tips {[title]}', next);
     expect(readHeadingLineTransition(line)).toEqual(next);
+  });
+
+  it('keeps the template when the tag comes before the {#id} block', () => {
+    const line = '## Dock crew {[factCard transition=fade]} {#dock-crew duration=6}';
+    expect(readHeadingLineTransition(line).type).toBe('fade');
+
+    const zoomed = setHeadingLineTransition(line, { type: 'zoom', direction: '', duration: '' });
+    expect(zoomed).toBe('## Dock crew {#dock-crew duration=6} {[factCard transition=zoom]}');
+    const block = markdownToDoc(parseMarkdown(`${zoomed}\n\nBody.\n`)).blocks[0];
+    expect(block).toMatchObject({ template: 'factCard', title: 'Dock crew' });
+
+    expect(setHeadingLineTransition(line, EMPTY_TRANSITION)).toBe(
+      '## Dock crew {#dock-crew duration=6} {[factCard]}',
+    );
+  });
+
+  it('writes inside the closing hashes of a closed heading', () => {
+    const fade = { type: 'fade', direction: '', duration: '' };
+    expect(setHeadingLineTransition('## Tips ##', fade)).toBe('## Tips {[transition=fade]}');
+    expect(setHeadingLineTransition('## Tips {[title]} ##', fade)).toBe(
+      '## Tips {[title transition=fade]}',
+    );
+    expect(setHeadingLineTransition('## Learn C#', fade)).toBe('## Learn C# {[transition=fade]}');
+  });
+
+  it('keeps the carriage return of a CRLF line', () => {
+    const fade = { type: 'fade', direction: '', duration: '' };
+    expect(setHeadingLineTransition('## Tips {[title]}\r', fade)).toBe(
+      '## Tips {[title transition=fade]}\r',
+    );
+    expect(readHeadingLineTransition('## Tips {[transition=fade]}\r').type).toBe('fade');
   });
 
   it('leaves non-heading lines untouched', () => {

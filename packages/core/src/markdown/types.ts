@@ -2,8 +2,8 @@
  * Markdown DOM Types
  *
  * A complete hierarchical JSON representation of a Markdown document.
- * Supports perfect-fidelity round-trip conversion between Markdown text
- * and this JSON format: parseMarkdown(stringifyMarkdown(doc)) ≡ doc.
+ * Converting Markdown text to this format and back keeps the content and
+ * normalizes its spelling.
  *
  * Coverage:
  * - CommonMark (headings, paragraphs, lists, code, blockquotes, etc.)
@@ -28,7 +28,7 @@ export interface MarkdownPoint {
   line: number;
   /** 1-based column number */
   column: number;
-  /** 0-based byte offset from start of document */
+  /** 0-based string index from start of document (UTF-16 code units, not bytes) */
   offset?: number;
 }
 
@@ -126,6 +126,12 @@ export interface HeadingTemplateAnnotation {
   template?: string;
   /** Optional key-value parameters (remaining `key=value` tokens) */
   params?: Record<string, string>;
+  /**
+   * Words after the template name that are not `key=value`, as written. They
+   * have no effect; they are kept so that saving the document keeps them and
+   * validation can point them out.
+   */
+  ignoredWords?: string[];
 }
 
 /**
@@ -661,7 +667,8 @@ export interface MarkdownTextDirective extends MarkdownNodeBase {
  *
  * Wire format: `@[Display Name](scheme:id)` — a regular Markdown link
  * preceded by `@`, with a namespaced URL scheme that identifies what
- * kind of entity is being mentioned. Parsers that don't know about
+ * kind of entity is being mentioned. An `http`, `https`, `mailto` or `tel`
+ * address is never a mention: it stays a link. Parsers that don't know about
  * mentions still render it as a link with text "Display Name" pointing
  * at "scheme:id" — graceful fallback.
  */

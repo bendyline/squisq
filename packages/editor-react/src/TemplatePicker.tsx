@@ -14,6 +14,7 @@ import type { CustomTemplateDefinition } from '@bendyline/squisq/schemas';
 import {
   ACCESSORY_BLOCK_TYPES,
   TEMPLATE_METADATA,
+  hasTemplate,
   isAccessoryBlockType,
   resolveTemplateName,
 } from '@bendyline/squisq/doc';
@@ -49,16 +50,6 @@ interface TemplateEntry {
 export const TEMPLATE_GALLERY_PORTAL_SELECTOR = '[data-squisq-template-gallery-portal]';
 
 const TEMPLATE_GALLERY_DIALOG_ID = 'squisq-template-gallery-dialog';
-const TEMPLATE_GALLERY_PORTAL_ID_PREFIX = 'squisq-template-gallery-portal';
-
-/**
- * Give each portaled gallery a stable, collision-free id. Hosts should match
- * galleries through {@link TEMPLATE_GALLERY_PORTAL_SELECTOR}; a process-wide
- * singleton id cannot identify the right editor when several are mounted.
- */
-function useTemplateGalleryPortalId(): string {
-  return `${TEMPLATE_GALLERY_PORTAL_ID_PREFIX}-${useId().replace(/:/g, '')}`;
-}
 
 const W = 56;
 const H = 40;
@@ -1038,8 +1029,7 @@ export function templateLabel(
   // truth in core; both legacy long ids (`titleBlock`) and short ids resolve
   // through it, so the picker never has to maintain its own alias/label table.
   const resolved = resolveTemplateName(name);
-  const meta = TEMPLATE_METADATA[resolved];
-  if (meta) return meta.label;
+  if (hasTemplate(resolved)) return TEMPLATE_METADATA[resolved].label;
   // An accessory block (a slide summary) is named by its registry, never offered.
   if (isAccessoryBlockType(resolved)) return ACCESSORY_BLOCK_TYPES[resolved].label;
   const custom = customTemplates?.find((t) => t.name === resolved);
@@ -1052,22 +1042,21 @@ export function templateLabel(
 
 export interface TemplatePickerProps {
   value: string;
-  onChange: (name: string) => void;
+  /** `custom` is the definition of a picked custom template, which may be in the library only. */
+  onChange: (name: string, custom?: CustomTemplateDefinition) => void;
   /** Active editor chrome theme, used by the portaled dialog. */
   colorScheme?: 'light' | 'dark';
   /** When true, shows only the trigger button (no popover) — used in the overflow menu. */
   compact?: boolean;
   /**
    * Template names to surface in a "Recommended for this block" section
-   * above the full list. When omitted or empty, the gallery renders as a
-   * single ungrouped grid (legacy behavior).
+   * above the full list. When omitted or empty, that section is left out.
    */
   recommended?: readonly string[];
   /**
-   * Optional callback fired when the user clicks the "+ New custom
-   * template" card pinned at the top of the gallery. The host wires this
-   * to open the modal `TemplateDesigner`. When omitted, the card is
-   * hidden.
+   * Optional callback fired when the user clicks the "New block type" card
+   * pinned at the top of the gallery. The host wires this to open the modal
+   * `TemplateDesigner`. When omitted, the card is hidden.
    */
   onOpenDesigner?: () => void;
   /**
@@ -1112,8 +1101,20 @@ function noteAnchorBelow(element: HTMLElement | null): NoteAnchor | null {
   return { top: rect.bottom + 6, anchorX: rect.left + rect.width / 2 };
 }
 
+const NO_TEMPLATES: readonly CustomTemplateDefinition[] = [];
+
+/**
+ * The custom templates to offer: the document's and the library's from the
+ * provider, or without one those of the document the block belongs to.
+ */
+function useOfferedCustomTemplates(
+  previewSource?: TemplatePreviewSource,
+): readonly CustomTemplateDefinition[] {
+  return useCustomTemplates()?.allTemplates ?? previewSource?.customTemplates ?? NO_TEMPLATES;
+}
+
 export function TemplatePicker({
-  value,
+  value: writtenValue,
   onChange,
   colorScheme = 'light',
   compact,
@@ -1126,11 +1127,13 @@ export function TemplatePicker({
   id,
   labelledBy,
 }: TemplatePickerProps) {
+  // An older document's `titleBlock` is the `title` card.
+  const value = resolveTemplateName(writtenValue);
+  const customTemplates = useOfferedCustomTemplates(previewSource);
   const [open, setOpen] = useState(false);
   // Where the reason a disabled picker gives is showing, or null when it is not.
   const [reasonAnchor, setReasonAnchor] = useState<NoteAnchor | null>(null);
   const [dialogStyle, setDialogStyle] = useState<React.CSSProperties>({});
-  const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const reasonRef = useRef<HTMLDivElement>(null);
@@ -1231,26 +1234,34 @@ export function TemplatePicker({
     };
   }, [open]);
 
-  const handleSelect = (name: string) => {
-    onChange(name);
+  const handleSelect = (name: string, custom?: CustomTemplateDefinition) => {
+    if (custom) onChange(name, custom);
+    else onChange(name);
     setOpen(false);
   };
 
-  const currentLabel = templateLabel(value);
-  const currentEntry: TemplateEntry =
-    (value && TEMPLATE_ENTRIES.find((e) => e.name === value)) || NONE_ENTRY;
+  const currentLabel = templateLabel(value, customTemplates);
+  const currentCustom = customTemplates.find((def) => def.name === value);
+  const currentIcon =
+    TEMPLATE_ENTRIES.find((e) => e.name === value)?.icon ??
+    (currentCustom ? <TemplateThumbnail def={currentCustom} /> : NONE_ENTRY.icon);
   const dialogTitle = templateDialogTitle(previewSource);
 
   if (compact) {
     // In overflow menu, use a simple select for space efficiency
-    const all: TemplateEntry[] = [NONE_ENTRY, ...TEMPLATE_ENTRIES];
+    const all = [NONE_ENTRY, ...TEMPLATE_ENTRIES, ...customTemplates];
     return (
       <select
         className="squisq-template-picker-select"
         value={value}
         disabled={disabled}
         title={title}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) =>
+          handleSelect(
+            e.target.value,
+            customTemplates.find((def) => def.name === e.target.value),
+          )
+        }
       >
         {all.map((e) => (
           <option key={e.name} value={e.name}>
@@ -1276,7 +1287,6 @@ export function TemplatePicker({
             <TemplateGalleryBody
               value={value}
               onSelect={handleSelect}
-              style={{}}
               recommended={recommended}
               onOpenDesigner={onOpenDesigner}
               previewSource={previewSource}
@@ -1308,7 +1318,7 @@ export function TemplatePicker({
       : null;
 
   return (
-    <div className="squisq-template-picker-popover-host" ref={containerRef}>
+    <div className="squisq-template-picker-popover-host">
       {/* A disabled picker stays pressable — `aria-disabled`, not `disabled` —
           so that a press can show why it will not open. */}
       <button
@@ -1327,7 +1337,7 @@ export function TemplatePicker({
       >
         {!labelledBy && <span className="squisq-template-picker-trigger-label">Block:</span>}
         <span className="squisq-template-picker-trigger-thumb" aria-hidden="true">
-          {currentEntry.icon}
+          {currentIcon}
         </span>
         <span className="squisq-template-picker-trigger-value">
           {valueLabel ?? (value ? currentLabel : '(No visual)')}
@@ -1428,12 +1438,6 @@ function TemplateGalleryDialog({
   );
 }
 
-/**
- * The dialog/grid markup shared by the toolbar `TemplatePicker` and the
- * inline `TemplateBadgeMenu`. Renders all template cards plus the
- * "(none)" option; no positioning logic — callers supply `style` (typically
- * a `position: fixed` rect from `getBoundingClientRect()`).
- */
 function TemplateCard({
   entry,
   value,
@@ -1460,7 +1464,6 @@ function TemplateCard({
     >
       <div className="squisq-template-gallery-card-icon">
         <TemplateContentPreview
-          templateName={entry.name}
           source={previewSource}
           resolvedPreview={preview}
           fallback={entry.icon}
@@ -1495,27 +1498,19 @@ function splitBlockTypeEntriesByContent(
 function TemplateGalleryBody({
   value,
   onSelect,
-  style,
   recommended,
   onOpenDesigner,
   previewSource,
 }: {
   value: string;
-  onSelect: (name: string) => void;
-  style: React.CSSProperties;
+  onSelect: (name: string, custom?: CustomTemplateDefinition) => void;
   recommended?: readonly string[];
   onOpenDesigner?: () => void;
   previewSource?: TemplatePreviewSource;
 }) {
-  const galleryId = useTemplateGalleryPortalId();
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
-  // Pull merged doc + library templates from the surrounding context.
-  // When the host hasn't wrapped the editor in a CustomTemplateProvider
-  // we silently degrade to "no custom templates", which preserves the
-  // legacy behaviour for any caller that hasn't opted in.
-  const customCtx = useCustomTemplates();
-  const customTemplates = useMemo(() => customCtx?.allTemplates ?? [], [customCtx]);
+  const customTemplates = useOfferedCustomTemplates(previewSource);
 
   // Auto-focus the search input when the gallery mounts so the user can
   // start typing immediately to filter templates.
@@ -1569,12 +1564,10 @@ function TemplateGalleryBody({
 
   return (
     <div
-      id={galleryId}
       data-squisq-template-gallery-portal=""
       className={`squisq-template-gallery${grouped ? ' squisq-template-gallery--segmented' : ''}`}
       role="region"
       aria-label="Block types"
-      style={style}
     >
       <div className="squisq-template-gallery-search">
         <svg
@@ -1649,7 +1642,7 @@ function TemplateGalleryBody({
         )
       ) : (
         <>
-          {/* "+ New custom template" card pinned at the top — only shown
+          {/* "New block type" card pinned at the top — only shown
               when the host has wired up `onOpenDesigner`. */}
           {onOpenDesigner && (
             <button type="button" className="squisq-template-gallery-new" onClick={onOpenDesigner}>
@@ -1754,8 +1747,8 @@ function TemplateGalleryBody({
  * Picker card for a user-authored template. Mirrors `TemplateCard`'s
  * shape so it slots into the gallery grid, but draws the thumbnail by
  * rendering the template's layers via `<TemplateThumbnail>`. Selecting
- * it dispatches the template name; the host's `applyTemplate` (called
- * separately by the badge update flow) inlines the def into the doc.
+ * it passes the definition along with the name, so the host can copy a
+ * library template into the doc.
  */
 function CustomTemplateCard({
   def,
@@ -1764,7 +1757,7 @@ function CustomTemplateCard({
 }: {
   def: CustomTemplateDefinition;
   value: string;
-  onSelect: (name: string) => void;
+  onSelect: (name: string, custom: CustomTemplateDefinition) => void;
 }) {
   return (
     <button
@@ -1773,7 +1766,7 @@ function CustomTemplateCard({
       className={`squisq-template-gallery-card${
         value === def.name ? ' squisq-template-gallery-card--selected' : ''
       }`}
-      onClick={() => onSelect(def.name)}
+      onClick={() => onSelect(def.name, def)}
       title={def.description ?? def.label}
     >
       <div className="squisq-template-gallery-card-icon">
@@ -1796,14 +1789,15 @@ export interface TemplateBadgePopoverProps {
   anchorRect: DOMRect;
   /** Currently active template name (empty string for none). */
   value: string;
-  onChange: (name: string) => void;
+  /** `custom` is the definition of a picked custom template, which may be in the library only. */
+  onChange: (name: string, custom?: CustomTemplateDefinition) => void;
   onClose: () => void;
   /** Active editor chrome theme, used by the portaled dialog. */
   colorScheme?: 'light' | 'dark';
   /** Optional list of template names to surface as "Recommended for this block". */
   recommended?: readonly string[];
   /**
-   * Optional callback for the "+ New custom template" card. When
+   * Optional callback for the "New block type" card. When
    * supplied, the gallery shows the card pinned at the top; clicking
    * it closes the popover and opens the designer.
    */
@@ -1864,8 +1858,9 @@ export function TemplateBadgePopover({
     };
   }, [onClose]);
 
-  const handleSelect = (name: string) => {
-    onChange(name);
+  const handleSelect = (name: string, custom?: CustomTemplateDefinition) => {
+    if (custom) onChange(name, custom);
+    else onChange(name);
     onClose();
   };
 
@@ -1881,9 +1876,8 @@ export function TemplateBadgePopover({
       onClose={onClose}
     >
       <TemplateGalleryBody
-        value={value}
+        value={resolveTemplateName(value)}
         onSelect={handleSelect}
-        style={{}}
         recommended={recommended}
         onOpenDesigner={onOpenDesigner}
         previewSource={previewSource}

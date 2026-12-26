@@ -66,8 +66,7 @@ export function buildJsonFormTokens(
 
 /**
  * Resolve the effective theme after surface application — the companion to
- * `buildJsonFormTokens` for callers that also need the `Theme` object (both
- * hooks return it alongside the style bag).
+ * `buildJsonFormTokens` for callers that also need the `Theme` object.
  */
 export function resolveJsonFormTheme(
   theme: Theme | undefined,

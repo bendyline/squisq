@@ -18,6 +18,11 @@ import {
   readAlert,
   type MarkdownAlertKind,
 } from '@bendyline/squisq/markdown';
+import { isFenceClose, matchFenceOpen } from './markdownFence';
+import { IMAGE_ROW, imageLineToHtml } from './tiptap/inlineMarkdown';
+
+/** Three or more `-`, `*` or `_`, spaced or not: a rule. The regex source, past any indent. */
+export const THEMATIC_BREAK = String.raw`(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$`;
 
 /**
  * The attributes an alert's `<blockquote>` carries. The title is URI-encoded:
@@ -44,22 +49,29 @@ export function decodeAlertTitle(value: string | null | undefined): string {
   }
 }
 
+/** A rule, or the images of one line. */
+const RE_EMPTY_ELEMENT = new RegExp(`^<hr\\b[^>]*>|^${IMAGE_ROW}`, 'i');
+
 /** The bridge conversions a quote body delegates its nested blocks to. */
 export interface QuoteConverters {
   markdownToHtml(markdown: string): string;
   inlineToHtml(text: string): string;
   htmlToMarkdown(html: string): string;
+  /** A paragraph's lines, escaped where one would read back as another block. */
   htmlToInline(html: string): string;
   matchBalancedTag(html: string, start: number, tag: string): { inner: string; end: number } | null;
 }
 
-/** A blockquote line: `> text`, or a bare `>` separating quote paragraphs. */
+/** A blockquote line: up to three spaces, `>`, an optional space, and maybe nothing else. */
+const RE_QUOTE_LINE = /^ {0,3}>[ \t]?/;
+
 export function isQuoteLine(line: string): boolean {
-  return line.startsWith('> ') || line.trimEnd() === '>';
+  return RE_QUOTE_LINE.test(line);
 }
 
 export function quoteLineContent(line: string): string {
-  return line.trimEnd() === '>' ? '' : line.slice(2);
+  const content = line.replace(RE_QUOTE_LINE, '');
+  return content.trim() ? content : '';
 }
 
 /** The kind and title on a `<blockquote …>` tag, or null for an ordinary quote. */
@@ -75,6 +87,8 @@ export interface QuoteAlert {
   /** The author's title as written, or empty when the kind's name heads it. */
   title: string;
   body: string[];
+  /** The body's first line sits straight under the marker, in the marker's paragraph. */
+  underMarker: boolean;
 }
 
 const RE_ALERT_MARKER = /^\[!(\w+)\][^\S\n]*/;
@@ -92,13 +106,16 @@ export function readQuoteAlert(body: string[]): QuoteAlert | null {
   if (!alert) return null;
   const beside = body[0].slice(marker[0].length).trimEnd();
   const rest = body.slice(1);
-  if (beside && !alert.customTitle) return { kind: alert.kind, title: '', body: [beside, ...rest] };
+  if (beside && !alert.customTitle) {
+    return { kind: alert.kind, title: '', body: [beside, ...rest], underMarker: false };
+  }
   return {
     kind: alert.kind,
     // A hard break may end the title's line; it is not part of the title.
     title: beside.replace(/\\$/, '').trimEnd(),
     // A bare `>` under the marker only sets it off from the text.
     body: rest[0] === '' ? rest.slice(1) : rest,
+    underMarker: rest[0] !== '',
   };
 }
 
@@ -123,9 +140,12 @@ export function alertLines(kind: MarkdownAlertKind, title: string, lines: string
  * a list or task item, fence, table row, ATX heading, thematic break, or a
  * nested quote. Media lines stay inline, as they always have inside quotes.
  */
-const RE_QUOTE_BLOCK_START =
-  /^ {0,3}(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|```|~~~|\||(?:-{3,}|\*{3,}|_{3,})\s*$)/;
+const RE_QUOTE_BLOCK_START = new RegExp(
+  '^ {0,3}(?:#{1,6}(?:\\s|$)|>|[-*+]\\s|\\d+[.)]\\s|```|~~~|\\||' + THEMATIC_BREAK + ')',
+);
 const RE_LIST_ITEM_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
+/** A numbered item that is not the first: it cannot start a list in the middle of a paragraph. */
+const RE_LATE_NUMBER = /^ {0,3}(?!0*1\.)\d+\.\s/;
 
 /**
  * Index one past the last line of the nested block that starts at `start`.
@@ -136,10 +156,10 @@ const RE_LIST_ITEM_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
  */
 function quoteBlockRunEnd(body: string[], start: number): number {
   const first = body[start].trimStart();
-  const fence = /^(`{3,}|~{3,})/.exec(first)?.[1];
+  const fence = matchFenceOpen(body[start]);
   if (fence) {
     for (let k = start + 1; k < body.length; k++) {
-      if (body[k].trimStart().startsWith(fence)) return k + 1;
+      if (isFenceClose(body[k], fence)) return k + 1;
     }
     return body.length;
   }
@@ -169,19 +189,26 @@ function quoteBlockRunEnd(body: string[], start: number): number {
 /**
  * HTML for a quote's body (its lines with the `> ` removed). Plain lines keep
  * the bridge's convention -- one paragraph per line, a bare `>` an empty
- * paragraph -- while a run of block syntax parses as those blocks. Reading
- * every line as inline text turned a list inside a quote into literal
- * `- [ ] Task` paragraphs; saving that fused them into one line of text.
+ * paragraph -- while a run of block syntax parses as those blocks.
  *
  * A bare `>` directly after a nested block is the separator
  * `quoteBodyToMarkdown` writes there, not an empty paragraph.
+ *
+ * `underMarker`: the body follows an alert's marker line with nothing between,
+ * so a number there other than 1 is words, as every other view reads it.
  */
-export function quoteBodyToHtml(body: string[], convert: QuoteConverters): string {
+export function quoteBodyToHtml(
+  body: string[],
+  convert: QuoteConverters,
+  underMarker = false,
+): string {
   const parts: string[] = [];
   let afterBlock = false;
+  let markerText = underMarker;
   for (let k = 0; k < body.length;) {
     const content = body[k];
-    if (RE_QUOTE_BLOCK_START.test(content)) {
+    markerText &&= RE_LATE_NUMBER.test(content);
+    if (!markerText && RE_QUOTE_BLOCK_START.test(content)) {
       const end = quoteBlockRunEnd(body, k);
       parts.push(convert.markdownToHtml(body.slice(k, end).join('\n')));
       afterBlock = true;
@@ -193,7 +220,10 @@ export function quoteBodyToHtml(body: string[], convert: QuoteConverters): strin
       k++;
       continue;
     }
-    parts.push(content ? `<p>${convert.inlineToHtml(content)}</p>` : '<p></p>');
+    // A picture is a block in the editor: a paragraph around it would stay behind, empty.
+    const images = imageLineToHtml(content);
+    if (images) parts.push(...images);
+    else parts.push(content ? `<p>${convert.inlineToHtml(content)}</p>` : '<p></p>');
     afterBlock = false;
     k++;
   }
@@ -202,8 +232,8 @@ export function quoteBodyToHtml(body: string[], convert: QuoteConverters): strin
 
 /**
  * Markdown lines (each `>`-prefixed) for a blockquote's inner HTML: the
- * inverse of `quoteBodyToHtml`. Paragraphs write one `> ` line each, an empty
- * paragraph a bare `>`; any other block -- a list, task list, code block,
+ * inverse of `quoteBodyToHtml`. Paragraphs and pictures write one `> ` line
+ * each, an empty paragraph a bare `>`; any other block -- a list, task list, code block,
  * table, rule or nested quote -- is serialized in full and prefixed, then
  * separated from whatever follows by a bare `>` so CommonMark readers do not
  * fold the next paragraph into it.
@@ -228,8 +258,13 @@ export function quoteBodyToMarkdown(inner: string, convert: QuoteConverters): st
       rest = rest.slice(paragraph[0].length).trimStart();
       continue;
     }
+    const empty = RE_EMPTY_ELEMENT.exec(rest);
     const tag = /^<([a-z][a-z0-9]*)\b/i.exec(rest)?.[1];
-    const element = tag ? convert.matchBalancedTag(rest, 0, tag) : null;
+    const element = empty
+      ? { end: empty[0].length }
+      : tag
+        ? convert.matchBalancedTag(rest, 0, tag)
+        : null;
     if (!element) {
       // Unrecognized markup: keep its text rather than drop it.
       if (afterBlock) out.push('>');
@@ -243,7 +278,7 @@ export function quoteBodyToMarkdown(inner: string, convert: QuoteConverters): st
       .replace(/\n+$/, '')
       .split('\n');
     for (const blockLine of blockLines) out.push(blockLine ? '> ' + blockLine : '>');
-    afterBlock = true;
+    afterBlock = !empty || /^<hr/i.test(empty[0]);
     rest = rest.slice(element.end).trimStart();
   }
   return out;

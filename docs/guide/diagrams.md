@@ -22,9 +22,10 @@ For shapes you place by coordinates instead of by drawing them in text, use a
 [layout](../blocks/layout.md) block.
 
 The Write view, the Slideshow, Page, Dashboard, and Video views, and the HTML player exports draw
-box diagrams, trees, and timelines. The Document view and plain-HTML exports show them as the text
-art you wrote, in a code block — which is why the art should read well on its own. For Word,
-PowerPoint, and PDF, see [Import and export](import-export.md).
+box diagrams, trees, and timelines. The Document view and plain-HTML exports turn box diagrams and
+timelines into pictures and keep trees as text. EPUB shows all of them as the text art you wrote, in
+a code block — which is why the art should read well on its own. For Word, PowerPoint, and PDF, see
+[Import and export](import-export.md).
 
 ## Box diagrams
 
@@ -108,9 +109,10 @@ Text that no rail connects stays text: a list of words is not a diagram.
 
 ### Tagged and untagged fences
 
-A ` ```diagram ` fence is always treated as a diagram, even one with a single box. Squiggly
-Square also recognizes box art in a fence with no language, or tagged `text`, `txt`, `plaintext`,
-`plain`, or `ascii`, but only when it is clearly a diagram:
+A ` ```diagram ` fence needs only a single box, or rail text that the rails connect, to be drawn.
+It stays a code block when it breaks the size, Markdown-table, or label rules below. Squiggly Square also
+recognizes box art in a fence with no language, or tagged `text`, `txt`, `plaintext`, `plain`, or
+`ascii`, but only when it is clearly a diagram:
 
 - It has at least two boxes, or rail text that the rails connect.
 - It is 3–400 lines long and at most 400 characters wide.
@@ -136,12 +138,16 @@ change you make on the canvas rewrites its art:
 - **Connect** draws a connection: drag from one box to another.
 - **Node** adds a box, and **Delete** removes the selected one.
 - **Arrange** re-places every box so the connections flow from top to bottom.
-- **Source** shows or hides the ASCII art beneath the canvas, where you can edit it directly.
+- **Diagram source** shows or hides the ASCII art beneath the canvas, where you can edit it directly.
 - Drag the bottom edge to make the canvas taller; double-click it to reset.
 
 The first canvas edit tags an untagged fence ` ```diagram `, so it stays a diagram later.
 Fences you don't touch keep their exact bytes. **Insert → Diagram** adds a starter diagram, and
 pasting box art into the Write view creates a ` ```diagram ` fence for you.
+
+Words that belong to no box or connection, such as a caption or a remark beside a box, are kept: a
+canvas edit moves them below the drawing. A change that can't be drawn without losing a label or a
+connection is refused, and the art stays as it was.
 
 ### Repairing broken art
 
@@ -149,7 +155,11 @@ Hand-drawn art sometimes falls apart: labels outgrow their boxes and push the bo
 from row to row. When that happens Squiggly Square leaves the fence as a code block rather than draw
 a garbled picture, and the Write view shows a banner beneath it — "This looks like a diagram that
 didn't render cleanly." Click **Repair as diagram** to re-trace the boxes, recover the labels, and
-rewrite the fence as clean ` ```diagram ` art in one undoable step.
+rewrite the fence as clean ` ```diagram ` art in one undoable step. Notes beside the boxes move
+below the drawing.
+
+The banner appears only when every word can be kept. You won't see it under a database query result,
+or under art so broken that a row's text can't be matched to its boxes.
 
 ## Trees
 
@@ -194,7 +204,8 @@ Launch plan
 
 An untagged (or `text`) fence is recognized as a tree only when it has at least two connector
 lines (`├──`, `└──`) and no box corners — a fence with box corners belongs to the box-diagram
-reader. Under a heading tagged `` `{[tree]}` ``, a nested bullet list draws as a tree too.
+reader. Under a heading tagged `` `{[tree]}` ``, a fence of plain indentation or a nested bullet
+list draws as a tree too.
 
 In the player, folders collapse and expand when you click them. In the Write view the fence becomes
 an outline editor:
@@ -306,7 +317,8 @@ Where a Mermaid fence draws:
 | Slideshow, Page, Dashboard, and Video views           | The diagram                                                                                   |
 | DOCX, PDF, and PPTX exported from the editor          | A picture of the diagram                                                                      |
 | Single-file HTML and HTML zip exports (player styles) | A "could not render" notice: the player embedded in the file leaves Mermaid out to stay small |
-| The Document view, plain HTML, and EPUB               | The source, as a code block                                                                   |
+| The Document view and plain HTML                      | A picture of the diagram                                                                      |
+| EPUB                                                  | The source, as a code block                                                                   |
 | DOCX, PDF, and PPTX from the [command line](cli.md)   | The source as text: the command line has no browser to draw it with                           |
 
 The same small player draws the live examples in these docs, which is why this page shows Mermaid
@@ -317,6 +329,8 @@ In the Write view, **Insert → Complex Diagram (Mermaid)** asks which diagram t
 you can also work on the canvas — add a node, **Connect** two, change a node's **Shape**,
 **Duplicate** or **Disconnect**, switch a flowchart's **Direction**, and edit **Properties**. Every
 gesture rewrites a small piece of the source; anything a gesture can't express, edit in **Source**.
+A gesture that would leave a diagram Mermaid can't draw, such as deleting a mind map's root topic,
+says why and changes nothing.
 Right-drag pans the canvas and Ctrl/⌘ + wheel zooms.
 
 ## SVG pictures

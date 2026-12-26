@@ -88,9 +88,7 @@ export function applyRenderStyleToLayers(
       };
     }
 
-    if (!animation || animation.type === 'none') {
-      return animation === layer.animation ? layer : { ...layer, animation };
-    }
+    if (!animation || animation.type === 'none') return layer;
 
     // Speed scaling — single site so templates never double-scale.
     if (speed !== 1.0) {

@@ -13,19 +13,11 @@
  * The lockup is a measured stack, not a set of fixed slots: each slot is
  * a box whose top sits at the previous slot's estimated bottom, the
  * description shrinks (then clamps) to the height that remains, and the
- * whole group is centred on the frame's optical centre. Fixed percentages
- * collided as soon as the description wrapped — the renderer hangs extra
- * lines *below* a height-less centre-anchored point — and left the bottom
- * third empty for a one-line body.
- *
- * Each text layer is a centre-anchored box (the column-centre `x`
- * convention shared by the other prose lockups) with an explicit height
- * and `verticalAlign: 'top'`, so the renderer resolves the text top to
- * the box top and the wrapped block grows downward from a known edge.
+ * whole group is centred on the frame's optical centre. The renderer hangs
+ * extra lines *below* a height-less centre-anchored point, so every slot has
+ * a height.
  *
  * Supports optional accent images that appear as tasteful side/bottom strips.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer, Position } from '../../schemas/Doc.js';
@@ -37,20 +29,19 @@ import {
   themedSurfaceGradient,
   themedImageTreatment,
 } from '../utils/themeUtils.js';
+import { ownEntry } from '../utils/ownEntry.js';
 import { oklchDarken, relativeLuminance } from '../../schemas/colorUtils.js';
 import {
   createAccentLayers,
-  getAccentLayout,
+  textColumn,
   ACCENT_STRIP_SIZE,
-  DEFAULT_LAYOUT,
   accentForViewport,
 } from './accentImage.js';
 import { estimateProseLineCount, fitProse } from './captionUtils.js';
 
 /**
  * Mood accents tint the hero date, not the surface — the surface always
- * comes from the theme. (Hard-coded dark mood panels used to turn light
- * and warm themes into a cold navy slide.)
+ * comes from the theme.
  */
 const MOOD_ACCENTS = {
   neutral: '#63b3ed',
@@ -84,14 +75,12 @@ export function dateEvent(input: DateEventInput, context: TemplateContext): Laye
   const { theme, viewport } = context;
   const accentImage = accentForViewport(input.accentImage, viewport);
   // Deepen the mood accent on light surfaces so the hero date keeps contrast.
-  const moodAccent = MOOD_ACCENTS[mood];
+  const moodAccent = ownEntry(MOOD_ACCENTS, mood) ?? MOOD_ACCENTS.neutral;
   const dateColor =
     relativeLuminance(theme.colors.background) > 0.5 ? oklchDarken(moodAccent, 0.25) : moodAccent;
 
-  // Get layout adjustments if accent image is present
-  const accentLayout = accentImage ? getAccentLayout(accentImage.position) : DEFAULT_LAYOUT;
+  const accentLayout = textColumn(accentImage, context);
 
-  // Column geometry.
   const columnWidthPct = parseFloat(accentLayout.textWidth);
   const columnWidthPx = (columnWidthPct / 100) * viewport.width;
 
@@ -157,7 +146,8 @@ export function dateEvent(input: DateEventInput, context: TemplateContext): Laye
   const descTop = dateTop + dateH + descGap;
   const footerTop = descTop + descH + footerGap;
 
-  // Centre-anchored box whose top edge is `topPx` (paired with verticalAlign 'top').
+  // Centre-anchored box whose top edge is `topPx`: the explicit height plus
+  // verticalAlign 'top' makes wrapped text grow downward from that edge.
   const box = (topPx: number, heightPx: number): Position => {
     const height = Math.round(heightPx);
     return {
@@ -194,7 +184,6 @@ export function dateEvent(input: DateEventInput, context: TemplateContext): Laye
     );
   }
 
-  // Date — hero element, much larger
   layers.push({
     type: 'text',
     id: 'date',

@@ -10,6 +10,7 @@ import {
   snapEndpoints,
   snapPoints,
 } from '../doc/utils/shapeGeometry.js';
+import { pathExtent, placePath } from '../doc/utils/svgPath.js';
 
 describe('shapePath', () => {
   it('returns a non-empty path beginning with M for every path-shape kind', () => {
@@ -36,6 +37,40 @@ describe('shapePath', () => {
 
   it('honors the bounding-box offset', () => {
     expect(shapePath('triangle', 10, 20, 100, 100)).toBe('M 60 20 L 110 120 L 10 120 Z');
+  });
+});
+
+describe('placePath', () => {
+  it.each([
+    ['M 1 2 L 3 4 H 5 V 6 Z', 'M 12 24 L 16 28 H 20 V 32 Z'],
+    // A relative number is a distance; a path's opening move is a place.
+    ['m1,2 3,4c1 1 2 2 3 3', 'm 12 24 6 8 c 2 2 4 4 6 6'],
+    ['M0 0A5 5 0 0110 10a5-5 30 1 0-1e1.5', 'M 10 20 A 10 10 0 0 1 30 40 a 10 -10 30 1 0 -20 1'],
+  ])('scales and moves %s', (d, placed) => {
+    expect(placePath(d, 2, 10, 20)).toBe(placed);
+  });
+
+  it('measures the box a path covers', () => {
+    expect(pathExtent('M 10 10 q 20 -10 40 0 v 30')).toEqual({
+      x: 10,
+      y: 0,
+      width: 40,
+      height: 40,
+    });
+    // A circle drawn as two half turns.
+    expect(pathExtent('M 0 50 A 50 50 0 1 1 100 50 A 50 50 0 1 1 0 50')).toEqual({
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+    });
+    expect(pathExtent('none')).toBeNull();
+  });
+
+  it('stays finite for numbers too large to draw', () => {
+    const d = 'M 1e400 0 L -1e308 5';
+    expect(Object.values(pathExtent(d)!).every(Number.isFinite)).toBe(true);
+    expect(placePath(d, 2, 10, 20)).not.toMatch(/NaN|Infinity/);
   });
 });
 

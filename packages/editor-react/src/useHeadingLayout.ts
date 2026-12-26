@@ -1,10 +1,8 @@
 /**
  * useHeadingLayout
  *
- * Shared positioning hook for the editor gutters (`OutlinePanel` and
- * `InlinePreviewGutter`). Each gutter needs to know:
+ * Positioning hook for `InlinePreviewGutter`:
  *   - where every heading (or heading-less introduction) sits inside the wrapper
- *   - where the editor "page" edges sit horizontally
  *   - how to scroll the editor to a particular heading
  *
  * Two backends, picked from `EditorContext.activeView`:
@@ -14,12 +12,12 @@
  *   - **raw** — walk `doc.blocks`, derive each heading's line number from
  *     `MarkdownHeading.position.start.line`, ask Monaco for the line's
  *     pixel offset via `getTopForLineNumber`, scroll via
- *     `revealLineInCenterIfOutsideViewport` + `setPosition`. Live updates
- *     via `onDidScrollChange` + `onDidChangeModelContent`.
+ *     `revealLineInCenter` + `setPosition`. Live updates via
+ *     `onDidScrollChange` + `onDidChangeModelContent`.
  *
  * Both backends produce coordinates in the *wrapper's* reference frame
  * (i.e., `.squisq-editor-with-gutter`), so the rendering layers — cards,
- * extent bars, outline rows — don't care which editor is active.
+ * extent bars — don't care which editor is active.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -42,12 +40,8 @@ export interface HeadingLayoutEntry {
 export interface HeadingLayout {
   /** All headings, in document order. */
   entries: HeadingLayoutEntry[];
-  /** Editor page's left/right edges, in px relative to the wrapper. */
-  pageEdges: { left: number; right: number } | null;
   /** Scroll the active editor to bring the block's heading into view. */
   scrollToBlock: (block: Block) => void;
-  /** True once a measurement has produced numbers (avoids flicker on mount). */
-  ready: boolean;
 }
 
 /**
@@ -60,7 +54,6 @@ export function useHeadingLayout(refInsideWrapper: RefObject<HTMLElement | null>
   const flatBlocks = useMemo(() => (doc ? flattenBlocks(doc.blocks) : []), [doc]);
 
   const [entries, setEntries] = useState<HeadingLayoutEntry[]>([]);
-  const [pageEdges, setPageEdges] = useState<{ left: number; right: number } | null>(null);
 
   // ── WYSIWYG backend ────────────────────────────────────────────────
 
@@ -106,19 +99,6 @@ export function useHeadingLayout(refInsideWrapper: RefObject<HTMLElement | null>
           });
         });
         setEntries((prev) => (sameEntries(prev, next) ? prev : next));
-
-        // Page edges — anchor to the .squisq-wysiwyg-editor (the centered "page").
-        const page = wysiwygContainer.querySelector<HTMLElement>('.squisq-wysiwyg-editor');
-        if (page) {
-          const pageRect = page.getBoundingClientRect();
-          const left = pageRect.left - wrapperRect.left;
-          const right = pageRect.right - wrapperRect.left;
-          setPageEdges((prev) =>
-            prev != null && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.right - right) < 0.5
-              ? prev
-              : { left, right },
-          );
-        }
       });
     };
 
@@ -195,16 +175,6 @@ export function useHeadingLayout(refInsideWrapper: RefObject<HTMLElement | null>
           });
         });
         setEntries((prev) => (sameEntries(prev, next) ? prev : next));
-
-        // Page edges — Monaco's editor area extends to its container's
-        // box edges; treat the whole editor as the "page".
-        const left = monacoRect.left - wrapperRect.left;
-        const right = monacoRect.right - wrapperRect.left;
-        setPageEdges((prev) =>
-          prev != null && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.right - right) < 0.5
-            ? prev
-            : { left, right },
-        );
       });
     };
 
@@ -229,11 +199,9 @@ export function useHeadingLayout(refInsideWrapper: RefObject<HTMLElement | null>
     };
   }, [activeView, monacoEditor, flatBlocks, refInsideWrapper]);
 
-  // Reset edges when the active view changes — the previous view's
-  // measurements don't carry over to the next.
+  // The previous view's measurements don't carry over to the next.
   useEffect(() => {
     setEntries([]);
-    setPageEdges(null);
   }, [activeView]);
 
   // ── scrollToBlock ──────────────────────────────────────────────────
@@ -271,9 +239,7 @@ export function useHeadingLayout(refInsideWrapper: RefObject<HTMLElement | null>
 
   return {
     entries,
-    pageEdges,
     scrollToBlock,
-    ready: entries.length > 0 || pageEdges != null,
   };
 }
 

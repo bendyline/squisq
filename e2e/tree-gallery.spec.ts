@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 import { selectUseMode, switchView } from './view-tabs';
 
 /**
@@ -10,10 +10,7 @@ import { selectUseMode, switchView } from './view-tabs';
  */
 
 async function enterPlay(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('tree-gallery');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'tree-gallery');
   await switchView(page, 'Play');
   await selectUseMode(page, 'Slideshow');
   await page.locator('.doc-player').waitFor({ state: 'visible', timeout: 5_000 });
@@ -24,13 +21,12 @@ test.describe('tree gallery screenshots', () => {
 
   test('the tree blocks render as filesystem treeviews in Use mode', async ({ page }) => {
     await enterPlay(page);
-    // Advance through the deck (keyboard is more robust than the button at
-    // the deck boundary), screenshotting each distinct tree slide.
+    // Advance through the deck, screenshotting each distinct tree slide.
     const names = ['file-tree', 'dependency-tree', 'category-outline'];
     let captured = 0;
     let lastText = '';
     for (let i = 0; i < 10 && captured < names.length; i++) {
-      const tree = page.locator('.doc-player .squisq-treelayer').first();
+      const tree = page.locator('.doc-player__block--active .squisq-treelayer').first();
       if ((await tree.count()) > 0) {
         const text = await tree.textContent();
         if (text && text !== lastText) {
@@ -52,6 +48,6 @@ test.describe('tree gallery screenshots', () => {
         .poll(async () => (await counter.textContent())?.trim() ?? '')
         .not.toBe(previousCounter);
     }
-    expect(captured).toBeGreaterThanOrEqual(2);
+    expect(captured).toBe(names.length);
   });
 });

@@ -2,8 +2,8 @@
  * PPTX Constants & Style Definitions
  *
  * Shared constants for PPTX export: slide dimensions, text box positioning,
- * font sizes, and unit conversion helpers. All dimensions are in EMU
- * (English Metric Units) unless otherwise noted.
+ * and font sizes. All dimensions are in EMU (English Metric Units) unless
+ * otherwise noted.
  *
  * 1 inch = 914400 EMU
  * 1 point = 12700 EMU
@@ -27,18 +27,22 @@ export const SLIDE_WIDTH = 12192000;
 /** Widescreen slide height: 7.5 inches */
 export const SLIDE_HEIGHT = 6858000;
 
+/** Notes page in EMU: 7.5 x 10 in portrait, which the notes master is laid out for. */
+export const NOTES_WIDTH = 6858000;
+export const NOTES_HEIGHT = 9144000;
+
 // ============================================
 // Title Shape Positioning (EMU)
 // ============================================
 
-/** Title shape left offset: 0.5 inches */
-export const TITLE_LEFT = 457200;
+/** Title shape left offset: 5% of the slide */
+export const TITLE_LEFT = 609600;
 
 /** Title shape top offset: 0.3 inches */
 export const TITLE_TOP = 274638;
 
-/** Title shape width: 9 inches */
-export const TITLE_WIDTH = 8229600;
+/** Title shape width: 90% of the slide */
+export const TITLE_WIDTH = 10972800;
 
 /** Title shape height: 1.25 inches */
 export const TITLE_HEIGHT = 1143000;
@@ -47,14 +51,14 @@ export const TITLE_HEIGHT = 1143000;
 // Body Shape Positioning (EMU)
 // ============================================
 
-/** Body shape left offset: 0.5 inches */
-export const BODY_LEFT = 457200;
+/** Body shape left offset: 5% of the slide */
+export const BODY_LEFT = 609600;
 
 /** Body shape top offset: 1.75 inches */
 export const BODY_TOP = 1600200;
 
-/** Body shape width: 9 inches */
-export const BODY_WIDTH = 8229600;
+/** Body shape width: 90% of the slide */
+export const BODY_WIDTH = 10972800;
 
 /** Body shape height: 4.95 inches */
 export const BODY_HEIGHT = 4525963;
@@ -72,32 +76,14 @@ export const DEFAULT_TITLE_FONT = 'Calibri Light';
 /** Default font for code blocks */
 export const DEFAULT_CODE_FONT = 'Consolas';
 
+/** Default body font size in points */
+export const DEFAULT_BODY_SIZE = 18;
+
 /** Default title font size in centi-points (44pt) */
 export const DEFAULT_TITLE_SIZE = 4400;
-
-/** Default body font size in centi-points (18pt) */
-export const DEFAULT_BODY_SIZE = 1800;
 
 /** Default code font size in centi-points (14pt) */
 export const DEFAULT_CODE_SIZE = 1400;
 
 /** Hyperlink color (standard blue) */
 export const HYPERLINK_COLOR = '0563C1';
-
-// ============================================
-// Unit Helpers
-// ============================================
-
-/**
- * Convert inches to EMUs.
- */
-export function inchesToEmu(inches: number): number {
-  return Math.round(inches * 914400);
-}
-
-/**
- * Convert points to centi-points (PPTX font size unit).
- */
-export function pointsToCentiPoints(points: number): number {
-  return Math.round(points * 100);
-}

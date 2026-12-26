@@ -70,7 +70,6 @@ export function CaptionOverlay({
   theme,
   viewport,
 }: CaptionOverlayProps) {
-  // Delegate to social overlay when that style is active
   if (captionStyle === 'social') {
     return (
       <SocialCaptionOverlay
@@ -84,7 +83,6 @@ export function CaptionOverlay({
     );
   }
 
-  // Standard caption rendering
   const phrase = enabled && captions ? getCaptionAtTime(captions, currentTime) : null;
   const captionText = phrase?.text ?? null;
 
@@ -134,5 +132,3 @@ export function CaptionOverlay({
     </div>
   );
 }
-
-export default CaptionOverlay;

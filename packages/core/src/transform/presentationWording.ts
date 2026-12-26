@@ -2,10 +2,10 @@
  * Presentation wording — the loop that words a deck with a model.
  *
  * `presentationAuthor.ts` says what a model is asked and how each reply is
- * read. This runs the exchange: one request that plans every slide's layout
- * together (the storyboard, for a deck long enough to benefit and short enough
- * for a small model to see at once), then one request per slide, each retried
- * once with a correction that quotes what was wrong. Slides a model should not
+ * read. This runs the exchange: the storyboard, for a deck long enough to
+ * benefit (one request for each window of slides a small model can see at
+ * once, planning their layouts together), then one request per slide, each
+ * retried once with a correction that quotes what was wrong. Slides a model should not
  * word — an authored section, a hidden slide, a passage too long or one that
  * addresses the model — keep their automatic wording without being sent.
  *
@@ -78,7 +78,10 @@ export interface WordPresentationOptions {
    * not sent, not storyboarded, and have no outcome.
    */
   skip?: readonly number[];
-  /** `completed` slides have resolved and a request for the next one is about to start. */
+  /**
+   * `completed` slides have resolved. Called before each slide, also one that
+   * is never sent, and once more when the deck is done.
+   */
   onProgress?: (completed: number, total: number) => void;
   /**
    * One slide's outcome, as soon as it resolves and before the next request
@@ -111,8 +114,8 @@ export interface WordPresentationResult {
 const ask = askAuthorModel<PresentationModelRequest>;
 
 /**
- * One request that plans every slide's layout together, so the deck varies
- * by design rather than slide by slide. Returns a layout for each beat the
+ * One request that plans the layouts of the slides at `asked` together, so they
+ * vary by design rather than slide by slide. Returns a layout for each beat the
  * model was asked about, or none when the reply does not name one layout per
  * slide, was cut off, or failed.
  */

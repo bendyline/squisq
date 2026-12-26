@@ -106,12 +106,10 @@ function readPkgVersion(pkgName) {
   }
 }
 
-/** sha256 of a file's exact bytes. */
 function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
 }
 
-/** Absolute path to an entry's install script. */
 function scriptPathOf(entry) {
   return path.join(REPO_ROOT, 'node_modules', entry.name, entry.runner.script);
 }
@@ -159,12 +157,16 @@ function assertReviewedScript(entry, version, scriptPath) {
  * letting it look handled.
  */
 function assertSingleCopy(entry) {
-  const nested = path.join(REPO_ROOT, 'node_modules', entry.name, 'node_modules', entry.name);
-  if (existsSync(nested)) {
+  const hoisted = `node_modules/${entry.name}`;
+  const lock = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package-lock.json'), 'utf8'));
+  const nested = Object.keys(lock.packages).find(
+    (installed) => installed.endsWith(`/${hoisted}`) && existsSync(path.join(REPO_ROOT, installed)),
+  );
+  if (nested) {
     fail(
-      `allowlist entry '${entry.name}' has a nested duplicate at ` +
-        `${path.relative(REPO_ROOT, nested)}. This script only pins and runs the ` +
-        `hoisted top-level copy; resolve the duplicate before continuing.`,
+      `allowlist entry '${entry.name}' has a nested duplicate at ${nested}. ` +
+        `This script only pins and runs the hoisted top-level copy; ` +
+        `resolve the duplicate before continuing.`,
     );
   }
 }

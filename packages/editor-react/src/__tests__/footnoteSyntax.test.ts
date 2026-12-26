@@ -5,22 +5,17 @@
  */
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 import { FootnoteSyntaxExtension, scanFootnoteSyntax } from '../footnotes/FootnoteSyntaxExtension';
-
-const editors: Editor[] = [];
-afterEach(() => {
-  while (editors.length) editors.pop()?.destroy();
-});
-
+import { trackEditor } from './testEditors';
 function makeEditor(markdown: string): Editor {
-  const editor = new Editor({
-    extensions: [StarterKit, FootnoteSyntaxExtension],
-    content: markdownToTiptap(markdown),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      extensions: [StarterKit, FootnoteSyntaxExtension],
+      content: markdownToTiptap(markdown),
+    }),
+  );
 }
 
 const DOC = [
@@ -48,6 +43,15 @@ describe('scanFootnoteSyntax', () => {
       ['Write `[^note]` for a footnote.', '', '```', '[^note]: in a fence', '```'].join('\n'),
     );
     expect(scanFootnoteSyntax(editor.state.doc).ranges).toEqual([]);
+  });
+
+  it('reads no definition from a paragraph that starts with one in inline code', () => {
+    const editor = makeEditor(
+      ['A claim.[^1]', '', '`[^1]: Note text` defines one.', '', '[^1]: The real note.'].join('\n'),
+    );
+    const scan = scanFootnoteSyntax(editor.state.doc);
+    expect(scan.definitions).toHaveLength(1);
+    expect(scan.texts.get('1')).toBe('The real note.');
   });
 
   it('reads only a label at the start of a paragraph as a definition', () => {

@@ -19,16 +19,15 @@ import type { DrawingBlockInput, TemplateContext } from '../../schemas/BlockTemp
 import { resolveColorScheme, getThemeFont, themedFontSize } from '../utils/themeUtils.js';
 import { computeDrawingLayout, type DrawingShape, type DrawingConnector } from './drawingLayout.js';
 import { shapePath, connectorPath, snapEndpoints } from '../utils/shapeGeometry.js';
+import { placePath } from '../utils/svgPath.js';
 import { createBackgroundLayer } from './captionUtils.js';
 import {
-  CANVAS_PADDING,
+  PADDING,
   canvasDescriptionLayer,
   canvasTitleLayers,
   placeCanvasGroup,
   planCanvasFrame,
 } from './diagramBlock.js';
-
-const PADDING = CANVAS_PADDING;
 
 export function drawingBlock(input: DrawingBlockInput, context: TemplateContext): Layer[] {
   const { theme, children = [] } = context;
@@ -46,23 +45,18 @@ export function drawingBlock(input: DrawingBlockInput, context: TemplateContext)
     return [background, emptyHint(input, context)];
   }
 
-  // Bounding box of all shapes in author coordinates.
-  const minX = Math.min(...layout.shapes.map((s) => s.x));
-  const maxX = Math.max(...layout.shapes.map((s) => s.x + s.width));
-  const minY = Math.min(...layout.shapes.map((s) => s.y));
-  const maxY = Math.max(...layout.shapes.map((s) => s.y + s.height));
+  // Bounding box of all shapes in author coordinates. A line that runs left
+  // or up has a negative size.
+  const minX = Math.min(...layout.shapes.map((s) => Math.min(s.x, s.x + s.width)));
+  const maxX = Math.max(...layout.shapes.map((s) => Math.max(s.x, s.x + s.width)));
+  const minY = Math.min(...layout.shapes.map((s) => Math.min(s.y, s.y + s.height)));
+  const maxY = Math.max(...layout.shapes.map((s) => Math.max(s.y, s.y + s.height)));
 
-  // Frame plan shared with diagramBlock: the region an unconsumed-media
-  // overlay leaves free, the measured (wrapped, stepped-down) title and the
-  // block's prose description.
+  // Same frame and scaling as diagramBlock.
   const frame = planCanvasFrame('drawing', input.title, context);
   const contentW = Math.max(1, maxX - minX);
   const contentH = Math.max(1, maxY - minY);
 
-  // Uniform scale that fits both dimensions. Small drawings may grow
-  // (shapes are vector) up to 1.8× so a three-shape sketch doesn't render
-  // as a tiny off-center cluster; the scaled drawing and its description are
-  // centered together beneath the headline.
   const placement = placeCanvasGroup(frame, contentW, contentH);
   const { scale, offsetX, offsetY } = placement;
 
@@ -84,8 +78,8 @@ export function drawingBlock(input: DrawingBlockInput, context: TemplateContext)
     boxes.set(s.id, {
       cx: x + w / 2,
       cy: y + h / 2,
-      rx: Math.max(1, w / 2),
-      ry: Math.max(1, h / 2),
+      rx: Math.max(1, Math.abs(w) / 2),
+      ry: Math.max(1, Math.abs(h) / 2),
     });
   }
 
@@ -119,7 +113,10 @@ export function drawingBlock(input: DrawingBlockInput, context: TemplateContext)
     const y = ty(s.y);
     const w = s.width * scale;
     const h = s.height * scale;
-    layers.push(...shapeLayers(s, x, y, w, h, context, defaultStroke, defaultFill, fontAdj));
+    const d = s.d && placePath(s.d, scale, tx(0), ty(0));
+    layers.push(
+      ...shapeLayers({ ...s, d }, x, y, w, h, context, defaultStroke, defaultFill, fontAdj),
+    );
   }
 
   // Body prose the canvas itself cannot show, as a muted caption below it.
@@ -186,7 +183,7 @@ function shapeLayers(
     let pathFill = 'none';
     let endMarker: 'none' | 'arrow' = 'none';
     if (s.kind === 'path') {
-      d = s.d ?? diagonal;
+      d = s.d || diagonal;
       pathFill = fill;
     } else if (s.kind === 'arrow') {
       endMarker = 'arrow';

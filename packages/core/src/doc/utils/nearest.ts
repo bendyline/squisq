@@ -29,19 +29,17 @@ export function levenshtein(a: string, b: string): number {
 
 /**
  * Nearest candidate name by edit distance, or `undefined` when nothing is
- * plausibly close. "Close" means distance ≤ `maxDistance` (default 2) OR
- * ≤ 40% of the input length — the shared threshold both call sites use.
+ * plausibly close. "Close" means distance ≤ 2 OR ≤ 40% of the input length —
+ * the shared threshold both call sites use.
  *
  * @param options.map - Optional post-processor applied to the winning
  *   candidate (e.g. `resolveTemplateName` to canonicalize an alias hit).
- * @param options.maxDistance - Absolute distance floor for "close" (default 2).
  */
 export function nearestName(
   input: string,
   candidates: Iterable<string>,
-  options?: { map?: (best: string) => string; maxDistance?: number },
+  options?: { map?: (best: string) => string },
 ): string | undefined {
-  const maxDistance = options?.maxDistance ?? 2;
   let best: string | undefined;
   let bestDist = Infinity;
   const lower = input.toLowerCase();
@@ -52,7 +50,7 @@ export function nearestName(
       best = candidate;
     }
   }
-  if (best && (bestDist <= maxDistance || bestDist <= Math.ceil(input.length * 0.4))) {
+  if (best && (bestDist <= 2 || bestDist <= Math.ceil(input.length * 0.4))) {
     return options?.map ? options.map(best) : best;
   }
   return undefined;

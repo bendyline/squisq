@@ -3,12 +3,13 @@
  * canvas when the user clicks the maximize button.
  *
  * Positions over the closest `position: relative` / `position: absolute`
- * ancestor (in practice, the editor shell's root). `Esc` and an overlay
- * close button both call `onClose`.
+ * ancestor (in practice, the editor shell's root). `Esc` calls `onClose`,
+ * unless the canvas used the key itself to cancel an edit or a gesture;
+ * with the mouse, the canvas's own maximize button restores it.
  */
 
-import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useEscapeDismissal } from '../useEscapeDismissal';
 
 interface DiagramMaximizedOverlayProps {
   /** DOM node to portal into. Falls back to document.body. */
@@ -19,18 +20,7 @@ interface DiagramMaximizedOverlayProps {
 }
 
 export function DiagramMaximizedOverlay({ host, onClose, children }: DiagramMaximizedOverlayProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [onClose]);
+  useEscapeDismissal(true, onClose);
 
   const target = host ?? (typeof document !== 'undefined' ? document.body : null);
   if (!target) return null;
@@ -42,5 +32,3 @@ export function DiagramMaximizedOverlay({ host, onClose, children }: DiagramMaxi
     target,
   );
 }
-
-export default DiagramMaximizedOverlay;

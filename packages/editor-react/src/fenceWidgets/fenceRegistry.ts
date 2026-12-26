@@ -8,7 +8,7 @@
  * transaction is what keeps the mounted React root — and all of its
  * unpersisted state (pan/zoom, height, `sourceVisible`, collapse set) —
  * alive. This module owns the one rule for deciding which old id belongs to
- * which new position; it lived as five near-identical copies before.
+ * which new position.
  */
 
 import type { Transaction } from '@tiptap/pm/state';

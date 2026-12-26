@@ -23,7 +23,6 @@ export const NS_CONTENT_TYPES = 'http://schemas.openxmlformats.org/package/2006/
 export const REL_OFFICE_DOCUMENT =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument';
 
-/** Relationship type: Core properties */
 export const REL_CORE_PROPERTIES =
   'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties';
 
@@ -31,50 +30,36 @@ export const REL_CORE_PROPERTIES =
 export const REL_EXTENDED_PROPERTIES =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties';
 
-/** Relationship type: Styles */
 export const REL_STYLES =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles';
 
-/** Relationship type: Numbering */
 export const REL_NUMBERING =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering';
 
-/** Relationship type: Font table */
 export const REL_FONT_TABLE =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable';
 
 /** Relationship type: embedded font data */
 export const REL_FONT = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/font';
 
-/** Relationship type: Settings */
 export const REL_SETTINGS =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings';
 
-/** Relationship type: Hyperlink */
 export const REL_HYPERLINK =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
 
-/** Relationship type: Image */
 export const REL_IMAGE =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image';
 
-/** Relationship type: Footnotes */
 export const REL_FOOTNOTES =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes';
 
-/** Relationship type: Endnotes */
-export const REL_ENDNOTES =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes';
-
-/** Relationship type: Header */
 export const REL_HEADER =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header';
 
-/** Relationship type: Footer */
 export const REL_FOOTER =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer';
 
-/** Relationship type: Theme */
 export const REL_THEME =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme';
 
@@ -175,9 +160,6 @@ export const CONTENT_TYPE_DOCX_OBFUSCATED_FONT =
 export const CONTENT_TYPE_DOCX_FOOTNOTES =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml';
 
-export const CONTENT_TYPE_DOCX_ENDNOTES =
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml';
-
 export const CONTENT_TYPE_DOCX_HEADER =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml';
 
@@ -201,15 +183,12 @@ export const CONTENT_TYPE_PPTX_THEME = 'application/vnd.openxmlformats-officedoc
 /** PresentationML embedded OpenType/TrueType font part. */
 export const CONTENT_TYPE_PPTX_FONT = 'application/x-fontdata';
 
-/** Relationship type: Slide */
 export const REL_SLIDE =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide';
 
-/** Relationship type: Slide layout */
 export const REL_SLIDE_LAYOUT =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout';
 
-/** Relationship type: Slide master */
 export const REL_SLIDE_MASTER =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster';
 
@@ -219,7 +198,6 @@ export const CONTENT_TYPE_PPTX_NOTES_MASTER =
 export const CONTENT_TYPE_PPTX_NOTES_SLIDE =
   'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml';
 
-/** Relationship type: Notes master */
 export const REL_NOTES_MASTER =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster';
 
@@ -236,6 +214,5 @@ export const CONTENT_TYPE_XLSX_WORKSHEET =
 export const CONTENT_TYPE_XLSX_STYLES =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml';
 
-/** Relationship type: Worksheet */
 export const REL_WORKSHEET =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet';

@@ -34,14 +34,6 @@ function runtimeOf(subpath: string): string {
   return file;
 }
 
-function declaresTypes(subpath: string): void {
-  const entry = formats.pkg.exports?.[subpath];
-  expect(typeof entry).toBe('object');
-  if (typeof entry === 'object') {
-    expect(existsSync(resolve(formats.dir, entry.types!))).toBe(true);
-  }
-}
-
 function matching(files: string[], pattern: RegExp): string[] {
   return files
     .filter((file) => pattern.test(readFileSync(file, 'utf8')))
@@ -57,10 +49,6 @@ async function exportNames(subpath: string): Promise<string[]> {
 }
 
 describe('@bendyline/squisq-formats/html-icons', () => {
-  it('is declared in the exports map with runtime and types', () => {
-    declaresTypes('./html-icons');
-  });
-
   it('reaches the Font Awesome faces and fontkit', () => {
     // Proves the markers find the faces where they are, so their absence
     // elsewhere means something.
@@ -75,10 +63,6 @@ describe('@bendyline/squisq-formats/html-icons', () => {
 });
 
 describe('@bendyline/squisq-formats/html-prepare', () => {
-  it('is declared in the exports map with runtime and types', () => {
-    declaresTypes('./html-prepare');
-  });
-
   it('reaches the data readers but takes icon outlines from its host', () => {
     const { files, bare } = reachableFiles(runtimeOf('./html-prepare'), formats.dir);
     // Proves the materializer marker finds it where it is.

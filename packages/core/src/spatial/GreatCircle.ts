@@ -18,40 +18,50 @@ const RAD2DEG = 180 / Math.PI;
 /** Mean Earth radius in meters (the sphere `haversineDistance` uses). */
 const EARTH_RADIUS_METERS = 6_371_000;
 
+type Vector = readonly [number, number, number];
+
+function toVector({ lat, lng }: Coordinates): Vector {
+  const ring = Math.cos(lat * DEG2RAD);
+  return [ring * Math.cos(lng * DEG2RAD), ring * Math.sin(lng * DEG2RAD), Math.sin(lat * DEG2RAD)];
+}
+
 /**
  * Interpolate a point a `fraction` (0..1) of the way along the great-circle path from `from`
- * to `to`. At fraction 0 returns `from`; at 1 returns `to`.
+ * to `to`. At fraction 0 returns `from`; at 1 returns `to`. Every great circle through a point
+ * reaches the point opposite it; between two such points the path leaves eastward.
  */
 export function interpolateGreatCircle(
   from: Coordinates,
   to: Coordinates,
   fraction: number,
 ): Coordinates {
-  const lat1 = from.lat * DEG2RAD;
-  const lon1 = from.lng * DEG2RAD;
-  const lat2 = to.lat * DEG2RAD;
-  const lon2 = to.lng * DEG2RAD;
+  const p = toVector(from);
+  const q = toVector(to);
 
-  // Angular distance between the points.
-  const dLat = lat2 - lat1;
-  const dLon = lon2 - lon1;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-  const delta = 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+  // Angular distance between the points, exact at every size.
+  const delta =
+    2 *
+    Math.atan2(
+      Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]),
+      Math.hypot(p[0] + q[0], p[1] + q[1], p[2] + q[2]),
+    );
 
   // Coincident points (or numerically tiny): nothing to interpolate.
   if (delta === 0) return { lat: from.lat, lng: from.lng };
 
-  const A = Math.sin((1 - fraction) * delta) / Math.sin(delta);
-  const B = Math.sin(fraction * delta) / Math.sin(delta);
+  const opposite = Math.sin(delta) < 1e-9;
+  const lon = from.lng * DEG2RAD;
+  const toward: Vector = opposite ? [-Math.sin(lon), Math.cos(lon), 0] : q;
+  const A = opposite
+    ? Math.cos(fraction * Math.PI)
+    : Math.sin((1 - fraction) * delta) / Math.sin(delta);
+  const B = opposite ? Math.sin(fraction * Math.PI) : Math.sin(fraction * delta) / Math.sin(delta);
 
-  const x = A * Math.cos(lat1) * Math.cos(lon1) + B * Math.cos(lat2) * Math.cos(lon2);
-  const y = A * Math.cos(lat1) * Math.sin(lon1) + B * Math.cos(lat2) * Math.sin(lon2);
-  const z = A * Math.sin(lat1) + B * Math.sin(lat2);
-
-  const lat = Math.atan2(z, Math.sqrt(x * x + y * y));
-  const lon = Math.atan2(y, x);
-
-  return { lat: lat * RAD2DEG, lng: lon * RAD2DEG };
+  const [x, y, z] = p.map((value, axis) => A * value + B * toward[axis]);
+  return {
+    lat: Math.atan2(z, Math.sqrt(x * x + y * y)) * RAD2DEG,
+    lng: Math.atan2(y, x) * RAD2DEG,
+  };
 }
 
 /**

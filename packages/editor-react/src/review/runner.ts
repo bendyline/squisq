@@ -12,12 +12,14 @@
  * seconds cannot share a cadence, and a single shared timer would have to be
  * wrong for one of them.
  *
- * Per provider: one debounced single-flight pass at a time, a dirty flag
- * coalescing anything arriving mid-pass into exactly one trailing pass, and
- * results discarded when the document moved under them.
+ * Per provider: one debounced single-flight pass at a time. A change aborts the
+ * pass in flight and restarts the delay, so a burst of edits ends in exactly
+ * one trailing pass, and results are discarded when the document moved under
+ * them.
  */
 
-import type { ReviewFinding, ReviewRequest } from '@bendyline/squisq/review';
+import type { ReviewBlockInput, ReviewFinding, ReviewRequest } from '@bendyline/squisq/review';
+import { changedBlockKeys } from './buildRequest.js';
 import { DEFAULT_REVIEW_DEBOUNCE_MS, type ReviewProvider } from './types.js';
 
 export type ReviewProviderPhase = 'idle' | 'preparing' | 'running' | 'ready' | 'error';
@@ -26,14 +28,19 @@ export interface ReviewProviderStatus {
   id: string;
   label: string;
   phase: ReviewProviderPhase;
-  /** Findings from this provider's most recent completed pass. */
+  /**
+   * What the latest pass has found so far, or the previous pass's findings
+   * until it finds something. Ids are prefixed with the provider's own.
+   */
   findings: readonly ReviewFinding[];
   /** Set when the provider's last pass failed. */
   error: string | null;
+  /** False when the provider has no `dismissFinding`, so a dismissal cannot last. */
+  canDismiss?: boolean;
 }
 
 export interface ReviewSnapshot {
-  /** Every provider's findings, in provider order then document order. */
+  /** Every provider's findings, in provider order, each in the order it reported them. */
   findings: readonly ReviewFinding[];
   providers: readonly ReviewProviderStatus[];
   /** True while any provider has a pass in flight. */
@@ -44,6 +51,11 @@ export interface ReviewSnapshot {
 export type ReviewRequestSource = () => ReviewRequest | null;
 
 export interface ReviewRunnerOptions {
+  /**
+   * Read again for every pass, so an entry may be replaced with another
+   * provider of the same id. The runner never disposes them: whoever made them
+   * does.
+   */
   providers: readonly ReviewProvider[];
   /** Builds the request for a pass, and reports the document revision. */
   buildRequest: ReviewRequestSource;
@@ -59,13 +71,17 @@ export interface ReviewRunnerOptions {
 }
 
 interface ProviderRuntime {
-  provider: ReviewProvider;
+  /** Where its provider stands in the options. */
+  index: number;
   status: ReviewProviderStatus;
   timer: unknown;
   controller: AbortController | null;
-  /** A change arrived while a pass was in flight; run exactly one more. */
+  /** The next pass came due while an aborted one was still stopping. */
   dirty: boolean;
-  setupDone: boolean;
+  /** The provider that has been set up. */
+  ready: ReviewProvider | null;
+  /** The blocks of its last completed pass. */
+  reviewed: readonly ReviewBlockInput[] | null;
 }
 
 export class ReviewRunner {
@@ -79,19 +95,21 @@ export class ReviewRunner {
     this.options = options;
     this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as never));
-    this.runtimes = options.providers.map((provider) => ({
-      provider,
+    this.runtimes = options.providers.map((provider, index) => ({
+      index,
       status: {
         id: provider.id,
         label: provider.label,
         phase: 'idle',
         findings: [],
         error: null,
+        canDismiss: provider.dismissFinding !== undefined,
       },
       timer: null,
       controller: null,
       dirty: false,
-      setupDone: false,
+      ready: null,
+      reviewed: null,
     }));
   }
 
@@ -124,13 +142,20 @@ export class ReviewRunner {
     };
   }
 
-  /** Drop a finding from the visible set without re-running anything. */
+  /**
+   * Dismiss a finding: drop it from the visible set without re-running
+   * anything, and have its provider remember that where it can.
+   */
   removeFinding(findingId: string): void {
     for (const runtime of this.runtimes) {
       const next = runtime.status.findings.filter((finding) => finding.id !== findingId);
       if (next.length !== runtime.status.findings.length) {
-        runtime.status = { ...runtime.status, findings: next };
-        this.emit();
+        this.update(runtime, { findings: next });
+        void this.providerOf(runtime)
+          .dismissFinding?.(findingId.slice(runtime.status.id.length + 1))
+          .catch((error: unknown) => {
+            console.warn('squisq review: dismiss failed', messageOf(error));
+          });
         return;
       }
     }
@@ -142,20 +167,18 @@ export class ReviewRunner {
       if (runtime.timer !== null) this.clearTimer(runtime.timer);
       runtime.timer = null;
       runtime.controller?.abort();
-      runtime.controller = null;
-      runtime.provider.dispose?.();
     }
   }
 
+  private providerOf(runtime: ProviderRuntime): ReviewProvider {
+    return this.options.providers[runtime.index];
+  }
+
   private scheduleOne(runtime: ProviderRuntime): void {
-    // A pass is already running: mark it and let the trailing pass pick the
-    // change up, rather than queueing one timer per keystroke.
-    if (runtime.controller) {
-      runtime.dirty = true;
-      return;
-    }
+    // A pass in flight is about text that has just changed.
+    runtime.controller?.abort();
     if (runtime.timer !== null) this.clearTimer(runtime.timer);
-    const delay = runtime.provider.debounceMs ?? DEFAULT_REVIEW_DEBOUNCE_MS;
+    const delay = this.providerOf(runtime).debounceMs ?? DEFAULT_REVIEW_DEBOUNCE_MS;
     runtime.timer = this.setTimer(() => {
       runtime.timer = null;
       void this.runPass(runtime);
@@ -163,73 +186,78 @@ export class ReviewRunner {
   }
 
   private async runPass(runtime: ProviderRuntime): Promise<void> {
-    if (this.disposed || runtime.controller) return;
-    const request = this.options.buildRequest();
-    if (!request) return;
+    if (this.disposed) return;
+    if (runtime.controller) {
+      runtime.dirty = runtime.controller.signal.aborted;
+      return;
+    }
+    const built = this.options.buildRequest();
+    if (!built) return;
+    const request: ReviewRequest = runtime.reviewed
+      ? { changedBlockKeys: changedBlockKeys(runtime.reviewed, built.blocks), ...built }
+      : built;
 
+    const provider = this.providerOf(runtime);
     const startedAt = this.options.revision();
     const controller = new AbortController();
     runtime.controller = controller;
-    runtime.dirty = false;
-
-    if (!runtime.setupDone && runtime.provider.setup) {
-      this.setPhase(runtime, 'preparing');
-      try {
-        await runtime.provider.setup();
-        runtime.setupDone = true;
-      } catch (error) {
-        // One provider failing to load is not a broken editor. Report it and
-        // leave the others running.
-        runtime.controller = null;
-        this.fail(runtime, error);
-        return;
-      }
-      if (this.disposed) {
-        runtime.controller = null;
-        return;
-      }
-    }
-
-    this.setPhase(runtime, 'running');
-    const collected: ReviewFinding[] = [];
+    // Once the document moves, findings describe text that no longer exists.
+    const isStale = () => controller.signal.aborted || this.options.revision() !== startedAt;
+    let found = false;
     let failure: string | null = null;
 
     try {
-      for await (const event of runtime.provider.review(request, controller.signal)) {
-        if (controller.signal.aborted || this.disposed) break;
-        if (event.type === 'findings') collected.push(...event.findings);
-        else if (event.type === 'error') failure = event.message;
+      if (provider.setup && runtime.ready !== provider) {
+        this.update(runtime, { phase: 'preparing' });
+        await provider.setup();
+        runtime.ready = provider;
+      }
+      if (!isStale()) {
+        this.update(runtime, { phase: 'running' });
+        for await (const event of provider.review(request, controller.signal)) {
+          if (isStale()) break;
+          if (event.type === 'findings') {
+            if (event.findings.length === 0) continue;
+            const batch = event.findings.map((finding) => ({
+              ...finding,
+              id: `${runtime.status.id}:${finding.id}`,
+            }));
+            this.update(runtime, {
+              findings: found ? [...runtime.status.findings, ...batch] : batch,
+            });
+            found = true;
+          } else if (event.type === 'error') failure = event.message;
+        }
       }
     } catch (error) {
-      if (!controller.signal.aborted) failure = messageOf(error);
+      // One provider failing is not a broken editor: report it and leave the
+      // others running.
+      failure = messageOf(error);
     }
 
     runtime.controller = null;
     if (this.disposed) return;
 
-    // The document moved while the provider worked. These findings describe
-    // text that no longer exists, so they are dropped rather than drawn.
-    const stale = this.options.revision() !== startedAt;
-    if (!controller.signal.aborted && !stale) {
-      runtime.status = failure
-        ? { ...runtime.status, phase: 'error', error: failure }
-        : { ...runtime.status, phase: 'ready', error: null, findings: collected };
-      this.emit();
-    }
-
-    if (runtime.dirty || stale) {
-      runtime.dirty = false;
-      this.scheduleOne(runtime);
+    if (isStale()) {
+      this.update(runtime, { phase: 'idle' });
+      if (runtime.dirty) {
+        runtime.dirty = false;
+        void this.runPass(runtime);
+      } else if (runtime.timer === null) this.scheduleOne(runtime);
+    } else if (failure !== null) {
+      this.update(runtime, { phase: 'error', error: failure });
+    } else {
+      runtime.reviewed = request.blocks;
+      this.update(runtime, {
+        phase: 'ready',
+        error: null,
+        ...(found ? {} : { findings: [] }),
+      });
     }
   }
 
-  private setPhase(runtime: ProviderRuntime, phase: ReviewProviderPhase): void {
-    runtime.status = { ...runtime.status, phase };
-    this.emit();
-  }
-
-  private fail(runtime: ProviderRuntime, error: unknown): void {
-    runtime.status = { ...runtime.status, phase: 'error', error: messageOf(error) };
+  private update(runtime: ProviderRuntime, change: Partial<ReviewProviderStatus>): void {
+    runtime.status = { ...runtime.status, ...change };
     this.emit();
   }
 

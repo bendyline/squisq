@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
-import { switchView } from './view-tabs';
+import { loadSample } from './appReady';
+import { markdownSource } from './view-tabs';
 
 /**
  * Insert → Image/Media: one picker for images, video and audio. Video and
@@ -14,13 +14,6 @@ import { switchView } from './view-tabs';
  * sidecar reference the Write view shows as a live grid, and anything else
  * (a .zip, a .dat) is stored beside the document and linked by name.
  */
-
-async function loadSample(page: Page, sample: string) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption(sample);
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
-}
 
 type PickedFile = { name: string; mimeType: string; buffer: Buffer };
 
@@ -77,15 +70,6 @@ function animatedGif(frameColors: number[]): Buffer {
   }
   out.push(0x3b);
   return Buffer.from(out);
-}
-
-async function markdownSource(page: Page): Promise<string> {
-  await switchView(page, 'Markdown');
-  await page.locator('[data-testid="raw-editor"]').waitFor({ state: 'visible' });
-  return (await page.locator('.monaco-editor .view-lines').first().innerText()).replace(
-    /\s+/g,
-    ' ',
-  );
 }
 
 test('the Insert menu offers Image/Media and File', async ({ page }) => {

@@ -31,10 +31,11 @@ import type { Animation, Layer } from '../../schemas/Doc.js';
 import type { TemplateContext } from '../../schemas/BlockTemplates.js';
 import { resolveCaptionStyle, type ResolvedCaptionStyle } from '../../schemas/captionStyle.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
-import { getThemeFont, shouldUseShadow } from '../utils/themeUtils.js';
+import { getThemeFont, shouldUseShadow, textMarginPct } from '../utils/themeUtils.js';
+import { parsePercent } from '../../schemas/LayoutStrategy.js';
 import { estimateDisplayTextWidth } from '../utils/textMetrics.js';
 import { CAPTION_BASELINE_SHIFT_EM } from './captionUtils.js';
-import { frostedBlurPx, pct } from './frostedPlate.js';
+import { FROSTED_BACKDROP_CONTRAST, frostedBlurPx, pct } from './frostedPlate.js';
 
 /** Where a caption sits in the frame. */
 export type CaptionPosition = 'top' | 'center' | 'bottom';
@@ -66,10 +67,10 @@ export const CAPTION_CENTER_Y_PCT: Readonly<Record<CaptionPosition, number>> = {
 
 /** Caption line height. */
 const LINE_HEIGHT = 1.18;
-/** Share of the frame width a faded caption's text may take. */
-const FADE_TEXT_WIDTH_SHARE = 0.78;
-/** Share of the frame width a centred plate may take. */
-const PLATE_MAX_WIDTH_SHARE = 0.84;
+/** Percent of the frame width a faded caption's text keeps free on each side. */
+const FADE_MARGIN_PCT = 11;
+/** Percent of the frame width a plate keeps free on each side, at least. */
+const PLATE_MARGIN_PCT = 8;
 /** Plate padding around the caption, in em of its size. */
 const PLATE_PAD_X_EM = 0.8;
 const PLATE_PAD_Y_EM = 0.5;
@@ -87,8 +88,6 @@ const BORDER_MIN_PX = 1.5;
  */
 const REGULAR_WIDTH_FACTOR = 1;
 const BOLD_WIDTH_FACTOR = 1.08;
-/** Backdrop contrast under light text on glass (see frostedPlate.ts). */
-const GLASS_BACKDROP_CONTRAST = 0.65;
 /** How far a fade reaches past the caption's centre, % of the frame height. */
 const FADE_REACH_PCT = 22;
 
@@ -136,12 +135,6 @@ export function rendererCaptionLines(
   return { lines, kept };
 }
 
-/** Parse a percentage string (`'6%'`) to a fraction, with a fallback. */
-function share(value: string | undefined, fallback: number): number {
-  const n = value ? parseFloat(value) : NaN;
-  return Number.isFinite(n) ? n / 100 : fallback;
-}
-
 /** The caption and its backdrop layers, backdrop first. */
 export function captionLayers(context: TemplateContext, options: CaptionLayerOptions): Layer[] {
   const style = resolveCaptionStyle(context.theme);
@@ -153,10 +146,9 @@ export function captionLayers(context: TemplateContext, options: CaptionLayerOpt
   const bold = style.fontWeight === 'bold';
   const left = style.align === 'left';
 
-  const margin = share(layout.horizontalPadding, 0.06) * vw;
-  const maxPlateW = left
-    ? Math.min(PLATE_MAX_WIDTH_SHARE * vw, vw - 2 * margin)
-    : PLATE_MAX_WIDTH_SHARE * vw;
+  const margin = ((parsePercent(layout.horizontalPadding) ?? 6) / 100) * vw;
+  const widest = ((100 - textMarginPct(context, PLATE_MARGIN_PCT) * 2) / 100) * vw;
+  const maxPlateW = left ? Math.min(widest, vw - 2 * margin) : widest;
   const padX = PLATE_PAD_X_EM * fs;
   const padY = PLATE_PAD_Y_EM * fs;
   const accentW = style.accent ? Math.max(ACCENT_MIN_PX, Math.round(ACCENT_EM * fs)) : 0;
@@ -191,7 +183,7 @@ export function captionLayers(context: TemplateContext, options: CaptionLayerOpt
         ...(glass
           ? {
               backdropBlur: frostedBlurPx(context),
-              ...(style.lightText ? { backdropContrast: GLASS_BACKDROP_CONTRAST } : {}),
+              ...(style.lightText ? { backdropContrast: FROSTED_BACKDROP_CONTRAST } : {}),
             }
           : {}),
         ...(style.border
@@ -346,7 +338,7 @@ function fadedCaption(
         x: '50%',
         y: `${round(cy)}%`,
         anchor: 'center',
-        width: `${FADE_TEXT_WIDTH_SHARE * 100}%`,
+        width: `${100 - textMarginPct(context, FADE_MARGIN_PCT) * 2}%`,
       },
       animation,
     },

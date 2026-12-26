@@ -1,8 +1,8 @@
 /**
- * Shared player-document projection used by the main Video preview and the
- * Timeline composition monitor. Keeping this in one hook guarantees both
- * surfaces apply narration timing, transforms, and player materialization in
- * the same order.
+ * Shared player-document projection for every surface that previews the
+ * document: the Use views, block previews, Summarize and the timeline. Keeping
+ * this in one hook guarantees they all apply narration timing, transforms, and
+ * player materialization in the same order.
  */
 
 import { useEffect, useState } from 'react';
@@ -70,6 +70,22 @@ export async function resolveDataPreviews(
   }
 }
 
+/**
+ * The document with its narration timing and its data previews. They are
+ * independent: a timing file that cannot be read costs only the narration.
+ */
+export async function resolvePreviewSource(
+  doc: Doc,
+  container: ContentContainer,
+  mediaRevision: number,
+): Promise<Doc> {
+  const timed = await resolveAudioMapping(doc, container).catch((err: unknown) => {
+    console.warn('The preview plays without its narration timing:', err);
+    return doc;
+  });
+  return resolveDataPreviews(timed, container, mediaRevision);
+}
+
 export interface PreviewProjection {
   /** Transformed content model shared by Page and Document. */
   contentDoc: Doc;
@@ -121,7 +137,7 @@ export function usePreviewProjection(
   mediaRevision?: number,
   /**
    * Leave out drawings and layouts still exactly as Insert left them, as an
-   * exported deck does. The Use views pass true; the Write view's rail keeps
+   * exported deck does. The Use views and Summaries pass true; the Write view's rail keeps
    * them, a preview of what the author just inserted.
    */
   omitUntouchedPlaceholders = false,
@@ -150,20 +166,9 @@ export function usePreviewProjection(
     if (workspaceContainer) {
       let cancelled = false;
       const immediate = build(doc);
-      resolveAudioMapping(doc, workspaceContainer)
-        // Data-reference previews resolve after audio (independent steps;
-        // resolveDataPreviews falls back to its input on any failure).
-        .then((audioDoc) => resolveDataPreviews(audioDoc, workspaceContainer, mediaRevision ?? 0))
-        .then(
-          (resolvedDoc) => {
-            if (!cancelled) commit(build(resolvedDoc));
-          },
-          () => {
-            // Fall back to the immediate projection if optional audio discovery
-            // fails. Consume the rejection rather than leaking it.
-            if (!cancelled) commit(immediate);
-          },
-        );
+      void resolvePreviewSource(doc, workspaceContainer, mediaRevision ?? 0).then((resolvedDoc) => {
+        if (!cancelled) commit(build(resolvedDoc));
+      });
       // Audio discovery is authoritative for workspace previews. On first
       // projection show the un-timed build immediately rather than an empty
       // pane; on re-parses keep the previous (narration-timed) projection on
@@ -171,8 +176,7 @@ export function usePreviewProjection(
       // every timeline edit double-jump: raw sequential geometry for a beat,
       // then the narration-timed layout snapping in. Retaining the previous
       // projection whole also keeps the resolved audio track, so a transient
-      // synthetic track cannot rewind the player. The success/failure branch
-      // above commits the authoritative next projection.
+      // synthetic track cannot rewind the player.
       setProjection((previous) => previous ?? immediate);
       return () => {
         cancelled = true;

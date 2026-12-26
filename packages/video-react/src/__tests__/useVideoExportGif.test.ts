@@ -108,20 +108,7 @@ describe('useVideoExport GIF flow', () => {
   let revokeObjectUrl: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.frameInit.mockReset().mockResolvedValue(0.1);
-    mocks.captureFrame.mockReset().mockResolvedValue(mocks.bitmap);
-    mocks.captureCanvasFrame.mockReset().mockResolvedValue({} as HTMLCanvasElement);
-    mocks.setCoverVisible.mockReset().mockResolvedValue(undefined);
-    mocks.encodeFrame
-      .mockReset()
-      .mockImplementation(async (frame: ImageBitmap | HTMLCanvasElement) => {
-        if ('close' in frame) frame.close();
-      });
-    mocks.finalize.mockReset().mockResolvedValue(new Uint8Array([0, 0, 0, 1]).buffer);
-    mocks.probeH264.mockResolvedValue({ profile: 'high' });
-    mocks.createWorkerEncoder.mockReset();
-    mocks.gifTranscode.mockResolvedValue(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]));
+    vi.resetAllMocks();
     createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:gif-output');
     revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     if (typeof SharedArrayBuffer === 'undefined') {
@@ -196,6 +183,19 @@ describe('useVideoExport GIF flow', () => {
     expect(preroll.audioOffset).toBe(2);
     expect(preroll.captureTimeForFrame(19)).toBe(0);
     expect(preroll.captureTimeForFrame(20)).toBe(0);
+  });
+
+  it('adds no frame for a duration that is a whole number of frames', () => {
+    const cover = {
+      showCoverSlide: false,
+      coverDuration: 0,
+      coverPlayback: 'preroll' as const,
+      coverPreRoll: 0,
+    };
+    // 2.2 * 25 is 55.00000000000001 in floating point.
+    expect(resolveVideoCoverFramePlan(2.2, 25, cover).totalFrames).toBe(55);
+    const covered = { ...cover, showCoverSlide: true, coverDuration: 2.2, coverPreRoll: 2.2 };
+    expect(resolveVideoCoverFramePlan(1, 25, covered).coverFrameCount).toBe(55);
   });
 
   it('bounds a hung browser operation and disposes its late result', async () => {
@@ -668,6 +668,77 @@ describe('useVideoExport GIF flow', () => {
     expect(mocks.captureCanvasFrame).not.toHaveBeenCalled();
     expect(mocks.gifTranscode).not.toHaveBeenCalled();
 
+    unmount();
+  });
+
+  it('exports on a page without cross-origin isolation', async () => {
+    vi.stubGlobal('SharedArrayBuffer', undefined);
+    const { result, unmount } = renderHook(() => useVideoExport());
+    await act(async () => {
+      await result.current.startExport(doc, { outputFormat: 'gif', ffmpegWasm: CORE });
+    });
+    expect(result.current.error).toBeNull();
+    expect(mocks.gifTranscode).toHaveBeenCalledOnce();
+
+    // A multithreaded core cannot start there, and says so before any capture.
+    mocks.frameInit.mockClear();
+    await act(async () => {
+      await result.current.startExport(doc, {
+        outputFormat: 'gif',
+        ffmpegWasm: { ...CORE, workerURL: '/vendor/worker.js' },
+      });
+    });
+    expect(result.current.error).toMatch(/multithreaded .*SharedArrayBuffer/);
+    expect(mocks.frameInit).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('encodes with ffmpeg.wasm where H.264 is missing, also without isolation', async () => {
+    vi.stubGlobal('SharedArrayBuffer', undefined);
+    mocks.probeH264.mockResolvedValue(null);
+    mocks.createWorkerEncoder.mockReturnValue({
+      ready: Promise.resolve(),
+      encodeFrame: mocks.encodeFrame,
+      finalize: mocks.finalize,
+      close: mocks.closeEncoder,
+    });
+    const { result, unmount } = renderHook(() => useVideoExport());
+    await act(async () => {
+      await result.current.startExport(doc, { fps: 10, ffmpegWasm: CORE });
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.backend).toBe('ffmpeg-wasm');
+
+    await act(async () => {
+      await result.current.startExport(doc, { fps: 10 });
+    });
+    expect(result.current.error).toMatch(/H\.264.*needs an ffmpeg\.wasm core URL/);
+    unmount();
+  });
+
+  it('clears the progress figures when an export is cancelled', async () => {
+    mocks.frameInit.mockResolvedValue(0.3);
+    mocks.captureCanvasFrame
+      .mockResolvedValueOnce({} as HTMLCanvasElement)
+      .mockImplementationOnce(() => new Promise<HTMLCanvasElement>(() => {}));
+    const { result, unmount } = renderHook(() => useVideoExport());
+    await act(async () => {
+      void result.current.startExport(doc, { outputFormat: 'gif', ffmpegWasm: CORE });
+      await vi.waitFor(() => expect(mocks.captureCanvasFrame).toHaveBeenCalledTimes(2));
+    });
+    expect(result.current.currentFrameTime).toBe(0.1);
+    expect(result.current.backend).toBe('webcodecs');
+
+    act(() => result.current.cancel());
+    expect(result.current).toMatchObject({
+      state: 'idle',
+      progress: 0,
+      currentFrameTime: null,
+      processingFps: null,
+      backend: null,
+      elapsed: 0,
+      estimatedRemaining: 0,
+    });
     unmount();
   });
 

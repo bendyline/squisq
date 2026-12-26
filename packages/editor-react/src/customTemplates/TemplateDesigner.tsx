@@ -5,7 +5,7 @@
  * result to either the current doc or the browser-local library.
  *
  * Responsiveness preview: a small viewport-aspect toggle (16:9 /
- * 9:16 / 1:1) re-mounts the Scene at the alternate viewport so the
+ * 9:16 / 1:1) re-renders the Scene at the alternate viewport so the
  * author can see how their `%`-based layout will adapt. The
  * underlying layer array is the same; only the Scene's `viewport`
  * prop changes.
@@ -35,6 +35,9 @@ import {
   buildTokenLayer,
   type SceneTool,
 } from '../scene';
+import { useEditorContextOptional } from '../EditorContext';
+import { UnstoredFilesNotice } from '../UnstoredFilesNotice';
+import { useCustomTemplates } from './CustomTemplateContext';
 import { useMemoryLayerAdapter } from './useMemoryLayerAdapter';
 import { normalizePositions } from './normalizePositions';
 import { AddBin } from './AddBin';
@@ -168,10 +171,9 @@ export function TemplateDesigner({
     [],
   );
 
-  const adapter = useMemoryLayerAdapter({
-    initial: initial?.layers ?? [],
-    tools,
-  });
+  const inEditor = useEditorContextOptional() !== null;
+  const adapter = useMemoryLayerAdapter({ initial: initial?.layers ?? [] });
+  const { setLayers } = adapter;
 
   // Upload image files and pin each as a full-bleed background layer,
   // prepended so it sits behind everything (layers composite back-to-front).
@@ -190,9 +192,9 @@ export function TemplateDesigner({
           content: { src, alt: '', fit: 'cover' },
         }));
       if (backgrounds.length === 0) return;
-      adapter.setLayers([...backgrounds, ...adapter.layers]);
+      setLayers((current) => [...backgrounds, ...current]);
     },
-    [adapter, mediaProvider],
+    [setLayers, mediaProvider],
   );
 
   // Drag-and-drop onto the canvas. A dragged placeholder or shape adds the
@@ -236,11 +238,18 @@ export function TemplateDesigner({
   const currentViewport =
     VIEWPORT_OPTIONS.find((v) => v.id === previewViewportId)?.viewport ?? DESIGN_CANVAS;
 
-  const validate = (): string | null => {
+  const templates = useCustomTemplates();
+  const validate = (target: DesignerSaveTarget): string | null => {
     const slug = name.trim();
     if (!slug) return 'Name is required.';
     if (!/^[a-z][a-z0-9-]*$/.test(slug)) {
       return 'Name must be lowercase letters, digits, and hyphens (no spaces).';
+    }
+    // Saving replaces by name, which is meant only for the layout being edited.
+    const saved = target === 'doc' ? templates?.docTemplates : templates?.libraryTemplates;
+    if (slug !== initial?.name && saved?.some((template) => template.name === slug)) {
+      const place = target === 'doc' ? 'this document' : 'your library';
+      return `A layout named "${slug}" is already in ${place}. Choose another name.`;
     }
     if (!label.trim()) return 'Label is required.';
     if (adapter.layers.length === 0) return 'Add at least one layer or placeholder.';
@@ -248,7 +257,7 @@ export function TemplateDesigner({
   };
 
   const handleSave = (target: DesignerSaveTarget) => {
-    const error = validate();
+    const error = validate(target);
     if (error) {
       alert(error);
       return;
@@ -263,7 +272,12 @@ export function TemplateDesigner({
       layers,
       ...(description.trim() ? { description: description.trim() } : {}),
     };
-    onSave(def, target);
+    try {
+      onSave(def, target);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : String(err));
+      return;
+    }
     // Embedded hosts (the Custom Layout Manager) own selection state, so
     // staying mounted after a save lets the user keep editing.
     if (!embedded) onClose();
@@ -299,6 +313,8 @@ export function TemplateDesigner({
           </button>
         </header>
       )}
+      {/* The editor's own notice is behind this dialog. */}
+      {inEditor && <UnstoredFilesNotice />}
 
       <div className="squisq-template-designer-meta">
         <label className="squisq-template-designer-field">
@@ -362,7 +378,6 @@ export function TemplateDesigner({
                 </option>
               ))}
             </select>
-            {/* Contextual styling controls — appear when a layer is selected. */}
             {selectedLayer && (
               <>
                 <div className="squisq-layer-toolbar-sep" aria-hidden="true" />
@@ -383,7 +398,6 @@ export function TemplateDesigner({
                 onCommand={adapter.dispatch}
                 onSelectionChange={(ids) => setSelectedLayerId(ids.values().next().value ?? null)}
                 onDrop={handleCanvasDrop}
-                showToolbar={false}
               />
             </MediaContext.Provider>
           </div>
@@ -429,8 +443,9 @@ export function TemplateDesigner({
       ref={overlayRef}
       className="squisq-editor-shell squisq-template-designer-overlay"
       data-theme={colorScheme}
-      onClick={(e) => {
-        // Click on the backdrop (not the panel) closes the modal.
+      // Only a press that starts on the backdrop closes. A text drag released
+      // there also ends in a click on it.
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >

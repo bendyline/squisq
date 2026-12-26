@@ -37,10 +37,8 @@ export function setHeadingBuild(
   const template = params(templateParams);
   for (const key of BUILD_PARAM_KEYS) {
     if (attrs.params) delete attrs.params[key];
-    if (attrs.metadata) delete attrs.metadata[key];
     delete template[key];
   }
-  if (attrs.blockMeta) delete attrs.blockMeta.build;
   if (build) Object.assign(template, buildSpecParams(build));
   const pandoc = serializePandocAttributes(attrs);
   return {

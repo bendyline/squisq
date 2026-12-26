@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown, stringifyMarkdown } from '../markdown/index';
+import { SINGLE_POINT_ASCII_TIMELINE } from './fixtures/asciiTimelines';
 import { markdownToDoc } from '../doc/markdownToDoc';
 import { docToMarkdown } from '../doc/docToMarkdown';
 import { materializeLayers } from './materializeTestUtils';
@@ -203,11 +204,28 @@ describe('explicit {[diagram]} annotation with an ASCII fence', () => {
       }),
       '```',
       '',
+      fenced(TWO_BOX_VERTICAL),
+      '',
     ].join('\n');
     const doc = convert(md);
     const block = findBlock(doc, 'Flow');
     const nodes = block?.templateData?.nodes as DiagramTemplateNode[];
     expect(nodes?.map((n) => n.id)).toEqual(['only', 'two']);
+  });
+
+  it.each([
+    ['diagram', TWO_BOX_VERTICAL, 'nodes'],
+    ['tree', 'src/\n├── index.ts\n└── utils/', 'items'],
+    ['timeline', SINGLE_POINT_ASCII_TIMELINE, 'tracks'],
+  ])('reads the art of a {[%s]} block beside a data fence', (template, art, key) => {
+    const data = fenced('{ "title": "Custom" }', 'json data');
+    for (const body of [`${data}\n\n${fenced(art)}`, `${fenced(art)}\n\n${data}`]) {
+      const doc = convert(`## Flow {[${template}]}\n\n${body}`);
+      const templateData = findBlock(doc, 'Flow')?.templateData;
+      expect(templateData).toMatchObject({ title: 'Custom' });
+      expect(templateData?.[key]).not.toHaveLength(0);
+      expect(doc.diagnostics).toBeUndefined();
+    }
   });
 
   it('records a diagnostic when the fence does not parse as a diagram', () => {

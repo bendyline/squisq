@@ -4,7 +4,8 @@
  * PowerPoint .pptx export support using PresentationML (`<p:presentation>`,
  * `<p:sld>`) via the shared ooxml/ infrastructure.
  *
- * Slide segmentation: each H1/H2 heading starts a new slide by default.
+ * `docToPptx` makes one slide per block of the slideshow projection;
+ * `markdownDocToPptx` starts a slide at each H1/H2 heading by default.
  * Inline formatting (bold, italic, code, links) is preserved as DrawingML runs.
  *
  * Includes both export and import paths.
@@ -27,7 +28,7 @@ import { type PptxImportOptions, pptxToMarkdownDoc } from './import.js';
 export type { PptxImportOptions } from './import.js';
 export { pptxToMarkdownDoc, pptxToContainer } from './import.js';
 
-// Layout inference (used by the PPTX importer and the theme dialog)
+// Layout inference (used by the PPTX importer and `inferThemeFromFile`)
 export { analyzePptxLayouts, inspectPptxLayouts } from './layouts.js';
 export type {
   AnalyzedLayout,

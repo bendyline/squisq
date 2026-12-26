@@ -36,6 +36,7 @@ import {
   resolveImageFraming,
   type FramingRect,
 } from '@bendyline/squisq/doc';
+import { isSvgImageSource } from '@bendyline/squisq/markdown';
 import { getAnimationStyle } from '../utils/animationUtils';
 import { resolveValue, getAnchorOffset } from '../utils/layerUtils';
 import { useMediaUrl } from '../hooks/MediaContext';
@@ -83,7 +84,6 @@ export function ImageLayer({
   // Resolve image URL via MediaProvider (if available), falling back to basePath
   const src = useMediaUrl(content.src, basePath, { staticSvg: isStatic });
 
-  // Get animation styles
   const animStyle = getAnimationStyle(animation, blockTime);
 
   // Theme-derived photographic grade + optional blur, as a CSS filter
@@ -133,7 +133,7 @@ export function ImageLayer({
   // Frame the photo from its shape (see the component docs). A blurred layer
   // is atmosphere, not a picture to show whole; an SVG has no photo shape.
   const focus = isImageFocus(content.focus) ? content.focus : undefined;
-  const frameable = isCover && !blurred && !isSvgSource(content.src);
+  const frameable = isCover && !blurred && !isSvgImageSource(content.src);
   const sourceAspect = useImageAspect(frameable && !focus ? src : undefined);
   const framing = frameable
     ? resolveImageFraming({
@@ -619,14 +619,6 @@ function isDominant(
   return width >= viewport.width * 0.7 && height >= viewport.height * 0.7;
 }
 
-/** An SVG source: drawn sanitized, and has no photo shape to frame. */
-function isSvgSource(src: string | undefined): boolean {
-  return (
-    typeof src === 'string' &&
-    (/\.svg(?:[?#]|$)/i.test(src) || /^data:image\/svg\+xml[;,]/i.test(src))
-  );
-}
-
 /**
  * Map fit mode to SVG preserveAspectRatio.
  */
@@ -713,5 +705,3 @@ function remapToKenBurns(anim: Animation): Animation {
       return anim; // slowZoom variants are already correct
   }
 }
-
-export default ImageLayer;

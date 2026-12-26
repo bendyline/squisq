@@ -17,6 +17,9 @@ video/                  # @bendyline/squisq-video
                         #   validator/resolver shared by `squisq image` and the browser dialog
     wasmEncoder.ts      # ffmpeg.wasm frame → MP4 encoder
     ffmpegArgs.ts       # Shared MP4/audio flags + compression-friendly GIF palette graph
+    ffmpegCore.ts       # Where ffmpeg.wasm loads its core from (never a CDN)
+    audioTimeline.ts    # computeAudioTimeline: a doc's narration and clips on the export clock
+    frameClock.ts       # Frame count and time of each frame in the CLI export
     types.ts            # VideoQuality, QualityPreset, orientation/dimension helpers
 ```
 
@@ -24,7 +27,7 @@ video/                  # @bendyline/squisq-video
 
 `@bendyline/squisq-video` (browser-pure, no Node deps) is the underlying foundation:
 
-- `generateRenderHtml(options)` — produces standalone HTML that loads a doc into the player for headless frame capture (used by `cli video`/`cli image`; `displayMode: 'dashboard'` + `dashboard: { layout, title, documentTitle }` mount the dashboard rendition)
-- `framesToMp4Wasm(frames, options)` — browser-only ffmpeg.wasm encoder for frame sequences → MP4
+- `generateRenderHtml(doc, options)` — produces standalone HTML that loads a doc into the player for headless frame capture (used by `cli video`/`cli image`; `displayMode: 'dashboard'` + `dashboard: { layout, title, documentTitle }` mount the dashboard rendition)
+- `framesToMp4Wasm(frames, audio, options)` — browser-only ffmpeg.wasm encoder for frame sequences → MP4
 - Dashboard image presets: `DASHBOARD_RESOLUTIONS` (hd/fhd/4k/square/square-2k/portrait/portrait-4k/standard, each naming its `VIEWPORT_PRESETS` family) + `validateDashboardImageDimensions` (cover-image ruleset — whole pixels, 64–7680/axis, ≤33 MP; deliberately NOT the H.264 even-dimension rule) + `resolveDashboardDimensions` (preset XOR custom width/height) — the one resolution vocabulary shared by `squisq image` and the browser export dialog
 - Types: `VideoExportOptions`, `VideoQuality`, `VideoOrientation`, `QualityPreset`, `EncoderResult`; helpers `QUALITY_PRESETS`, `ORIENTATION_DIMENSIONS`, `resolveDimensions`

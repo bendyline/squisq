@@ -1,30 +1,29 @@
 /**
- * @vitest-environment jsdom
- *
  * "Show narration mode" in the Record media dialog.
  *
  * Structural coverage: without the `narration` prop the dialog is byte-for-
  * byte the classic recorder (no checkbox); with it, checking the box expands
  * the dialog, mounts the teleprompter stage on the right, remaps the source
- * toggles to the narration recorder, and removes every simple-pipeline save
- * affordance (so `onSave` — and the host's markdown insertion behind it —
- * can never fire for a narration take).
+ * toggles to the narration recorder, and saves the take through
+ * `narration.recording` alone (`onSave`, and the host's markdown insertion
+ * behind it, never fires for it).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { DEFAULT_THEME, type MediaProvider } from '@bendyline/squisq/schemas';
 import { RecorderModal, type RecorderNarrationOptions } from '../recorder/RecorderModal';
-import { FakeMediaRecorder, stubRecorderGlobals } from './fakeMediaRecorder';
+import {
+  FakeAudioContext,
+  FakeMediaRecorder,
+  FakeStream,
+  fakeMediaProvider,
+  stubRecorderGlobals,
+} from './fakeMediaRecorder';
 
-const mediaProvider: MediaProvider = {
-  resolveUrl: vi.fn(async (path: string) => path),
-  listMedia: vi.fn(async () => []),
-  addMedia: vi.fn(async (name: string) => name),
-  removeMedia: vi.fn(async () => undefined),
-  dispose: vi.fn(),
-};
+const mediaProvider = fakeMediaProvider();
 
 const doc = markdownToDoc(parseMarkdown('# Section\n\nOne two three four five.\n'));
 
@@ -94,12 +93,10 @@ describe('RecorderModal — Show narration mode', () => {
   });
 
   it('checking the box expands the dialog and mounts the narration stage', async () => {
-    const onSave = vi.fn();
     render(
       <RecorderModal
         mediaProvider={mediaProvider}
         onClose={vi.fn()}
-        onSave={onSave}
         narration={narrationOptions()}
       />,
     );
@@ -125,11 +122,8 @@ describe('RecorderModal — Show narration mode', () => {
     // Record appears only after the preview armed the mic.
     expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
 
-    // Simple-pipeline affordances are gone: no Save to document, no
-    // free-text script (the prompter reads the document).
-    expect(screen.queryByRole('button', { name: 'Save to document' })).toBeNull();
+    // No free-text script: the prompter reads the document.
     expect(screen.queryByLabelText(/Script/)).toBeNull();
-    expect(onSave).not.toHaveBeenCalled();
 
     // Source toggles remap: mic pinned on, screen unavailable.
     const mic = screen.getByRole('button', { name: 'Microphone' });
@@ -229,24 +223,7 @@ describe('RecorderModal — Show narration mode', () => {
 describe('RecorderModal — reading-aid count-in', () => {
   beforeEach(() => {
     stubRecorderGlobals();
-    vi.stubGlobal(
-      'AudioContext',
-      class {
-        state = 'running';
-        sampleRate = 48000;
-        destination = {};
-        close = async () => undefined;
-        createMediaStreamSource() {
-          return { connect() {}, disconnect() {} };
-        }
-        createScriptProcessor() {
-          return { connect() {}, disconnect() {}, onaudioprocess: null };
-        }
-        createGain() {
-          return { gain: { value: 0 }, connect() {}, disconnect() {} };
-        }
-      },
-    );
+    vi.stubGlobal('AudioContext', FakeAudioContext);
     vi.useFakeTimers();
   });
 
@@ -273,11 +250,11 @@ describe('RecorderModal — reading-aid count-in', () => {
     });
   }
 
-  async function armReadingAid() {
+  async function armReadingAid(onClose = vi.fn()) {
     render(
       <RecorderModal
         mediaProvider={mediaProvider}
-        onClose={vi.fn()}
+        onClose={onClose}
         narration={{ doc, theme: DEFAULT_THEME, recording: null }}
       />,
     );
@@ -301,6 +278,29 @@ describe('RecorderModal — reading-aid count-in', () => {
     expect(transport()).toBe('rolling');
   });
 
+  it.each([
+    ['counts down', 1_000, 'stopped'],
+    ['rolls', 3_500, 'paused'],
+  ])('Escape only pauses the prompter while it %s', async (_phase, elapsed, paused) => {
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await armReadingAid(onClose);
+    await click('Record');
+    await advance(elapsed);
+
+    // A browser lets React render between the listeners of one key press.
+    const renderNow = () => flushSync(() => {});
+    document.addEventListener('keydown', renderNow, true);
+    try {
+      await act(async () => fireEvent.keyDown(dialog(), { key: 'Escape' }));
+    } finally {
+      document.removeEventListener('keydown', renderNow, true);
+    }
+    expect(transport()).toBe(paused);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('Stop during the countdown cancels the take before anything is captured', async () => {
     const recorderStart = vi.spyOn(FakeMediaRecorder.prototype, 'start');
     await armReadingAid();
@@ -312,5 +312,113 @@ describe('RecorderModal — reading-aid count-in', () => {
     await advance(5_000);
     expect(recorderStart).not.toHaveBeenCalled();
     expect(transport()).toBe('stopped');
+  });
+});
+
+describe('RecorderModal — narration camera preview', () => {
+  beforeEach(() => {
+    stubRecorderGlobals();
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.localStorage.removeItem('squisq:teleprompter-prefs');
+  });
+
+  it('says that the camera could not be opened', async () => {
+    const { getUserMedia } = navigator.mediaDevices;
+    vi.mocked(getUserMedia).mockImplementation(async (constraints) => {
+      if (constraints?.video) throw new DOMException('Permission denied', 'NotAllowedError');
+      return new FakeStream() as unknown as MediaStream;
+    });
+    render(
+      <RecorderModal
+        mediaProvider={mediaProvider}
+        onClose={vi.fn()}
+        narration={narrationOptions()}
+      />,
+    );
+    await act(async () => fireEvent.click(narrationCheckbox()!));
+    const camera = screen.getByRole('button', { name: 'Camera' });
+    await act(async () => fireEvent.click(camera));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start preview' })));
+
+    expect(screen.getByTestId('recorder-narration-error').textContent).toMatch(
+      /^Access to the camera was blocked/,
+    );
+    expect(screen.queryByText('Camera starting…')).toBeNull();
+
+    await act(async () => fireEvent.click(camera));
+    expect(screen.queryByTestId('recorder-narration-error')).toBeNull();
+  });
+});
+
+describe('RecorderModal — saving a narration take', () => {
+  beforeEach(() => {
+    stubRecorderGlobals();
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    window.localStorage.setItem(
+      'squisq:teleprompter-prefs',
+      JSON.stringify({ countdownSec: 0, voiceTracking: false }),
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.localStorage.removeItem('squisq:teleprompter-prefs');
+  });
+
+  it('stays open until a running save has finished', async () => {
+    let finishWrite!: () => void;
+    const written = new Promise<void>((resolve) => {
+      finishWrite = resolve;
+    });
+    const options = narrationOptions();
+    const provider: MediaProvider = {
+      ...mediaProvider,
+      addMedia: vi.fn(async (name: string) => {
+        await written;
+        return name;
+      }),
+      removeMedia: vi.fn(async () => undefined),
+    };
+    const recording = { ...options.recording!, mediaProvider: provider };
+    const onClose = vi.fn();
+    const onSave = vi.fn();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(
+      <RecorderModal
+        mediaProvider={provider}
+        onClose={onClose}
+        onSave={onSave}
+        narration={{ ...options, recording }}
+      />,
+    );
+    const click = (name: string) =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }));
+      });
+    await act(async () => fireEvent.click(narrationCheckbox()!));
+    await click('Start preview');
+    await click('Record');
+    await click('Stop');
+    await click('Save to document');
+
+    const close = screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement;
+    expect(close.disabled).toBe(true);
+    await act(async () => fireEvent.keyDown(dialog(), { key: 'Escape' }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => finishWrite());
+    expect(provider.removeMedia).not.toHaveBeenCalled();
+    expect(recording.setMarkdownSource).toHaveBeenCalledTimes(1);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(close.disabled).toBe(false);
   });
 });

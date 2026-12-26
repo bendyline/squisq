@@ -45,35 +45,16 @@ function* candidateLayouts(diagram: AsciiDiagram): Generator<AsciiDiagram> {
 }
 
 /**
- * Art for `diagram`, or null when no layout can draw it.
- *
- * Preference order: the first layout that keeps everything; then the first
- * that keeps everything but an edge label (the renderer drops a label it has
- * no room to embed, by design); then the diagram as positioned when it keeps
- * the box and connection counts — the check edits passed before layouts were
- * retried, so nothing that used to apply is refused now.
+ * Art for `diagram`, or null when no layout can draw it: the first layout
+ * that keeps every box, label, connection and note. Art that has lost one is
+ * never written, because the fence is the only copy of the author's words.
  */
 export function redrawAsciiDiagram(diagram: AsciiDiagram): string | null {
   if (diagram.nodes.length === 0) return renderAsciiDiagram(diagram);
   const exact = asciiDiagramMeaning(diagram);
-  const tried: Array<{ art: string; back: AsciiDiagram }> = [];
   for (const layout of candidateLayouts(diagram)) {
     const art = renderAsciiDiagram(layout);
-    const back = parseAsciiDiagram(art);
-    if (asciiDiagramMeaning(back) === exact) return art;
-    tried.push({ art, back });
-  }
-  const loose = asciiDiagramMeaning(diagram, { edgeLabels: false });
-  const keepsAllButLabels = tried.find(
-    ({ back }) => asciiDiagramMeaning(back, { edgeLabels: false }) === loose,
-  );
-  if (keepsAllButLabels) return keepsAllButLabels.art;
-  const [asPositioned] = tried;
-  if (
-    asPositioned.back.nodes.length === diagram.nodes.length &&
-    asPositioned.back.edges.length === diagram.edges.length
-  ) {
-    return asPositioned.art;
+    if (asciiDiagramMeaning(parseAsciiDiagram(art)) === exact) return art;
   }
   return null;
 }

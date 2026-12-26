@@ -20,7 +20,7 @@ import {
 /** Whether `url` can be read without a cross-origin request. */
 export function isLocalSvgUrl(url: string): boolean {
   if (/^(?:blob|data):/i.test(url)) return true;
-  return !/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith('//');
+  return !/^(?:[a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(url);
 }
 
 export interface SanitizedSvgImageOptions {
@@ -31,11 +31,12 @@ export interface SanitizedSvgImageOptions {
 const CACHE_LIMIT = 64;
 const cache = new Map<string, Promise<string>>();
 
+/** Rejects when the file cannot be read; `''` for one that is not a usable SVG. */
 async function load(url: string, isStatic: boolean): Promise<string> {
   let source = svgSourceFromDataUrl(url);
   if (source === null) {
     const response = await fetch(url);
-    if (!response.ok) return '';
+    if (!response.ok) throw new Error(`${response.status} for ${url}`);
     source = svgSourceFromBytes(await response.arrayBuffer());
   }
   const result = parseSvgIsland(source, { static: isStatic });
@@ -45,7 +46,8 @@ async function load(url: string, isStatic: boolean): Promise<string> {
 /**
  * Core's sanitized `data:` URL for the SVG at a local `url`, or `''` when it
  * cannot be read or is not a usable SVG. Never rejects. Results are cached by
- * URL — a media provider mints a new blob URL when a file changes.
+ * URL — a media provider mints a new blob URL when a file changes — except a
+ * read that failed, which the next call tries again.
  */
 export function sanitizedSvgImageUrl(
   url: string,
@@ -53,14 +55,16 @@ export function sanitizedSvgImageUrl(
 ): Promise<string> {
   const isStatic = options.static === true;
   const key = `${isStatic ? 's' : 'a'}|${url}`;
-  let pending = cache.get(key);
-  if (!pending) {
-    pending = load(url, isStatic).catch(() => '');
-    cache.set(key, pending);
-    if (cache.size > CACHE_LIMIT) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== undefined) cache.delete(oldest);
-    }
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const pending = load(url, isStatic).catch(() => {
+    if (cache.get(key) === pending) cache.delete(key);
+    return '';
+  });
+  cache.set(key, pending);
+  if (cache.size > CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
   return pending;
 }

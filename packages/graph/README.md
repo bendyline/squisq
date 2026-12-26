@@ -10,7 +10,7 @@ returns positions for every box and an axis-aligned route for every edge.
   depth. Each container is laid out on its own, so its contents never leak
   out, and edges leave it through ports on its border. Edges toward the same
   neighbor share one port (or, with `portSharing: 'container'`, every edge
-  shares one port per side).
+  shares one port per side); edges against the flow take a port of their own.
 - **Fans read as trees.** Long edges into one node share their bend points,
   and runs that converge in a channel share a track, so a hub draws as a
   trunk with branches rather than a comb of parallel lines.

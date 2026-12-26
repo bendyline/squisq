@@ -23,8 +23,6 @@
  * a wide face or CJK text runs past the column.
  *
  * Supports optional accent images that appear as tasteful side/bottom strips.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Animation, Layer } from '../../schemas/Doc.js';
@@ -41,27 +39,9 @@ import {
   getMotionProfile,
   motionEntrance,
 } from '../utils/themeUtils.js';
-import {
-  accentForViewport,
-  createAccentLayers,
-  getAccentLayout,
-  DEFAULT_LAYOUT,
-} from './accentImage.js';
+import { accentForViewport, createAccentLayers, textColumn } from './accentImage.js';
 import { createBackgroundLayer, fitProse } from './captionUtils.js';
 import { figureLockup } from './conceptBlocks.js';
-
-/**
- * Hint schema published for the theme validator + future customizer hint UI.
- * Themes may set `templateHints.statHighlight` entries matching these keys.
- */
-export const statHighlightHintSchema = {
-  /** Entrance style for the stat number. 'subtle' or 'dramatic'. */
-  entrance: {
-    type: 'string' as const,
-    options: ['subtle', 'dramatic'] as const,
-    default: 'subtle',
-  },
-} as const;
 
 /** Vertical band (fractions of the frame) the lockup may occupy. */
 const SAFE_TOP = 0.08;
@@ -83,14 +63,9 @@ export function statHighlight(input: StatHighlightInput, context: TemplateContex
   const accentImage = accentForViewport(input.accentImage, viewport);
   // Without a chosen scheme the figure takes the theme's own highlight and the
   // detail its text color, rather than an off-palette default scheme.
-  const colors = colorScheme
-    ? resolveColorScheme(context, colorScheme)
-    : {
-        ...resolveColorScheme(context, 'blue'),
-        text: theme.colors.highlight || theme.colors.primary,
-        detail: theme.colors.text,
-      };
-  const detailColor = 'detail' in colors ? colors.detail : colors.text;
+  const schemeColor = colorScheme ? resolveColorScheme(context, colorScheme).text : undefined;
+  const statColor = schemeColor ?? (theme.colors.highlight || theme.colors.primary);
+  const detailColor = schemeColor ?? theme.colors.text;
 
   // Input derivation falls back to the heading for a missing body, which
   // would print the stat twice; an echo of the stat is treated as no body.
@@ -99,7 +74,7 @@ export function statHighlight(input: StatHighlightInput, context: TemplateContex
   const detail = (input.detail ?? '').trim();
 
   // Get layout adjustments if accent image is present
-  const accentLayout = accentImage ? getAccentLayout(accentImage.position) : DEFAULT_LAYOUT;
+  const accentLayout = textColumn(accentImage, context);
 
   // Scale font sizes — stat is dramatically large, description is understated
   const statFontSize = themedFontSize(148, context, true);
@@ -153,8 +128,7 @@ export function statHighlight(input: StatHighlightInput, context: TemplateContex
   });
   const statBoxH = statFit.heightPx + statFit.fontSize * 0.2;
 
-  // Sits close under the stat (the ~26% fixed gap it used to get read as
-  // two unrelated elements floating in the panel).
+  // Close under the stat, so the pair reads as one group.
   const gap = description || detail ? Math.round(statFit.fontSize * 0.3) : 0;
 
   // Detail: one or two lines, never more.
@@ -219,7 +193,7 @@ export function statHighlight(input: StatHighlightInput, context: TemplateContex
         fontSize: statFit.fontSize,
         fontFamily: getThemeFont(context, 'title'),
         fontWeight: 'bold',
-        color: colors.text,
+        color: statColor,
         textAlign: 'left',
         lineHeight: STAT_LINE_HEIGHT,
         shadow: shouldUseShadow(context),

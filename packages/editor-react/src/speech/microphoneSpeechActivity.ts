@@ -14,6 +14,8 @@ export interface SpeechActivityMonitor {
 }
 
 const SAMPLE_INTERVAL_MS = 50;
+/** How long the gate stays open before it looks for steady noise: 3 seconds. */
+const LEARN_NOISE_STEPS = 60;
 
 /**
  * Observe microphone energy locally through Web Audio. The stream is never
@@ -92,6 +94,8 @@ class WebAudioSpeechActivityMonitor implements SpeechActivityMonitor {
 export function createSpeechGate(): { step(level: number): boolean } {
   let noiseFloor = 0.004;
   let speaking = false;
+  let quietest = Infinity;
+  let openSteps = 0;
   return {
     step(level: number): boolean {
       const openThreshold = Math.max(0.012, noiseFloor * 2.8);
@@ -101,8 +105,20 @@ export function createSpeechGate(): { step(level: number): boolean } {
         // Follow slow changes in fan/room noise without teaching the gate that
         // a burst of speech is the new baseline.
         noiseFloor = Math.min(0.03, noiseFloor * 0.95 + level * 0.05);
+        quietest = Infinity;
+        openSteps = 0;
+        return false;
       }
-      return speaking;
+      // Speech dips between its words. What never drops below some level is
+      // that loud a room: learn it, or the gate would stay open for good.
+      quietest = Math.min(quietest, level);
+      openSteps += 1;
+      if (openSteps === LEARN_NOISE_STEPS) {
+        noiseFloor = Math.min(0.03, quietest);
+        quietest = Infinity;
+        openSteps = 0;
+      }
+      return true;
     },
   };
 }

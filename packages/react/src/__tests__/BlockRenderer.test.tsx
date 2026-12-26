@@ -36,14 +36,6 @@ describe('BlockRenderer', () => {
     expect(largestShrunkTextScale(() => false)).toBe(1);
   });
 
-  it('renders an SVG element', () => {
-    const { container } = render(
-      <BlockRenderer block={minimalBlock} blockTime={0} basePath="/test" />,
-    );
-    const svg = container.querySelector('svg');
-    expect(svg).toBeTruthy();
-  });
-
   it('renders with correct viewBox', () => {
     const { container } = render(
       <BlockRenderer block={minimalBlock} blockTime={0} basePath="/test" />,
@@ -198,8 +190,8 @@ describe('BlockRenderer', () => {
     const { container } = render(
       <BlockRenderer block={blockWithShape} blockTime={0} basePath="/test" />,
     );
-    const rect = container.querySelector('rect');
-    expect(rect).toBeTruthy();
+    const rect = container.querySelector('[data-layer-id="bg"] rect');
+    expect(rect?.getAttribute('fill')).toBe('#000000');
   });
 
   it('renders Mermaid layers inside the slide SVG', async () => {
@@ -232,6 +224,20 @@ describe('BlockRenderer', () => {
     const ids = Array.from(container.querySelectorAll('clipPath')).map((node) => node.id);
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
+  });
+
+  it('clips the slide whatever characters its id holds', () => {
+    const { container } = render(
+      <BlockRenderer
+        block={{ ...minimalBlock, id: "it's plan (a)" }}
+        blockTime={0}
+        basePath="/test"
+      />,
+    );
+    const id = container.querySelector('clipPath')!.id;
+    // Anything else needs quoting inside `url(#…)`, and unquoted drops the clip.
+    expect(id).toMatch(/^[\w-]+$/);
+    expect(container.querySelector('svg > g')!.getAttribute('clip-path')).toBe(`url(#${id})`);
   });
 
   it('renders transitions and layer animations by default', () => {
@@ -344,6 +350,45 @@ describe('BlockRenderer grow-text-to-fit', () => {
     expect(
       chart.container.querySelector('.block-svg')?.hasAttribute('data-squisq-text-scale'),
     ).toBe(false);
+  });
+});
+
+describe('BlockRenderer grow-text-to-fit while a number counts', () => {
+  // Every character is 30 wide, as `getBBox` would report a wide face.
+  const proto = SVGElement.prototype as unknown as { getBBox?: () => DOMRect };
+  beforeEach(() => {
+    proto.getBBox = function (this: SVGElement) {
+      return { x: 0, y: 0, width: this.textContent!.trim().length * 30, height: 40 } as DOMRect;
+    };
+  });
+  afterEach(() => {
+    delete proto.getBBox;
+  });
+
+  it('grows the text only as far as the final number fits', () => {
+    const stat = {
+      id: 'stat',
+      type: 'text' as const,
+      position: { x: 100, y: 100, width: 600, height: 400 },
+      content: { text: '1,234,567 km', style: { fontSize: 40, color: '#fff' } },
+      animation: { type: 'countUp' as const, duration: 2 },
+    };
+    const at = (blockTime: number) => {
+      const { container } = render(
+        <BlockRenderer
+          block={{ id: 'b', startTime: 0, duration: 5, audioSegment: 0, layers: [stat] }}
+          blockTime={blockTime}
+          basePath="."
+          growTextToFit
+        />,
+      );
+      return {
+        scale: container.querySelector('.block-svg')!.getAttribute('data-squisq-text-scale'),
+        text: container.querySelector('text')!.textContent!.trim(),
+      };
+    };
+    expect(at(2)).toEqual({ scale: '1.66', text: '1,234,567 km' });
+    expect(at(0)).toEqual({ scale: '1.66', text: '0 km' });
   });
 });
 

@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 import {
   extractDocumentText,
@@ -7,6 +6,7 @@ import {
   type DocumentTextOptions,
 } from '../text/index';
 import { drawing, pages, save, stream, toBytes, write, type PdfObjects } from './pdfFixtures';
+import { makeZip } from './zipFixtures';
 
 const extract = (file: string, options?: DocumentTextOptions): Promise<DocumentText> =>
   extractDocumentText(toBytes(file), options);
@@ -210,6 +210,36 @@ describe('extractDocumentText: versions and files in a PDF', () => {
     expect(summary(result)).toEqual(['Earlier versions: limit']);
   });
 
+  it('lists what a limit cut off in an earlier version', async () => {
+    const words = 'the words that both of the versions have';
+    const first = save(pages([write(50, 700, words, 'old line'), write(50, 700, 'second')]));
+    const file = save(
+      {
+        2: '<< /Type /Pages /Kids [20 0 R] /Count 1 >>',
+        21: stream('', write(50, 700, words)),
+      },
+      first,
+    );
+    const deleted = ({ pieces }: DocumentText) =>
+      pieces.filter(({ kind }) => kind === 'deleted').map(({ text }) => text);
+
+    const all = await extract(file);
+    expect(deleted(all)).toEqual(['old line', 'second']);
+    expect(all.unread).toEqual([]);
+
+    const onePage = await extract(file, { maxPages: 1 });
+    expect(deleted(onePage)).toEqual(['old line']);
+    expect(summary(onePage)).toEqual(['Page 2: limit']);
+
+    // What the versions share counts once, so all of it fits exactly.
+    const length = all.pieces.reduce((sum, { text }) => sum + text.length, 0);
+    expect(await extract(file, { maxTextLength: length })).toEqual(all);
+    expect(summary(await extract(file, { maxTextLength: words.length + 2 }))).toEqual([
+      'Page 1: limit',
+      'Page 2: limit',
+    ]);
+  });
+
   const attach = (name: string, content: string): string =>
     save(
       pages([write(50, 700, 'outer')], {
@@ -252,15 +282,10 @@ describe('extractDocumentText: versions and files in a PDF', () => {
   });
 
   it('reads a PDF in an Office file, and an Office file in a PDF', async () => {
-    const zip = async (files: Record<string, string | Uint8Array>): Promise<Uint8Array> => {
-      const archive = new JSZip();
-      for (const [path, content] of Object.entries(files)) archive.file(path, content);
-      return archive.generateAsync({ type: 'uint8array' });
-    };
     const main =
       '<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>office</w:t></w:r></w:p></w:body></w:document>';
     const pdf = toBytes(save(pages([write(50, 700, 'inner')])));
-    const word = await zip({ 'word/document.xml': main, 'word/embeddings/a.pdf': pdf });
+    const word = await makeZip({ 'word/document.xml': main, 'word/embeddings/a.pdf': pdf });
 
     expect(
       (await extractDocumentText(word)).pieces.map(({ source, text }) => [source, text]),
@@ -269,7 +294,7 @@ describe('extractDocumentText: versions and files in a PDF', () => {
       ['Embedded file a.pdf: Page 1', 'inner'],
     ]);
     const outer = await extract(
-      attach('a.docx', String.fromCharCode(...(await zip({ 'word/document.xml': main })))),
+      attach('a.docx', String.fromCharCode(...(await makeZip({ 'word/document.xml': main })))),
     );
     expect(find(outer, 'Attached file a.docx: Document')).toBe('office');
   });
@@ -311,6 +336,42 @@ describe('extractDocumentText: what it does not read in a PDF', () => {
     const result = await extract(save(withLetterB('0081', 'ABAB', 'AAAA')));
 
     expect(summary(result)).toEqual(['Page 1: malformed']);
+  });
+
+  it.each([
+    ['scripts', 'Document', '/JavaScript', '<< /S /JavaScript /JS (named.js) >>'],
+    ['attached files', 'Attached files', '/EmbeddedFiles', '<< /Type /Filespec /F (a.txt) >>'],
+    ['names of places', 'Names of layers and places', '/Dests', '[20 0 R /Fit]'],
+  ])('lists the %s when their list is damaged', async (_, source, key, value) => {
+    const result = await extract(
+      save(
+        pages([write(50, 700, 'words')], {
+          catalog: `/Names << ${key} 10 0 R >> /OpenAction << /S /JavaScript /JS (open.js) >>`,
+          objects: {
+            // The same names twice, which pdf.js refuses.
+            10: '<< /Kids [11 0 R 11 0 R] >>',
+            11: `<< /Names [(a) ${value}] /Limits [(a) (a)] >>`,
+          },
+        }),
+      ),
+    );
+
+    expect(find(result, 'Page 1')).toBe('words');
+    expect(summary(result)).toEqual([`${source}: malformed`]);
+  });
+
+  it('lists an attached file whose content is not there', async () => {
+    const result = await extract(
+      save(
+        pages([write(50, 700, 'words')], {
+          catalog: '/Names << /EmbeddedFiles << /Names [(a) 10 0 R] >> >>',
+          objects: { 10: '<< /Type /Filespec /F (note.txt) /EF << /F 77 0 R >> >>' },
+        }),
+      ),
+    );
+
+    expect(find(result, 'Attached file note.txt', 'detail')).toBe('note.txt');
+    expect(summary(result)).toEqual(['Attached file note.txt: malformed']);
   });
 
   it('lists film and sound', async () => {

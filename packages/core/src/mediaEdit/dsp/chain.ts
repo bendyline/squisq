@@ -136,9 +136,16 @@ async function* frontStages(
   if (ops.denoise != null && options.denoiser) {
     const factory = options.denoiser;
     denoise = await Promise.all(
-      Array.from({ length: channels }, async () =>
-        createDenoiseStage(await factory(), ops.denoise as number),
-      ),
+      Array.from({ length: channels }, async () => {
+        const denoiser = await factory();
+        if (denoiser.sampleRate !== source.sampleRate) {
+          denoiser.dispose();
+          throw new Error(
+            `Media-edit chain runs at ${source.sampleRate} Hz, and the denoiser at ${denoiser.sampleRate} Hz.`,
+          );
+        }
+        return createDenoiseStage(denoiser, ops.denoise as number);
+      }),
     );
   }
   const latency = denoise?.[0]?.latency ?? 0;

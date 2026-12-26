@@ -1,7 +1,12 @@
 import { Schema } from '@tiptap/pm/model';
-import { EditorState, TextSelection } from '@tiptap/pm/state';
+import { EditorState, TextSelection, type Plugin } from '@tiptap/pm/state';
+import { history, undo } from '@tiptap/pm/history';
 import { describe, expect, it, vi } from 'vitest';
 import type { MediaProvider } from '@bendyline/squisq/schemas';
+import {
+  MemoryContentContainer,
+  createMediaProviderFromContainer,
+} from '@bendyline/squisq/storage';
 import {
   isPlayableMediaFile,
   uploadAndInsertImages,
@@ -49,6 +54,7 @@ describe('asynchronous WYSIWYG image upload', () => {
       finishUpload = resolve;
     });
     const provider = {
+      listMedia: async () => [],
       addMedia: vi.fn(() => upload),
     } as unknown as MediaProvider;
     const file = {
@@ -72,6 +78,103 @@ describe('asynchronous WYSIWYG image upload', () => {
   });
 });
 
+describe('image upload names', () => {
+  it('stores an image under an unused name and keeps the author’s name as alt text', async () => {
+    let state = EditorState.create({ schema });
+    const view = {
+      get state() {
+        return state;
+      },
+      dispatch(tr: typeof state.tr) {
+        state = state.apply(tr);
+      },
+    };
+    const container = new MemoryContentContainer();
+    await container.writeFile('photo.png', new Uint8Array([1]), 'image/png');
+    const image = {
+      name: 'photo.png',
+      type: 'image/png',
+      arrayBuffer: async () => new Uint8Array([2]).buffer,
+    } as File;
+    await uploadAndInsertImages(view, [image, image], createMediaProviderFromContainer(container));
+    const images: { src: string; alt: string }[] = [];
+    state.doc.descendants((node) => {
+      if (node.type.name === 'image') images.push({ src: node.attrs.src, alt: node.attrs.alt });
+    });
+    expect(images).toEqual([
+      { src: 'photo-1.png', alt: 'photo' },
+      { src: 'photo-2.png', alt: 'photo' },
+    ]);
+    expect(new Uint8Array((await container.readFile('photo.png'))!)).toEqual(new Uint8Array([1]));
+  });
+});
+
+describe('one uploaded image', () => {
+  const image = (name: string, type: string, bytes = 1) =>
+    ({ name, type, arrayBuffer: async () => new Uint8Array(bytes).buffer }) as File;
+  const imagesIn = (doc: EditorState['doc']) => {
+    const found: Record<string, unknown>[] = [];
+    doc.descendants((node) => {
+      if (node.type.name === 'image') found.push({ ...node.attrs });
+    });
+    return found;
+  };
+
+  async function upload(file: File, plugins: Plugin[] = []) {
+    let state = EditorState.create({ schema, plugins });
+    const view = {
+      get state() {
+        return state;
+      },
+      dispatch(tr: typeof state.tr) {
+        state = state.apply(tr);
+      },
+    };
+    const addMedia = vi.fn<MediaProvider['addMedia']>(async (name) => name);
+    const provider = { listMedia: async () => [], addMedia } as unknown as MediaProvider;
+    await uploadAndInsertImages(view, [file], provider);
+    return { view, addMedia };
+  }
+
+  it('is skipped when it reads as 0 bytes', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { view, addMedia } = await upload(image('empty.png', 'image/png', 0));
+    expect(addMedia).not.toHaveBeenCalled();
+    expect(imagesIn(view.state.doc)).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['logo.svg', '', 'image/svg+xml'],
+    ['photo.jpg', '', 'image/jpeg'],
+    ['', 'image/webp', 'image/webp'],
+  ])('%s of type "%s" is stored as %s', async (name, type, stored) => {
+    const { addMedia } = await upload(image(name, type));
+    expect(addMedia.mock.calls[0]![2]).toBe(stored);
+  });
+
+  it('gets a neutral alt text when it is a pasted screenshot', async () => {
+    const { view } = await upload(image('image.png', 'image/png'));
+    const [pasted] = imagesIn(view.state.doc);
+    expect(pasted).toEqual({
+      src: expect.stringMatching(/^pasted-.+\.png$/),
+      alt: 'image',
+      title: null,
+    });
+  });
+
+  it('is removed by one undo, however long it took to store', async () => {
+    const now = vi.spyOn(Date, 'now');
+    let time = 1000;
+    now.mockImplementation(() => (time += 10_000));
+    const { view } = await upload(image('photo.png', 'image/png'), [history()]);
+    now.mockRestore();
+    expect(imagesIn(view.state.doc)).toHaveLength(1);
+    undo(view.state, view.dispatch);
+    expect(imagesIn(view.state.doc)).toEqual([]);
+  });
+});
+
 describe('bounded image upload concurrency', () => {
   it('lets later files finish first while retaining document order and at most three active uploads', async () => {
     let state = EditorState.create({ schema });
@@ -87,6 +190,7 @@ describe('bounded image upload concurrency', () => {
     let active = 0;
     let maximum = 0;
     const provider = {
+      listMedia: async () => [],
       addMedia: vi.fn(async (name: string) => {
         active++;
         maximum = Math.max(maximum, active);
@@ -171,6 +275,7 @@ function mediaFile(name: string, type: string, bytes = 1): File {
 }
 
 const storingProvider = {
+  listMedia: async () => [],
   addMedia: vi.fn(async (name: string) => `attachments/${name}`),
 } as unknown as MediaProvider;
 

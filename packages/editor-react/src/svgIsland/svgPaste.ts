@@ -7,14 +7,25 @@
 
 import { parseSvgIsland } from '@bendyline/squisq/markdown';
 
-/** A cheap prefilter before the sanitizer: starts like SVG, ends like SVG. */
-const LOOKS_LIKE_SVG_RE =
-  /^(?:<\?xml[^>]*>|<!--[\s\S]*?-->|<!doctype[^[>]*(?:\[[\s\S]*?\])?\s*>|\s)*<svg[\s>/]/i;
-const ENDS_LIKE_SVG_RE = /(?:<\/svg\s*>|<svg[^>]*\/>)(?:\s|<!--[\s\S]*?-->)*$/i;
+const PROLOG_PART_RE = /^(?:<\?xml[^>]*>|<!--[\s\S]*?-->|<!doctype[^[>]*(?:\[[\s\S]*?\])?\s*>)\s*/i;
+
+/**
+ * A cheap prefilter before the sanitizer: starts like SVG, ends like SVG. The
+ * parts around the element are cut off one at a time, because one pattern for
+ * all of them takes exponential time on text that opens with many comments.
+ */
+function looksLikeSvg(text: string): boolean {
+  let rest = text;
+  for (let part = PROLOG_PART_RE.exec(rest); part; part = PROLOG_PART_RE.exec(rest)) {
+    rest = rest.slice(part[0].length);
+  }
+  if (!/^<svg[\s>/]/i.test(rest)) return false;
+  while (rest.endsWith('-->')) rest = rest.slice(0, rest.lastIndexOf('<!--')).trimEnd();
+  return /(?:<\/svg\s*>|<svg[^>]*\/>)$/i.test(rest);
+}
 
 /** Whether pasted text is one SVG document that renders as an island. */
 export function shouldPasteAsSvgFence(text: string): boolean {
   const trimmed = text.trim();
-  if (!LOOKS_LIKE_SVG_RE.test(trimmed) || !ENDS_LIKE_SVG_RE.test(trimmed)) return false;
-  return parseSvgIsland(trimmed).ok;
+  return looksLikeSvg(trimmed) && parseSvgIsland(trimmed).ok;
 }

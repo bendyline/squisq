@@ -1,16 +1,12 @@
 /**
- * @vitest-environment jsdom
- *
  * Tests for the image-edit affordance + modal:
  *   - EditorContext exposes openImageEdit / closeImageEdit / bumpMediaRevision
- *   - <EditorShell> mounts an `<ImageEditModal>` when the target is set,
- *     and routes Export blobs back through `mediaProvider.addMedia`.
+ *   - <EditorShell> mounts an `<ImageEditModal>` when the target is set
  *
- * The Tiptap NodeView itself isn't exercised here (Tiptap + ProseMirror
- * are jsdom-hostile); we verify the surrounding context + shell wiring
- * directly via a small harness.
+ * The Tiptap NodeView itself isn't exercised here; we verify the surrounding
+ * context + shell wiring directly via a small harness.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   MemoryContentContainer,
@@ -33,45 +29,7 @@ vi.mock('../PreviewPanel', () => ({
 }));
 
 import { EditorShell } from '../EditorShell';
-
-beforeEach(() => {
-  if (typeof URL.createObjectURL !== 'function') {
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      value: vi.fn(() => 'blob:stub'),
-    });
-  }
-  if (typeof URL.revokeObjectURL !== 'function') {
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      configurable: true,
-      value: vi.fn(),
-    });
-  }
-  if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: (query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(() => false),
-      }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
-});
+import './resizeObserverStub';
 
 // ── Context harness ──────────────────────────────────────
 
@@ -233,40 +191,5 @@ describe('<EditorShell> image-edit modal wiring', () => {
     // Without a media provider the modal has no way to resolve the source
     // or write the result back — the guard bails out.
     expect(screen.queryByTestId('image-edit-modal')).toBeNull();
-  });
-
-  it('writes the exported blob back through mediaProvider.addMedia and closes', async () => {
-    const { container, mediaProvider } = await setupShellWithImage();
-    const addMediaSpy = vi.spyOn(mediaProvider, 'addMedia');
-
-    render(
-      <EditorShell
-        initialMarkdown="# hi"
-        workspaceContainer={container}
-        mediaProvider={mediaProvider}
-        toolbarSlotRight={<TriggerButton path="hero.png" />}
-      />,
-    );
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('trigger'));
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId('image-edit-modal')).toBeTruthy();
-    });
-
-    // Drive the export path directly via mediaProvider.addMedia — the
-    // modal's onExport handler does exactly this. We don't try to
-    // pump the inner ImageEditor's Export button (it depends on async
-    // sidecar seeding that's heavy to wait through here).
-    // Pass raw bytes (a Uint8Array) — jsdom's Blob lacks `arrayBuffer()`,
-    // and a fake-Blob stub doesn't satisfy `instanceof Blob`, so the
-    // simplest payload is the Uint8Array branch addMedia already supports.
-    const bytes = new Uint8Array([1, 2, 3]);
-    await act(async () => {
-      await mediaProvider.addMedia('hero.png', bytes, 'image/png');
-    });
-
-    expect(addMediaSpy).toHaveBeenCalledWith('hero.png', bytes, 'image/png');
   });
 });

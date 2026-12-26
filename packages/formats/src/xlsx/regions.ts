@@ -12,7 +12,8 @@
  * The algorithm is the standard used-range island sweep:
  *
  *   1. build an occupancy mask (a merged range with a non-empty anchor occupies
- *      its whole rectangle, so a merged title is not mistaken for a lone cell);
+ *      its whole rectangle, so a merged title is not mistaken for a lone cell),
+ *      in which a run of blank rows or columns is one line however long it is;
  *   2. 8-connected flood fill → components;
  *   3. take each component's bounding rectangle;
  *   4. merge intersecting rectangles to a fixpoint;
@@ -28,6 +29,7 @@
  * still separates, which is what a human reading the sheet would say too.
  */
 
+import type { MarkdownInlineNode } from '@bendyline/squisq/markdown';
 import { isOccupied, type CellRect, type XlsxCell } from './cells.js';
 
 /** Tuning knobs for {@link detectRegions}. */
@@ -49,13 +51,6 @@ export interface RegionOptions {
    * stray. Default 2 — i.e. single cells coalesce.
    */
   minRegionCells?: number;
-  /**
-   * Cap on the occupancy mask's area (rows × columns of the used range).
-   * A sheet with content in `A1` and `XFD1048576` has a bounding box of 17
-   * billion cells; the mask is dense, so it must refuse rather than allocate.
-   * Default 4,000,000 (a 4 MB mask).
-   */
-  maxMaskCells?: number;
   /** Cancel at row boundaries. */
   signal?: AbortSignal;
 }
@@ -66,10 +61,13 @@ export interface DetectedRegion {
   rect: CellRect;
   /** Text of a lone caption cell absorbed from directly above the region. */
   title?: string;
+  /** The caption's inline content, when it holds superscript or subscript runs. */
+  titleRich?: MarkdownInlineNode[];
   /**
    * Where that caption came from. Absorbing a title into a heading would
    * otherwise lose the cell, so the reverse path needs its address to put the
-   * text back.
+   * text back. Absent for a caption computed by a formula: a heading cannot
+   * hold the formula, so that cell stays in `strays`.
    */
   titleCell?: { row: number; col: number };
 }
@@ -84,26 +82,25 @@ export interface StrayCell {
 /** The result of splitting one sheet. */
 export interface RegionPlan {
   regions: DetectedRegion[];
-  /** Left-over single cells, in reading order, for the sheet's loose bucket. */
+  /** Left-over cells, in reading order, for the sheet's loose bucket. */
   strays: StrayCell[];
   warnings: string[];
-  /**
-   * True when detection declined (too many candidates). The caller should fall
-   * back to emitting the whole grid as one table.
-   */
+  /** True when the caller should emit the whole grid (`usedRect`) as one table. */
   degraded: boolean;
 }
 
 const DEFAULT_MAX_REGIONS = 64;
 const DEFAULT_MAX_CANDIDATES = 2000;
 const DEFAULT_MIN_REGION_CELLS = 2;
-const DEFAULT_MAX_MASK_CELLS = 4_000_000;
+/** Cap on the occupancy mask's area, 4 MB. The mask is dense, so it must refuse rather than allocate. */
+const MAX_MASK_CELLS = 4_000_000;
+/**
+ * Most blank cells a sheet may hold when it becomes one table. A sheet with
+ * content in `A1` and `XFD1048576` has a bounding box of 17 billion cells.
+ */
+const MAX_BLANK_CELLS = 5_000_000;
 /** Bound on rect-merge sweeps; each is O(R²) and two normally suffice. */
 const MAX_MERGE_PASSES = 8;
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  signal?.throwIfAborted();
-}
 
 /** Inclusive-rectangle intersection. */
 function intersects(a: CellRect, b: CellRect): boolean {
@@ -124,7 +121,11 @@ function area(rect: CellRect): number {
 }
 
 /** Cells of `grid` inside `rect`, padded to the rectangle's full width. */
-export function sliceRect(grid: XlsxCell[][], rect: CellRect, empty: XlsxCell): XlsxCell[][] {
+export function sliceRect(
+  grid: readonly (readonly XlsxCell[])[],
+  rect: CellRect,
+  empty: XlsxCell,
+): XlsxCell[][] {
   const out: XlsxCell[][] = [];
   for (let r = rect.top; r <= rect.bottom; r++) {
     const row = grid[r] ?? [];
@@ -133,6 +134,68 @@ export function sliceRect(grid: XlsxCell[][], rect: CellRect, empty: XlsxCell): 
     out.push(cells);
   }
   return out;
+}
+
+/** From the first cell to the last row and column that hold anything. */
+export function usedRect(grid: readonly (readonly XlsxCell[])[]): CellRect {
+  const rect = { top: 0, left: 0, bottom: 0, right: 0 };
+  grid.forEach((row, r) => {
+    for (let c = row.length - 1; c >= 0; c--) {
+      if (!isOccupied(row[c]!)) continue;
+      rect.bottom = r;
+      rect.right = Math.max(rect.right, c);
+      break;
+    }
+  });
+  return rect;
+}
+
+/** Whether the whole sheet makes one table without being nearly all blanks. */
+function fitsOneTable(grid: readonly (readonly XlsxCell[])[]): boolean {
+  let filled = 0;
+  for (const row of grid) for (const cell of row) if (isOccupied(cell)) filled++;
+  return area(usedRect(grid)) - filled <= MAX_BLANK_CELLS;
+}
+
+/** The sheet unsplit, for detection that gave up: one table, or loose cells when that cannot be. */
+function declined(grid: readonly (readonly XlsxCell[])[], reason: string): RegionPlan {
+  if (fitsOneTable(grid)) {
+    const warnings = [`${reason}; imported as a single grid instead.`];
+    return { regions: [], strays: [], warnings, degraded: true };
+  }
+  const strays = grid.flatMap((row, r) =>
+    row.flatMap((cell, c) => (isOccupied(cell) ? [{ row: r, col: c, cell }] : [])),
+  );
+  const warnings = [`${reason}; its values were treated as loose cells.`];
+  return { regions: [], strays, warnings, degraded: false };
+}
+
+/** The sheet as its data islands, or with `regions: false` as one table where it can be one. */
+export function planSheet(
+  grid: XlsxCell[][],
+  merges: readonly CellRect[],
+  options: RegionOptions & { regions?: boolean },
+): RegionPlan {
+  if (options.regions !== false) return detectRegions(grid, merges, options);
+  if (fitsOneTable(grid)) return { regions: [], strays: [], warnings: [], degraded: true };
+  const plan = detectRegions(grid, merges, options);
+  const why = 'The values are too far apart for one table; split into data islands instead.';
+  return { ...plan, warnings: [why, ...plan.warnings] };
+}
+
+/**
+ * Rows or columns of the mask: every line in `used`, and one blank line for
+ * each run of others. `original` gives a mask line's index in the sheet,
+ * `compact` the mask line of a sheet index.
+ */
+function maskLines(used: Uint8Array): { original: number[]; compact: Uint32Array } {
+  const original: number[] = [];
+  const compact = new Uint32Array(used.length);
+  for (let i = 0; i < used.length; i++) {
+    if (used[i] || i === 0 || used[i - 1]) original.push(i);
+    compact[i] = original.length - 1;
+  }
+  return { original, compact };
 }
 
 /**
@@ -150,38 +213,57 @@ export function detectRegions(
   const maxRegions = options.maxRegionsPerSheet ?? DEFAULT_MAX_REGIONS;
   const maxCandidates = options.maxRegionCandidates ?? DEFAULT_MAX_CANDIDATES;
   const minCells = options.minRegionCells ?? DEFAULT_MIN_REGION_CELLS;
-  const maxMaskCells = options.maxMaskCells ?? DEFAULT_MAX_MASK_CELLS;
   const warnings: string[] = [];
 
-  const rows = grid.length;
-  let cols = 0;
-  for (const row of grid) cols = Math.max(cols, row.length);
-  if (rows === 0 || cols === 0) {
+  const gridRows = grid.length;
+  let gridCols = 0;
+  for (const row of grid) gridCols = Math.max(gridCols, row.length);
+  if (gridRows === 0 || gridCols === 0) {
     return { regions: [], strays: [], warnings, degraded: false };
-  }
-  if (rows * cols > maxMaskCells) {
-    warnings.push(
-      `Used range spans ${rows}×${cols} cells, past the ${maxMaskCells}-cell detection limit; imported as a single grid instead.`,
-    );
-    return { regions: [], strays: [], warnings, degraded: true };
   }
 
   // ── 1. Occupancy mask ────────────────────────────────────────────
-  const mask = new Uint8Array(rows * cols);
-  for (let r = 0; r < rows; r++) {
-    throwIfAborted(signal);
+  const usedRows = new Uint8Array(gridRows);
+  const usedCols = new Uint8Array(gridCols);
+  for (let r = 0; r < gridRows; r++) {
+    signal?.throwIfAborted();
     const row = grid[r]!;
     for (let c = 0; c < row.length; c++) {
-      if (isOccupied(row[c]!)) mask[r * cols + c] = 1;
+      if (isOccupied(row[c]!)) usedRows[r] = usedCols[c] = 1;
     }
   }
-  for (const merge of merges) {
-    const anchor = grid[merge.top]?.[merge.left];
-    if (!anchor || !isOccupied(anchor)) continue;
-    const bottom = Math.min(merge.bottom, rows - 1);
-    const right = Math.min(merge.right, cols - 1);
-    for (let r = Math.max(0, merge.top); r <= bottom; r++) {
-      for (let c = Math.max(0, merge.left); c <= right; c++) mask[r * cols + c] = 1;
+  const filledMerges = merges.flatMap(({ top, left, bottom, right }): CellRect[] => {
+    const anchor = grid[top]?.[left];
+    if (!anchor || !isOccupied(anchor)) return [];
+    return [
+      { top, left, bottom: Math.min(bottom, gridRows - 1), right: Math.min(right, gridCols - 1) },
+    ];
+  });
+  for (const { bottom, right } of filledMerges) usedRows[bottom] = usedCols[right] = 1;
+
+  const { original: rowAt, compact: maskRow } = maskLines(usedRows);
+  const { original: colAt, compact: maskCol } = maskLines(usedCols);
+  const rows = rowAt.length;
+  const cols = colAt.length;
+  if (rows * cols > MAX_MASK_CELLS) {
+    return declined(
+      grid,
+      `Used range spans ${rows}×${cols} cells, past the ${MAX_MASK_CELLS}-cell detection limit`,
+    );
+  }
+
+  const mask = new Uint8Array(rows * cols);
+  for (let r = 0; r < gridRows; r++) {
+    signal?.throwIfAborted();
+    const row = grid[r]!;
+    for (let c = 0; c < row.length; c++) {
+      if (isOccupied(row[c]!)) mask[maskRow[r]! * cols + maskCol[c]!] = 1;
+    }
+  }
+  for (const merge of filledMerges) {
+    for (let r = maskRow[merge.top]!; r <= maskRow[merge.bottom]!; r++) {
+      const start = r * cols;
+      mask.fill(1, start + maskCol[merge.left]!, start + maskCol[merge.right]! + 1);
     }
   }
 
@@ -191,15 +273,12 @@ export function detectRegions(
   const stack: number[] = [];
 
   for (let r0 = 0; r0 < rows; r0++) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     for (let c0 = 0; c0 < cols; c0++) {
       const start = r0 * cols + c0;
       if (mask[start] === 0 || seen[start] === 1) continue;
       if (rects.length >= maxCandidates) {
-        warnings.push(
-          `Sheet has more than ${maxCandidates} data islands; imported as a single grid instead.`,
-        );
-        return { regions: [], strays: [], warnings, degraded: true };
+        return declined(grid, `Sheet has more than ${maxCandidates} data islands`);
       }
 
       // Iterative fill — a worksheet can be a million rows deep, so recursion
@@ -235,7 +314,13 @@ export function detectRegions(
         }
       }
 
-      rects.push({ top, left, bottom, right });
+      // An island's edges are used lines, which map back to the sheet exactly.
+      rects.push({
+        top: rowAt[top]!,
+        left: colAt[left]!,
+        bottom: rowAt[bottom]!,
+        right: colAt[right]!,
+      });
     }
   }
 
@@ -244,7 +329,7 @@ export function detectRegions(
   // and R is only bounded by `maxRegionCandidates`. Each sweep absorbs every
   // rectangle it can into an accumulator, so two passes normally suffice.
   for (let pass = 0; pass < MAX_MERGE_PASSES; pass++) {
-    throwIfAborted(signal);
+    signal?.throwIfAborted();
     const out: CellRect[] = [];
     let changed = false;
     for (const rect of rects) {
@@ -272,11 +357,13 @@ export function detectRegions(
   // ── 5. Reading order, then caption absorption ────────────────────
   rects.sort((a, b) => a.top - b.top || a.left - b.left);
 
-  const titles = new Map<number, CaptionCell>();
+  const titles = new Map<number, StrayCell>();
   const absorbed = new Set<number>();
   for (let i = 0; i < rects.length; i++) {
     const body = rects[i]!;
     if (absorbed.has(i) || area(body) < minCells) continue;
+    // A label may itself become a caption, and would take its own title along.
+    if (soleCell(grid, body) !== null) continue;
     for (let j = 0; j < rects.length; j++) {
       if (j === i || absorbed.has(j) || titles.has(i)) continue;
       const cap = rects[j]!;
@@ -301,11 +388,12 @@ export function detectRegions(
       strayRects.push(rect);
       continue;
     }
+    let caption = titles.get(i);
     if (regions.length >= maxRegions) {
       strayRects.push(rect);
+      if (caption) strayRects.push(cellRect(caption));
       continue;
     }
-    let caption = titles.get(i);
     if (caption === undefined) {
       // A caption with no blank row under it is 8-connected to the table, so
       // it arrives inside the region rather than as a rectangle of its own.
@@ -315,17 +403,25 @@ export function detectRegions(
         rect = peeled.rect;
       }
     }
-    regions.push(
-      caption === undefined
-        ? { rect }
-        : { rect, title: caption.text, titleCell: { row: caption.row, col: caption.col } },
-    );
+    if (caption === undefined) {
+      regions.push({ rect });
+      continue;
+    }
+    const { row, col, cell } = caption;
+    const computed = cell.formula !== undefined;
+    if (computed) strayRects.push(cellRect(caption));
+    regions.push({
+      rect,
+      title: cell.text,
+      ...(cell.richText ? { titleRich: cell.richText } : {}),
+      ...(computed ? {} : { titleCell: { row, col } }),
+    });
   }
 
   const overflow = rects.filter((r, i) => !absorbed.has(i) && area(r) >= minCells).length;
   if (overflow > maxRegions) {
     warnings.push(
-      `Sheet has ${overflow} data islands; the first ${maxRegions} became tables and the rest were folded into the loose-cells table.`,
+      `Sheet has ${overflow} data islands; the first ${maxRegions} became tables and the rest were treated as loose cells.`,
     );
   }
 
@@ -343,29 +439,27 @@ export function detectRegions(
   return { regions, strays, warnings, degraded: false };
 }
 
-/** A caption cell: its text and where it sits. */
-interface CaptionCell {
-  text: string;
-  row: number;
-  col: number;
+function cellRect({ row, col }: { row: number; col: number }): CellRect {
+  return { top: row, left: col, bottom: row, right: col };
 }
 
 /**
  * A rectangle's single filled cell, or null when it holds none or more than
- * one. A merged caption spans several mask cells but only one of them carries
- * text, which is exactly what this distinguishes.
+ * one, or when that cell has no text to use as a caption. A merged caption
+ * spans several mask cells but only one of them is filled, which is exactly
+ * what this distinguishes.
  */
-function soleCell(grid: XlsxCell[][], rect: CellRect): CaptionCell | null {
-  let found: CaptionCell | null = null;
+function soleCell(grid: XlsxCell[][], rect: CellRect): StrayCell | null {
+  let found: StrayCell | null = null;
   for (let r = rect.top; r <= rect.bottom; r++) {
     for (let c = rect.left; c <= rect.right; c++) {
       const cell = grid[r]?.[c];
-      if (!cell || cell.text === '') continue;
+      if (!cell || !isOccupied(cell)) continue;
       if (found !== null) return null;
-      found = { text: cell.text, row: r, col: c };
+      found = { row: r, col: c, cell };
     }
   }
-  return found;
+  return found?.cell.text ? found : null;
 }
 
 /**
@@ -383,7 +477,7 @@ function soleCell(grid: XlsxCell[][], rect: CellRect): CaptionCell | null {
 function peelCaptionRow(
   grid: XlsxCell[][],
   rect: CellRect,
-): { caption: CaptionCell; rect: CellRect } | null {
+): { caption: StrayCell; rect: CellRect } | null {
   if (rect.bottom - rect.top < 2) return null;
 
   const caption = soleCell(grid, { ...rect, bottom: rect.top });

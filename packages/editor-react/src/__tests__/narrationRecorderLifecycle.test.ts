@@ -1,61 +1,21 @@
 /**
- * @vitest-environment jsdom
- *
- * Regression coverage for two media-lifecycle holes in the narration
- * recorder's startup path.
- *
- * 1. Camera leak on a setup error. Between `requestCameraStream()` resolving
- *    and `captureRef.current = capture` — the window containing the camera
- *    `MediaRecorder` construction and both `.start()` calls — any throw ran a
- *    `teardownCapture()` that reads `captureRef.current`. That ref is still
- *    null there, so the freshly acquired camera tracks were never stopped and
- *    the camera indicator stayed lit until the tab closed.
- *
- * 2. Stop swallowed during 'starting'. The Stop button renders in 'starting'
- *    (`busyRecording` in TeleprompterView), but `stop()` returned immediately
- *    while `captureRef.current` was null. The in-flight `start()` then ran to
- *    completion and transitioned to 'recording' anyway — the prompter began
- *    rolling despite the user asking it not to, and only a SECOND Stop press
- *    ended it.
+ * Two rules of the narration recorder's startup: a throw before `captureRef`
+ * is set must release the camera already acquired, and Stop during 'starting'
+ * must cancel the start.
  *
  * Both are asserted through the hook's public surface plus the tracks it
  * acquired: state alone can't tell you a camera is still live.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, renderHook, waitFor } from '@testing-library/react';
-import type { NarrationScript } from '@bendyline/squisq/narration';
-import { useNarrationRecorder } from '../teleprompter/recording/useNarrationRecorder';
-import type { MicAnalysisHandle } from '../teleprompter/useMicAnalysis';
-
-class FakeTrack {
-  readyState: 'live' | 'ended' = 'live';
-  constructor(public kind: 'audio' | 'video') {}
-  stop(): void {
-    this.readyState = 'ended';
-  }
-}
-
-class FakeStream {
-  constructor(public tracks: FakeTrack[]) {}
-  get active() {
-    return this.tracks.some((t) => t.readyState === 'live');
-  }
-  getTracks() {
-    return [...this.tracks];
-  }
-  getAudioTracks() {
-    return this.tracks.filter((t) => t.kind === 'audio');
-  }
-  getVideoTracks() {
-    return this.tracks.filter((t) => t.kind === 'video');
-  }
-}
+import { act, waitFor } from '@testing-library/react';
+import { FakeStream, FakeTrack } from './fakeMediaRecorder';
+import { renderNarrationRecorder } from './renderNarrationRecorder';
 
 /** Every camera stream handed out by the mocked getUserMedia. */
 let cameraStreams: FakeStream[] = [];
 /** Resolver for the pending camera acquisition, so tests can time the race. */
 let releaseCamera: (() => void) | null = null;
-/** When set, the NEXT MediaRecorder construction throws — models a codec fault. */
+/** Recorders of this kind throw on construction, like a codec fault. */
 let recorderConstructorThrowsOn: 'video' | null = null;
 
 class FakeMediaRecorder {
@@ -84,36 +44,6 @@ class FakeMediaRecorder {
   }
   addEventListener() {}
   removeEventListener() {}
-}
-
-const script: NarrationScript = {
-  sourceText: 'hello there',
-  tokens: [],
-  blocks: [],
-  totalSyllables: 0,
-  cumulativeSyllables: [0],
-};
-
-function micHandle(): MicAnalysisHandle {
-  const stream = new FakeStream([new FakeTrack('audio')]);
-  return {
-    status: 'live',
-    stream: stream as unknown as MediaStream,
-    error: null,
-    start: vi.fn(async () => stream as unknown as MediaStream),
-    stop: vi.fn(),
-  } as unknown as MicAnalysisHandle;
-}
-
-function renderRecorder() {
-  return renderHook(() =>
-    useNarrationRecorder({
-      mic: micHandle(),
-      getScript: () => script,
-      getWordPos: () => 0,
-      getMicDeviceId: () => null,
-    }),
-  );
 }
 
 /** Every camera track this test acquired, across all streams. */
@@ -150,7 +80,7 @@ describe('useNarrationRecorder — startup media lifecycle', () => {
   });
 
   it('releases the camera when the camera recorder throws mid-start', async () => {
-    const { result } = renderRecorder();
+    const { result } = renderNarrationRecorder();
     act(() => result.current.setWithCamera(true));
 
     // The camera MediaRecorder blows up AFTER getUserMedia handed us tracks —
@@ -170,7 +100,8 @@ describe('useNarrationRecorder — startup media lifecycle', () => {
   it('cancels a pending start when stop() is pressed during startup', async () => {
     // Park getUserMedia so `start()` is provably mid-flight.
     releaseCamera = () => {};
-    const { result } = renderRecorder();
+    const onRecordingStart = vi.fn();
+    const { result } = renderNarrationRecorder({ onRecordingStart });
     act(() => result.current.setWithCamera(true));
 
     let started: Promise<void>;
@@ -191,41 +122,14 @@ describe('useNarrationRecorder — startup media lifecycle', () => {
     expect(result.current.state).not.toBe('recording');
     expect(result.current.state).toBe('idle');
     expect(result.current.take).toBeNull();
+    expect(onRecordingStart).not.toHaveBeenCalled();
     // ...and it must not have left the camera running.
     expect(liveCameraTracks()).toEqual([]);
   });
 
-  it('does not fire onRecordingStart for a start cancelled during startup', async () => {
-    releaseCamera = () => {};
-    const onRecordingStart = vi.fn();
-    const { result } = renderHook(() =>
-      useNarrationRecorder({
-        mic: micHandle(),
-        getScript: () => script,
-        getWordPos: () => 0,
-        getMicDeviceId: () => null,
-        onRecordingStart,
-      }),
-    );
-    act(() => result.current.setWithCamera(true));
-
-    let started: Promise<void>;
-    act(() => {
-      started = result.current.start();
-    });
-    await waitFor(() => expect(result.current.state).toBe('starting'));
-    await act(async () => {
-      await result.current.stop();
-      releaseCamera?.();
-      await started;
-    });
-
-    expect(onRecordingStart).not.toHaveBeenCalled();
-  });
-
   it('releases the camera when the hook unmounts mid-start', async () => {
     releaseCamera = () => {};
-    const { result, unmount } = renderRecorder();
+    const { result, unmount } = renderNarrationRecorder();
     act(() => result.current.setWithCamera(true));
 
     let started: Promise<void>;
@@ -254,16 +158,7 @@ describe('useNarrationRecorder — startup media lifecycle', () => {
         }),
     );
     const onRecordingStop = vi.fn();
-    const hook = renderHook(() =>
-      useNarrationRecorder({
-        mic: micHandle(),
-        getScript: () => script,
-        getWordPos: () => 0,
-        getMicDeviceId: () => null,
-        countIn,
-        onRecordingStop,
-      }),
-    );
+    const hook = renderNarrationRecorder({ countIn, onRecordingStop });
     act(() => hook.result.current.setWithCamera(true));
     let started: Promise<void> = Promise.resolve();
     act(() => {
@@ -330,7 +225,8 @@ describe('useNarrationRecorder — startup media lifecycle', () => {
   });
 
   it('still reaches recording on an uninterrupted start', async () => {
-    const { result } = renderRecorder();
+    const onRecordingStart = vi.fn();
+    const { result } = renderNarrationRecorder({ onRecordingStart });
     act(() => result.current.setWithCamera(true));
 
     await act(async () => {
@@ -339,6 +235,7 @@ describe('useNarrationRecorder — startup media lifecycle', () => {
 
     // The guards must not break the happy path they wrap.
     expect(result.current.state).toBe('recording');
+    expect(onRecordingStart).toHaveBeenCalledOnce();
     expect(liveCameraTracks().length).toBeGreaterThan(0);
   });
 
@@ -350,7 +247,7 @@ describe('useNarrationRecorder — startup media lifecycle', () => {
       value: { request },
     });
     try {
-      const { result } = renderRecorder();
+      const { result } = renderNarrationRecorder();
       expect(request).not.toHaveBeenCalled();
 
       await act(async () => {

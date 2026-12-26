@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
@@ -18,10 +15,14 @@ import { DEFAULT_THEME } from '@bendyline/squisq/schemas';
 import { TeleprompterView } from '../teleprompter/TeleprompterView';
 import { TeleprompterSurface } from '../teleprompter/TeleprompterSurface';
 import { stepScroll, targetOffsetFor, type TokenLineMap } from '../teleprompter/scrollModel';
+import { drawPrompterFrame, type CanvasPrompterFrame } from '../teleprompter/canvasRenderer';
+import { useFloatingWindow } from '../teleprompter/useFloatingWindow';
 import { createFloatingWindowManager, detectFloatTiers } from '../teleprompter/floatingWindow';
 import { PCM_WORKLET_SOURCE, PCM_WORKLET_NAME } from '../teleprompter/pcmWorklet';
 import { useTeleprompter, vadConfigForSensitivity } from '../teleprompter/useTeleprompter';
 import { DEFAULT_TELEPROMPTER_PREFS, normalizeTeleprompterPrefs } from '../teleprompter/types';
+import { fakeDevice } from './fakeMediaRecorder';
+import { fakePopup } from './fakePopup';
 
 const MD = `# First Section
 
@@ -70,6 +71,196 @@ describe('scrollModel', () => {
   });
 });
 
+describe('drawPrompterFrame', () => {
+  /** The state of a 2D context that these tests read, 10px to a letter. */
+  class FakeContext {
+    private state = { fill: '#000000', alpha: 1, mirrored: false };
+    private saved: (typeof this.state)[] = [];
+    texts: { text: string; y: number; mirrored: boolean }[] = [];
+    fills: { fill: string; alpha: number }[] = [];
+    font = '';
+    textAlign = '';
+    textBaseline = '';
+    set fillStyle(color: string) {
+      // As a canvas does: an invalid color changes nothing.
+      if (/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(color)) this.state.fill = color;
+    }
+    set globalAlpha(alpha: number) {
+      this.state.alpha = alpha;
+    }
+    save() {
+      this.saved.push({ ...this.state });
+    }
+    restore() {
+      this.state = this.saved.pop()!;
+    }
+    scale(x: number) {
+      if (x < 0) this.state.mirrored = !this.state.mirrored;
+    }
+    translate() {}
+    beginPath() {}
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+    fill() {}
+    measureText(text: string) {
+      return { width: text.length * 10 };
+    }
+    fillText(text: string, _x: number, y: number) {
+      this.texts.push({ text, y, mirrored: this.state.mirrored });
+    }
+    fillRect() {
+      this.fills.push({ fill: this.state.fill, alpha: this.state.alpha });
+    }
+  }
+
+  function drawFrame(
+    markdown: string,
+    { width = 84, ...frame }: Partial<CanvasPrompterFrame> & { width?: number } = {},
+  ): FakeContext {
+    const context = new FakeContext();
+    const canvas = { width, height: 300, getContext: () => context };
+    drawPrompterFrame(canvas as unknown as HTMLCanvasElement, {
+      script: buildNarrationScript(markdownToDoc(parseMarkdown(markdown))),
+      wordPos: 0,
+      fontSizePx: 40,
+      mirrored: false,
+      colors: { bg: '#fff', text: '#000', accent: '#f00' },
+      countdownRemaining: null,
+      recording: false,
+      ...frame,
+    });
+    return context;
+  }
+
+  it('wraps every script by its own words', () => {
+    const lines = (markdown: string) => {
+      const { texts } = drawFrame(markdown, { width: 170 });
+      const rows = new Map<number, string[]>();
+      for (const { text, y } of texts) rows.set(y, [...(rows.get(y) ?? []), text]);
+      return [...rows.values()].map((words) => words.join(' '));
+    };
+    // The same words and length, in another order.
+    expect(lines('elephantine\n\nbb cc dd\n')).toEqual(['elephantine', 'bb cc dd']);
+    expect(lines('bb cc dd\n\nelephantine\n')).toEqual(['bb cc dd', 'elephantine']);
+  });
+
+  it('flips the countdown with the text in mirror mode', () => {
+    const { texts } = drawFrame('one two', { mirrored: true, countdownRemaining: 3 });
+    expect(texts.map(({ text, mirrored }) => [text, mirrored])).toEqual([
+      ['one', true],
+      ['two', true],
+      ['3', true],
+    ]);
+  });
+
+  it('lets the script show through the countdown with any background color', () => {
+    const { fills } = drawFrame('one two', { countdownRemaining: 3 });
+    expect(fills).toEqual([
+      { fill: '#fff', alpha: 1 },
+      { fill: '#fff', alpha: 0.8 },
+    ]);
+  });
+
+  it('holds the text still along a line and glides only to a word on the next one', () => {
+    // Room for two of the four words: "one two" / "six ten".
+    const topOfFirstLine = (wordPos: number) =>
+      drawFrame('one two six ten\n', { wordPos }).texts.find(({ text }) => text === 'one')!.y;
+
+    const start = topOfFirstLine(0);
+    expect(topOfFirstLine(0.9)).toBe(start);
+    expect(topOfFirstLine(1)).toBe(start);
+    const nextLine = topOfFirstLine(2);
+    expect(nextLine).toBeLessThan(start);
+    expect(topOfFirstLine(1.5)).toBeCloseTo((start + nextLine) / 2);
+    expect(topOfFirstLine(3.9)).toBe(nextLine);
+  });
+});
+
+describe('TeleprompterSurface scroll', () => {
+  const script = buildNarrationScript(markdownToDoc(parseMarkdown(MD)));
+  const active = 6;
+  let lineHeight: number;
+  let frames: FrameRequestCallback[];
+  let observed: Element[];
+  let relayout: () => void;
+
+  /** Let the scroll settle, or run just the next frame. */
+  const runFrames = (count: number, from: number) => {
+    for (let i = 0; i < count; i++) frames.splice(0).forEach((frame) => frame(from + i * 250));
+  };
+  const surface = (fontSizePx: number) => (
+    <TeleprompterSurface
+      script={script}
+      wordPos={active}
+      fontSizePx={fontSizePx}
+      mirrored={false}
+      lineGuide={false}
+      countdownRemaining={null}
+      recordingIndicator={false}
+      theme={DEFAULT_THEME}
+    />
+  );
+  const offset = (container: HTMLElement) =>
+    -Number(
+      /translateY\((.+)px\)/.exec(
+        container.querySelector<HTMLElement>('.squisq-teleprompter-scroll')!.style.transform,
+      )![1],
+    );
+
+  beforeEach(() => {
+    frames = [];
+    observed = [];
+    lineHeight = 1000;
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          relayout = callback;
+        }
+        observe(element: Element) {
+          observed.push(element);
+        }
+        disconnect() {}
+      },
+    );
+    // One word per line.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return new DOMRect(0, Number(this.dataset.tokenIdx ?? 0) * lineHeight, 100, 0);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the active word on the eye line when the text size changes', () => {
+    const { container, rerender } = render(surface(40));
+    const start = performance.now();
+    runFrames(40, start);
+    expect(offset(container)).toBe(active * 1000);
+
+    lineHeight = 1100;
+    rerender(surface(44));
+    runFrames(1, performance.now());
+    expect(offset(container)).toBe(active * 1100);
+  });
+
+  it('measures again when a late font wraps the script differently', () => {
+    const { container } = render(surface(40));
+    runFrames(40, performance.now());
+    expect(observed).toContain(container.querySelector('.squisq-teleprompter-scroll'));
+
+    lineHeight = 1100;
+    relayout();
+    runFrames(40, performance.now() + 20_000);
+    expect(offset(container)).toBe(active * 1100);
+  });
+});
+
 describe('detectFloatTiers', () => {
   it('reports popup + docked under jsdom (no PiP APIs)', () => {
     const tiers = detectFloatTiers();
@@ -91,18 +282,9 @@ describe('detectFloatTiers', () => {
 });
 
 /**
- * Regression coverage for orphaned floating windows.
- *
- * The bug: `manager.open()` had no generation guard around its awaits
- * (`documentPictureInPicture.requestWindow()`, `video.play()`,
- * `requestPictureInPicture()`). A `close()`/`dispose()` landing while one of
- * those was pending — the user leaving Narrate, the view unmounting, or a
- * double-click producing two opens — still assigned the resolved float to
- * `active`. After `dispose()` that meant an always-on-top Document-PiP window
- * with an empty root, no owner, and nothing that would ever close it.
- *
- * The fix: a float resolving after a close/dispose (or superseded by a newer
- * open) is disposed on arrival, never adopted.
+ * Regression: a float that resolves after close(), dispose() or a newer open()
+ * is closed on arrival, never adopted. Otherwise an always-on-top window stays
+ * open with no owner.
  */
 describe('createFloatingWindowManager — late-resolving floats', () => {
   interface PipStub {
@@ -223,6 +405,45 @@ describe('createFloatingWindowManager — late-resolving floats', () => {
     }
   });
 
+  it('copies the page styles with the media they are for', async () => {
+    const pip = installDeferredDocPip();
+    const print = { media: { mediaText: 'print' }, disabled: false };
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([
+      { ...print, href: null, cssRules: [{ cssText: 'p { display: none; }' }] },
+      {
+        ...print,
+        href: 'https://host.example/print.css',
+        get cssRules() {
+          throw new DOMException('cross-origin', 'SecurityError');
+        },
+      },
+      // Readable, but its relative URLs only resolve from its own address.
+      {
+        ...print,
+        href: 'http://localhost/theme/fonts.css',
+        cssRules: [{ cssText: '@font-face { src: url(fonts/a.woff2); }' }],
+      },
+      { ...print, href: null, cssRules: [], disabled: true },
+    ] as unknown as StyleSheetList);
+    const manager = createFloatingWindowManager({ styleCss: '' });
+    try {
+      const opening = manager.open(OPTS);
+      pip.release();
+      await opening;
+      const copied = Array.from(pip.opened[0].document.head.querySelectorAll('link, style'));
+      expect(copied.map((element) => [element.tagName, element.getAttribute('media')])).toEqual([
+        ['STYLE', 'print'],
+        ['LINK', 'print'],
+        ['LINK', 'print'],
+        ['STYLE', null], // the prompter's own rules
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+      manager.dispose();
+      pip.cleanup();
+    }
+  });
+
   it('still adopts an uncontested float', async () => {
     const pip = installDeferredDocPip();
     const manager = createFloatingWindowManager({ styleCss: '' });
@@ -243,21 +464,54 @@ describe('createFloatingWindowManager — late-resolving floats', () => {
   });
 });
 
+describe('useFloatingWindow', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('opens a window after React remounted it, as StrictMode does', async () => {
+    const { popup } = fakePopup(document.implementation.createHTMLDocument(''));
+    vi.spyOn(window, 'open').mockReturnValue(popup);
+    const { result } = renderHook(() => useFloatingWindow(''), { reactStrictMode: true });
+    await act(async () => result.current.open('popup'));
+    expect(result.current.tier).toBe('popup');
+    expect(result.current.portalTarget).not.toBeNull();
+    expect(result.current.openFailed).toBe(false);
+  });
+
+  it('says so when no window could be opened', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { result } = renderHook(() => useFloatingWindow(''));
+    await act(async () => result.current.open('popup'));
+    expect(result.current.openFailed).toBe(true);
+
+    open.mockReturnValue(fakePopup(document.implementation.createHTMLDocument('')).popup);
+    await act(async () => result.current.open('popup'));
+    expect(result.current.openFailed).toBe(false);
+  });
+});
+
 describe('pcmWorklet source', () => {
-  it('compiles under stubbed worklet globals and registers the tap', () => {
-    const registered: string[] = [];
+  it('registers a tap that posts the input in frames of 1024 samples', () => {
     const factory = new Function(
       'registerProcessor',
       'AudioWorkletProcessor',
       'currentTime',
       PCM_WORKLET_SOURCE,
     );
+    type Tap = new () => { process(inputs: Float32Array[][]): boolean };
+    const registered = new Map<string, Tap>();
+    const posted: { pcm: Float32Array }[] = [];
     class ProcessorStub {
-      port = { postMessage: () => undefined };
+      port = { postMessage: (message: { pcm: Float32Array }) => posted.push(message) };
     }
-    factory((name: string) => registered.push(name), ProcessorStub, 0);
-    expect(registered).toEqual([PCM_WORKLET_NAME]);
-    expect(PCM_WORKLET_SOURCE).toContain('process(inputs)');
+    factory((name: string, tap: Tap) => registered.set(name, tap), ProcessorStub, 0);
+    const tap = new (registered.get(PCM_WORKLET_NAME)!)();
+    for (let quantum = 0; quantum < 16; quantum++) {
+      tap.process([[Float32Array.from({ length: 128 }, (_, i) => quantum * 128 + i)]]);
+    }
+    expect(posted.map(({ pcm }) => [pcm.length, pcm[0], pcm[1023]])).toEqual([
+      [1024, 0, 1023],
+      [1024, 1024, 2047],
+    ]);
   });
 });
 
@@ -267,7 +521,7 @@ describe('vadConfigForSensitivity', () => {
     expect(mid.enterRatio).toBeCloseTo(3.0, 5);
     for (const s of [0, 0.25, 0.5, 0.75, 1]) {
       const cfg = vadConfigForSensitivity(s);
-      expect(cfg.enterRatio!).toBeGreaterThan(cfg.exitRatio! - 1e-9);
+      expect(cfg.enterRatio!).toBeGreaterThan(cfg.exitRatio!);
     }
     // Higher sensitivity → lower (easier) enter threshold.
     expect(vadConfigForSensitivity(0.9).enterRatio!).toBeLessThan(
@@ -487,18 +741,10 @@ describe('TeleprompterView', () => {
   });
 
   it('offers a microphone picker only when there is more than one microphone', async () => {
-    const audioInput = (deviceId: string, label: string) =>
-      ({
-        deviceId,
-        groupId: deviceId,
-        kind: 'audioinput',
-        label,
-        toJSON: () => ({}),
-      }) as MediaDeviceInfo;
     let listed = [
       // Chromium's alias for the real microphone below, which is not a choice.
-      audioInput('default', 'Default - Built-in microphone'),
-      audioInput('built-in', 'Built-in microphone'),
+      fakeDevice('default', 'audioinput', 'Default - Built-in microphone'),
+      fakeDevice('built-in', 'audioinput', 'Built-in microphone'),
     ];
     const mediaDevices = Object.assign(new EventTarget(), {
       enumerateDevices: vi.fn(async () => listed),
@@ -516,7 +762,7 @@ describe('TeleprompterView', () => {
       expect(screen.getByRole('meter', { name: 'Mic level', hidden: true })).toBeTruthy();
 
       // A headset arrives: now there is a choice.
-      listed = [...listed, audioInput('headset', 'Headset microphone')];
+      listed = [...listed, fakeDevice('headset', 'audioinput', 'Headset microphone')];
       await act(async () => {
         mediaDevices.dispatchEvent(new Event('devicechange'));
       });
@@ -630,6 +876,29 @@ describe('TeleprompterView', () => {
       key: 'ArrowRight',
     });
     expect(screen.getByTestId('word-position').textContent).toBe('2');
+  });
+
+  it('leaves key combinations to the browser, but takes brackets typed with AltGr or Option', () => {
+    const doc = markdownToDoc(parseMarkdown(MD));
+    const { result } = renderHook(() => useTeleprompter({ doc }));
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { ...init, cancelable: true });
+      act(() => result.current.handleKeyDown(event));
+      return event.defaultPrevented;
+    };
+    const { baseWpm, mirrored } = result.current.prefs;
+
+    expect(press({ key: 'ArrowRight', altKey: true })).toBe(false);
+    expect(press({ key: '[', metaKey: true })).toBe(false);
+    expect(press({ key: '[', ctrlKey: true })).toBe(false);
+    expect(press({ key: 'm', ctrlKey: true })).toBe(false);
+    expect(result.current.wordPos).toBe(0);
+    expect(result.current.prefs).toMatchObject({ baseWpm, mirrored });
+
+    expect(press({ key: ']', ctrlKey: true, altKey: true })).toBe(true);
+    expect(press({ key: ']', altKey: true })).toBe(true);
+    expect(result.current.prefs.baseWpm).toBe(baseWpm + 20);
+    act(() => result.current.setPrefs({ baseWpm }));
   });
 
   it('turns wheel travel on the script surface into gentle one-word nudges', () => {

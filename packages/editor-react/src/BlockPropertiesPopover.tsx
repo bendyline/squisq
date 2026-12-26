@@ -8,25 +8,27 @@ import type { BuildSpec } from '@bendyline/squisq/schemas';
  * block's playback/animation metadata:
  *
  *   - Transition  (type / direction / duration) — stored in `{[…]}` params
- *   - Duration    (`duration`)  — stored in Pandoc `dataBlockAttrs`
- *   - Start time  (`startTime`) — stored in Pandoc `dataBlockAttrs`
+ *   - Build       (mode / entrance / time / earlier items) — `{[…]}` params
+ *   - Duration    (`duration`)  — stored in Pandoc `dataBlockAttrs`, or in the
+ *   - Start time  (`startTime`)   `{[…]}` params when the author wrote it there
  *
- * The popover holds the `dataBlockAttrs` inner string as working state and
- * re-derives each control from it, so successive edits compose. Every change
- * serializes a new inner and bubbles up through `onChange`; the host applies it
- * to the heading node. Positioning/portal/outside-click mirror
- * `TemplateBadgePopover`.
+ * Both attribute strings are working state and every control is re-derived from
+ * them, so successive edits compose. An edit of the Pandoc string alone bubbles
+ * up through `onChange`; one that may rewrite both strings, through
+ * `onAnnotationChange`.
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { TransitionPicker } from './TransitionPicker';
+import { quoteAttrValue, splitKeyValueToken, tokenizeAttrTokens } from '@bendyline/squisq/markdown';
+import { blockAccentStyle, secondsText, TransitionPicker } from './TransitionPicker';
 import {
   readBlockAttrsTransition,
   setHeadingAttrsTransition,
   type TransitionFields,
 } from './headingTransition';
 import { readBlockAttrsValue, setBlockAttrsValue } from './blockProperties';
+import { useEscapeDismissal } from './useEscapeDismissal';
 
 export interface BlockPropertiesPopoverProps {
   /** DOMRect of the badge that triggered the popover (viewport coords). */
@@ -68,48 +70,48 @@ export function BlockPropertiesPopover({
   const [inner, setInner] = useState<string | null>(blockAttrs);
   const [templateInner, setTemplateInner] = useState<string | null>(templateParams);
   const [style, setStyle] = useState<React.CSSProperties>(() => computeStyle(anchorRect));
+  // Where the author keeps the timing. Asked once: a field emptied to be retyped
+  // must not move to the other string.
+  const [templateAtOpen] = useState(templateParams);
+  const build = readHeadingBuild(inner, templateInner);
+  const showsBuildRows = !!build && build.mode !== 'off';
 
-  useEffect(() => {
-    requestAnimationFrame(() => setStyle(computeStyle(anchorRect, panelRef.current)));
-  }, [anchorRect]);
+  useLayoutEffect(() => {
+    setStyle(computeStyle(anchorRect, panelRef.current));
+  }, [anchorRect, showsBuildRows]);
 
   useEffect(() => {
     panelRef.current?.querySelector<HTMLElement>('button, select, input')?.focus();
   }, []);
 
-  // Outside click + Escape close. A click inside the popover OR inside the
-  // nested transition flyout (portaled elsewhere in the DOM) is kept open.
+  useEscapeDismissal(true, onClose);
+
+  // Outside click closes. A click inside the popover OR inside the nested
+  // transition flyout (portaled elsewhere in the DOM) is kept open.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    const onMouse = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement;
       const inPanel = panelRef.current?.contains(target);
       const inFlyout = target.closest?.(TRANSITION_FLYOUT);
       if (!inPanel && !inFlyout) onClose();
     };
-    const id = requestAnimationFrame(() => document.addEventListener('mousedown', onMouse));
-    document.addEventListener('keydown', onKey);
+    // Capture: drawings, diagrams and code snippets keep their presses to themselves.
+    const id = requestAnimationFrame(() =>
+      document.addEventListener('pointerdown', onPointerDown, true),
+    );
     return () => {
       cancelAnimationFrame(id);
-      document.removeEventListener('mousedown', onMouse);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, [onClose]);
 
-  const apply = (next: string | null) => {
-    setInner(next);
-    onChange(next);
+  const applyBoth = (next: { blockAttrsInner: string | null; templateParams: string | null }) => {
+    setInner(next.blockAttrsInner);
+    setTemplateInner(next.templateParams);
+    onAnnotationChange(next);
   };
 
-  const build = readHeadingBuild(inner, templateInner);
-  const onBuild = (next?: BuildSpec) => {
-    const updated = setHeadingBuild(inner, templateInner, next);
-    setInner(updated.blockAttrsInner);
-    setTemplateInner(updated.templateParams);
-    onAnnotationChange(updated);
-  };
+  const onBuild = (next?: BuildSpec) => applyBoth(setHeadingBuild(inner, templateInner, next));
   const selectStyle: React.CSSProperties = {
     color: 'var(--squisq-text)',
     background: 'var(--squisq-input-bg)',
@@ -118,17 +120,24 @@ export function BlockPropertiesPopover({
     minWidth: 0,
   };
   const transition = readBlockAttrsTransition(inner, templateInner);
-  const duration = readBlockAttrsValue(inner, 'duration');
-  const startTime = readBlockAttrsValue(inner, 'startTime');
+  const onTransition = (next: TransitionFields) =>
+    applyBoth(setHeadingAttrsTransition(inner, templateInner, next));
 
-  const onTransition = (next: TransitionFields) => {
-    const updated = setHeadingAttrsTransition(inner, templateInner, next);
-    setInner(updated.blockAttrsInner);
-    setTemplateInner(updated.templateParams);
-    onAnnotationChange(updated);
+  // The attribute block wins where both strings hold a value, as it does in core.
+  const timing = (key: 'duration' | 'startTime') =>
+    secondsText(readBlockAttrsValue(inner, key) || readBlockAttrsValue(templateInner, key));
+  const onTiming = (key: 'duration' | 'startTime', value: string) => {
+    if (readBlockAttrsValue(templateAtOpen, key)) {
+      applyBoth({
+        blockAttrsInner: setBlockAttrsValue(inner, key, ''),
+        templateParams: setTemplateParam(templateInner, key, value),
+      });
+      return;
+    }
+    const next = setBlockAttrsValue(inner, key, value);
+    setInner(next);
+    onChange(next);
   };
-  const onDuration = (v: string) => apply(setBlockAttrsValue(inner, 'duration', v));
-  const onStartTime = (v: string) => apply(setBlockAttrsValue(inner, 'startTime', v));
 
   return createPortal(
     <div
@@ -171,7 +180,7 @@ export function BlockPropertiesPopover({
           <option value="chunks">Each content chunk</option>
         </select>
       </div>
-      {build && build.mode !== 'off' && (
+      {build && showsBuildRows && (
         <>
           <div className="squisq-block-props-row">
             <label className="squisq-block-props-label" htmlFor={`${panelId}-effect`}>
@@ -194,7 +203,6 @@ export function BlockPropertiesPopover({
             <NumberField
               value={build.duration === undefined ? '' : String(build.duration)}
               placeholder="0.4"
-              unit="sec"
               ariaLabel="Build entrance duration in seconds"
               onChange={(value) => {
                 const seconds = Number(value);
@@ -228,22 +236,20 @@ export function BlockPropertiesPopover({
       <div className="squisq-block-props-row">
         <span className="squisq-block-props-label">Duration</span>
         <NumberField
-          value={duration}
+          value={timing('duration')}
           placeholder="auto"
-          unit="sec"
           ariaLabel="Block duration in seconds"
-          onChange={onDuration}
+          onChange={(v) => onTiming('duration', v)}
         />
       </div>
 
       <div className="squisq-block-props-row">
         <span className="squisq-block-props-label">Start time</span>
         <NumberField
-          value={startTime}
+          value={timing('startTime')}
           placeholder="—"
-          unit="sec"
           ariaLabel="Block start time in seconds"
-          onChange={onStartTime}
+          onChange={(v) => onTiming('startTime', v)}
         />
       </div>
     </div>,
@@ -251,25 +257,19 @@ export function BlockPropertiesPopover({
   );
 }
 
-function blockAccentStyle(accentColor: string | undefined): React.CSSProperties {
-  return accentColor
-    ? ({ ['--squisq-block-props-accent' as string]: accentColor } as React.CSSProperties)
-    : {};
-}
-
 function NumberField({
   value,
   placeholder,
-  unit,
   ariaLabel,
   onChange,
 }: {
   value: string;
   placeholder: string;
-  unit: string;
   ariaLabel: string;
   onChange: (v: string) => void;
 }) {
+  // The text being typed: a value read back as a number loses the zero of "1.0".
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <div className="squisq-block-props-numfield">
       <input
@@ -278,32 +278,44 @@ function NumberField({
         step="0.1"
         className="squisq-block-props-input"
         placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        value={draft ?? value}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          onChange(e.target.value);
+        }}
+        onBlur={() => setDraft(null)}
         aria-label={ariaLabel}
       />
-      <span className="squisq-block-props-unit">{unit}</span>
+      <span className="squisq-block-props-unit">sec</span>
     </div>
   );
 }
 
-/** Place the panel below the badge, flipping above / clamping to the viewport. */
+/** Set (or, for an empty value, remove) one param of a `{[…]}` annotation, in its place. */
+function setTemplateParam(params: string | null, key: string, value: string): string | null {
+  const tokens = tokenizeAttrTokens(params ?? '');
+  const at = tokens.findIndex((token) => splitKeyValueToken(token)?.key === key);
+  const written = value.trim() ? [`${key}=${quoteAttrValue(value.trim())}`] : [];
+  if (at < 0) tokens.push(...written);
+  else tokens.splice(at, 1, ...written);
+  return tokens.join(' ') || null;
+}
+
+/** Place the panel on the side of the badge that holds it, or else scroll it on the roomier side. */
 function computeStyle(rect: DOMRect, element?: HTMLElement | null): React.CSSProperties {
   const panel = element?.getBoundingClientRect();
   const width = panel?.width ?? 280;
-  const height = panel?.height ?? 160;
+  // The scroll height is the full content; the box can already be capped.
+  const height = element ? element.scrollHeight + 2 : 160;
   const margin = 8;
   const gap = 6;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
-  const spaceBelow = vh - rect.bottom - margin;
-  let top: number;
-  if (height + gap <= spaceBelow || rect.top - margin < height + gap) {
-    top = rect.bottom + gap;
-  } else {
-    top = rect.top - height - gap;
-  }
+  const below = vh - rect.bottom - gap - margin;
+  const above = rect.top - gap - margin;
+  const room = height <= below || below >= above ? below : above;
+  const top = room === below ? rect.bottom + gap : rect.top - gap - Math.min(height, above);
   const maxLeft = Math.max(margin, vw - width - margin);
   const left = Math.min(Math.max(margin, rect.left), maxLeft);
 
@@ -311,7 +323,10 @@ function computeStyle(rect: DOMRect, element?: HTMLElement | null): React.CSSPro
     position: 'fixed',
     top,
     left,
-    maxHeight: `${vh - 2 * margin}px`,
+    maxHeight: room,
+    overflowY: 'auto',
+    // The stylesheet's width leaves out padding, which the cap must include.
+    ...(panel?.width ? { width, boxSizing: 'border-box' } : {}),
     zIndex: 9999,
   };
 }

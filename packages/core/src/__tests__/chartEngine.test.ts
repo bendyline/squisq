@@ -9,17 +9,10 @@ import {
   isNumericColumn,
   resolveColumnRef,
   buildChartData,
-  niceTicks,
-  formatChartValue,
-  formatChartDataValue,
-  arcPath,
-  pointOnCircle,
-  polylinePath,
-  areaPath,
-  stackSeries,
-  layoutLegend,
-  categoryLabelStep,
-} from '../doc/templates/chart/index.js';
+} from '../doc/templates/chart/parse.js';
+import { niceTicks, formatChartValue, formatChartDataValue } from '../doc/templates/chart/scale.js';
+import { arcPath, pointOnCircle, polylinePath, areaPath } from '../doc/templates/chart/geometry.js';
+import { stackSeries, layoutLegend, categoryLabelStep } from '../doc/templates/chart/layout.js';
 
 describe('parseCellNumber', () => {
   it('parses plain numbers', () => {
@@ -29,6 +22,11 @@ describe('parseCellNumber', () => {
     expect(parseCellNumber('+12')).toBe(12);
     expect(parseCellNumber('.5')).toBe(0.5);
     expect(parseCellNumber('1e3')).toBe(1000);
+  });
+
+  it('reads digits grouped with any space people print', () => {
+    for (const space of [' ', '\u00a0', '\u2009', '\u202f'])
+      expect(parseCellNumber(`1${space}234${space}567.5`)).toBe(1234567.5);
   });
 
   it('strips currency symbols, commas, and percent signs', () => {
@@ -265,6 +263,14 @@ describe('formatChartValue', () => {
     expect(formatChartValue(999_000_000)).toBe('999M');
   });
 
+  it('takes the unit that the rounded number reaches', () => {
+    expect(formatChartValue(999_499)).toBe('999K');
+    expect(formatChartValue(999_999)).toBe('1M');
+    expect(formatChartValue(-999_960_000)).toBe('-1B');
+    expect(formatChartValue(999.999, '$K')).toBe('$1M');
+    expect(formatChartDataValue(999_700)).toBe('1M');
+  });
+
   it('writes a currency before the number and a percent sign after it', () => {
     expect(formatChartValue(4_200, '$')).toBe('$4.2K');
     expect(formatChartValue(-1_200, '€')).toBe('-€1.2K');
@@ -291,6 +297,9 @@ describe('formatChartDataValue', () => {
     expect(formatChartDataValue(2_050)).toBe('2,050');
     expect(formatChartDataValue(-1_200, 'm')).toBe('-1,200 m');
     expect(formatChartDataValue(12.5)).toBe('12.5');
+    expect(formatChartDataValue(0.456)).toBe('0.46');
+    expect(formatChartDataValue(0.002)).toBe('0.002');
+    expect(formatChartDataValue(-0.0123, '%')).toBe('-0.012%');
     expect(formatChartDataValue(25_000)).toBe('25K');
     expect(formatChartDataValue(1_500_000)).toBe('1.5M');
     expect(formatChartDataValue(Number.NaN)).toBe('—');
@@ -384,9 +393,6 @@ describe('legend + label density', () => {
     expect(legend.items).toHaveLength(4);
     expect(legend.rows).toBeGreaterThan(1);
     expect(legend.items.map((i) => i.index)).toEqual([0, 1, 2, 3]);
-    for (const item of legend.items) {
-      expect(item.x).toBeGreaterThanOrEqual(0);
-    }
   });
 
   it('skips category labels when they would collide', () => {

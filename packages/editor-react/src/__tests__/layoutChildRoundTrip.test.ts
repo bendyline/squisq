@@ -42,6 +42,7 @@ describe('Layout child sub-block round-trip', () => {
       ['### {#text-1} {[text x=0 y=0]}', '', 'Hello **world**', '', '- a', '- b'].join('\n'),
     );
     // Heading is empty; the body is its own paragraph + list.
+    expect(html).toMatch(/<h3[^>]*><\/h3>/);
     expect(html).toContain('<strong>world</strong>');
     expect(html).toContain('<ul>');
     expect(html).toContain('<li>');
@@ -63,8 +64,6 @@ describe('Layout child sub-block round-trip', () => {
     expect(back).toContain('Welcome to the **bold** layout');
     expect(back).toContain('- first point');
     expect(back).toContain('- second point');
-    // No base64 layers blob anywhere — the whole point of the change.
-    expect(back).not.toContain('layers=');
     // Stable: a second pass reproduces the first exactly.
     expect(tiptapToMarkdown(markdownToTiptap(back))).toBe(back);
   });

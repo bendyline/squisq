@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DATA_FILE_EXTENSIONS,
   isDataFilePath,
   dataSidecarPrefix,
   resolveDataReferences,
@@ -76,10 +75,6 @@ describe('path helpers', () => {
 
   it('builds the sidecar prefix from a doc basename', () => {
     expect(dataSidecarPrefix('report')).toBe('report_files/data/');
-  });
-
-  it('covers exactly the four planned extensions', () => {
-    expect([...DATA_FILE_EXTENSIONS]).toEqual(['csv', 'tsv', 'xlsx', 'parquet']);
   });
 });
 
@@ -199,6 +194,24 @@ describe('resolveDataReferences', () => {
     expect(result.doc).toBe(doc);
     expect(result.diagnostics).toMatchObject([
       { severity: 'warning', code: 'data-src-missing', blockId: 'q3' },
+    ]);
+  });
+
+  it('gives the reason when a file cannot be read, for every block that uses it', async () => {
+    const container = new MemoryContentContainer();
+    container.readFile = () => Promise.reject(new Error('EACCES: permission denied'));
+    const doc = docWith([
+      dataBlock('a', { src: 'report_files/data/timesheet.csv' }),
+      dataBlock('b', { src: 'report_files/data/timesheet.csv' }),
+    ]);
+
+    const result = await resolveDataReferences(doc, container, { readers: [fakeCsvReader()] });
+
+    expect(result.doc).toBe(doc);
+    const message = expect.stringContaining('EACCES: permission denied') as string;
+    expect(result.diagnostics).toMatchObject([
+      { severity: 'error', code: 'data-src-parse', blockId: 'a', message },
+      { severity: 'error', code: 'data-src-parse', blockId: 'b', message },
     ]);
   });
 

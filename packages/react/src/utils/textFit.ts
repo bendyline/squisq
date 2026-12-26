@@ -1,3 +1,30 @@
+/** On text whose number is still counting: the lines it will read at the end. */
+export const FINAL_TEXT_ATTRIBUTE = 'data-squisq-final-text';
+
+/**
+ * Run `measure` with every counting number under `root` at its final text, so
+ * its size is chosen once rather than from the digits of the moment. The text
+ * is put back before anything is painted.
+ */
+export function withFinalText<T>(root: Element, measure: () => T): T {
+  const swapped: [Text, string][] = [];
+  const selector = `[${FINAL_TEXT_ATTRIBUTE}]`;
+  for (const text of [root, ...root.querySelectorAll(selector)]) {
+    const lines = text.getAttribute(FINAL_TEXT_ATTRIBUTE)?.split('\n') ?? [];
+    lines.forEach((line, i) => {
+      const node = text.children[i]?.firstChild;
+      if (!(node instanceof Text)) return;
+      swapped.push([node, node.data]);
+      node.data = line || '\u00A0';
+    });
+  }
+  try {
+    return measure();
+  } finally {
+    for (const [node, data] of swapped) node.data = data;
+  }
+}
+
 /**
  * Smallest shared scale the fit pass may shrink a slide's text to. Past it the
  * text is too small to read, and the slide keeps its authored size instead.

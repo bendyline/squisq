@@ -8,9 +8,8 @@
  * plus the original parsed `string[][]` — unedited cells re-serialize from
  * the parse product, never from typed columns, so untouched values have no
  * float-rendering drift. XLSX resolves the heading's `sheet`/`anchor`
- * region (the summary card used to ignore those), keeps typed cell values,
- * and carries the address map + per-cell formula/date locks the in-place
- * patch save needs; parquet stays read-only.
+ * region, keeps typed cell values, and carries the address map + per-cell
+ * formula/date locks the in-place patch save needs; parquet stays read-only.
  */
 
 import type { IngestCell, IngestTable } from '@bendyline/squisq-grid-react';
@@ -35,16 +34,17 @@ export interface XlsxSourceMeta {
   hasHeader: boolean;
   /**
    * Body cells (`"row:col"`, body coordinates) locked WITHOUT a calculation
-   * engine: formula cells + date-styled cells. With an engine session,
-   * formula cells unlock and only `dateLocked` + `masterLocked` remain.
+   * engine: formula cells, array ranges + date-styled cells. With an engine
+   * session, only `dateLocked` + `masterLocked` remain.
    */
   locked: ReadonlySet<string>;
-  /** Date-styled body cells — locked in every mode this milestone. */
+  /** Date-styled body cells — locked in every mode. */
   dateLocked: ReadonlySet<string>;
   /**
    * Shared-formula MASTERS — locked even with an engine, because the
    * in-place patcher refuses to replace them (their followers' `si` would
-   * dangle). Followers edit freely (they simply leave the group).
+   * dangle). Followers edit freely (they simply leave the group). The cells of
+   * an array formula or a data table are in here for the same reason.
    */
   masterLocked: ReadonlySet<string>;
   /** Body-cell formulas (no leading `=`), for display + engine seeding. */
@@ -66,7 +66,7 @@ export interface IngestedSidecar {
 
 /** Tooltip shown on locked XLSX cells. */
 export const XLSX_LOCKED_REASON =
-  'Formula and date cells become editable with the calculation engine (Phase 3)';
+  'Cells with a date or a formula, array formulas and data tables included, can’t be edited here';
 
 const PARQUET_READONLY_REASON = 'Parquet sidecars are read-only';
 
@@ -167,6 +167,10 @@ export async function ingestSidecarBytes(
           if (raw.kind === 'date') dateLocked.add(key);
           if (raw.formula !== undefined) formulas.set(key, raw.formula);
           if (raw.sharedFormulaRole === 'master') masterLocked.add(key);
+          if (raw.inArrayRange) {
+            locked.add(key);
+            masterLocked.add(key);
+          }
         }
       }
       xlsxMeta = {

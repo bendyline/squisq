@@ -89,7 +89,7 @@ const LOUDNESS_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
 
 const PREVIEW_SECONDS = 10;
 
-/** Duration of a media URL from its metadata, when the container reports one. */
+/** Duration of a media URL, once the browser knows it. */
 function useMediaDuration(url: string): number | null {
   const [duration, setDuration] = useState<number | null>(null);
   useEffect(() => {
@@ -97,11 +97,17 @@ function useMediaDuration(url: string): number | null {
     if (!url || typeof Audio === 'undefined') return;
     const probe = new Audio();
     probe.preload = 'metadata';
-    const onMeta = () => setDuration(Number.isFinite(probe.duration) ? probe.duration : null);
+    const onMeta = () => {
+      if (Number.isFinite(probe.duration)) setDuration(probe.duration);
+      // Recorded clips carry no length; the browser finds it by seeking to the end.
+      else if (probe.duration === Infinity) probe.currentTime = 1e101;
+    };
     probe.addEventListener('loadedmetadata', onMeta);
+    probe.addEventListener('durationchange', onMeta);
     probe.src = url;
     return () => {
       probe.removeEventListener('loadedmetadata', onMeta);
+      probe.removeEventListener('durationchange', onMeta);
       probe.removeAttribute('src');
       probe.load();
     };
@@ -330,7 +336,7 @@ export function MediaEditAudioSection({
       </ul>
 
       <div className="squisq-media-edit-preview" aria-label="Preview">
-        {duration != null && windowMax > windowMin && (
+        {windowMax > windowMin && (
           <label className="squisq-media-edit-preview__from">
             <span>Preview from {previewFrom.toFixed(0)} s</span>
             <input

@@ -57,14 +57,6 @@ describe('buildJsonFormTokens', () => {
     expect(tokens['--squisq-json-bg']).toBe(DEFAULT_THEME.colors.background);
     expect(tokens['--squisq-json-radius']).toBe(`${DEFAULT_THEME.style.borderRadius ?? 8}px`);
   });
-
-  it('is pure — no window/matchMedia access required', () => {
-    // Runs fine even if window is momentarily undefined-like; the function
-    // never touches globals.
-    expect(() =>
-      buildJsonFormTokens(DEFAULT_THEME, DARK_SURFACE, { prefix: '--squisq-json' }),
-    ).not.toThrow();
-  });
 });
 
 describe('resolveJsonFormTheme', () => {

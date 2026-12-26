@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Doc } from '@bendyline/squisq/schemas';
 import { resolveTheme } from '@bendyline/squisq/schemas';
+import { isResourceUrlAllowed } from '@bendyline/squisq/markdown';
 import { generateRenderHtml } from '../renderHtml.js';
 
 function minimalDoc(): Doc {
@@ -77,6 +78,25 @@ describe('generateRenderHtml', () => {
     expect(html).toContain('hero.png');
   });
 
+  it.each([
+    ['clip.mov', 'video/mp4'],
+    ['clip.M4V', 'video/mp4'],
+    ['clip.ogv', 'video/ogg'],
+    ['song.m4a', 'audio/mp4'],
+    ['song.aac', 'audio/aac'],
+    ['song.flac', 'audio/flac'],
+    ['song.opus', 'audio/ogg'],
+    ['song.oga', 'audio/ogg'],
+    ['clip.mp4#t=2', 'video/mp4'],
+    ['clip.webm?v=2.1', 'video/webm'],
+  ])('embeds %s under a media type the player accepts', (path, mimeType) => {
+    const images = new Map([[path, new Uint8Array([1, 2, 3]).buffer]]);
+    const html = generateRenderHtml(minimalDoc(), { playerScript: PLAYER_STUB, images });
+    const dataUrl = html.match(/data:[^"\\]+/)?.[0] ?? '';
+    expect(dataUrl).toBe(`data:${mimeType};base64,AQID`);
+    expect(isResourceUrlAllowed(dataUrl)).toBe(true);
+  });
+
   // The encoder builds the binary string in 32 KiB chunks rather than one byte
   // at a time (per-byte rope allocation was ~6-9x slower at 8-32 MB). Chunking
   // must not corrupt bytes at a chunk boundary or drop a partial final chunk.
@@ -103,12 +123,23 @@ describe('generateRenderHtml', () => {
     expect(html).toContain('var audio = null;');
   });
 
+  it('runs its last script when the text mentions a comment and a script', () => {
+    const doc = minimalDoc();
+    doc.frontmatter = { title: 'Open <!-- and then <script> it' };
+    const html = generateRenderHtml(doc, { playerScript: PLAYER_STUB });
+    // Inside a script element, `<!--` and then `<script` hides the closing tag.
+    expect(html).not.toMatch(/<!--/);
+    expect(html.match(/<script/g)).toHaveLength(html.match(/<\/script>/g)!.length);
+    const literal = /var doc = JSON\.parse\((".*")\);/.exec(html)![1];
+    expect(JSON.parse(JSON.parse(literal) as string)).toEqual(doc);
+  });
+
   it('neutralizes embedded </script> sequences in the player bundle', () => {
     const malicious = 'console.log("</script><script>alert(1)</script>");';
     const html = generateRenderHtml(minimalDoc(), { playerScript: malicious });
     // The raw closing tag must not appear verbatim inside the inlined script.
     expect(html).not.toContain('</script><script>alert(1)');
-    expect(html).toContain('<\\/script>');
+    expect(html).toContain('\\u003c/script>');
   });
 
   it('includes the caption style only when requested', () => {

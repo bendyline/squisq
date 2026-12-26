@@ -51,9 +51,8 @@ On a portrait stage the words sit above the evidence.
 
 The installer checks your version, fetches the packages and runs the setup script.
 
-    npm create squisq@latest my-deck
-    cd my-deck
-    npm run dev
+    npm install -g @bendyline/squisq-cli
+    squisq doctor
 ```
 
 ### A quotation, on the left

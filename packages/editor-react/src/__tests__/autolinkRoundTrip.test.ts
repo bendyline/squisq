@@ -5,15 +5,9 @@ import { MarkdownEscape } from '../MarkdownEscape';
 import { LinkWithTitle } from '../WysiwygEditor';
 import { buildSceneTextExtensions } from '../scene/text/sceneTiptap';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
+import { throughEditor } from './testEditors';
 
 const WRITE_VIEW: Extensions = [StarterKit, MarkdownEscape, LinkWithTitle];
-
-function throughEditor(md: string, extensions: Extensions = WRITE_VIEW): string {
-  const editor = new Editor({ extensions, content: markdownToTiptap(md) });
-  const out = tiptapToMarkdown(editor.getHTML());
-  editor.destroy();
-  return out;
-}
 
 function linksIn(md: string): Array<{ href: string | null; text: string }> {
   const editor = new Editor({ extensions: WRITE_VIEW, content: markdownToTiptap(md) });
@@ -48,7 +42,7 @@ describe('autolinks in the Write view', () => {
     'path https://x.test/\\_next/ end',
     '[https://x.test](https://x.test)',
   ])('writes %j back exactly as it was', (md) => {
-    expect(throughEditor(md)).toBe(`${md}\n`);
+    expect(throughEditor(md, WRITE_VIEW)).toBe(`${md}\n`);
   });
 
   it('keeps the form in the canvas text editor too', () => {

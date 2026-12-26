@@ -1,5 +1,4 @@
-/** Uses the same narrated-segment extractor/template selection as Qualla.
- * Canonical source passages provide the anchors; the visual suggestions are
+/** Canonical source passages provide the anchors; the visual suggestions are
  * deliberately separate from the text that the person hears.
  */
 import {
@@ -20,6 +19,7 @@ import {
   keySentences,
   sectionSlideCount,
   standsAlone,
+  type KeySentence as Sentence,
   type KeySentenceContext,
   type SlideStart,
 } from './keyPoints.js';
@@ -33,6 +33,7 @@ import { conceptTemplate } from './conceptReveal.js';
 import { shapeIsStated } from '../recommend/listShape.js';
 import { flattenRenderableBlocks } from '../doc/markdownToDoc.js';
 import { realChildren } from '../doc/accessoryBlocks.js';
+import { isUntouchedScenePlaceholder } from '../doc/scenePlaceholders.js';
 import { isFeatureBlockTemplate, resolveTemplateName } from '../doc/templates/templateNames.js';
 import {
   collectPresentationMedia,
@@ -60,7 +61,7 @@ const SENTENCE_END = /[.!?][”"')\]]?$/u;
 /**
  * A word whose full stop does not end a sentence: an initial ("John F.
  * Kennedy"), a title ("Dr."), or a common abbreviation ("U.S.", "e.g.").
- * Splitting there cut a headline or a point off mid-name.
+ * Splitting there would cut a headline or a point off mid-name.
  */
 const ABBREVIATION =
   /(?:^|[\s(“"‘'])(?:\p{Lu}|(?:\p{Lu}\.)+\p{Lu}|Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Jr|St|Mt|Ft|Gen|Col|Lt|Capt|Sgt|Cmdr|Adm|Gov|Sen|Rep|Rev|Hon|vs|etc|e\.g|i\.e|cf|ca|approx|est|No|Fig|Inc|Ltd|Co|Corp)\.$/u;
@@ -115,11 +116,6 @@ function labelledPoint(
     );
   }
   return word(sentence);
-}
-interface Sentence {
-  text: string;
-  start: number;
-  end: number;
 }
 /** Shorten display text at a word boundary, marking the cut. */
 function clip(text: string, words: number, characters: number): string {
@@ -495,21 +491,16 @@ function tooManySlides(doc: Doc, hints: PresentationHints, slides: number): stri
   }`;
 }
 /**
- * The author's wording for a section's opening slide: its keyless summary —
- * which stays when the section's text changes — or, from a legacy design,
- * wording saved while the section still reads `sectionText`.
+ * Whether the author worded a section's opening slide: with its keyless
+ * summary — which stays when the section's text changes — or, in a legacy
+ * design, with wording saved while the section still reads `sectionText`.
  */
-function openingWording(
-  hint: PresentationBlockHint | undefined,
-  sectionText: string,
-): { headline?: string; points?: string[] } | undefined {
+function openingIsWorded(hint: PresentationBlockHint | undefined, sectionText: string): boolean {
   const keyless = hint?.slides?.find((slide) => slide.passage === undefined && !slide.origin);
-  if (keyless && (keyless.headline !== undefined || keyless.points !== undefined))
-    return {
-      ...(keyless.headline !== undefined ? { headline: keyless.headline } : {}),
-      ...(keyless.points !== undefined ? { points: keyless.points } : {}),
-    };
-  return hint?.wording?.source === sectionText ? hint.wording : undefined;
+  return (
+    (keyless && (keyless.headline !== undefined || keyless.points !== undefined)) ||
+    hint?.wording?.source === sectionText
+  );
 }
 /** A section of the document as slide summaries are matched within it. */
 export interface PresentationDesignSection {
@@ -679,7 +670,7 @@ function designSections(
  * asked to be shown on the slide before it but cannot be carried there is
  * planned again as authored, until every remaining one is carried.
  */
-function planPresentation(doc: Doc, hints: PresentationHints): PresentationPlanReport {
+export function planPresentation(doc: Doc, hints: PresentationHints): PresentationPlanReport {
   const refused = new Map<string, PresentationRollupProblem>();
   for (;;) {
     const attempt = planOnce(doc, hints, refused);
@@ -707,6 +698,14 @@ function planOnce(
     throw new Error(
       'This document is too long for one presentation. Split it into shorter documents.',
     );
+  const blocksById = new Map(flattenRenderableBlocks(doc.blocks).map((block) => [block.id, block]));
+  // A drawing or layout still as Insert left it has nothing to show.
+  const isPlaceholder = ({ blockId }: { blockId: string }) => {
+    const block = blocksById.get(blockId);
+    return !!block && isUntouchedScenePlaceholder(block);
+  };
+  const sections = script.blocks.filter((block) => !isPlaceholder(block));
+  if (!sections.length) throw new Error('Add some text before making a presentation.');
   // A section whose body is a list already drawn as what it is a picture of
   // (a process, a cycle, key numbers: an author's tag, or a list whose shape
   // is clear) keeps that drawing. Dealt into summary cards it would lose the
@@ -715,8 +714,7 @@ function planOnce(
   //
   // So does a section someone drew: a drawing or a layout, shapes placed on
   // the slide, which is what Illustrate inserts. Only its heading is narrated,
-  // so summarized it was an empty section break and its picture was in no
-  // slide at all.
+  // so summarized it would be an empty break with its picture in no slide.
   const drawnLists = new Set(
     flattenRenderableBlocks(doc.blocks)
       .filter(
@@ -733,12 +731,11 @@ function planOnce(
   // Sections shown on the slide of the section before them: a block that
   // draws a picture, after a section that makes slides of its own. Decided
   // before anything else, since it decides which section owns what.
-  const blocksById = new Map(flattenRenderableBlocks(doc.blocks).map((block) => [block.id, block]));
   const hintOf = (blockId: string) => hints.blocks.find((item) => item.blockId === blockId);
   const rollupOwners = new Map<string, string>();
   const rollups: PresentationRollup[] = [];
   let previous: { blockId: string; authored: boolean } | undefined;
-  for (const block of script.blocks) {
+  for (const block of sections) {
     const hint = hintOf(block.blockId);
     if (hint?.layout === FEATURE_PRESENTATION_LAYOUT) {
       const problem: PresentationRollupProblem | undefined =
@@ -770,7 +767,7 @@ function planOnce(
       authored:
         hint?.layout === AUTHORED_PRESENTATION_LAYOUT ||
         (hint?.layout === undefined &&
-          !openingWording(hint, source) &&
+          !openingIsWorded(hint, source) &&
           drawnLists.has(block.blockId)),
     };
   }
@@ -779,7 +776,7 @@ function planOnce(
   // it (or the nearest narrated section before it).
   const sectionMedia = collectPresentationMedia(
     doc,
-    script.blocks.map((block) => block.blockId),
+    sections.map((block) => block.blockId),
     new Set(rollupOwners.keys()),
   );
   const refusals = new Map<string, PresentationRollupProblem>();
@@ -808,11 +805,11 @@ function planOnce(
     keypoints: Infinity,
     section: Infinity,
   }[hints.density];
-  for (const block of script.blocks) {
+  for (const block of sections) {
     const source = script.sourceText.slice(block.charStart, block.charEnd);
     const words = [...source.matchAll(/\S+/gu)];
     const hint = hints.blocks.find((item) => item.blockId === block.blockId);
-    const wording = openingWording(hint, source);
+    const worded = openingIsWorded(hint, source);
     const inbetweens = !perSection && (hint?.inbetweens ?? hints.inbetweens);
     const heading = block.heading?.trim();
     const headingEnd = block.charStart + (heading?.length ?? 0);
@@ -839,7 +836,7 @@ function planOnce(
     if (
       hint?.layout === AUTHORED_PRESENTATION_LAYOUT ||
       hint?.layout === FEATURE_PRESENTATION_LAYOUT ||
-      (hint?.layout === undefined && !wording && drawnLists.has(block.blockId))
+      (hint?.layout === undefined && !worded && drawnLists.has(block.blockId))
     ) {
       if (!words.length) continue;
       const start = block.charStart + words[0]!.index;
@@ -988,12 +985,13 @@ function planOnce(
         sectionTitled = true;
       }
     }
-    // A section's images go on its closing slides, never on the deck's opening title.
+    // A section's images go on its closing slides in source order, never on the deck's
+    // opening title.
     const images = media.filter((item): item is PresentationNodeMediaItem => item.kind === 'image');
     const opensDeck = beats.length === 0;
+    const pictured = Math.min(images.length, chunks.length - (opensDeck ? 1 : 0));
     for (const [chunk, [first, last]] of chunks.entries()) {
-      const fromEnd = chunks.length - 1 - chunk;
-      const picture = opensDeck && chunk === 0 ? undefined : images[fromEnd];
+      const picture = images[pictured - chunks.length + chunk];
       const start = block.charStart + words[first]!.index;
       const end = block.charStart + words[last - 1]!.index + words[last - 1]![0].length;
       const passage = script.sourceText.slice(start, end);
@@ -1058,7 +1056,9 @@ function planOnce(
           );
         const before = lead
           ? undefined
-          : sentencesIn(script.sourceText, headingEnd, start).filter(isProse).pop();
+          : sentencesIn(script.sourceText, headingEnd, start)
+              .filter((sentence) => isProse(sentence) && !inFeature(sentence.start, sentence.end))
+              .pop();
         const from = lead ?? (before && titlesWhole(before.text) ? before : undefined);
         // Just after a title slide the heading again would only repeat it, so
         // a sentence shortened to a headline sets the slide up instead; where
@@ -1419,6 +1419,8 @@ function planOnce(
     );
   const hintFor = (beat: PresentationBeat) =>
     hints.blocks.find((item) => item.blockId === sectionOf(beat)?.blockId);
+  /** Slides whose own summary chose their layout. */
+  const laidOut = new Set<string>();
   /** Slides whose points the author typed (never shortened) or an AI suggested. */
   const worded = new Set<string>();
   const suggested = new Set<string>();
@@ -1497,6 +1499,7 @@ function planOnce(
       const layout = 'layout' in wording ? wording.layout : undefined;
       if (layout && (layout !== 'image' || beat.imageSrc)) {
         beat.layout = layout;
+        laidOut.add(beat.id);
         Object.assign(beat, presentationBeatExtras(layout, wording));
       }
     }
@@ -1594,14 +1597,14 @@ function planOnce(
     let shared = items;
     if (countedSections.has(block.blockId)) {
       shared = [];
-      let pictures = 0;
+      let pictures = items.filter((item) => item.kind === 'image').length;
       for (const item of items) {
         const at = spokenFeatures.get(item.ref);
         const slot =
           at !== undefined
             ? ([...slots].reverse().find((beat) => beat.sourceStart <= at) ?? slots[0]!)
             : item.kind === 'image'
-              ? slots[Math.max(0, slots.length - 1 - pictures++)]!
+              ? slots[Math.max(0, slots.length - pictures--)]!
               : undefined;
         if (!slot || !carry(slot, item.ref)) shared.push(item);
       }
@@ -1644,7 +1647,7 @@ function planOnce(
     if (!beat.media) continue;
     // The points of a drawn layout are the parts of one picture, not words
     // beside a feature: a process cut to two stages is a different process,
-    // and a timeline cut to two dates ends early (2026-11-12). A table takes
+    // and a timeline cut to two dates ends early. A table takes
     // the slide's width, so beside one every layout is words above it.
     const drawn =
       !!conceptTemplate(beat.layout) &&
@@ -1656,8 +1659,10 @@ function planOnce(
       beat.points = suggested.has(beat.id) ? points : points.map(featurePointText);
     }
     // A steps diagram leaves a feature only a small inset, while the text
-    // layouts pair them side by side; an explicit section choice stands.
-    if (beat.layout === 'steps' && hintFor(beat)?.layout !== 'steps') beat.layout = 'list';
+    // layouts pair them side by side; an author's choice, for the section or
+    // the slide, stands.
+    if (beat.layout === 'steps' && hintFor(beat)?.layout !== 'steps' && !laidOut.has(beat.id))
+      beat.layout = 'list';
     const passage = script.sourceText.slice(beat.sourceStart, beat.sourceEnd);
     if (
       !presentationLayoutFits(
@@ -1687,6 +1692,19 @@ function planOnce(
         (item) => item.sourceStart >= section.charStart && item.sourceStart < section.charEnd,
       );
     if (beat) rollup.beatId = beat.id;
+  }
+  // A plan accounts for all of the text, so a placeholder's title is in it, hidden.
+  for (const block of script.blocks.filter(isPlaceholder)) {
+    const next = beats.findIndex((beat) => beat.sourceStart >= block.charEnd);
+    beats.splice(next < 0 ? beats.length : next, 0, {
+      id: `beat-${beats.length + 1}`,
+      sourceStart: block.charStart,
+      sourceEnd: block.charEnd,
+      layout: 'divider',
+      headline: headlineText(block.heading!),
+      points: [],
+      hidden: true,
+    });
   }
   return {
     plan: {

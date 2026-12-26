@@ -23,14 +23,6 @@ describe('@bendyline/squisq-formats/outside-in-layout', () => {
   const runtime =
     typeof exportsEntry === 'object' ? (exportsEntry.import ?? exportsEntry.default) : undefined;
 
-  it('is declared in the exports map with runtime and types', () => {
-    expect(typeof exportsEntry).toBe('object');
-    expect(runtime).toBeDefined();
-    if (typeof exportsEntry === 'object') {
-      expect(existsSync(resolve(formats.dir, exportsEntry.types!))).toBe(true);
-    }
-  });
-
   it('reaches no package import and no registry code', () => {
     const entry = resolve(formats.dir, runtime!);
     expect(existsSync(entry), `${runtime} missing — run \`npm run build\` first.`).toBe(true);

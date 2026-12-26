@@ -198,6 +198,13 @@ describe('alignTranscript', () => {
       ...segments.slice().reverse(),
       { text: '[BLANK_AUDIO]', startSec: 70, endSec: 75 },
       { text: '(music)', startSec: 75, endSec: 78, words: heardWords('(music)', 75, 1) },
+      { text: '(upbeat music) [ Silence ]', startSec: 78, endSec: 79 },
+      {
+        text: '(upbeat music)',
+        startSec: 79,
+        endSec: 80,
+        words: heardWords('(upbeat music)', 79, 0.5),
+      },
     ];
     const result = alignTranscript({ script, segments: noisy, durationSec: 80 });
     expect(result.matchedWords).toBe(result.spokenWords);

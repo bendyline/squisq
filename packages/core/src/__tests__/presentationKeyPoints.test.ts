@@ -20,6 +20,7 @@ import {
   parsePresentationHints,
   presentationPassageKey,
   presentationSections,
+  presentationSlideKey,
   withBlockHint,
   withSlideHint,
   type PresentationHints,
@@ -207,8 +208,23 @@ describe('a key point’s wording', () => {
     expect(keyPointText('In fact, a contract is enough for most tasks.')).toBe(
       'A contract is enough for most tasks.',
     );
+    expect(keyPointText('So the crews closed the road early.')).toBe(
+      'The crews closed the road early.',
+    );
     // Not a join: what is left would not stand alone.
     expect(keyPointText('So what?')).toBe('So what?');
+  });
+
+  it.each([
+    'In addition to the grant, the city paid for the road.',
+    'Instead of hiring a contractor, the team built it in house.',
+    'As a result of the storm, three roads closed.',
+    'After all the votes were counted, the hall was empty.',
+    'Still water runs deep in the lower valley.',
+    'So that everyone could cross, the crew built a bridge.',
+    'In short supply, the masks went to nurses first.',
+  ])('keeps an opening phrase that is not a join: %s', (sentence) => {
+    expect(keyPointText(sentence)).toBe(sentence);
   });
 
   it('cuts a long sentence at a clause that says something, and marks the cut', () => {
@@ -373,7 +389,13 @@ describe('a deck told as key points', () => {
     expect(counts.detailed!).toBeGreaterThan(counts.keypoints!);
     expect(counts.balanced!).toBeGreaterThan(counts.detailed!);
     expect(counts.concise!).toBeGreaterThanOrEqual(counts.balanced!);
-    // A hidden slide is not counted.
+    const hiding = withSlideHint(
+      defaultPresentationHints(),
+      presentationSections(doc)[0]!.blockId,
+      presentationSlideKey(createPresentationPlan(doc), 0),
+      { hidden: true },
+    );
+    expect(presentationSlideCounts(doc, hiding).keypoints).toBe(2);
     expect(presentationSlideCounts(parse(''))).toEqual({});
   });
 

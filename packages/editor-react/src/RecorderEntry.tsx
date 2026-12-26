@@ -1,6 +1,6 @@
 /**
- * RecorderEntry — toolbar slot that wires `RecorderPanel` from
- * `@bendyline/squisq-recorder-react` into the editor.
+ * RecorderEntry — wires `RecorderPanel` into the editor. It draws only the
+ * dialog: the Insert menu and the Attachments panel own the buttons.
  *
  * Reads `mediaProvider`, `workspaceContainer`, `activeView`,
  * `tiptapEditor`, and the markdown editing helpers from
@@ -21,8 +21,9 @@
  * misconfiguration, not a feature.
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { resolveThemeForDoc } from '@bendyline/squisq/doc';
+import { parsePandocAttrTokens, splitKeyValueToken } from '@bendyline/squisq/markdown';
 import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
 import { RecorderPanel } from './recorder/RecorderPanel.js';
 import type {
@@ -38,14 +39,25 @@ import {
 } from './recorder/documentNarrationInsertion.js';
 import { useEditorContext } from './EditorContext';
 import { usePreviewSettingsOptional } from './PreviewControls';
+import { splitHeadingLine } from './headingTemplateLine';
 import { markdownFencedCodeLineMask } from './markdownCodeFence';
+import { setHeadingLineParam } from './timelineSource';
+
+/** Whether a heading line already names a recording, in either trailing block. */
+function headingNamesAudio(line: string): boolean {
+  const parts = splitHeadingLine(line);
+  if (!parts) return false;
+  if (parts.params.some((token) => splitKeyValueToken(token)?.key === 'audio')) return true;
+  return (
+    parts.pandocInner !== null &&
+    parsePandocAttrTokens(parts.pandocInner).params?.audio !== undefined
+  );
+}
 
 /**
- * Insert a narration annotation `{[audio=filename]}` onto the heading
- * line currently above the cursor in the Monaco editor. Pure-text
- * insertion at the line's end keeps the markdown valid and matches the
- * shape `resolveAudioMapping()` reads. Returns true if a heading line
- * was found and updated.
+ * Set `audio=filename` in the `{[…]}` tag of the heading line currently above
+ * the cursor in the Monaco editor, the shape `resolveAudioMapping()` reads.
+ * Returns true if a heading line was found.
  */
 function annotateMonacoHeading(
   editor: NonNullable<ReturnType<typeof useEditorContext>['monacoEditor']>,
@@ -61,23 +73,19 @@ function annotateMonacoHeading(
     if (fencedLines[line - 1]) continue;
     const text = model.getLineContent(line);
     if (!/^#{1,6}\s/.test(text)) continue;
-    // Skip if the heading already has an audio annotation — don't
-    // stomp the user's existing wiring. Add a separate annotation in
-    // that case wouldn't help either (resolveAudioMapping reads only
-    // the first audio= entry).
-    if (/\{\[audio=/.test(text)) return true;
-    const trimmed = text.replace(/\s+$/, '');
-    const insertText = ` {[audio=${filename}]}`;
-    const column = trimmed.length + 1;
+    // The author's own choice of recording for this heading stays.
+    if (headingNamesAudio(text)) return true;
+    const next = setHeadingLineParam(text, 'audio', filename);
+    if (next === null) continue;
     editor.executeEdits('recorder-annotation', [
       {
         range: {
           startLineNumber: line,
-          startColumn: column,
+          startColumn: 1,
           endLineNumber: line,
-          endColumn: column,
+          endColumn: text.length + 1,
         },
-        text: insertText,
+        text: next,
       },
     ]);
     return true;
@@ -100,17 +108,11 @@ export type RecorderEntryMode = 'cursor' | 'document-narration';
 export interface RecorderEntryProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  showTrigger?: boolean;
   /** Insertion behaviour for a successful save. Defaults to `'cursor'`. */
   mode?: RecorderEntryMode;
 }
 
-export function RecorderEntry({
-  open,
-  onOpenChange,
-  showTrigger = true,
-  mode = 'cursor',
-}: RecorderEntryProps = {}) {
+export function RecorderEntry({ open, onOpenChange, mode = 'cursor' }: RecorderEntryProps = {}) {
   const {
     mediaProvider,
     workspaceContainer,
@@ -125,6 +127,10 @@ export function RecorderEntry({
     doc,
     allowNarrate,
   } = useEditorContext();
+
+  // A save finishes long after the click that started it; read the document then.
+  const markdownSourceRef = useRef(markdownSource);
+  markdownSourceRef.current = markdownSource;
 
   // Prefer the live preview theme (respects the theme dropdown + custom-theme
   // registry) when a PreviewSettingsProvider is in scope; hosts composing
@@ -148,6 +154,7 @@ export function RecorderEntry({
             mediaProvider,
             container: workspaceContainer ?? null,
             markdownSource,
+            getMarkdownSource: () => markdownSourceRef.current,
             setMarkdownSource,
             bumpMediaRevision,
           },
@@ -182,6 +189,7 @@ export function RecorderEntry({
   const handleSave = useCallback(
     (result: RecorderSaveResult) => {
       bumpMediaRevision();
+      const markdownSource = markdownSourceRef.current;
 
       // Document narration ignores the caret entirely — the take belongs at the
       // top of the first block regardless of which view is active, and every
@@ -255,7 +263,7 @@ export function RecorderEntry({
         return;
       }
       if (activeView === 'raw' && monacoEditor) {
-        insertAtCursor(videoTag);
+        insertAtCursor(`\n\n${videoTag}\n`);
         return;
       }
       setMarkdownSource(markdownSource ? `${markdownSource}\n\n${videoTag}` : videoTag);
@@ -267,7 +275,6 @@ export function RecorderEntry({
       tiptapEditor,
       insertAtCursor,
       bumpMediaRevision,
-      markdownSource,
       setMarkdownSource,
     ],
   );
@@ -282,14 +289,12 @@ export function RecorderEntry({
       narration={narration}
       slides={slides}
       onSave={handleSave}
-      className="squisq-toolbar-button"
       open={open}
       onOpenChange={onOpenChange}
-      showTrigger={showTrigger}
+      showTrigger={false}
       // A document narration is a talking head over the whole doc, so start
       // the dialog on the camera rather than the mic.
       initialMode={isDocumentNarration ? 'camera' : 'mic'}
-      tooltip={isDocumentNarration ? 'Record document narration' : 'Record media'}
       title={isDocumentNarration ? 'Record document narration' : 'Record media'}
     />
   );

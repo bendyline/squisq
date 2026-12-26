@@ -11,6 +11,8 @@ vi.mock('../utils/mapTileUtils', () => ({ composeMapImage }));
 
 import { MapLayer } from '../layers/MapLayer';
 
+const CENTER = { lat: 1, lng: 2 };
+
 function layer(
   markers: MapLayerSchema['content']['markers'],
   showAttribution = true,
@@ -20,7 +22,7 @@ function layer(
     type: 'map',
     position: { x: 0, y: 0, width: 100, height: 100 },
     content: {
-      center: { lat: 1, lng: 2 },
+      center: CENTER,
       zoom: 4,
       style: 'road',
       markers,
@@ -33,33 +35,26 @@ describe('MapLayer dependencies', () => {
   beforeEach(() => composeMapImage.mockClear());
 
   it('recomposes when markers or attribution change', async () => {
-    const firstMarkers = [{ lat: 1, lng: 2, label: 'A' }];
-    const { rerender } = render(
+    const map = (...args: Parameters<typeof layer>) => (
       <svg>
         <MapLayer
-          layer={layer(firstMarkers)}
+          layer={layer(...args)}
           basePath="."
           viewport={{ width: 100, height: 100 }}
           blockTime={0}
         />
-      </svg>,
+      </svg>
     );
+    const { rerender } = render(map([{ lat: 1, lng: 2, label: 'A' }]));
     await waitFor(() => expect(composeMapImage).toHaveBeenCalledTimes(1));
 
-    const secondMarkers = [{ lat: 3, lng: 4, label: 'B' }];
-    rerender(
-      <svg>
-        <MapLayer
-          layer={layer(secondMarkers, false)}
-          basePath="."
-          viewport={{ width: 100, height: 100 }}
-          blockTime={0}
-        />
-      </svg>,
-    );
+    const markers = [{ lat: 3, lng: 4, label: 'B' }];
+    rerender(map(markers));
     await waitFor(() => expect(composeMapImage).toHaveBeenCalledTimes(2));
+    rerender(map(markers, false));
+    await waitFor(() => expect(composeMapImage).toHaveBeenCalledTimes(3));
     expect(composeMapImage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ markers: secondMarkers, showAttribution: false }),
+      expect.objectContaining({ markers, showAttribution: false }),
     );
   });
 });
@@ -113,6 +108,25 @@ describe('MapLayer staticSrc', () => {
 
   const href = (c: HTMLElement) => c.querySelector('image')?.getAttribute('href');
 
+  it('replaces the notice of a map whose tiles did not load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    composeMapImage.mockRejectedValueOnce(new Error('offline'));
+    const map = (mapLayer: MapLayerSchema) => (
+      <svg>
+        <MapLayer
+          layer={mapLayer}
+          basePath="."
+          viewport={{ width: 100, height: 100 }}
+          blockTime={0}
+        />
+      </svg>
+    );
+    const { container, rerender } = render(map(layer(undefined)));
+    await waitFor(() => expect(container.textContent).toContain('Map failed to load'));
+    rerender(map(staticLayer('data:image/png;base64,abc')));
+    expect(href(container)).toBe('data:image/png;base64,abc');
+  });
+
   it('renders an allowed remote static image under the default policy', async () => {
     const { container } = renderStatic('https://cdn.example.test/map.png');
     await waitFor(() => expect(href(container)).toBe('https://cdn.example.test/map.png'));
@@ -138,6 +152,19 @@ describe('MapLayer staticSrc', () => {
 
     await waitFor(() => expect(href(container)).toBe('blob:resolved-images/map.png'));
     expect(provider.resolveUrl).toHaveBeenCalledWith('images/map.png');
+  });
+
+  it('says that the map is loading while the MediaProvider reads it', async () => {
+    let finish!: (url: string) => void;
+    const provider = {
+      resolveUrl: () => new Promise<string>((resolve) => (finish = resolve)),
+    } as unknown as MediaProvider;
+    const { container } = renderStatic('maps/a.png', { provider });
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(container.textContent).toContain('Loading map');
+    expect(container.textContent).not.toContain('failed');
+    finish('blob:map');
+    await waitFor(() => expect(href(container)).toBe('blob:map'));
   });
 
   it('does not basePath-prefix a data URI', async () => {

@@ -37,7 +37,6 @@ export function AddBin({ activeToolId, onActivate, canAddMedia, onAddMediaFiles 
     <aside className="squisq-template-designer-palette" aria-label="Add to layout">
       <h3 className="squisq-template-designer-palette-title">Add</h3>
 
-      {/* Placeholders — dynamic tokens substituted at render time. */}
       <div className="squisq-template-designer-palette-section">
         <div className="squisq-template-designer-palette-section-title">Placeholders</div>
         <div className="squisq-template-designer-palette-list">
@@ -65,7 +64,6 @@ export function AddBin({ activeToolId, onActivate, canAddMedia, onAddMediaFiles 
         </div>
       </div>
 
-      {/* Shapes — the standard shape library. */}
       <div className="squisq-template-designer-palette-section">
         <div className="squisq-template-designer-palette-section-title">Shapes</div>
         <div className="squisq-template-designer-palette-shapes">
@@ -92,7 +90,6 @@ export function AddBin({ activeToolId, onActivate, canAddMedia, onAddMediaFiles 
         </div>
       </div>
 
-      {/* Media — drop an image to pin a static background. */}
       <div className="squisq-template-designer-palette-section">
         <div className="squisq-template-designer-palette-section-title">Media</div>
         <p className="squisq-template-designer-palette-hint">

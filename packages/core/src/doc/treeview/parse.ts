@@ -17,9 +17,10 @@ import {
   isAsciiTreeChar,
   isUnicodeTreeChar,
 } from './chars.js';
+import { uniqueId } from '../uniqueId.js';
 import type { Tree, TreeNode } from './types.js';
 
-/** Internal per-line analysis fed to the reconstruction stack. */
+/** Whole-text counts the detector reads. */
 export interface TreeLineStats {
   /** Non-blank content lines. */
   contentLines: number;
@@ -27,10 +28,9 @@ export interface TreeLineStats {
   connectorLines: number;
   /** Lines that could not be analyzed as a node (loose text). */
   looseLines: number;
-  /** Distinct label-start columns observed (a hierarchy has ≥2). */
-  indentLevels: number;
 }
 
+/** Per-line analysis fed to the reconstruction stack. */
 interface AnalyzedLine {
   indent: number; // column where the label begins
   label: string;
@@ -51,9 +51,7 @@ export function parseTreeWithStats(text: string): { tree: Tree; stats: TreeLineS
     contentLines: 0,
     connectorLines: 0,
     looseLines: 0,
-    indentLevels: 0,
   };
-  const indentSet = new Set<number>();
 
   const analyzed: AnalyzedLine[] = [];
   for (const raw of rawLines) {
@@ -65,10 +63,8 @@ export function parseTreeWithStats(text: string): { tree: Tree; stats: TreeLineS
       continue;
     }
     if (a.hadConnector) stats.connectorLines++;
-    indentSet.add(a.indent);
     analyzed.push(a);
   }
-  stats.indentLevels = indentSet.size;
 
   // ---- Reconstruct the hierarchy via an indent stack --------------------
   const roots: TreeNode[] = [];
@@ -91,13 +87,10 @@ export function parseTreeWithStats(text: string): { tree: Tree; stats: TreeLineS
   }
 
   // ---- Post-pass: isDir + stable ids ------------------------------------
-  const usedIds = new Map<string, number>();
+  const usedIds = new Set<string>();
   const finalize = (node: TreeNode): void => {
     node.isDir = node.label.endsWith('/') || node.children.length > 0;
-    const base = slugify(stripTrailingSlash(node.label));
-    const count = usedIds.get(base) ?? 0;
-    usedIds.set(base, count + 1);
-    node.id = count === 0 ? base : `${base}-${count + 1}`;
+    node.id = uniqueId(slugify(stripTrailingSlash(node.label)), usedIds);
     for (const child of node.children) finalize(child);
   };
   for (const root of roots) finalize(root);
@@ -122,11 +115,15 @@ function analyzeLine(line: string): AnalyzedLine | null {
   const chars = Array.from(line);
   let i = 0;
   let hadConnector = false;
+  // Any whitespace indents: `tree` writes no-break spaces after its rails.
+  const skipSpaces = (): void => {
+    while (i < chars.length && /\s/u.test(chars[i])) i++;
+  };
 
   // Consume leading whitespace + vertical rails. A rail is a rail glyph NOT
   // immediately followed by a dash (which would make it an ASCII branch).
   for (;;) {
-    while (i < chars.length && (chars[i] === ' ' || chars[i] === '\t')) i++;
+    skipSpaces();
     const ch = chars[i];
     if (ch === undefined) return null; // blank / rails-only
     if (isRailChar(ch) && !isDashChar(chars[i + 1] ?? '')) {
@@ -139,40 +136,29 @@ function analyzeLine(line: string): AnalyzedLine | null {
   // Optional branch: a Unicode tee/elbow + dashes, or ASCII `|`/`` ` ``/`+`
   // + dashes. The label follows (after any trailing spaces).
   const ch = chars[i];
-  if (ch !== undefined) {
-    if (isBranchTee(ch) || isBranchElbow(ch)) {
-      i++;
-      while (i < chars.length && (isDashChar(chars[i]) || isRailChar(chars[i]))) i++;
-      hadConnector = true;
-    } else if ((ch === '|' || ch === '`' || ch === '+') && isDashChar(chars[i + 1] ?? '')) {
-      i++;
-      while (i < chars.length && isDashChar(chars[i])) i++;
-      hadConnector = true;
-    } else if ((ch === '-' || ch === '*' || ch === '+') && (chars[i + 1] ?? '') === ' ') {
-      // Markdown-style bullet (indent-based rendition).
-      i++;
-      hadConnector = false;
-    }
+  if (isBranchTee(ch) || isBranchElbow(ch)) {
+    i++;
+    while (i < chars.length && (isDashChar(chars[i]) || isRailChar(chars[i]))) i++;
+    hadConnector = true;
+  } else if ((ch === '|' || ch === '`' || ch === '+') && isDashChar(chars[i + 1] ?? '')) {
+    i++;
+    while (i < chars.length && isDashChar(chars[i])) i++;
+    hadConnector = true;
+  } else if ((ch === '-' || ch === '*' || ch === '+') && /\s/u.test(chars[i + 1] ?? '')) {
+    // Markdown-style bullet (indent-based rendition); not a connector, so a
+    // plain list is never detected as a tree.
+    i++;
   }
-  while (i < chars.length && (chars[i] === ' ' || chars[i] === '\t')) i++;
+  skipSpaces();
 
   const indent = i;
   let label = chars.slice(i).join('').replace(/\s+$/u, '');
   if (label.length === 0) return null;
 
-  // Trailing comment: `␣␣# …`, `␣␣<-- …`, or `␣␣// …`.
-  //
-  // The delimiter is a GAP (≥2 whitespace) before the marker, not merely a
-  // space. A single space cannot separate a comment, because a label is
-  // allowed to contain a marker: `release # notes` is one label, and under a
-  // one-space rule the renderer had no way to emit it — every round-trip
-  // silently amputated it into `release` + comment `notes`.
-  //
-  // The gap is the same disambiguator the diagram codec's side-label scan
-  // uses, and it costs nothing in practice: comment columns in real tree art
-  // are gap-aligned (`main.go       # entrypoint`). Render collapses
-  // whitespace runs inside a label, so a rendered label can never contain a
-  // gap and the delimiter stays unambiguous in both directions.
+  // Trailing comment: `␣␣# …`, `␣␣<-- …`, or `␣␣// …`. The delimiter is a gap
+  // of two or more whitespace characters, because a label may contain a marker:
+  // a one-space rule would split `release # notes` on every round trip. Render
+  // collapses whitespace runs, so a rendered label never contains a gap.
   let comment: string | undefined;
   const commentMatch = /\s{2,}(?:#|<--|\/\/)\s?(.*)$/.exec(label);
   if (commentMatch) {

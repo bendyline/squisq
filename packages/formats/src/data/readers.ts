@@ -18,6 +18,7 @@ import type {
 import { applyTableQuery, hasTableQuery } from '@bendyline/squisq/table';
 import type { ViewIssue } from '@bendyline/squisq/table';
 import { SIDECAR_CSV_LIMITS, parseCsv } from '../csv/index.js';
+import { sniffCsvDelimiter } from '../csv/delimiter.js';
 import { xlsxToTables } from '../xlsx/import.js';
 import { columnLetter, type XlsxTable } from '../xlsx/tables.js';
 import { parseCellRef } from '../xlsx/cells.js';
@@ -86,12 +87,19 @@ export const csvDataReader: DataSourceReader = {
   extensions: ['csv', 'tsv'],
   async read(data, opts) {
     const text = new TextDecoder().decode(data);
-    // Delimiter follows the extension the src named; the resolver picked this
-    // reader by extension, but the bytes don't say which one — sniff tabs in
-    // the first line so a `.tsv` splits correctly.
-    const firstLine = text.slice(0, text.indexOf('\n') + 1 || text.length);
-    const delimiter = firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',';
-    return csvToTable(parseCsv(text, delimiter, SIDECAR_CSV_LIMITS), opts);
+    return csvToTable(parseCsv(text, sniffCsvDelimiter(text), SIDECAR_CSV_LIMITS), opts);
+  },
+};
+
+/**
+ * `read` is not told the file's extension, so `.tsv` has a reader of its own:
+ * a comma in the header row must not decide how the file splits.
+ */
+const tsvDataReader: DataSourceReader = {
+  extensions: ['tsv'],
+  async read(data, opts) {
+    const text = new TextDecoder().decode(data);
+    return csvToTable(parseCsv(text, '\t', SIDECAR_CSV_LIMITS), opts);
   },
 };
 
@@ -259,5 +267,10 @@ export const parquetDataReader: DataSourceReader = {
 
 /** The full reader set for `resolveDataReferences({ readers })`. */
 export function defaultDataReaders(): DataSourceReader[] {
-  return [csvDataReader, xlsxDataReader, parquetDataReader];
+  return [
+    { ...csvDataReader, extensions: ['csv'] },
+    tsvDataReader,
+    xlsxDataReader,
+    parquetDataReader,
+  ];
 }

@@ -69,11 +69,6 @@ describe('MermaidDiagram', () => {
 
     rerender(<MermaidDiagram source={source} theme={THEMES.magazine} />);
     await waitFor(() => expect(renderMermaidSvg).toHaveBeenCalledTimes(2));
-    expect(renderMermaidSvg).toHaveBeenLastCalledWith(
-      expect.any(String),
-      source,
-      undefined,
-      THEMES.magazine,
-    );
+    expect(renderMermaidSvg).toHaveBeenLastCalledWith(expect.any(String), source, THEMES.magazine);
   });
 });

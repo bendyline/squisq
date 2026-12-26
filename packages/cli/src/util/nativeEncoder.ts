@@ -5,8 +5,9 @@
  * binary. Writes frames to a temporary directory, invokes ffmpeg as a child
  * process, and reads the resulting media file.
  *
- * This is the Node fast path used after the CLI detects native FFmpeg. Browser
- * callers use the WebCodecs/ffmpeg.wasm paths in the video packages instead.
+ * Serves GIF output, MP4 with `frameTransport: 'memory'` and direct API callers;
+ * MP4 streams through frameSink.ts by default. Browser callers use the
+ * WebCodecs/ffmpeg.wasm paths in the video packages instead.
  */
 
 import { writeFile, readFile, mkdir, rm } from 'node:fs/promises';
@@ -23,6 +24,7 @@ import {
   ffmpegGifOutputArgs,
 } from '@bendyline/squisq-video';
 import { runFfmpeg } from './runFfmpeg.js';
+import { writeWholeFile } from './wholeFile.js';
 
 /** Node-native video options with cooperative and child-process cancellation. */
 export interface NativeVideoExportOptions extends VideoExportOptions {
@@ -86,7 +88,7 @@ function resolveGifFps(options: GifExportOptions): number {
   // GIF delays are stored in centiseconds, so rates above 100 cannot be
   // represented without timestamp rounding.
   if (!Number.isFinite(fps) || fps <= 0 || fps > 100) {
-    throw new RangeError('GIF FPS must be a finite number between 1 and 100.');
+    throw new RangeError('GIF FPS must be a finite number above 0 and at most 100.');
   }
   return fps;
 }
@@ -116,7 +118,6 @@ export async function framesToMp4Native(
   if (frames.length === 0) {
     throw new Error('No frames provided for encoding');
   }
-  // Create a temp working directory
   const tmpId = randomBytes(8).toString('hex');
   const workDir = join(tmpdir(), `squisq-video-${tmpId}`);
   await mkdir(workDir, { recursive: true });
@@ -138,7 +139,6 @@ export async function framesToMp4Native(
       }
     }
 
-    // Write audio if provided
     let audioPath: string | null = null;
     if (audio) {
       options.signal?.throwIfAborted();
@@ -149,7 +149,6 @@ export async function framesToMp4Native(
 
     onProgress?.(30, 'encoding');
 
-    // Build ffmpeg arguments
     const padPattern = join(workDir, `frame-%0${padLen}d.png`);
     const args = ['-y', '-framerate', String(fps), '-i', padPattern];
 
@@ -171,22 +170,19 @@ export async function framesToMp4Native(
       args.push(...ffmpegAudioMuxArgs(audioBitrateArg(quality)));
     }
 
-    args.push(outputPath);
-
-    // Run ffmpeg. execFile buffers stdout/stderr internally for the callback,
-    // so the child's pipes are already drained — no manual stderr listener needed.
     // Long documents encode for more than ten minutes at the `high` preset;
     // scale the bound with the work instead of failing a healthy encode.
-    await runFfmpeg(ffmpegPath, args, {
-      timeoutMs: Math.max(600_000, frames.length * 250),
-      failureMessage: 'ffmpeg failed',
-      signal: options.signal,
-    });
+    await writeWholeFile(outputPath, (path) =>
+      runFfmpeg(ffmpegPath, [...args, path], {
+        timeoutMs: Math.max(600_000, frames.length * 250),
+        failureMessage: 'ffmpeg failed',
+        signal: options.signal,
+      }),
+    );
 
     onProgress?.(100, 'done');
     options.signal?.throwIfAborted();
   } finally {
-    // Clean up temp directory
     await rm(workDir, { recursive: true, force: true });
   }
 }
@@ -266,13 +262,15 @@ export async function framesToGifNative(
 
     onProgress?.(30, 'encoding');
     const padPattern = join(workDir, `frame-%0${padLen}d.png`);
-    const args = ['-y', '-framerate', String(fps), '-i', padPattern, ...gifOutputArgs, outputPath];
+    const args = ['-y', '-framerate', String(fps), '-i', padPattern, ...gifOutputArgs];
 
-    await runFfmpeg(ffmpegPath, args, {
-      timeoutMs: 600_000,
-      failureMessage: 'ffmpeg GIF encoding failed',
-      signal: options.signal,
-    });
+    await writeWholeFile(outputPath, (path) =>
+      runFfmpeg(ffmpegPath, [...args, path], {
+        timeoutMs: 600_000,
+        failureMessage: 'ffmpeg GIF encoding failed',
+        signal: options.signal,
+      }),
+    );
     onProgress?.(100, 'done');
     options.signal?.throwIfAborted();
   } finally {

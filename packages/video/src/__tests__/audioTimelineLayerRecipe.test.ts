@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markdownToDoc } from '@bendyline/squisq/doc';
+import { markdownToDoc, materializeBlockLayers } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { computeAudioTimeline } from '../audioTimeline';
 
@@ -8,10 +8,10 @@ import { computeAudioTimeline } from '../audioTimeline';
  * scheduled clip, so the export mix reads its recipe off the video layer.
  */
 
-function docWith(attributes: string) {
+function docWith(attributes: string, annotation = '') {
   return markdownToDoc(
     parseMarkdown(
-      `# Camera\n\n<video src="video/camera.webm" controls data-squisq-video-clip-end="30" ${attributes}></video>`,
+      `# Camera${annotation}\n\n<video src="video/camera.webm" controls data-squisq-video-clip-end="30" ${attributes}></video>`,
     ),
     { generateCoverBlock: false },
   );
@@ -34,6 +34,26 @@ describe('export sound of a body video', () => {
         fadeOutSec: 2,
       },
     ]);
+  });
+
+  it('fades out the last part that plays when the section ends before the clip', () => {
+    const doc = docWith(
+      'data-squisq-video-cuts="10-20" data-squisq-video-fade-out="2"',
+      ' {[duration=5]}',
+    );
+    expect(computeAudioTimeline(doc)).toMatchObject([{ durationSec: 5, fadeOutSec: 2 }]);
+  });
+
+  it('leaves out the clip behind a video quote, which plays without its sound', () => {
+    const doc = markdownToDoc(
+      parseMarkdown(
+        '# Camera {[videoPullQuote]}\n\n> The tide turned.\n\n<video src="clip.mp4"></video>',
+      ),
+      { generateCoverBlock: false },
+    );
+    const { layers } = materializeBlockLayers(doc.blocks[0]);
+    expect(layers.some((layer) => layer.type === 'video' && layer.content.src)).toBe(true);
+    expect(computeAudioTimeline(doc)).toEqual([]);
   });
 
   it('puts the fades at the ends of the PLAYED clip and de-clicks the joins', () => {

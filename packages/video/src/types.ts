@@ -18,7 +18,7 @@ export type VideoQuality = 'draft' | 'normal' | 'high';
 /** Viewport orientation for video output. */
 export type VideoOrientation = 'landscape' | 'portrait';
 
-/** Optional URLs for self-hosting or pinning ffmpeg.wasm runtime assets. */
+/** URLs of the host's ffmpeg.wasm assets. `coreURL` is required whenever ffmpeg.wasm runs. */
 export interface FfmpegWasmLoadConfig {
   coreURL?: string;
   wasmURL?: string;
@@ -35,9 +35,6 @@ export interface QualityPreset {
   /**
    * Bits per pixel for WebCodecs bitrate targeting.
    * Target bitrate = width * height * bitsPerPixel (see {@link bitrateForQuality}).
-   * These values reproduce the historical per-quality formula exactly:
-   * the old code used a `width * height * 4` baseline, halved for draft and
-   * doubled for high — i.e. 2 / 4 / 8 bits per pixel.
    */
   bitsPerPixel: number;
   /** Target AAC audio bitrate in bits/sec for muxed audio tracks. */
@@ -54,11 +51,7 @@ export const QUALITY_PRESETS: Record<VideoQuality, QualityPreset> = {
 /**
  * Target H.264 bitrate (bits/sec) for a given quality at a given resolution.
  *
- * Computes `width * height * preset.bitsPerPixel`. With bitsPerPixel of
- * 2 / 4 / 8 (draft / normal / high) this is numerically identical to the
- * legacy formula (`width * height * 4` baseline, ×0.5 for draft, ×2 for high)
- * that previously lived in both the main-thread and worker WebCodecs encoders.
- * The single source of truth now lives here so every encode path agrees.
+ * Computes `width * height * preset.bitsPerPixel`; every WebCodecs encode path uses it.
  */
 export function bitrateForQuality(q: VideoQuality, width: number, height: number): number {
   const preset = QUALITY_PRESETS[q] ?? QUALITY_PRESETS.normal;
@@ -83,7 +76,7 @@ export interface VideoExportOptions {
   quality?: VideoQuality;
   /** Viewport orientation (default: 'landscape') */
   orientation?: VideoOrientation;
-  /** Optional self-hosted ffmpeg.wasm assets for offline/CSP-controlled use. */
+  /** Self-hosted ffmpeg.wasm assets; required whenever ffmpeg.wasm runs, else ignored. */
   ffmpegWasm?: FfmpegWasmLoadConfig;
   /**
    * Progress callback. Called during encoding with completion percentage and phase description.
@@ -104,32 +97,18 @@ export interface EncoderResult {
 /**
  * Fail fast with actionable errors before launching an encoder or browser.
  *
- * Dimensions must be EVEN. Every H.264 path encodes yuv420p, whose 2x2 chroma
- * subsampling cannot represent an odd width or height — libx264 rejects it
- * outright ("width not divisible by 2") and WebCodecs' `isConfigSupported`
- * reports the config unsupported. This validator is the one gate every render
- * path shares (CLI `renderDocToMp4`/`renderDocToGif`, `framesToMp4Native`,
- * `framesToMp4Wasm`, the main-thread and worker WebCodecs encoders, and the
- * browser GIF export's H.264 intermediate via {@link resolveDimensions}), so an
- * odd dimension is rejected before any frame capture happens rather than after.
- *
- * The rule is applied uniformly to MP4 and GIF rather than only where H.264 is
- * strictly involved. Native GIF encoding could technically accept odd sizes, but
- * browser GIF export cannot (it muxes an H.264 intermediate), and a dimension
- * rule that silently depends on output format and runtime is worse than one the
- * user can learn once.
- *
- * Odd values are REJECTED, not silently rounded: width/height are explicit user
- * intent, and quietly shipping a file at dimensions the caller never asked for
- * corrupts aspect-ratio-sensitive pipelines in a way that is very hard to
- * notice. The error names the two nearest legal values so the fix is one edit.
+ * Dimensions must be EVEN: every H.264 path encodes yuv420p, whose 2x2 chroma
+ * subsampling cannot represent an odd width or height. The rule covers GIF
+ * too, because browser GIF export goes through an H.264 intermediate. Odd
+ * values are rejected, not rounded, because the size is explicit user intent;
+ * the error names the two nearest legal values.
  */
 export function validateVideoExportOptions(options: VideoExportOptions): void {
   if (
     options.fps !== undefined &&
     (!Number.isFinite(options.fps) || options.fps <= 0 || options.fps > 120)
   ) {
-    throw new RangeError('Video FPS must be a finite number between 1 and 120.');
+    throw new RangeError('Video FPS must be a finite number above 0 and at most 120.');
   }
   for (const [label, value] of [
     ['width', options.width],

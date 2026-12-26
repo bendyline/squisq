@@ -2,8 +2,8 @@
  * AsciiDiagramWidget — the interactive canvas mounted below a hidden
  * ASCII-diagram code fence in the WYSIWYG view.
  *
- * Mirrors the legacy heading-based DiagramWidget's chrome (shared toolbar,
- * maximize overlay, height handle) but reads/writes the FENCE: data comes
+ * Uses the shared diagram chrome (toolbar, maximize overlay, height
+ * handle) and reads/writes the FENCE: data comes
  * from `useAsciiDiagramData` (live re-parse), edits go through
  * `applyAsciiDiagramCommand` (op → render → verify → single-transaction
  * text replace).
@@ -127,16 +127,19 @@ export function AsciiDiagramWidget({
       document.body.style.cursor = 'ns-resize';
       document.body.style.userSelect = 'none';
       const onMove = (ev: PointerEvent) => setDragHeight(heightAt(ev.clientY));
-      const onUp = (ev: PointerEvent) => {
+      const onEnd = (ev: PointerEvent) => {
         window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
         document.body.style.cursor = prevCursor;
         document.body.style.userSelect = prevSelect;
         setDragHeight(null);
-        setHeight(heightAt(ev.clientY));
+        // A cancelled pointer reports no usable position.
+        if (ev.type === 'pointerup') setHeight(heightAt(ev.clientY));
       };
       window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
     },
     [effectiveHeight],
   );
@@ -149,6 +152,7 @@ export function AsciiDiagramWidget({
   // ── Shared toolbar (above the canvas) ────────────────────
   const [activeToolId, setActiveToolId] = useState<string>('select');
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectionEpoch, setSelectionEpoch] = useState(0);
   const selectedNodeIds = useMemo(
     () =>
       [...selectedIds]
@@ -158,6 +162,7 @@ export function AsciiDiagramWidget({
   );
 
   const sourceVisible = isAsciiSourceVisible(editor, blockId);
+  const sourceShown = sourceVisible && !maximized;
 
   if (!view) return null;
 
@@ -181,7 +186,13 @@ export function AsciiDiagramWidget({
       title: 'Delete selected node',
       danger: true,
       disabled: selectedNodeIds.length === 0,
-      onClick: () => selectedNodeIds.forEach((id) => dispatch({ kind: 'removeNode', nodeId: id })),
+      onClick: () => {
+        dispatch({
+          kind: 'batch',
+          commands: selectedNodeIds.map((nodeId) => ({ kind: 'removeNode', nodeId })),
+        });
+        setSelectionEpoch((n) => n + 1);
+      },
     },
     {
       id: 'auto-arrange',
@@ -195,8 +206,12 @@ export function AsciiDiagramWidget({
       id: 'ascii-source',
       label: 'Diagram source',
       icon: <Icon icon="fa-solid fa-code" />,
-      title: sourceVisible ? 'Hide diagram source' : 'Show diagram source',
-      onClick: () => toggleAsciiSource(editor, blockId),
+      title: sourceShown ? 'Hide diagram source' : 'Show diagram source',
+      onClick: () => {
+        // The source opens in the page, behind the larger view.
+        setMaximized(false);
+        if (!maximized || !sourceVisible) toggleAsciiSource(editor, blockId);
+      },
     },
   ];
 
@@ -242,6 +257,7 @@ export function AsciiDiagramWidget({
       activeToolId={activeToolId}
       onActiveToolIdChange={setActiveToolId}
       onSelectionChange={setSelectedIds}
+      selectionEpoch={selectionEpoch}
     />
   );
 
@@ -287,5 +303,3 @@ export function AsciiDiagramWidget({
     </div>
   );
 }
-
-export default AsciiDiagramWidget;

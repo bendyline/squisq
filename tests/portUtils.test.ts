@@ -36,7 +36,6 @@ describe('findAvailablePort', () => {
     const selectedPort = await findAvailablePort({
       preferredPort: occupiedPort,
       excludedPorts: [SQUISQ_DEV_PORT],
-      maxAttempts: 10,
     });
 
     expect(selectedPort).not.toBe(occupiedPort);

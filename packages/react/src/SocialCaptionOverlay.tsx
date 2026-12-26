@@ -2,7 +2,7 @@
  * SocialCaptionOverlay Component
  *
  * Social media-style captions (Instagram/TikTok): large centered words
- * showing 2-6 words at a time on at most two rows (SOCIAL_CAPTION_MAX_ROWS),
+ * showing up to four words at a time on at most two rows (SOCIAL_CAPTION_MAX_ROWS),
  * with the currently-spoken word highlighted as a filled pill in the theme's
  * primary color over a soft dark backdrop. Font and colors come from the
  * active theme: `typography.captionFont` (else the title font) and
@@ -56,9 +56,9 @@ function positionStyle(position: CaptionPosition, portrait: boolean): React.CSSP
 
 /** Highlight/primary colour needs readable text on top of it. */
 function contrastText(hex: string): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return '#ffffff';
-  const n = parseInt(m[1], 16);
+  const n = parseInt(m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1], 16);
   const r = (n >> 16) & 255;
   const g = (n >> 8) & 255;
   const b = n & 255;
@@ -135,7 +135,6 @@ export function SocialCaptionOverlay({
     );
   }
 
-  // Find the active chunk and word using binary-style search
   let activeChunk: WordChunk | null = null;
   let activeWordIndex = -1;
 

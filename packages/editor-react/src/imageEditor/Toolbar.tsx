@@ -8,41 +8,43 @@ import { useRef, useState, useEffect } from 'react';
 import type { ImageEditDoc } from '@bendyline/squisq/schemas';
 import type { ImageEditorAction, ImageEditorTool } from './state.js';
 import { CropIcon, CursorIcon, PlusIcon, ShapeIcon, TextIcon } from './icons.js';
+import { NumberInput } from './NumberInput.js';
 import { ShapePalette } from '../scene/ShapePalette.js';
+import { useEscapeDismissal } from '../useEscapeDismissal.js';
 
 export interface ToolbarProps {
   doc: ImageEditDoc;
   tool: ImageEditorTool;
   /** The currently armed shape palette kind. Used to highlight active redline shortcuts. */
-  shapeKind?: string;
+  shapeKind: string;
   dispatch: (a: ImageEditorAction) => void;
   /** Upload an image asset and return its sidecar-relative path. */
   uploadAsset: (file: Blob, suggestedName?: string) => Promise<string>;
+  /** Called when a picked picture was not added. */
+  onImportError: (fileName: string, reason: string) => void;
   /** Shared image picker ref used by the toolbar and Layers panel. */
-  imageInputRef?: React.RefObject<HTMLInputElement>;
+  imageInputRef: React.RefObject<HTMLInputElement>;
   /** Trigger an export (PNG/JPEG/WebP) of the flattened canvas. */
   onExport: (format: 'png' | 'jpeg' | 'webp') => void;
   /** Force-flush the state.json (host's "save" button). */
-  onSave?: () => void;
+  onSave: () => void;
   /** True while a save is in flight: the Save button reads "Saving…" and is disabled. */
-  saving?: boolean;
-  /** Override the Save button label. Default: "Save". */
-  saveLabel?: string;
-  /** Override the Save button tooltip. Default: "Save state.json". */
-  saveTitle?: string;
+  saving: boolean;
+  saveLabel: string;
+  saveTitle: string;
   /**
-   * Optional extra controls rendered just before the Save / Export
-   * buttons in the right-aligned tool group. Used by `<ImageEditor>` to
-   * mount the version-history dropdown when versioning is enabled.
+   * Extra controls rendered just before the Save / Export buttons in the
+   * right-aligned tool group. Used by `<ImageEditor>` to mount the
+   * version-history dropdown when versioning is enabled.
    */
-  extraTools?: React.ReactNode;
+  extraTools: React.ReactNode;
   /** Current zoom level (1 = 100%). */
-  zoom?: number;
-  onZoomIn?: () => void;
-  onZoomOut?: () => void;
-  onZoomSet?: (zoom: number) => void;
-  onZoomFit?: () => void;
-  onZoom1to1?: () => void;
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onZoomSet: (zoom: number) => void;
+  onZoomFit: () => void;
+  onZoom1to1: () => void;
 }
 
 function RedlineArrowIcon() {
@@ -133,11 +135,11 @@ const TOOLS: Array<{
   icon: React.ReactNode;
   title: string;
 }> = [
-  { id: 'select', icon: <CursorIcon />, title: 'Select / move (V)' },
-  { id: 'text', icon: <TextIcon />, title: 'Add text (T)' },
-  { id: 'shape', icon: <ShapeIcon />, title: 'Add shape (S)' },
-  { id: 'crop', icon: <CropIcon />, title: 'Crop (C)' },
-  { id: 'zoom-rect', icon: <ZoomRectIcon />, title: 'Zoom to rectangle (Z)' },
+  { id: 'select', icon: <CursorIcon />, title: 'Select / move' },
+  { id: 'text', icon: <TextIcon />, title: 'Add text' },
+  { id: 'shape', icon: <ShapeIcon />, title: 'Add shape' },
+  { id: 'crop', icon: <CropIcon />, title: 'Crop' },
+  { id: 'zoom-rect', icon: <ZoomRectIcon />, title: 'Zoom to rectangle' },
 ];
 
 export function Toolbar({
@@ -146,12 +148,13 @@ export function Toolbar({
   shapeKind,
   dispatch,
   uploadAsset,
+  onImportError,
   imageInputRef,
   onExport,
   onSave,
-  saving = false,
-  saveLabel = 'Save',
-  saveTitle = 'Save state.json',
+  saving,
+  saveLabel,
+  saveTitle,
   extraTools,
   zoom,
   onZoomIn,
@@ -160,25 +163,26 @@ export function Toolbar({
   onZoomFit,
   onZoom1to1,
 }: ToolbarProps) {
-  const internalImageInputRef = useRef<HTMLInputElement>(null);
-  const fileInputRef = imageInputRef ?? internalImageInputRef;
   const [shapePaletteOpen, setShapePaletteOpen] = useState(false);
 
   const onFilePicked = async (file: File) => {
     try {
-      const path = await uploadAsset(file, file.name);
-      // Place the imported image centered at its native size up to canvas.
       const dims = await probeDims(file);
-      const w = Math.min(dims.width, doc.canvas.width);
-      const h = Math.min(dims.height, doc.canvas.height);
+      if (!dims) throw new Error('this browser cannot show it');
+      const path = await uploadAsset(file, file.name);
+      // Centered, at its native size or scaled down to fit the canvas.
+      const { width, height } = doc.canvas;
+      const scale = Math.min(1, width / dims.width, height / dims.height);
+      const w = Math.max(1, Math.round(dims.width * scale));
+      const h = Math.max(1, Math.round(dims.height * scale));
       dispatch({
         type: 'add-layer',
         layer: {
           type: 'image',
           name: file.name,
           position: {
-            x: Math.round((doc.canvas.width - w) / 2),
-            y: Math.round((doc.canvas.height - h) / 2),
+            x: Math.round((width - w) / 2),
+            y: Math.round((height - h) / 2),
             width: w,
             height: h,
           },
@@ -186,10 +190,9 @@ export function Toolbar({
         },
       });
     } catch (err: unknown) {
-      console.warn(
-        '[squisq-editor] image upload failed:',
-        err instanceof Error ? err.message : err,
-      );
+      const reason = err instanceof Error ? err.message : String(err);
+      console.warn('[squisq-editor] image upload failed:', reason);
+      onImportError(file.name, reason);
     }
   };
 
@@ -274,8 +277,8 @@ export function Toolbar({
       <div className="squisq-image-editor-tool-group">
         <button
           type="button"
-          className="squisq-image-editor-tool-button squisq-image-editor-tool-button--with-label"
-          onClick={() => fileInputRef.current?.click()}
+          className="squisq-image-editor-tool-button"
+          onClick={() => imageInputRef.current?.click()}
           title="Import image as new layer"
           aria-label="Import image as new layer"
         >
@@ -283,7 +286,7 @@ export function Toolbar({
           <span>Image</span>
         </button>
         <input
-          ref={fileInputRef}
+          ref={imageInputRef}
           type="file"
           accept="image/*"
           hidden
@@ -295,89 +298,78 @@ export function Toolbar({
         />
       </div>
 
-      {(onZoomIn || onZoomOut) && (
-        <div className="squisq-image-editor-tool-group squisq-image-editor-tool-group--zoom">
-          <button
-            type="button"
-            className="squisq-image-editor-tool-button"
-            onClick={onZoomOut}
-            title="Zoom out"
-            aria-label="Zoom out"
-          >
-            −
-          </button>
-          <input
-            type="number"
-            className="squisq-image-editor-zoom-input"
-            value={Math.round((zoom ?? 1) * 100)}
-            min={6}
-            max={1600}
-            step={1}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v) && v > 0) onZoomSet?.(v / 100);
-            }}
-            aria-label="Zoom percentage"
-            title="Zoom %"
-          />
-          <span className="squisq-image-editor-zoom-label">%</span>
-          <button
-            type="button"
-            className="squisq-image-editor-tool-button"
-            onClick={onZoomIn}
-            title="Zoom in"
-            aria-label="Zoom in"
-          >
-            +
-          </button>
-          <button
-            type="button"
-            className="squisq-image-editor-tool-button squisq-image-editor-tool-button--with-label"
-            onClick={onZoom1to1}
-            title="1:1 pixels"
-          >
-            1:1
-          </button>
-          <button
-            type="button"
-            className="squisq-image-editor-tool-button squisq-image-editor-tool-button--with-label"
-            onClick={onZoomFit}
-            title="Fit to window"
-          >
-            Fit
-          </button>
-        </div>
-      )}
+      <div className="squisq-image-editor-tool-group squisq-image-editor-tool-group--zoom">
+        <button
+          type="button"
+          className="squisq-image-editor-tool-button"
+          onClick={onZoomOut}
+          title="Zoom out"
+          aria-label="Zoom out"
+        >
+          −
+        </button>
+        <NumberInput
+          className="squisq-image-editor-zoom-input"
+          value={Math.round(zoom * 100)}
+          min={6}
+          max={1600}
+          step={1}
+          onChange={(percent) => onZoomSet(percent / 100)}
+          aria-label="Zoom percentage"
+          title="Zoom %"
+        />
+        <span className="squisq-image-editor-zoom-label">%</span>
+        <button
+          type="button"
+          className="squisq-image-editor-tool-button"
+          onClick={onZoomIn}
+          title="Zoom in"
+          aria-label="Zoom in"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="squisq-image-editor-tool-button"
+          onClick={onZoom1to1}
+          title="1:1 pixels"
+        >
+          1:1
+        </button>
+        <button
+          type="button"
+          className="squisq-image-editor-tool-button"
+          onClick={onZoomFit}
+          title="Fit to window"
+        >
+          Fit
+        </button>
+      </div>
 
       <div className="squisq-image-editor-tool-group squisq-image-editor-tool-group--right">
         {extraTools}
-        {onSave && (
-          <button
-            type="button"
-            className="squisq-image-editor-tool-button"
-            onClick={onSave}
-            title={saveTitle}
-            disabled={saving}
-            aria-busy={saving || undefined}
-          >
-            {saving ? 'Saving…' : saveLabel}
-          </button>
-        )}
+        <button
+          type="button"
+          className="squisq-image-editor-tool-button"
+          onClick={onSave}
+          title={saveTitle}
+          disabled={saving}
+          aria-busy={saving || undefined}
+        >
+          {saving ? 'Saving…' : saveLabel}
+        </button>
         <ExportDropdown onExport={onExport} />
       </div>
     </div>
   );
 }
 
-/**
- * Single export dropdown listing all output formats. Replaces the
- * earlier split "Export PNG / Other format…" pair so the toolbar reads
- * as one Export control with a stable label and consistent sizing.
- */
+/** Export menu listing the output formats. */
 function ExportDropdown({ onExport }: { onExport: (f: 'png' | 'jpeg' | 'webp') => void }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  useEscapeDismissal(open, () => setOpen(false), triggerRef);
 
   useEffect(() => {
     if (!open) return;
@@ -387,15 +379,8 @@ function ExportDropdown({ onExport }: { onExport: (f: 'png' | 'jpeg' | 'webp') =
       if (wrapRef.current?.contains(t)) return;
       setOpen(false);
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
     document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('mousedown', onDocClick);
   }, [open]);
 
   const pick = (f: 'png' | 'jpeg' | 'webp') => {
@@ -408,7 +393,7 @@ function ExportDropdown({ onExport }: { onExport: (f: 'png' | 'jpeg' | 'webp') =
       <button
         ref={triggerRef}
         type="button"
-        className="squisq-image-editor-tool-button squisq-image-editor-tool-button--with-label"
+        className="squisq-image-editor-tool-button"
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -447,7 +432,8 @@ function ExportDropdown({ onExport }: { onExport: (f: 'png' | 'jpeg' | 'webp') =
   );
 }
 
-function probeDims(file: Blob): Promise<{ width: number; height: number }> {
+/** The picture's size, or null when the browser cannot decode it. */
+function probeDims(file: Blob): Promise<{ width: number; height: number } | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -457,7 +443,7 @@ function probeDims(file: Blob): Promise<{ width: number; height: number }> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      resolve({ width: 200, height: 200 });
+      resolve(null);
     };
     img.src = url;
   });

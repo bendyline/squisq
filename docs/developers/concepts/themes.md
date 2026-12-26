@@ -56,6 +56,29 @@ shape.
 
 The full type is in the [API reference](../../API.md#subpath-schemas).
 
+### Margins and positions
+
+`style.blockPadding` is the space between the sides of a slide and its text, as a percentage of the
+width: `"5%"`, at most `"20%"`. Without it each template keeps its own margin. Charts, diagrams,
+timelines, transcripts and the frosted plate of a cover don't move.
+
+`renderStyle.layoutOverrides` sets single layout hints for every slide shape. Set the ones you need:
+
+| Hint                                | Changes                                                                                                  |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `primaryY`, `secondaryY`            | Where a cover's title and subtitle stand                                                                 |
+| `tertiaryY`                         | The middle of a [Fact Card](../../blocks/factCard.md)'s source line, in the lower half of the slide      |
+| `titleScale`, `bodyScale`           | Text sizes                                                                                               |
+| `captionScale`                      | The size of captions on pictures, clips and maps: `1.2` is a fifth larger                                |
+| `columnLeftX`, `columnRightX`       | The middles of the two panels of [Two Column](../../blocks/twoColumn.md), side by side                   |
+| `columnTopY`, `columnBottomY`       | The middles of the same panels where they are stacked                                                    |
+| `stackColumns`                      | Whether two columns, a feature's picture and text, and a photo grid are stacked                          |
+| `maxTextWidth`, `horizontalPadding` | The width of centered text and the margin of a left-aligned caption, over what `blockPadding` gives them |
+| `captionY`                          | Where the caption of a map stands                                                                        |
+
+Positions and widths are percentages such as `"30%"`. Two panels never overlap or leave the slide:
+places close to each other or to an edge make them narrower, and places without room are ignored.
+
 ### Captions over pictures
 
 `style.caption` decides what sits behind a caption laid over a picture — Image with Caption,
@@ -81,7 +104,7 @@ stands out more against its face.
 }
 ```
 
-The built-ins each choose one: frosted glass in Standard, Standard Dark and Morning Light; a cream
+The built-ins each choose one: frosted glass in Standard Light, Standard Dark and Morning Light; a cream
 label in Gezellig; a sand tag in Warm Earth; a white label at the margin in Minimalist; lower thirds
 with a rule in Documentary and Magazine; a yellow block in Bold; a terminal box with a cyan
 hairline in Tech Dark; and a fade in Cinematic. `resolveCaptionStyle(theme)` returns the resolved

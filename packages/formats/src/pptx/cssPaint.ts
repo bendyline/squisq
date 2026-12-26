@@ -1,6 +1,6 @@
 /**
- * CSS paint values → DrawingML: colours (`#rgb`, `rgba()`, names) and the
- * gradient strings templates and theme atmosphere paint with.
+ * CSS paint values → DrawingML: colours (cssColors.ts) and the gradient
+ * strings templates and theme atmosphere paint with.
  *
  * Templates and theme atmosphere paint full-bleed rects with CSS gradient
  * strings (`linear-gradient(155deg, …)`, `radial-gradient(ellipse at 50% 40%,
@@ -12,60 +12,14 @@
  */
 
 import { toOoxmlHex } from '../shared/ooxmlColor.js';
+import { readCssColor, type ParsedColor } from './cssColors.js';
 
-export interface ParsedColor {
-  hex: string;
-  alpha: number;
-}
+export type { ParsedColor } from './cssColors.js';
 
+/** A CSS colour, or `fallback` (a hex colour) when `color` is not one. */
 export function parseCssColor(color: string | undefined, fallback: string): ParsedColor {
-  if (!color) return { hex: toOoxmlHex(fallback), alpha: 100000 };
-  const trimmed = color.trim();
-  if (trimmed === 'transparent' || trimmed === 'none') return { hex: '000000', alpha: 0 };
-
-  const hexMatch = /^#?([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(trimmed);
-  if (hexMatch) {
-    const raw = hexMatch[1];
-    const expanded =
-      raw.length === 3
-        ? raw
-            .split('')
-            .map((char) => char + char)
-            .join('')
-        : raw;
-    const alpha =
-      expanded.length === 8
-        ? Math.round((Number.parseInt(expanded.slice(6, 8), 16) / 255) * 100000)
-        : 100000;
-    return { hex: expanded.slice(0, 6).toUpperCase(), alpha };
-  }
-
-  const rgbMatch =
-    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(trimmed);
-  if (rgbMatch) {
-    const channel = (value: string): string =>
-      Math.max(0, Math.min(255, Math.round(Number(value))))
-        .toString(16)
-        .padStart(2, '0');
-    const alpha = rgbMatch[4]
-      ? Math.round(Math.max(0, Math.min(1, Number(rgbMatch[4]))) * 100000)
-      : 100000;
-    return {
-      hex: `${channel(rgbMatch[1])}${channel(rgbMatch[2])}${channel(rgbMatch[3])}`.toUpperCase(),
-      alpha,
-    };
-  }
-
-  const named: Record<string, string> = {
-    black: '000000',
-    white: 'FFFFFF',
-    red: 'FF0000',
-    blue: '0000FF',
-    green: '008000',
-    gray: '808080',
-    grey: '808080',
-  };
-  return { hex: named[trimmed.toLowerCase()] ?? toOoxmlHex(fallback), alpha: 100000 };
+  if (color?.trim() === 'none') return { hex: '000000', alpha: 0 };
+  return (color && readCssColor(color)) || { hex: toOoxmlHex(fallback), alpha: 100000 };
 }
 
 export interface GradientStop {
@@ -169,22 +123,23 @@ function parseRadialCenter(token: string): { x: number; y: number } {
   return { x: value(first) ?? 0.5, y: value(second) ?? 0.5 };
 }
 
-/** Colour syntaxes `parseCssColor` reads; anything else is not a stop. */
-const CSS_COLOR =
-  /^(#[0-9a-f]{3}|#[0-9a-f]{6}|#[0-9a-f]{8}|rgba?\([^)]*\)|transparent|black|white|red|blue|green|gr[ae]y)$/i;
-
-/** One colour stop: the colour, then up to two optional `%` positions. */
+/**
+ * One colour stop: the colour, then up to two optional positions. The box a
+ * length is measured in is not known here, so only `0px` and `%` place a stop;
+ * at any other length it is spaced between its neighbours.
+ */
 function parseStop(token: string): Array<{ color: ParsedColor; position?: number }> | null {
-  const positions: number[] = [];
+  const positions: Array<number | undefined> = [];
   let rest = token.trim();
   for (;;) {
-    const match = /\s+(-?[\d.]+)%$/.exec(rest);
+    const match = /\s+([-+]?[\d.]+)(%|[a-z]*)$/i.exec(rest);
     if (!match) break;
-    positions.unshift(Number(match[1]) / 100);
+    const value = Number(match[1]);
+    positions.unshift(match[2] === '%' ? value / 100 : value === 0 ? 0 : undefined);
     rest = rest.slice(0, match.index).trim();
   }
-  if (!CSS_COLOR.test(rest)) return null;
-  const color = parseCssColor(rest, '000000');
+  const color = readCssColor(rest);
+  if (!color) return null;
   if (positions.length === 0) return [{ color }];
   return positions.slice(0, 2).map((position) => ({ color: { ...color }, position }));
 }

@@ -6,7 +6,7 @@
  * serialized back by `docToMarkdown` without loss.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { markdownToDoc } from '../doc/markdownToDoc';
 import { docToMarkdown } from '../doc/docToMarkdown';
 import {
@@ -242,7 +242,6 @@ A small editor for big ideas.
   });
 
   it('drops the frontmatter key when the doc has no custom templates anymore', () => {
-    void vi; // imported for parity; not used here
     const doc = {
       articleId: 'd',
       duration: 0,
@@ -252,12 +251,29 @@ A small editor for big ideas.
       // custom templates — but doc.customTemplates is now empty.
       frontmatter: {
         title: 'Doc',
-        [FRONTMATTER_CUSTOM_TEMPLATES_KEY]: 'stale-base64-blob',
+        [FRONTMATTER_CUSTOM_TEMPLATES_KEY]: writeCustomTemplatesToFrontmatter([heroDef]),
       },
     };
     const md = docToMarkdown(doc);
     expect(md.frontmatter).toBeDefined();
     expect(md.frontmatter).not.toHaveProperty(FRONTMATTER_CUSTOM_TEMPLATES_KEY);
     expect(md.frontmatter!.title).toBe('Doc');
+  });
+
+  it('keeps a template it cannot read beside the ones it can', () => {
+    const hero = writeCustomTemplatesToFrontmatter([heroDef])!;
+    const broken = '"broken":{"lb":"Broken","ly":[{"id":"a","ty":"text"}]}';
+    const payload = `{${broken},${hero.slice(1)}`;
+    const source = `---\nsquisq-custom-templates: ${payload}\n---\n\n# Welcome {[hero]}\n`;
+    const doc = markdownToDoc(parseMarkdown(source));
+    expect(doc.customTemplates?.map((template) => template.name)).toEqual(['hero']);
+
+    expect(docToMarkdown(doc).frontmatter![FRONTMATTER_CUSTOM_TEMPLATES_KEY]).toBe(payload);
+    // Removing the readable one leaves the other.
+    expect(
+      docToMarkdown({ ...doc, customTemplates: undefined }).frontmatter![
+        FRONTMATTER_CUSTOM_TEMPLATES_KEY
+      ],
+    ).toBe(`{${broken}}`);
   });
 });

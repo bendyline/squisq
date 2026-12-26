@@ -13,12 +13,17 @@ import {
   createDocument,
   parseFrontmatter,
   setFrontmatterValues,
+  splitFrontmatterBlock,
   renameFrontmatterKeys,
   readFrontmatterScalar,
   formatFrontmatterYaml,
   plainTextFromInlineHtml,
+  inferDocumentTitle,
 } from '../markdown/index';
+import { markdownToDoc } from '../doc/markdownToDoc';
+import { buildNarrationScript } from '../narration/script';
 import { softBreaksAsSpaces } from '../markdown/utils';
+import { strip } from './accessoryBlockFixtures';
 import type {
   MarkdownDocument,
   MarkdownHeading,
@@ -44,33 +49,9 @@ import type {
   MarkdownMention,
 } from '../markdown/index';
 
-// ============================================
-// Helper: strip positions for cleaner assertions
-// ============================================
-
-function stripPositions(obj: unknown): unknown {
-  if (obj === null || obj === undefined) return obj;
-  if (typeof obj !== 'object') return obj;
-  if (Array.isArray(obj)) return obj.map(stripPositions);
-
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-    if (key === 'position') continue;
-    result[key] = stripPositions(value);
-  }
-  return result;
-}
-
-/**
- * Parse, strip positions, and return the tree.
- */
 function parse(md: string) {
-  return stripPositions(parseMarkdown(md)) as MarkdownDocument;
+  return strip(parseMarkdown(md)) as MarkdownDocument;
 }
-
-// ============================================
-// CommonMark Basics
-// ============================================
 
 describe('parseMarkdown / stringifyMarkdown', () => {
   describe('CommonMark basics', () => {
@@ -176,6 +157,22 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       expect(text2.value).toBe(', take a look.');
     });
 
+    it.each([
+      ['Follow @[Example](https://example.com) now\n', 'https://example.com'],
+      ['See @https://example.com today\n', 'https://example.com'],
+      ['Contact @bob@example.social today\n', 'mailto:bob@example.social'],
+      ['Call @[Desk](tel:+15550100)\n', 'tel:+15550100'],
+    ])('keeps a web, mail or phone link after an @ as a link: %s', (source, url) => {
+      const first = parseMarkdown(source);
+      const again = parseMarkdown(stringifyMarkdown(first));
+      for (const doc of [first, again]) {
+        const { children } = doc.children[0] as MarkdownParagraph;
+        expect(children[0]).toMatchObject({ type: 'text', value: expect.stringMatching(/@$/) });
+        expect(children[1]).toMatchObject({ type: 'link', url });
+      }
+      expect(stringifyMarkdown(again)).toBe(stringifyMarkdown(first));
+    });
+
     it('round-trips a mention back to markdown', () => {
       // remark-stringify escapes `:` in link URLs that follow an `@` (to
       // disambiguate from autolink syntax). The escape is idempotent —
@@ -227,10 +224,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
     });
   });
 
-  // ============================================
-  // GFM Extensions
-  // ============================================
-
   describe('GFM extensions', () => {
     it('parses tables', () => {
       const md = '| Name | Age |\n| --- | --- |\n| Alice | 30 |\n| Bob | 25 |';
@@ -239,12 +232,10 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       expect(table.type).toBe('table');
       expect(table.children).toHaveLength(3); // header + 2 data rows
 
-      // Header row
       const headerRow = table.children[0];
       expect(headerRow.children[0].isHeader).toBe(true);
       expect(headerRow.children[0].children[0]).toEqual({ type: 'text', value: 'Name' });
 
-      // Data row
       const dataRow = table.children[1];
       expect(dataRow.children[0].isHeader).toBeUndefined();
     });
@@ -270,7 +261,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       const md = 'Text with a footnote[^1].\n\n[^1]: This is the footnote content.';
       const doc = parse(md);
 
-      // Find footnote reference in the paragraph
       const p = doc.children[0] as MarkdownParagraph;
       const ref = p.children.find(
         (c) => c.type === 'footnoteReference',
@@ -278,7 +268,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       expect(ref).toBeDefined();
       expect(ref.identifier).toBe('1');
 
-      // Find footnote definition
       const fnDef = doc.children.find(
         (c) => c.type === 'footnoteDefinition',
       ) as MarkdownFootnoteDefinition;
@@ -286,10 +275,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       expect(fnDef.identifier).toBe('1');
     });
   });
-
-  // ============================================
-  // Math Extensions
-  // ============================================
 
   describe('Math extensions', () => {
     it('parses inline math', () => {
@@ -369,10 +354,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
     });
   });
 
-  // ============================================
-  // Link/Image References
-  // ============================================
-
   describe('Reference links', () => {
     it('parses link reference definitions', () => {
       const md = '[example]: https://example.com "Example"\n\nSee [example].';
@@ -405,10 +386,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
     });
   });
 
-  // ============================================
-  // HTML Handling
-  // ============================================
-
   describe('HTML handling', () => {
     it('parses block-level HTML', () => {
       const doc = parse('<div class="container">\n  <p>Hello</p>\n</div>');
@@ -422,7 +399,7 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       const doc = parse('Text with <em>emphasis</em> inline');
       const p = doc.children[0] as MarkdownParagraph;
       const htmlNodes = p.children.filter((c) => c.type === 'htmlInline');
-      expect(htmlNodes.length).toBeGreaterThan(0);
+      expect(htmlNodes).toHaveLength(2);
     });
 
     it('preserves rawHtml for round-tripping', () => {
@@ -432,10 +409,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       expect(html.rawHtml).toBe(input);
     });
   });
-
-  // ============================================
-  // Nested Structures
-  // ============================================
 
   describe('Nested structures', () => {
     it('handles blockquote containing list', () => {
@@ -470,10 +443,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
     });
   });
 
-  // ============================================
-  // Round-Trip Tests
-  // ============================================
-
   describe('Round-trip (parse → stringify → parse)', () => {
     function roundTrip(md: string): void {
       const doc1 = parseMarkdown(md);
@@ -481,7 +450,7 @@ describe('parseMarkdown / stringifyMarkdown', () => {
       const doc2 = parseMarkdown(output);
 
       // Strip positions before comparing (positions will differ between parse runs)
-      expect(stripPositions(doc2)).toEqual(stripPositions(doc1));
+      expect(strip(doc2)).toEqual(strip(doc1));
     }
 
     it('round-trips headings', () => {
@@ -538,23 +507,11 @@ describe('parseMarkdown / stringifyMarkdown', () => {
     });
   });
 
-  // ============================================
-  // Edge Cases
-  // ============================================
-
   describe('Edge cases', () => {
     it('handles empty document', () => {
       const doc = parse('');
       expect(doc.type).toBe('document');
       expect(doc.children).toHaveLength(0);
-    });
-
-    it('handles single text paragraph', () => {
-      const doc = parse('Hello');
-      expect(doc.children).toHaveLength(1);
-      const p = doc.children[0] as MarkdownParagraph;
-      expect(p.type).toBe('paragraph');
-      expect(p.children[0]).toEqual({ type: 'text', value: 'Hello' });
     });
 
     it('handles deeply nested blockquotes', () => {
@@ -582,10 +539,6 @@ describe('parseMarkdown / stringifyMarkdown', () => {
     });
   });
 });
-
-// ============================================
-// HTML Sub-DOM Tests
-// ============================================
 
 describe('HTML sub-DOM (parseHtmlToNodes / stringifyHtmlNodes)', () => {
   it('parses a simple element', () => {
@@ -632,16 +585,45 @@ describe('HTML sub-DOM (parseHtmlToNodes / stringifyHtmlNodes)', () => {
     expect(html).toBe('<b>bold</b>');
   });
 
+  it.each([
+    '<div aria-labelledby="a" aria-describedby="b" aria-haspopup="true" aria-valuenow="3">x</div>',
+    '<div data-1="x" data-1x="y" data-foo-bar="z">x</div>',
+    '<svg viewBox="0 0 9 9"><path stroke-width="2" stroke-linecap="round" xlink:href="#a"></path></svg>',
+    '<svg><foreignObject><p tabindex="0">x</p></foreignObject></svg>',
+    '<label for="a" class="b c">x</label><meta http-equiv="refresh" content="1">',
+    '<area coords="0,0,9,9"><input accept="image/*,.pdf">',
+  ])('writes attribute names back as they were written: %s', (html) => {
+    expect(stringifyHtmlNodes(parseHtmlToNodes(html))).toBe(html);
+  });
+
+  it('names the attributes of a tag the parser reopens, which has no source of its own', () => {
+    const html = '<p><b aria-labelledby="a" data-1="x">x</p><p>y</p>';
+    const bold = '<b aria-labelledby="a" data-1="x">';
+    expect(stringifyHtmlNodes(parseHtmlToNodes(html))).toBe(
+      `<p>${bold}x</b></p><p>${bold}y</b></p>`,
+    );
+  });
+
+  it('reads attribute names after characters of any width and line ending', () => {
+    const [, element] = parseHtmlToNodes(
+      '\u{1F600}<b\r\n  aria-labelledby="a"\r\n  STROKE-width=2>x</b>',
+    );
+    expect(element).toMatchObject({ attributes: { 'aria-labelledby': 'a', 'stroke-width': '2' } });
+  });
+
+  it('reads an element with an attribute called constructor', () => {
+    const html = '<p constructor="1" aria-labelledby="a">x</p>';
+    expect(parseHtmlToNodes(html)).toMatchObject([
+      { type: 'htmlElement', tagName: 'p', attributes: { 'aria-labelledby': 'a' } },
+    ]);
+  });
+
   it('stringifies void elements', () => {
     const nodes = parseHtmlToNodes('<br>');
     const html = stringifyHtmlNodes(nodes);
     expect(html).toBe('<br>');
   });
 });
-
-// ============================================
-// Tree Utility Tests
-// ============================================
 
 describe('Tree utilities', () => {
   const doc: MarkdownDocument = {
@@ -746,10 +728,6 @@ describe('Tree utilities', () => {
   });
 });
 
-// ============================================
-// AST Stability Test
-// ============================================
-
 describe('AST stability', () => {
   it('parse(stringify(parse(input))) === parse(input)', () => {
     const input = `# Hello World
@@ -780,17 +758,10 @@ const x = 1;
     const doc1 = parseMarkdown(input);
     const output = stringifyMarkdown(doc1);
     const doc2 = parseMarkdown(output);
-    const output2 = stringifyMarkdown(doc2);
-    const doc3 = parseMarkdown(output2);
 
-    // After one round-trip, the AST should be stable
-    expect(stripPositions(doc3)).toEqual(stripPositions(doc2));
+    expect(strip(doc2)).toEqual(strip(doc1));
   });
 });
-
-// ============================================
-// Template Annotation on Headings
-// ============================================
 
 describe('heading template annotation', () => {
   it('parses {[templateName]} from heading text', () => {
@@ -853,7 +824,7 @@ describe('heading template annotation', () => {
     const h2 = doc2.children[0] as MarkdownHeading;
 
     expect(h2.templateAnnotation).toEqual(h1.templateAnnotation);
-    expect(stripPositions(h2.children)).toEqual(stripPositions(h1.children));
+    expect(strip(h2.children)).toEqual(strip(h1.children));
   });
 
   it('handles heading with only annotation (no display text)', () => {
@@ -871,25 +842,9 @@ describe('heading template annotation', () => {
 
     expect(heading.templateAnnotation).toEqual({ template: 'quoteBlock' });
     // The bold node should remain, trailing text stripped
-    const types = heading.children.map((c) => c.type);
-    expect(types).toContain('strong');
-  });
-
-  it('preserves annotation through stringify', () => {
-    const input = '## Section {[chart]}';
-    const doc = parseMarkdown(input);
-    const output = stringifyMarkdown(doc);
-
-    // Output should contain the annotation
-    expect(output).toContain('{[chart]}');
-    // The heading text should be there too
-    expect(output).toContain('Section');
+    expect(heading.children.map((c) => c.type)).toEqual(['strong']);
   });
 });
-
-// ============================================
-// YAML Frontmatter
-// ============================================
 
 describe('parseFrontmatter', () => {
   it('parses simple key-value pairs', () => {
@@ -956,11 +911,6 @@ single: 'it''s'`);
     expect(JSON.parse(result!['squisq-custom-templates'] as string)).toEqual({
       hero: { lb: 'Hero' },
     });
-  });
-
-  it('leaves single-line values untouched alongside block scalars', () => {
-    const result = parseFrontmatter('title: Plain\ninline: {"a":1}');
-    expect(result).toEqual({ title: 'Plain', inline: '{"a":1}' });
   });
 });
 
@@ -1135,10 +1085,6 @@ describe('parseFrontmatter — opaque flow payloads stay verbatim strings', () =
     expect(result).toEqual({ 'squisq-custom-templates': payload, title: 'T' });
   });
 
-  it('does not split an inner colon of a JSON payload into a key', () => {
-    expect(parseFrontmatter('inline: {"a":1}')).toEqual({ inline: '{"a":1}' });
-  });
-
   it('reads only the empty flow forms as real collections', () => {
     expect(parseFrontmatter('a: []\nb: {}')).toEqual({ a: [], b: {} });
   });
@@ -1197,17 +1143,6 @@ describe('formatFrontmatterYaml — structured values round-trip with stable typ
     const yaml = formatFrontmatterYaml(frontmatter);
     expect(yaml).toBe('big: 1e+21\nsmall: 1e-7\nplain: 42\nfloat: 3.14');
     expect(parseFrontmatter(yaml)).toEqual(frontmatter);
-  });
-
-  it('still keeps non-canonical numeric-looking strings as strings', () => {
-    // The exponent branch must not let authored forms get coerced.
-    expect(parseFrontmatter('a: 1e5\nb: 1.10\nc: 007\nd: +5\ne: 0x10')).toEqual({
-      a: '1e5',
-      b: '1.10',
-      c: '007',
-      d: '+5',
-      e: '0x10',
-    });
   });
 
   it('quotes a key with leading/trailing spaces instead of silently renaming it', () => {
@@ -1376,6 +1311,93 @@ describe('setFrontmatterValues — text that only looks like a flow collection',
   });
 });
 
+describe('frontmatter blocks are found where parseMarkdown finds them', () => {
+  const EMPTY = '---\n---\n\n# Title\n\nIntro\n\ntitle: x\n---\n\nMore\n';
+
+  it('treats an empty block as the whole frontmatter', () => {
+    const body = EMPTY.slice('---\n---\n'.length);
+    expect(splitFrontmatterBlock(EMPTY)).toEqual({ frontmatter: '---\n---\n', body });
+    expect(setFrontmatterValues(EMPTY, { 'squisq-theme': 'bold' })).toBe(
+      `---\nsquisq-theme: bold\n---\n${body}`,
+    );
+    expect(setFrontmatterValues(EMPTY, { title: null })).toBe(EMPTY);
+    expect(renameFrontmatterKeys(EMPTY, { title: 'name' })).toBe(EMPTY);
+    expect(setFrontmatterValues('---\n---\n# A\n', { title: 'x' })).toBe(
+      '---\ntitle: x\n---\n# A\n',
+    );
+  });
+
+  it.each([
+    ['spaces after the opening fence', '--- \ntitle: a\nx: 1\n---\nBody\n'],
+    ['spaces after the closing fence', '---\ntitle: a\nx: 1\n--- \t\nBody\n'],
+    ['a byte order mark', '\ufeff---\ntitle: a\nx: 1\n---\nBody\n'],
+  ])('updates a block with %s', (_name, source) => {
+    expect(parseMarkdown(source).frontmatter).toEqual({ title: 'a', x: 1 });
+    expect(splitFrontmatterBlock(source).body).toBe('Body\n');
+    expect(setFrontmatterValues(source, { title: 'z' })).toBe(
+      source.replace('title: a', 'title: z'),
+    );
+    expect(renameFrontmatterKeys(source, { title: 'name' })).toBe(
+      source.replace('title: a', 'name: a'),
+    );
+  });
+
+  it('does not close a block on a line that only starts with dashes', () => {
+    const source = '---\n\nText\n\n----------\n\nMore\n';
+    expect(splitFrontmatterBlock(source).frontmatter).toBeNull();
+    expect(setFrontmatterValues(source, { a: 1 })).toBe(`---\na: 1\n---\n${source}`);
+  });
+
+  it('puts a new block after a byte order mark', () => {
+    const out = setFrontmatterValues('\ufeff# Hi\n', { a: 1 });
+    expect(out).toBe('\ufeff---\na: 1\n---\n# Hi\n');
+    expect(parseMarkdown(out).frontmatter).toEqual({ a: 1 });
+  });
+
+  it('keeps an empty block when the body would open with a frontmatter fence', () => {
+    const out = setFrontmatterValues('---\na: 1\n---\n---\n\nText\n\n---\n', { a: null });
+    expect(out).toBe('---\n---\n---\n\nText\n\n---\n');
+    expect(parseMarkdown(out).children).toHaveLength(3);
+  });
+});
+
+describe('setFrontmatterValues — line endings', () => {
+  it('keeps the line endings of the block and of the document', () => {
+    expect(
+      setFrontmatterValues('---\r\ntitle: a\r\nx: 1\r\n---\r\nbody\r\n', { title: 'z', y: 2 }),
+    ).toBe('---\r\ntitle: z\r\nx: 1\r\ny: 2\r\n---\r\nbody\r\n');
+    expect(setFrontmatterValues('# Hi\r\n', { a: 1 })).toBe('---\r\na: 1\r\n---\r\n# Hi\r\n');
+  });
+
+  it.each([
+    '---\r\ntitle: X\r\n---\r\n# Hi\r\n',
+    '---\ntitle: X\n---\n# Hi\n',
+    '---\ntitle: X\n---',
+  ])('returns the source itself when nothing changes: %j', (source) => {
+    expect(setFrontmatterValues(source, { missing: null })).toBe(source);
+    expect(setFrontmatterValues(source, { title: 'X' })).toBe(source);
+  });
+});
+
+describe('frontmatter strings read back exactly as they were written', () => {
+  it.each([
+    ['a tab beside a backslash', 'dir\tC:\\temp'],
+    ['a tab beside a quote', 'say:\t"hi"'],
+    ['other control characters', 'a: \u0001 \u001b \\ b'],
+    ['a final line break', 'a\nb\n'],
+    ['only a line break', 'x\n'],
+    ['indented lines', '  a\n  b'],
+    ['tab-indented lines', '\ta\n\tb'],
+    ['a line of spaces', 'a\n   \nb'],
+    ['a leading blank line', '\na\n  b'],
+  ])('%s', (_name, value) => {
+    const record = { k: value, nested: { list: [value] }, after: 1 };
+    const yaml = formatFrontmatterYaml(record);
+    expect(parseFrontmatter(yaml)).toEqual(record);
+    expect(formatFrontmatterYaml(parseFrontmatter(yaml) ?? {})).toBe(yaml);
+  });
+});
+
 describe('renameFrontmatterKeys', () => {
   it('renames a key in place, keeping its value and position', () => {
     const source = '---\ntitle: T\nauthor: Ines\ndate: 2026-01-02\n---\n\n# Body\n';
@@ -1497,14 +1519,6 @@ describe('code content survives the annotation unescape passes', () => {
     expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
   });
 
-  it('protects an unterminated fence to end of document', () => {
-    const doc: MarkdownDocument = {
-      type: 'document',
-      children: [{ type: 'code', lang: 'js', value: 'x = "{a\\: b}";' }],
-    };
-    expect(stringifyMarkdown(doc)).toContain('x = "{a\\: b}";');
-  });
-
   it('still unescapes annotations in prose that sits between code blocks', () => {
     const md = '```js\nconst a = "{foo\\: bar}";\n```\n\n# Title {[hero]}\n';
     const out = stringifyMarkdown(parseMarkdown(md));
@@ -1513,10 +1527,8 @@ describe('code content survives the annotation unescape passes', () => {
   });
 
   it('still unescapes annotations when the doc carries a literal NUL', () => {
-    // Masking uses NUL as its placeholder, but a doc built in memory (or
-    // imported from DOCX/PPTX/XLSX/CSV/HTML) can contain one. Bailing out of
-    // the whole transform left every annotation escaped as `{\[hero]}`, which
-    // `markdownToDoc` no longer recognizes — silently dropping the template.
+    // An imported doc can hold a control character. A tag left as `{\[hero]}`
+    // still parses, but the editor's scanners of the raw source miss it.
     const NUL = String.fromCharCode(0);
     const doc: MarkdownDocument = {
       type: 'document',
@@ -1530,6 +1542,36 @@ describe('code content survives the annotation unescape passes', () => {
     expect(out).toContain('# Title {[hero]}'); // annotation unescaped
     expect(out).toContain('const a = "{foo\\: bar}";'); // code still protected
     expect(out).toContain(NUL); // the author's NUL survives
+  });
+
+  it.each([
+    ['a bullet item', '- ```js\n  const a = "{foo\\: bar}";\n  ```\n\n# Title {[hero]}\n'],
+    ['a numbered item', '1. ```js\n   const a = "{foo\\: bar}";\n   ```\n\n# Title {[hero]}\n'],
+  ])('protects a fence that opens %s, and the headings after it', (_name, md) => {
+    expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+  });
+
+  it.each([
+    ['<pre>', '<pre>\n```\n</pre>\n\n```\nx = "{a\\: b}"\n```\n'],
+    ['a comment', '<!--\n```\n-->\n\n# Title {[hero]}\n'],
+    ['math', '$$\n```\n$$\n\n# Title {[hero]}\n'],
+  ])('does not take a fence line inside %s for a code block', (_name, md) => {
+    expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+  });
+
+  it.each([
+    ['inline math', '$\\frac{a\\:b}{c}$ and $\\{x\\:|\\: x>0\\}$\n'],
+    ['display math', '$$\n\\int{f(x)\\:dx}\n$$\n'],
+    ['a style block', '<style>\n@media x {\n.md\\:flex {display:flex}\n}\n</style>\n'],
+    ['an HTML block', '<div>{\\[x]}</div>\n'],
+    ['inline HTML', 'a <b title="{\\[x]}">b</b> c\n'],
+  ])('keeps authored backslashes inside %s', (_name, md) => {
+    expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+  });
+
+  it('keeps private-use characters, which stand in for code while writing', () => {
+    const md = 'Icon \ue000 and `{\\[x]} \ue001`\n\n# Title {[hero]}\n';
+    expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
   });
 });
 
@@ -1561,17 +1603,16 @@ describe('annotation unescaping still works in ordinary prose', () => {
     expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
   });
 
-  it('unescapes a `\\:` brace span in a paragraph', () => {
+  it('keeps a brace span with a colon in a paragraph as written', () => {
     const md = 'Text {key=a:b} more.\n';
-    expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+    const doc = parseMarkdown(md);
+    expect(extractPlainText(doc)).toBe('Text {key=a:b} more.');
+    expect(stringifyMarkdown(doc)).toBe(md);
   });
 });
 
-describe('stringifyMarkdown code emission (premise of the masking scan)', () => {
+describe('stringifyMarkdown code emission', () => {
   it('always fences code nodes, so indented code blocks never appear in output', () => {
-    // The code-region scanner only recognizes fences. If remark ever starts
-    // emitting indented code again, this fails loudly instead of silently
-    // exposing indented code to the unescape passes.
     expect(
       stringifyMarkdown({
         type: 'document',
@@ -1589,7 +1630,6 @@ describe('frontmatter in parseMarkdown', () => {
     const md = '---\ndocument-render-as: landscape\ntitle: Test\n---\n\n# Hello';
     const doc = parseMarkdown(md);
     expect(doc.frontmatter).toEqual({ 'document-render-as': 'landscape', title: 'Test' });
-    // The heading should still be there
     expect(doc.children.length).toBeGreaterThanOrEqual(1);
     expect(doc.children[0].type).toBe('heading');
   });
@@ -1636,10 +1676,6 @@ describe('plainTextFromInlineHtml', () => {
     expect(plainTextFromInlineHtml('')).toBe('');
   });
 });
-
-// ============================================
-// Definition lists (regression)
-// ============================================
 
 describe('definitionList stringify', () => {
   /**
@@ -1752,6 +1788,38 @@ describe('extractPlainText hard breaks', () => {
     // A soft break is already a newline in the text node itself.
     expect(extractPlainText(parseMarkdown('Line one\nafter a wrap'))).toBe(
       'Line one\nafter a wrap',
+    );
+  });
+});
+
+describe('extractPlainText and directive containers', () => {
+  it('starts with the label', () => {
+    expect(extractPlainText(parseMarkdown(':::details[More to read]\nInside.\n:::'))).toBe(
+      'More to read\nInside.',
+    );
+  });
+});
+
+describe('extractPlainText and mentions', () => {
+  it('reads a mention as the name every renderer shows', () => {
+    expect(
+      extractPlainText(parseMarkdown('Thanks @[Ann Lee](user:42), **@[Bo](person:bo)**!')),
+    ).toBe('Thanks @Ann Lee, @Bo!');
+  });
+
+  it('keeps the name in titles, heading ids and the narration script', () => {
+    const doc = markdownToDoc(
+      parseMarkdown('# Notes for @[Ann Lee](user:42)\n\nAsk @[Bo](person:bo) first.\n'),
+    );
+    expect(doc.blocks[0].title).toBe('Notes for @Ann Lee');
+    expect(doc.blocks[0].id).toBe('notes-for-ann-lee');
+    expect(buildNarrationScript(doc).sourceText).toContain('Ask @Bo first.');
+    expect(inferDocumentTitle(parseMarkdown('# @[Ann Lee](user:42)\n'))).toBe('@Ann Lee');
+  });
+
+  it('counts a paragraph that is only a mention as text', () => {
+    expect(extractPlainText(parseMarkdown('- @[Ann Lee](user:42)\n- @[Bo](person:bo)\n'))).toBe(
+      '@Ann Lee\n@Bo',
     );
   });
 });

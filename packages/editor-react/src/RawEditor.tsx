@@ -3,7 +3,7 @@
  *
  * Monaco-based raw markdown editor. Provides full VS Code-like editing
  * experience with syntax highlighting, minimap, and bracket matching.
- * Syncs changes back to EditorContext on every keystroke (debounced).
+ * Syncs changes back to EditorContext on every keystroke.
  */
 
 import {
@@ -19,7 +19,7 @@ import type * as monaco from 'monaco-editor';
 import { wikiQueryAt, validWikiSuggestions } from './wikiSuggestions';
 import { useEditorContext } from './EditorContext';
 import { ACCESSORY_BLOCK_TYPES, getAvailableTemplates } from '@bendyline/squisq/doc';
-import { suggestIcons, resolveIcon, iconGlyph } from '@bendyline/squisq/icons';
+import { suggestIcons, iconGlyph } from '@bendyline/squisq/icons';
 import { BLOCK_META_KEY_DESCRIPTORS, tokenizeAttrTokens } from '@bendyline/squisq/markdown';
 import {
   SQUISQ_MEDIA_MIME,
@@ -35,6 +35,8 @@ import {
 import { useMonacoLoader } from './useMonacoLoader';
 import { monacoLanguagesForDocument, normalizeMonacoLanguage } from './monacoLanguageDetection';
 import { refoldAccessoryBlocks, registerMarkdownAccessoryFolding } from './monacoMarkdownFolding';
+import { stripFrontmatter } from './frontmatter';
+import { resolveInlineIcon } from './iconTokens';
 import { useEditorContextMenuAvailable } from './EditorContextMenu';
 
 // Monaco is loaded lazily through `useMonacoLoader` (see the hook for the
@@ -138,6 +140,20 @@ function useCompactGutter(host: HTMLElement | null): boolean {
   return compact;
 }
 
+/**
+ * Whether two texts are the same document to Monaco, which gives every line one
+ * ending and drops a byte order mark. Trailing whitespace is ignored too:
+ * block mode normalizes it when it splices a block back.
+ */
+function sameModelText(a: string, b: string): boolean {
+  const normalize = (text: string) =>
+    text
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\s+$/, '');
+  return a === b || normalize(a) === normalize(b);
+}
+
 function useDocumentMonacoLanguages(language: string, source: string): readonly string[] {
   const [requested, setRequested] = useState<readonly string[]>(() =>
     monacoLanguagesForDocument(language, source),
@@ -183,10 +199,6 @@ export interface RawEditorProps {
 }
 
 /**
- * Raw markdown editor using Monaco Editor.
- * Binds to the shared EditorContext for source synchronization.
- */
-/**
  * The `{[…]}` names Source suggests: every block template, then the
  * accessory block types (a slide summary), which mark side information.
  */
@@ -200,6 +212,10 @@ function builtInTagEntries(): { name: string; detail: string }[] {
   ];
 }
 
+/**
+ * Raw markdown editor using Monaco Editor.
+ * Binds to the shared EditorContext for source synchronization.
+ */
 export function RawEditor({
   ariaLabel = 'Document source',
   monacoTheme = 'vs',
@@ -218,6 +234,7 @@ export function RawEditor({
   const {
     editorSource,
     setEditorSource,
+    monacoEditor,
     setMonacoEditor,
     language,
     mentionProvider,
@@ -226,12 +243,18 @@ export function RawEditor({
   } = useEditorContext();
   const requestedLanguages = useDocumentMonacoLanguages(language, editorSource);
   const languageServices = !['markdown', 'plaintext'].includes(normalizeMonacoLanguage(language));
-  const { monaco: monacoNs, ready: monacoReady } = useMonacoLoader(requestedLanguages, {
+  const {
+    monaco: monacoNs,
+    ready: monacoReady,
+    failed: monacoFailed,
+  } = useMonacoLoader(requestedLanguages, {
     languageServices,
   });
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const fallbackSelection = useRef<{ start: number; end: number } | null>(null);
   const isExternalUpdate = useRef(false);
+  /** The text last loaded into Monaco or typed there. */
+  const shownSource = useRef(editorSource);
   const completionDisposable = useRef<monaco.IDisposable | null>(null);
   const wikiCompletionDisposable = useRef<monaco.IDisposable | null>(null);
   const wikiLinksRef = useRef(wikiLinks);
@@ -265,10 +288,7 @@ export function RawEditor({
   // reads the latest set — custom templates created after mount must show
   // up without re-mounting Monaco.
   const docCustomTemplates = doc?.customTemplates;
-  const templateEntriesRef = useRef<{ name: string; detail: string }[] | null>(null);
-  if (templateEntriesRef.current === null) {
-    templateEntriesRef.current = builtInTagEntries();
-  }
+  const templateEntriesRef = useRef<{ name: string; detail: string }[]>([]);
   useEffect(() => {
     const builtIns = builtInTagEntries();
     const seen = new Set(builtIns.map((b) => b.name));
@@ -379,7 +399,7 @@ export function RawEditor({
               position.column,
             );
 
-            const suggestions = (templateEntriesRef.current ?? []).map(({ name, detail }) => ({
+            const suggestions = templateEntriesRef.current.map(({ name, detail }) => ({
               label: name,
               filterText: name,
               kind: monaco.languages.CompletionItemKind.Value,
@@ -455,10 +475,8 @@ export function RawEditor({
           },
         );
 
-        // `@mention` completion — queries the shared MentionProvider. Keep
-        // this in its own registration so we can dispose it independently
-        // of the template provider, and so the trigger character is just
-        // `@` (not `[`).
+        // `@mention` completion — queries the shared MentionProvider, on its
+        // own trigger character (`@`, not `[`).
         mentionCompletionDisposable.current = monaco.languages.registerCompletionItemProvider(
           'markdown',
           {
@@ -711,6 +729,8 @@ export function RawEditor({
         if (e.keyCode !== monaco.KeyCode.Enter) return;
         if (!submitOnEnterRef.current) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        // A highlighted suggestion takes Enter. Monaco has no public way to ask.
+        if (editor.getDomNode()?.querySelector('.suggest-widget .monaco-list-row.focused')) return;
         e.preventDefault();
         e.stopPropagation();
         submitOnEnterRef.current();
@@ -796,33 +816,33 @@ export function RawEditor({
 
   const handleChange: OnChange = useCallback(
     (value) => {
-      if (isExternalUpdate.current) return;
+      // A read-only editor changes only when a text is loaded into it.
+      if (isExternalUpdate.current || readOnlyRef.current) return;
       if (value !== undefined) {
+        shownSource.current = value;
         setEditorSource(value);
       }
     },
     [setEditorSource],
   );
 
-  // When external changes happen (e.g. from WYSIWYG, or navigating to another
-  // block in block-at-a-time mode), update Monaco. In block mode `editorSource`
-  // is the active block's slice, so this swaps Monaco's content on navigation.
+  // The source also changes from outside (a host, a setting). <Editor> has
+  // loaded the text by now, as one undoable edit; setValue, which clears the
+  // undo history, is only for a text it did not load.
   useEffect(() => {
     const editor = editorRef.current;
-    if (editor) {
-      const currentValue = editor.getValue();
-      // Ignore trailing-whitespace-only differences from block-mode splice
-      // normalization — calling setValue for those resets the Monaco cursor.
-      if (
-        currentValue !== editorSource &&
-        currentValue.replace(/\s+$/, '') !== editorSource.replace(/\s+$/, '')
-      ) {
-        isExternalUpdate.current = true;
-        editor.setValue(editorSource);
-        isExternalUpdate.current = false;
-        // A new text from outside opens with its summaries folded, as on open.
-        refoldAccessoryBlocks(editor);
-      }
+    const previous = shownSource.current;
+    shownSource.current = editorSource;
+    if (!editor || sameModelText(previous, editorSource)) return;
+    if (!sameModelText(editor.getValue(), editorSource)) {
+      isExternalUpdate.current = true;
+      editor.setValue(editorSource);
+      isExternalUpdate.current = false;
+    }
+    // Another text opens with its summaries folded; a setting written to the
+    // frontmatter leaves the author's folding alone.
+    if (!sameModelText(stripFrontmatter(previous).body, stripFrontmatter(editorSource).body)) {
+      refoldAccessoryBlocks(editor);
     }
   }, [editorSource]);
 
@@ -833,7 +853,8 @@ export function RawEditor({
   // classes `.fa-glyph-decoration-<family>` set the per-family font
   // and weight; the codepoint character is the decoration's content.
   useEffect(() => {
-    const editor = editorRef.current;
+    // State, not the ref: the editor mounts after this effect first runs.
+    const editor = monacoEditor;
     // `monacoNs` is read from the lazy loader's state rather than a
     // top-level import. Re-run when it transitions from null → loaded
     // so decorations show up the moment monaco is in hand.
@@ -852,7 +873,7 @@ export function RawEditor({
       re.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = re.exec(text)) !== null) {
-        const icon = resolveIcon(match[1]);
+        const icon = resolveInlineIcon(match[1]);
         if (!icon) continue;
         const glyph = iconGlyph(icon);
         if (!glyph) continue;
@@ -863,6 +884,7 @@ export function RawEditor({
         decorations.push({
           range: new monacoNs.Range(line, col, line, col),
           options: {
+            showIfCollapsed: true,
             before: {
               content: glyph,
               inlineClassName: `fa-glyph-decoration-${icon.family}`,
@@ -877,7 +899,7 @@ export function RawEditor({
     } else {
       iconGlyphDecorations.current.set(decorations);
     }
-  }, [editorSource, language, monacoNs]);
+  }, [editorSource, language, monacoEditor, monacoNs]);
 
   const effectiveTheme = SQUISQ_THEMES[monacoTheme] ?? monacoTheme;
 
@@ -891,7 +913,7 @@ export function RawEditor({
       <textarea
         className={className}
         aria-label={ariaLabel}
-        aria-busy="true"
+        aria-busy={!monacoFailed}
         autoFocus
         readOnly={readOnly}
         spellCheck={false}
@@ -982,15 +1004,9 @@ export function RawEditor({
           // the trigger character.
           quickSuggestions: { other: true, comments: true, strings: true },
           suggestOnTriggerCharacters: true,
-          // Line numbers, glyph margin, folding and the breathing room
-          // between the gutter and the first character (see FULL_GUTTER).
-          // The breathing room is done via Monaco's own
-          // `lineDecorationsWidth` so cursor + hit-testing stay in sync —
-          // CSS-padding `.view-lines` shifts the text but not the cursors
-          // layer, which causes the cursor to drift left of the model
-          // column. CSS then paints the rightmost `breathing` px of the
-          // gutter as canvas color so the room looks like it sits *inside*
-          // the canvas rather than widening the gutter.
+          // See FULL_GUTTER. Never pad `.view-lines` in CSS instead: that
+          // shifts the text but not the cursors layer, so the cursor drifts
+          // left of the model column.
           ...gutterOptions,
           // EditorShell owns one consistent, host-extensible menu across
           // Source, Write, and Preview. Proofing still intercepts squiggles.

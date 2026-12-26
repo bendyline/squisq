@@ -37,9 +37,9 @@ leaves out any setting that's at its default, so a document carries only what yo
   and theme keys use this for readable JSON.
 - If a key appears twice, the last one wins.
 
-Many keys also accept an older name without the `squisq-` prefix (`theme`, `cover-slide`,
+Many keys also accept a name without the `squisq-` prefix (`theme`, `cover-slide`,
 `dashboard-layout`, and so on). Use the `squisq-` names; when both are present, the `squisq-` key
-is the one that counts. The editor removes the old name when it saves a setting.
+is the one that counts. The editor removes the other name when it saves a setting.
 
 ## A complete example
 
@@ -85,12 +85,13 @@ You can edit them without opening the Source view:
 
 The list leaves out the keys described on this page: anything starting with `squisq-`, `title`
 and `subtitle` (Document settings has fields for those), `display-mode` and `document-render-as`,
-and the older names without the `squisq-` prefix. Edit those in the Source view.
+and the names without the `squisq-` prefix. Edit those in the Source view.
 
 Values are written the way you would type them into the frontmatter yourself. `true`, `false`
 and plain numbers become true, false and numbers; anything else is text. A value that was
 already text stays text, so `version: "1.0"` keeps its quotes when you change it to `2.0`. A list
-such as `tags` shows its items separated by commas, and you edit it the same way. A value with
+such as `tags` shows its items separated by commas, and you edit it the same way: the items it had
+stay what they were, and in a list of text a number you add is text too. A value with
 more structure — nested keys, or text over several lines — shows a short summary instead; edit
 it in the Source view, though you can still rename or delete it from the list.
 
@@ -172,15 +173,15 @@ The cover is built from the document's title, subtitle, and first image (see
 [the cover](markup.md#the-cover)). These keys are set by the **Cover slide** control in the Use
 view.
 
-| Key                     | What it does                                                                                    | Values                                                                                                                            | Default   |
-| ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `squisq-cover-slide`    | Whether the cover is shown                                                                      | `true` or `false` (also `yes`/`no`, `on`/`off`, `show`/`hide`)                                                                    | `true`    |
-| `squisq-cover-template` | How the cover looks                                                                             | `cover` (hero cover), `title`, `sectionHeader`, `imageWithCaption` (needs a picture), `bigText`, `bigTextImage` (needs a picture) | `cover`   |
-| `squisq-cover-duration` | Seconds the cover stays up in Video mode and video exports                                      | `0` to `60`                                                                                                                       | `2`       |
-| `squisq-cover-playback` | In video, whether the story waits for the cover (`preroll`) or starts underneath it (`overlay`) | `preroll`, `overlay`                                                                                                              | `preroll` |
+| Key                     | What it does                                                                                                | Values                                                                                                                            | Default   |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `squisq-cover-slide`    | Whether the cover is shown                                                                                  | `true` or `false` (also `yes`/`no`, `on`/`off`, `show`/`hide`)                                                                    | `true`    |
+| `squisq-cover-template` | How the cover looks                                                                                         | `cover` (hero cover), `title`, `sectionHeader`, `imageWithCaption` (needs a picture), `bigText`, `bigTextImage` (needs a picture) | `cover`   |
+| `squisq-cover-duration` | Seconds the cover stays up in Video mode and video exports                                                  | `0` to `60`                                                                                                                       | `2`       |
+| `squisq-cover-playback` | In an exported video, whether the story waits for the cover (`preroll`) or starts underneath it (`overlay`) | `preroll`, `overlay`                                                                                                              | `preroll` |
 
 These apply in the editor, the player, and video exports. PowerPoint export also honors
-`squisq-cover-slide`, written as `true`/`false`, `yes`/`no`, or `on`/`off`.
+`squisq-cover-slide`.
 
 ## Header and footer
 

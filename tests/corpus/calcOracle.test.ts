@@ -1,5 +1,5 @@
 /**
- * The Phase-3 release gate: the in-house calc engine vs the cached-value
+ * The release gate: the in-house calc engine vs the cached-value
  * oracle. Every eligible formula (same filters as oracleExtract.test.ts)
  * is evaluated in VALUES CONTEXT — the workbook is seeded with cached
  * values only, so each formula's references resolve to its neighbors'
@@ -21,7 +21,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { REPORT_DIR, corpusAvailable, entryBytes, presentEntries } from './corpusFiles';
+import { REPORT_DIR, corpusEntries, entryBytes } from './corpusFiles';
 
 const VOLATILE = new Set([
   'NOW',
@@ -69,10 +69,8 @@ describe('calc engine vs cached-value oracle', () => {
   it(
     'evaluates eligible pairs in values context and meets the pass floor',
     { timeout: 900_000 },
-    async () => {
-      if (!corpusAvailable()) return;
-      const entries = presentEntries('xlsx');
-      if (entries.length === 0) return;
+    async (ctx) => {
+      const entries = corpusEntries('xlsx', ctx);
 
       const { xlsxToCellGrids, formatCellRef } = await import('@bendyline/squisq-formats/xlsx');
       const { createInHouseEngine, isCalcError, isoFromSerial, serialFromIso } =
@@ -132,7 +130,7 @@ describe('calc engine vs cached-value oracle', () => {
               if (/\[\d+\]/.test(cell.formula)) continue;
               if (names.includes('HYPERLINK')) continue;
 
-              const actual = engine.evaluateFormula(cell.formula, {
+              const actual = await engine.evaluateFormula(cell.formula, {
                 sheet: sheet.name,
                 row,
                 col,
@@ -251,10 +249,8 @@ describe('calc engine vs cached-value oracle', () => {
   it(
     'whole-graph evaluateAll matches the cached values across the corpus',
     { timeout: 900_000 },
-    async () => {
-      if (!corpusAvailable()) return;
-      const entries = presentEntries('xlsx');
-      if (entries.length === 0) return;
+    async (ctx) => {
+      const entries = corpusEntries('xlsx', ctx);
 
       const { xlsxToCellGrids, formatCellRef } = await import('@bendyline/squisq-formats/xlsx');
       const { createInHouseEngine, isCalcError, isoFromSerial, serialFromIso } =
@@ -333,7 +329,7 @@ describe('calc engine vs cached-value oracle', () => {
               const cell = cells[col];
               if (!cell || !eligible(cell, grids.fullCalcOnLoad)) continue;
 
-              const actual = engine.getCell({ sheet: sheet.name, row, col }).value;
+              const { value: actual } = await engine.getCell({ sheet: sheet.name, row, col });
               if (isCalcError(actual) && actual.code === '#NAME?') {
                 unsupported++;
                 continue;

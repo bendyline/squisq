@@ -204,7 +204,7 @@ function splitLayout(viewport: ViewportConfig, orientation: ViewportOrientation)
   const square = orientation === 'square';
   return {
     contentRect: rect(viewport, square ? 0.05 : 0.04, 0.05, square ? 0.42 : 0.43, 0.9),
-    mediaRect: rect(viewport, square ? 0.52 : 0.53, 0.07, square ? 0.43 : 0.43, 0.86),
+    mediaRect: rect(viewport, square ? 0.52 : 0.53, 0.07, 0.43, 0.86),
     fontScale: 0.72,
   };
 }
@@ -301,10 +301,9 @@ export function resolvePositionValue(
 ): number {
   if (value === undefined) return 0;
   if (typeof value === 'number') return value;
-  const percent = value.match(/^\s*(-?\d+(?:\.\d+)?)%\s*$/);
-  if (percent) return (Number(percent[1]) / 100) * dimension;
   const numeric = Number.parseFloat(value);
-  return Number.isFinite(numeric) ? numeric : 0;
+  if (!Number.isFinite(numeric)) return 0;
+  return value.trim().endsWith('%') ? (numeric / 100) * dimension : numeric;
 }
 
 function isZero(value: number | string): boolean {
@@ -499,9 +498,8 @@ function transformAbsoluteSvgPath(
 /**
  * A held headline's size in the narrower content column: its own size, so a
  * slide with a picture or diagram beside its text has the same heading as one
- * without (the column's shrink made it 72%, before the slideshow's grow made
- * the difference larger still). Shrunk only as far as its words need to fit
- * the column's box, and never below the shrink it replaced.
+ * without. Shrunk only as far as its words need to fit the column's box, and
+ * never below the `fontScale` shrink that other text takes.
  */
 function heldFontSize(
   layer: TextLayer,

@@ -1,15 +1,15 @@
 /**
  * Items accepted during an AI run, saved in batches: each save rewrites the
  * document and is an undo step, so suggestions are not saved one by one.
- * A batch is saved when it reaches `size` items or `ms` after its first,
+ * A batch is saved when it reaches `size` items or DESIGNER_BATCH_MS after its first,
  * whichever comes first, and whatever is left is saved when the run ends or
  * the designer goes away.
  */
 import { useEffect, useRef, useState } from 'react';
 
 /** Batches of this many, or after this long, whichever is first. */
-export const DESIGNER_BATCH_SIZE = 10;
-export const DESIGNER_BATCH_MS = 5000;
+const DESIGNER_BATCH_SIZE = 10;
+const DESIGNER_BATCH_MS = 5000;
 
 export interface BatchedSave<T> {
   /** Accepted but not yet saved, for showing them before the save. */
@@ -25,7 +25,6 @@ export interface BatchedSave<T> {
 export function useBatchedSave<T>(
   save: (items: T[]) => void,
   size = DESIGNER_BATCH_SIZE,
-  ms = DESIGNER_BATCH_MS,
 ): BatchedSave<T> {
   const [pending, setPending] = useState<T[]>([]);
   const pendingRef = useRef<T[]>([]);
@@ -56,7 +55,7 @@ export function useBatchedSave<T>(
         timer.current = setTimeout(() => {
           timer.current = null;
           flushRef.current();
-        }, ms);
+        }, DESIGNER_BATCH_MS);
     },
     flush: () => flushRef.current(),
     clear: () => {

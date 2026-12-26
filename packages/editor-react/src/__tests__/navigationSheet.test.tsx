@@ -1,40 +1,22 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { EditorProvider } from '../EditorContext';
 import { NavigationSheet } from '../NavigationSheet';
 import type { NavigationSheetPanel } from '../useNavigationSheetSwipe';
+import { drag, pointer } from './pointerGestures';
+import './resizeObserverStub';
 
 const MARKDOWN = '# Alpha\n\nAlpha body.\n\n## Beta\n\nBeta body.\n';
 const SURFACE_WIDTH = 320;
 const PANEL_WIDTH = 256;
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    globalThis.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  }
-});
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 function rect(width: number, height = 600): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    width,
-    height,
-    right: width,
-    bottom: height,
-    toJSON: () => ({}),
-  };
+  return new DOMRect(0, 0, width, height);
 }
 
 function Harness({
@@ -91,30 +73,6 @@ function renderSheet(props: { initial?: NavigationSheetPanel | null; surfaceWidt
   return { sheet, panel, surface: screen.getByTestId('surface') };
 }
 
-let now = 0;
-
-/** jsdom has no PointerEvent; a MouseEvent carrying the pointer fields stands in. */
-function touch(type: string, target: Element, x: number, y: number, elapsed = 16): void {
-  now += elapsed;
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-  Object.defineProperties(event, {
-    pointerType: { value: 'touch' },
-    pointerId: { value: 1 },
-    isPrimary: { value: true },
-    timeStamp: { value: now },
-  });
-  act(() => {
-    target.dispatchEvent(event);
-  });
-}
-
-/** A slow drag, so distance rather than a flick decides the release. */
-function drag(target: Element, points: ReadonlyArray<readonly [number, number]>): void {
-  const [first, ...rest] = points;
-  touch('pointerdown', target, first[0], first[1]);
-  for (const [x, y] of rest) touch('pointermove', target, x, y, 400);
-}
-
 describe('NavigationSheet', () => {
   it('follows a swipe in from the right edge and opens the outline', () => {
     const { sheet, surface } = renderSheet();
@@ -132,7 +90,7 @@ describe('NavigationSheet', () => {
     expect(sheet.style.getPropertyValue('--squisq-navigation-sheet-duration')).toBe('0ms');
     expect(surface.setPointerCapture).toHaveBeenCalledWith(1);
 
-    touch('pointerup', editor, 150, 205, 400);
+    pointer('pointerup', editor, 150, 205, { elapsed: 400 });
     expect(screen.getByTestId('panel').textContent).toBe('outline');
     expect(sheet.dataset.state).toBe('open');
     expect(sheet.style.getPropertyValue('--squisq-navigation-sheet-progress')).toBe('');
@@ -154,7 +112,7 @@ describe('NavigationSheet', () => {
     // The sheet finishes opening by itself instead of following the finger.
     expect(sheet.style.getPropertyValue('--squisq-navigation-sheet-progress')).toBe('1');
 
-    touch('pointerup', editor, 290, 170);
+    pointer('pointerup', editor, 290, 170);
     expect(screen.getByTestId('panel').textContent).toBe('previews');
     expect(await screen.findByRole('list', { name: 'Block previews' })).toBeTruthy();
   });
@@ -168,7 +126,7 @@ describe('NavigationSheet', () => {
       [300, 200],
       [280, 200],
     ]);
-    touch('pointerup', editor, 280, 200, 400);
+    pointer('pointerup', editor, 280, 200, { elapsed: 400 });
     expect(screen.getByTestId('panel').textContent).toBe('null');
     expect(sheet.dataset.state).toBe('closed');
   });
@@ -177,10 +135,10 @@ describe('NavigationSheet', () => {
     renderSheet();
     const editor = screen.getByTestId('editor');
 
-    touch('pointerdown', editor, 315, 200);
-    touch('pointermove', editor, 300, 200);
-    touch('pointermove', editor, 270, 200);
-    touch('pointerup', editor, 270, 200, 10);
+    pointer('pointerdown', editor, 315, 200);
+    pointer('pointermove', editor, 300, 200);
+    pointer('pointermove', editor, 270, 200);
+    pointer('pointerup', editor, 270, 200, { elapsed: 10 });
     expect(screen.getByTestId('panel').textContent).toBe('outline');
   });
 
@@ -219,7 +177,7 @@ describe('NavigationSheet', () => {
       [312, 260],
       [200, 300],
     ]);
-    touch('pointerup', editor, 200, 300);
+    pointer('pointerup', editor, 200, 300);
     expect(sheet.dataset.state).toBe('closed');
   });
 
@@ -234,7 +192,7 @@ describe('NavigationSheet', () => {
       [290, 400],
       [150, 402],
     ]);
-    touch('pointerup', grip, 150, 402, 400);
+    pointer('pointerup', grip, 150, 402, { elapsed: 400 });
     expect(surface.setPointerCapture).not.toHaveBeenCalled();
     expect(sheet.dataset.state).toBe('closed');
     expect(screen.getByTestId('panel').textContent).toBe('null');
@@ -256,15 +214,15 @@ describe('NavigationSheet', () => {
       [312, 260],
     ]);
     expect(touchMove()).toBe(false);
-    touch('pointerup', editor, 312, 260);
+    pointer('pointerup', editor, 312, 260);
 
     // Left to the browser, a quick swipe leaves a fling running behind pan-y,
     // and on Android, ChromeOS and Linux the next tap only stops it.
-    touch('pointerdown', editor, 315, 200);
+    pointer('pointerdown', editor, 315, 200);
     expect(touchMove()).toBe(false);
-    touch('pointermove', editor, 290, 200);
+    pointer('pointermove', editor, 290, 200);
     expect(touchMove()).toBe(true);
-    touch('pointerup', editor, 150, 200);
+    pointer('pointerup', editor, 150, 200);
     expect(touchMove()).toBe(false);
   });
 
@@ -276,7 +234,7 @@ describe('NavigationSheet', () => {
       [115, 200],
       [260, 200],
     ]);
-    touch('pointerup', panel, 260, 200, 400);
+    pointer('pointerup', panel, 260, 200, { elapsed: 400 });
     expect(screen.getByTestId('panel').textContent).toBe('null');
   });
 
@@ -328,7 +286,7 @@ describe('NavigationSheet', () => {
     document.body.addEventListener('pointerdown', hostDown);
     const scrim = sheet.querySelector('.squisq-navigation-sheet-scrim');
     if (!scrim) throw new Error('scrim missing');
-    touch('pointerdown', scrim, 10, 200);
+    pointer('pointerdown', scrim, 10, 200);
     document.body.removeEventListener('pointerdown', hostDown);
     expect(hostDown).not.toHaveBeenCalled();
 

@@ -1,7 +1,7 @@
 /**
- * Public review API: the provider contract a host implements, and the adapter
- * that runs an existing proofing engine through it. UI internals are wired by
- * `EditorShell` and are not part of this surface.
+ * Public review API: the provider contract a host implements, the adapter
+ * that runs an existing proofing engine through it, and the runner, panel and
+ * decorations that `EditorShell` wires up.
  */
 
 export type {

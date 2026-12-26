@@ -77,13 +77,10 @@ export function asOwnParagraph(snippet: string, context: SourceLineContext): str
  */
 function insertTopLevel(editor: Editor, content: JSONContent[]): void {
   const { $from } = editor.state.selection;
-  if ($from.depth < 1) {
-    editor.chain().focus().insertContentAt(editor.state.doc.content.size, content).run();
-    return;
-  }
-  const block = $from.node(1);
+  // No block holds the start of a selected top-level block or gap.
+  const block = $from.depth > 0 ? $from.node(1) : null;
   const range =
-    block.type.name === 'paragraph' && block.content.size === 0
+    block?.type.name === 'paragraph' && block.content.size === 0
       ? { from: $from.before(1), to: $from.after(1) }
       : tiptapBlockInsertion(editor.state, 'afterBlock').pos;
   editor.chain().focus().insertContentAt(range, content).run();

@@ -7,9 +7,10 @@ import type {
   VideoPlacement,
 } from '@bendyline/squisq/schemas';
 import type { PipPosition, PipShape, PipSize } from '@bendyline/squisq-react';
-import { TransitionPicker } from './TransitionPicker';
+import { blockAccentStyle, TransitionPicker } from './TransitionPicker';
 import type { TransitionFields } from './headingTransition';
 import type { MediaClipPatch } from './timelineSource';
+import { useEscapeDismissal } from './useEscapeDismissal';
 
 export interface TimelineMenuAnchor {
   top: number;
@@ -20,7 +21,6 @@ export interface TimelineMenuAnchor {
 
 export interface TimelineBlockMenuTarget {
   kind: 'block';
-  key: string;
   title: string;
   duration: number;
   explicitDuration: boolean;
@@ -35,7 +35,6 @@ export interface TimelineBlockMenuTarget {
 
 export interface TimelineVideoMenuTarget {
   kind: 'video';
-  key: string;
   title: string;
   placement: VideoPlacement | 'default';
   canUseContentPlacement: boolean;
@@ -101,24 +100,21 @@ export function TimelineItemMenu({
     };
   }, [anchor]);
 
+  useEscapeDismissal(true, onClose);
+
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onClose();
-    };
-    const onMouseDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       const element = event.target as HTMLElement;
       if (panelRef.current?.contains(element) || element.closest?.('.squisq-transition-flyout')) {
         return;
       }
       onClose();
     };
-    document.addEventListener('keydown', onKeyDown);
-    document.addEventListener('mousedown', onMouseDown);
+    // Not `mousedown`, in the capture phase: a scrub or a drag on the track
+    // stops its pointerdown and prevents the mousedown after it.
+    document.addEventListener('pointerdown', onPointerDown, true);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, [onClose]);
 
@@ -129,7 +125,7 @@ export function TimelineItemMenu({
       data-theme={colorScheme}
       role="dialog"
       aria-label={target.kind === 'block' ? 'Timeline block options' : 'Timeline video options'}
-      style={{ ...style, ...accentStyle(accentColor) }}
+      style={{ ...style, ...blockAccentStyle(accentColor) }}
     >
       <div className="squisq-timeline-item-menu-header">
         <span className="squisq-timeline-item-menu-kind">
@@ -260,9 +256,11 @@ function BlockMenu({
             ariaLabel="Block start time in seconds"
             value={startTime}
             placeholder="auto"
-            onChange={(value) => {
+            onChange={(value, invalid) => {
               setStartTime(value);
-              onStartTime(value.trim() === '' ? null : numericValue(value));
+              const seconds = numericValue(value);
+              // Only a field the author emptied means "auto".
+              if (seconds != null || (value === '' && !invalid)) onStartTime(seconds);
             }}
           />
         </>
@@ -430,7 +428,8 @@ function MenuNumberField({
   value: string;
   placeholder?: string;
   disabled?: boolean;
-  onChange: (value: string) => void;
+  /** `invalid`: what was typed is not a number, and `value` is empty for it. */
+  onChange: (value: string, invalid: boolean) => void;
 }) {
   return (
     <label className="squisq-timeline-item-menu-field">
@@ -444,7 +443,7 @@ function MenuNumberField({
           placeholder={placeholder}
           value={value}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => onChange(event.target.value, event.target.validity.badInput)}
         />
         <span>sec</span>
       </span>
@@ -468,12 +467,6 @@ function titleCase(value: string): string {
 
 function positionLabel(value: string): string {
   return value.split('-').map(titleCase).join(' ');
-}
-
-function accentStyle(accentColor: string | undefined): React.CSSProperties {
-  return accentColor
-    ? ({ ['--squisq-block-props-accent' as string]: accentColor } as React.CSSProperties)
-    : {};
 }
 
 function menuStyle(anchor: TimelineMenuAnchor, element?: HTMLElement | null): React.CSSProperties {

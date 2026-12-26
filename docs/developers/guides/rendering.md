@@ -65,11 +65,11 @@ controls, or a swipe to move through the slides.
 
 ## Build the Doc yourself
 
-The `markdown` prop is a shortcut: it runs `markdownToDoc(parseMarkdown(markdown))` and nothing
-more. The editor's slideshow does one more step, `buildPreviewDoc`, which turns the parsed document
-into the flat list of slides the editor shows. Without it, a heading with no template tag renders
-as a bare section header and its paragraphs are dropped. Run the projection yourself when you want
-your app to match what authors see in the editor:
+The `markdown` prop is a shortcut: it runs `markdownToDoc(parseMarkdown(markdown))` and, for a
+slideshow or a video, `buildPreviewDoc`, which turns the parsed document into the flat list of
+slides the editor shows. A `doc` is drawn as you pass it, so run the projection yourself when you
+build one, for example to set its options or to look at the document first. Without it, a heading
+with no template tag renders as a bare section header and its paragraphs are dropped:
 
 ```tsx
 import { useMemo } from 'react';
@@ -100,11 +100,12 @@ Which document to pass depends on the rendition:
 | Page, dashboard, and flashcards        | `markdownToDoc(parseMarkdown(source))` — these keep the nested blocks; the dashboard projects its own |
 | A `Doc` you stored as JSON or imported | The stored `Doc`, through `buildPreviewDoc` first if it came straight from `markdownToDoc`            |
 
-`buildPreviewDoc` takes two options: `documentTitle` (a heading for the untitled introduction when
+`buildPreviewDoc` takes three options: `documentTitle` (a heading for the untitled introduction when
 the document has no frontmatter `title`; `documentTitleFromFileName('Q3 Plan.md')` gives you one
-from a file name) and `interleaveImages` (default `true`, which gives unused images their own
-slides — pass `false` when a narration recording sets the timing). The
-[projections concept page](../concepts/projections.md) explains the three projections in depth.
+from a file name), `interleaveImages` (default `true`, which gives unused images their own
+slides; it is off when recorded narration sets the timing), and `omitUntouchedPlaceholders`
+(`true` leaves out drawings and layouts nobody has edited yet). The
+[projections concept page](../concepts/projections.md) explains the projections in depth.
 
 When the document has no narration, `buildPreviewDoc` gives it a preview clock: one audio segment
 with an empty `src` and a duration. It's a timer, not a file, so choose the audio mode from whether
@@ -128,14 +129,14 @@ editor owns both. `page` is the editor's Document view, the same output as the p
 (see [Publishing static sites](static-sites.md)), and `narrate` is the teleprompter. Readers'
 descriptions of each mode are on the [display modes page](../../guide/display-modes.md).
 
-Dashboard mode reads four extra props, each of which overrides the matching frontmatter setting:
+Dashboard mode reads four extra props. The first three override the matching frontmatter setting:
 
-| Prop                     | Value                                          |
-| ------------------------ | ---------------------------------------------- |
-| `dashboardLayout`        | A layout id, or `'auto'`                       |
-| `dashboardShowTitle`     | Show or hide the title band                    |
-| `dashboardStyle`         | `'basic'`, `'card'`, `'panel'`, or `'accent'`  |
-| `dashboardDocumentTitle` | A title to fall back on, usually the file name |
+| Prop                     | Value                                                       |
+| ------------------------ | ----------------------------------------------------------- |
+| `dashboardLayout`        | A layout id, or `'auto'`                                    |
+| `dashboardShowTitle`     | Show or hide the title band                                 |
+| `dashboardStyle`         | `'basic'`, `'card'`, `'panel'`, or `'accent'`               |
+| `dashboardDocumentTitle` | The title when the document has none, usually the file name |
 
 See [Dashboards](../../guide/dashboards.md) for the layouts and styles themselves.
 
@@ -181,14 +182,14 @@ See [Dashboards](../../guide/dashboards.md) for the layouts and styles themselve
 
 ### Appearance
 
-| Prop                                                             | Default      | What it does                                                                                                      |
-| ---------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `theme`                                                          | doc's theme  | A `Theme` that replaces the document's own (`squisq-theme`, custom themes, then `standard`).                      |
-| `surface`                                                        | —            | Light or dark paper over the theme, or `'auto'` to follow the system setting.                                     |
-| `forceViewport`                                                  | window shape | The slide size to compose for, such as `VIEWPORT_PRESETS.portrait`.                                               |
-| `showCoverSlide`                                                 | frontmatter  | Show the managed cover slide (`squisq-cover-slide`, default on).                                                  |
-| `coverSlideTemplate`, `coverSlideDuration`, `coverSlidePlayback` | frontmatter  | The cover's look, how long it stays, and whether it delays the story (`'preroll'`) or sits over it (`'overlay'`). |
-| `videoPresentation`, `pipSize`, `pipShape`, `pipPosition`        | frontmatter  | Where scheduled video sits relative to the slide, for presenter recordings.                                       |
+| Prop                                                             | Default      | What it does                                                                                                                             |
+| ---------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`                                                          | doc's theme  | A `Theme` that replaces the document's own (`squisq-theme`, custom themes, then `standard`).                                             |
+| `surface`                                                        | —            | Light or dark paper over the theme, or `'auto'` to follow the system setting.                                                            |
+| `forceViewport`                                                  | window shape | The slide size to compose for, such as `VIEWPORT_PRESETS.portrait`.                                                                      |
+| `showCoverSlide`                                                 | frontmatter  | Show the managed cover slide (`squisq-cover-slide`, default on).                                                                         |
+| `coverSlideTemplate`, `coverSlideDuration`, `coverSlidePlayback` | frontmatter  | The cover's look, how long it stays, and, for video export only, whether the story waits (`'preroll'`) or runs beneath it (`'overlay'`). |
+| `videoPresentation`, `pipSize`, `pipShape`, `pipPosition`        | frontmatter  | Where scheduled video sits relative to the slide, for presenter recordings.                                                              |
 
 ### Captions
 
@@ -202,10 +203,10 @@ the text, timed by reading speed, and a narration take re-times it to the voice.
 | `captionPosition`  | per style    | `'top'`, `'center'`, or `'bottom'`.                                               |
 | `onCaptionsToggle` | —            | Called when the viewer turns captions on or off.                                  |
 
-### Linear mode only
+### Page and flashcards {#linear-mode-only}
 
-`showCodeCopyButton`, `onCopyCode`, and `fenceRenderers` apply to the page rendition's Markdown
-sections. `tableContentRenderer` replaces how table layers draw on slides.
+`showCodeCopyButton`, `onCopyCode`, and `fenceRenderers` apply to the Markdown of the page rendition
+and of flashcards. `tableContentRenderer` replaces how table layers draw on slides.
 
 The [API reference](../../API.md#docplayer) lists every prop.
 
@@ -250,8 +251,9 @@ export function NarratedTour({ source }: { source: string }) {
 `onControlsReady` fires again whenever the actions change (`toggle` closes over the playing state),
 so keep the latest object rather than the first. The package also exports the built-in control
 strips — `DocControlsOverlay`, `DocControlsBottom`, `DocControlsSidebar`, `DocControlsSlideshow`,
-`DocProgressBar` — and `DocPlayerWithSidebar`, a player with a navigation sidebar, if you'd rather
-rearrange them than build your own.
+`DocProgressBar` — and `DocPlayerWithSidebar`, a player with its controls in a strip beside it, if
+you'd rather rearrange them than build your own. The sidebar and bottom strips take their layout
+from the [package stylesheet](#styles).
 
 ## Capture frames with the render API
 
@@ -339,21 +341,21 @@ The north basin after the winter storms.
 - Replace the two damaged buoys
 ```
 
-| Prop                        | Default      | What it does                                                                                         |
-| --------------------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
-| `doc` / `markdown`          | —            | As on `DocPlayer`.                                                                                   |
-| `theme`                     | doc's theme  | A `Theme` that replaces the document's own, as on `DocPlayer`.                                       |
-| `variant`                   | `'page'`     | `'document'` reads as a report: a title masthead, a heading scale, flat backgrounds.                 |
-| `showCover`                 | `true`       | The hero section built from the document's cover.                                                    |
-| `surface`                   | —            | Light or dark paper, or `'auto'`.                                                                    |
-| `thinMargins`               | `false`      | Tight padding for chat replies and side panels.                                                      |
-| `imageDisplayMode`          | `'inline'`   | `'thumbnail'` fits each image in a 100×100 box.                                                      |
-| `viewport`                  | landscape    | The size diagrams, trees, and maps are composed at before they're scaled into the page.              |
-| `basePath`                  | `'/'`        | Prefix for relative media paths. Note the default differs from `DocPlayer`'s `'.'`.                  |
-| `htmlPolicy`, `linkSchemes` | `'sanitize'` | Raw HTML handling and extra link schemes for the Markdown sections.                                  |
-| `fenceRenderers`            | —            | Your own components for claimed code-fence languages.                                                |
-| `globalKeyboardShortcuts`   | `false`      | Let the arrow keys scroll the page without focus.                                                    |
-| `headerFooter`              | shown        | The document's header and footer; `false` hides them, `{ page, pages, now }` numbers and dates them. |
+| Prop                        | Default      | What it does                                                                                                                              |
+| --------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `doc` / `markdown`          | —            | As on `DocPlayer`.                                                                                                                        |
+| `theme`                     | doc's theme  | A `Theme` that replaces the document's own, as on `DocPlayer`.                                                                            |
+| `variant`                   | `'page'`     | `'document'` reads as a report: a title masthead, a heading scale, flat backgrounds.                                                      |
+| `showCover`                 | `true`       | The hero section built from the document's cover.                                                                                         |
+| `surface`                   | —            | Light or dark paper, or `'auto'`.                                                                                                         |
+| `thinMargins`               | `false`      | Tight padding for chat replies and side panels.                                                                                           |
+| `imageDisplayMode`          | `'inline'`   | `'thumbnail'` fits each image in a 100×100 box.                                                                                           |
+| `viewport`                  | landscape    | The size diagrams, trees, and maps are composed at before they're scaled into the page.                                                   |
+| `basePath`                  | `'/'`        | Prefix for relative media paths. Unset, media in the Markdown text loads from the page's own folder, cover and template media from `'/'`. |
+| `htmlPolicy`, `linkSchemes` | `'sanitize'` | Raw HTML handling and extra link schemes for the Markdown sections.                                                                       |
+| `fenceRenderers`            | —            | Your own components for claimed code-fence languages.                                                                                     |
+| `globalKeyboardShortcuts`   | `false`      | Let the arrow keys scroll the page without focus.                                                                                         |
+| `headerFooter`              | shown        | The document's header and footer; `false` hides them, `{ page, pages, now }` numbers and dates them.                                      |
 
 See [Page mode](../../guide/page-mode.md) for how themes art-direct the page.
 
@@ -402,8 +404,8 @@ title: Harbor operations
 ```
 
 `DashboardView` requires a `doc` (it has no `markdown` prop) and resolves the document's theme when
-you don't pass `theme`. `layout`, `showTitle`, `style`, and `documentTitle` override frontmatter as
-on `DocPlayer`; `viewport` sets the canvas shape (default landscape), and `muted` defaults to
+you don't pass `theme`. `layout`, `showTitle`, and `style` override frontmatter and `documentTitle`
+is a fallback, as on `DocPlayer`; `viewport` sets the canvas shape (default landscape), and `muted` defaults to
 `true`. The canvas is width-driven; to contain-fit it in a box of fixed height, define
 `--squisq-dashboard-fit-width` on a wrapper, as the editor's preview does.
 
@@ -426,8 +428,9 @@ export function ChatReply({ text }: { text: string }) {
 `htmlPolicy` is `'sanitize'` by default (unsafe tags, handlers, and executable URLs removed);
 `'strip'` drops raw HTML and `'trusted'` keeps it. A top-level paragraph that is only a link to a
 YouTube, Vimeo, Loom, or Wistia page renders as the player, and ` ```mermaid ` and ` ```svg `
-fences render as pictures. Pass `theme` so Mermaid diagrams pick up your colors, and
-`fenceRenderers` to claim other fence languages.
+fences render as pictures. Pass `theme` so Mermaid diagrams pick up your colors,
+`fenceRenderers` to claim other fence languages, and `basePath` (default `'.'`) as the prefix for
+relative media paths when no media provider is in context.
 
 ## Render one block with `BlockRenderer`
 
@@ -474,7 +477,8 @@ export function SlideThumbnail({ source }: { source: string }) {
 `blockTime` is the time within the block in seconds; `0` with animations off gives a still. The
 props you're most likely to set are `growTextToFit` (enlarge text to fill the slide, as the
 slideshow does), `videoEmbeds` (`'poster'` by default, `'player'` for a live video, `'placeholder'`
-for capture), and `staticMedia` (freeze animated SVG). The
+for capture), `countUps` (where `blockTime` never moves: `'live'` lets a number count up by itself
+once the block appears, `'final'` shows its end value), and `staticMedia` (freeze animated SVG). The
 [templates concept page](../concepts/templates.md) explains what `materializeBlockLayers` returns.
 
 ## Resolve media
@@ -517,7 +521,8 @@ Two exceptions to know about:
 
 To restrict which URLs a document may load, provide a `ResourcePolicy` through
 `ResourcePolicyContext`. `LOCAL_ONLY_RESOURCE_POLICY` from `@bendyline/squisq/markdown` blocks every
-remote URL; the default allows `http(s)`, relative, `data:`, and `blob:` URLs.
+remote URL; the default allows `http(s)`, relative, `data:`, and `blob:` URLs. A hosted video whose
+provider is blocked becomes a link to the video, and nothing is requested from the provider.
 
 ## Styles
 
@@ -561,8 +566,8 @@ The package root exports everything. Subpaths load less:
 - **The composition follows the window, not the box.** Without `forceViewport`, the player chooses
   landscape, portrait, or square from the browser window's shape. A landscape deck in a tall
   phone window is composed as portrait. Pass `forceViewport` to pin it.
-- **Slides look different from the editor.** You passed `markdownToDoc` output to a slideshow.
-  Run `buildPreviewDoc` first.
+- **Slides look different from the editor.** You passed `markdownToDoc` output as `doc` to a
+  slideshow. Run `buildPreviewDoc` first, or pass the text as `markdown`.
 - **Unstable callbacks.** `onRenderAPIReady` and `onControlsReady` run from effects that depend on
   them, so an inline arrow function re-runs them on every render. Pass a `useCallback` or a state
   setter.

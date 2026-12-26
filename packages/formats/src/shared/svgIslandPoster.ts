@@ -12,29 +12,21 @@
  */
 
 import { upngEncoder } from '../pdf/upng.js';
-
-export interface SvgIslandPosterImage {
-  data: ArrayBuffer;
-  contentType: 'image/png';
-  width: number;
-  height: number;
-}
+import type { PosterImage } from './videoPoster.js';
 
 const LONG_EDGE = 480;
-const posterCache = new Map<string, SvgIslandPosterImage | null>();
+const posterCache = new Map<string, PosterImage>();
 
 /** A poster at `aspectRatio` (width / height). Null when no PNG encoder exists. */
-export function svgIslandPosterPng(aspectRatio: number): SvgIslandPosterImage | null {
+export function svgIslandPosterPng(aspectRatio: number): PosterImage | null {
   const ratio = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 4 / 3;
   // Keep both edges at least 48px so an extreme strip still gets a glyph.
   const width = Math.max(48, Math.round(ratio >= 1 ? LONG_EDGE : LONG_EDGE * ratio));
   const height = Math.max(48, Math.round(ratio >= 1 ? LONG_EDGE / ratio : LONG_EDGE));
   const key = `${width}x${height}`;
-  if (posterCache.has(key)) return posterCache.get(key) ?? null;
-  if (!upngEncoder) {
-    posterCache.set(key, null);
-    return null;
-  }
+  const cached = posterCache.get(key);
+  if (cached) return cached;
+  if (!upngEncoder) return null;
 
   const panel = [243, 244, 246];
   const ink = [156, 163, 175];
@@ -93,7 +85,7 @@ export function svgIslandPosterPng(aspectRatio: number): SvgIslandPosterImage | 
   }
 
   const data = upngEncoder.encode([rgba.buffer], width, height, 0);
-  const poster: SvgIslandPosterImage = { data, contentType: 'image/png', width, height };
+  const poster: PosterImage = { data, contentType: 'image/png', width, height };
   posterCache.set(key, poster);
   return poster;
 }

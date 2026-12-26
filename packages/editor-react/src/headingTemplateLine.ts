@@ -26,6 +26,9 @@ import { isMarkdownFencedCodeLine } from './markdownCodeFence';
 
 const BLOCK_META_KEYS = new Set<string>(Object.keys(KNOWN_BLOCK_META_KEYS));
 
+/** The optional closing `#`s of an ATX heading. Text after them would make them part of the title. */
+const CLOSING_HASHES_RE = /[ \t]+#+[ \t]*$/;
+
 /** An ATX heading line: up to three spaces, 1–6 `#`, whitespace, then text. */
 const HEADING_LINE_RE = /^( {0,3}#{1,6}[ \t]+)(.*\S.*)$/;
 
@@ -47,13 +50,15 @@ export function keepBlockMetaParamString(inner: string | null | undefined): stri
   return params.length > 0 ? params.join(' ') : null;
 }
 
-interface HeadingLineParts {
+export interface HeadingLineParts {
   /** `## `, including any leading indent. */
   prefix: string;
   /** Heading text with both trailing annotation blocks removed. */
   text: string;
   /** The Pandoc `{…}` block as written, with its leading whitespace, or ''. */
   pandoc: string;
+  /** What is inside that block's braces, or null when there is no block. */
+  pandocInner: string | null;
   /** The annotation's template name, or '' when it names none. */
   template: string;
   /** The annotation's tokens after the template name. */
@@ -65,12 +70,13 @@ interface HeadingLineParts {
  * blocks may appear in either order, as the parser accepts (`convert.ts`
  * peels them in a bounded loop for the same reason).
  */
-function splitHeadingLine(line: string): HeadingLineParts | null {
+export function splitHeadingLine(line: string): HeadingLineParts | null {
   const match = HEADING_LINE_RE.exec(line);
   if (!match) return null;
-  let rest = match[2];
+  let rest = match[2].replace(CLOSING_HASHES_RE, '');
   let annotationInner: string | null = null;
   let pandoc = '';
+  let pandocInner: string | null = null;
   for (let pass = 0; pass < 4; pass++) {
     let matched = false;
     if (annotationInner === null) {
@@ -85,6 +91,7 @@ function splitHeadingLine(line: string): HeadingLineParts | null {
       const attrs = matchTrailingPandocAttr(rest);
       if (attrs) {
         pandoc = rest.slice(attrs.index).replace(/\s+$/, '');
+        pandocInner = attrs.inner;
         rest = rest.slice(0, attrs.index);
         matched = true;
       }
@@ -98,6 +105,7 @@ function splitHeadingLine(line: string): HeadingLineParts | null {
     prefix: match[1],
     text: rest.replace(/\s+$/, ''),
     pandoc,
+    pandocInner,
     template: firstIsParam ? '' : (tokens[0] ?? ''),
     params: tokens.slice(firstIsParam || tokens.length === 0 ? 0 : 1),
   };

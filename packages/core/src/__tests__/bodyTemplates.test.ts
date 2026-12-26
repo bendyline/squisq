@@ -11,6 +11,7 @@ import { classifyBody, profileBlockContents } from '../recommend/index.js';
 import { recommendTemplatesForBlock } from '../recommend/templates.js';
 import { THEMES } from '../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
+import { unplacedLayers } from './materializeTestUtils.js';
 
 const PROS = '**Pros**\n\n- Costs a third less\n- Builds in half the time\n';
 const CONS = '**Cons**\n\n- Two weeks of migration\n- Everyone relearns it\n';
@@ -98,10 +99,8 @@ describe('which template draws a whole body', () => {
     expect(sectionOf(`## Report\n\nSome findings.\n\n${fence}`).autoTemplate).toBeUndefined();
     const doc = markdownToDoc(parseMarkdown(`## Report {[insight]}\n\nSome findings.\n\n${fence}`));
     const [{ section }] = materializePageSections(doc, { widgetFenceLangs: ['gezel-action'] });
-    expect(JSON.stringify(section.slots).match(/create-task/gu)?.length).toBe(
-      // Once in the body's nodes and once in its plain-text projection.
-      JSON.stringify(section.slots.body).match(/create-task/gu)?.length,
-    );
+    // Once in the body's nodes and once in its plain-text projection.
+    expect(JSON.stringify(section.slots).match(/create-task/gu)).toHaveLength(2);
     expect(section.slots.richContent).toBeUndefined();
   });
 
@@ -208,12 +207,43 @@ describe.each(Object.entries(SLIDES))('the %s slide', (template, { markdown, wor
     const slide = slideOf(markdown) as unknown as Record<string, unknown>;
     const { contents: _contents, ...authored } = slide;
     const { layers } = materializeBlockLayers(authored as unknown as DocBlock);
-    expect(wordsOn(layers)).toContain(words[words.length - 1]);
+    for (const phrase of words) expect(wordsOn(layers), phrase).toContain(phrase);
   });
 });
 
 describe('what the body templates promise', () => {
   const layersOf = (markdown: string) => materializeBlockLayers(slideOf(markdown)).layers;
+
+  it('places every side when a point holds a word wider than its column', () => {
+    const address = `https://example.com/${'a-very-long-path/'.repeat(8)}end`;
+    const groups = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'].map((title, index) => ({
+      title,
+      items: [index ? 'short' : address],
+    }));
+    for (const viewport of [VIEWPORT_PRESETS.landscape, VIEWPORT_PRESETS.portrait])
+      for (const input of [
+        { template: 'compare', groups: groups.slice(0, 2) },
+        { template: 'groups', groups },
+      ]) {
+        const authored = { id: 'b', duration: 5, audioSegment: 0, title: 'T', ...input };
+        const layers = materializeBlockLayers(authored as unknown as DocBlock, { viewport }).layers;
+        expect(wordsOn(layers)).toContain(address);
+        expect(unplacedLayers(layers), input.template).toEqual([]);
+      }
+  });
+
+  it('lists the items an insight was given over the ones in its body', () => {
+    const slide = slideOf(
+      '## Plan {[insight]}\n\nTwo things matter.\n\n- *First* point\n- Second point',
+    );
+    const drawn = (items?: string[]) => {
+      const layers = materializeBlockLayers({ ...slide, ...(items ? { items } : {}) } as DocBlock);
+      return textsOf(layers.layers).filter((layer) => /^evidence-item-\d+$/u.test(layer.id));
+    };
+    // The body's own markup is kept while the items are the body's.
+    expect(drawn()[0]!.content.html).toContain('<em>');
+    expect(wordsOn(drawn(['Alpha', 'Beta']))).toBe('Alpha\nBeta');
+  });
 
   it('ticks what is for and crosses what is against, whichever comes first', () => {
     const marks = (markdown: string) => layersOf(markdown).filter((layer) => layer.type === 'path');
@@ -258,9 +288,11 @@ describe('what the body templates promise', () => {
   it('shows a body too long for the drawing as content, losing nothing', () => {
     const long = Array.from({ length: 7 }, (_, i) => `- Point ${i} ${'and more words '.repeat(9)}`);
     const markdown = `## Long {[compare]}\n\n**Left**\n\n${long.join('\n')}\n\n**Right**\n\n${long.join('\n')}`;
-    const { layers } = materializeBlockLayers(slideOf(markdown));
+    const { layers, diagnostic } = materializeBlockLayers(slideOf(markdown));
+    expect(diagnostic).toMatchObject({ code: 'template-drew-nothing' });
     const words = wordsOn(layers);
-    for (let i = 0; i < 7; i += 1) expect(words).toContain(`Point ${i}`);
+    // Once on each side.
+    for (let i = 0; i < 7; i += 1) expect(words.split(`Point ${i} `)).toHaveLength(3);
   });
 
   it.each([

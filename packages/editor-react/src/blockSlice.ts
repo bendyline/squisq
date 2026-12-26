@@ -9,13 +9,37 @@
  * immediate `contents` and subheadings become nested blocks.
  */
 
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { flattenBlocks } from '@bendyline/squisq/doc';
 import { extractPlainText, parseMarkdown } from '@bendyline/squisq/markdown';
 import type {
   MarkdownBlockNode,
   MarkdownDocument,
   MarkdownHeading,
 } from '@bendyline/squisq/markdown';
+import type { Block } from '@bendyline/squisq/schemas';
 import { profileBlockContents, recommendTemplatesForBlock } from '@bendyline/squisq/recommend';
+
+/**
+ * Which top-level heading of the Write view holds `pos`. Null outside one, and
+ * for a heading inside a quote or list, which starts no block.
+ */
+export function headingIndexAt(doc: ProseMirrorNode, pos: number): number | null {
+  let count = 0;
+  let index: number | null = null;
+  doc.forEach((node, offset) => {
+    if (node.type.name !== 'heading') return;
+    if (offset <= pos && pos < offset + node.nodeSize) index = count;
+    count++;
+  });
+  return index;
+}
+
+/** The block of the document's n-th heading. Blocks without a heading do not count. */
+export function blockAtHeadingIndex(blocks: Block[], index: number | null): Block | null {
+  if (index === null) return null;
+  return flattenBlocks(blocks).filter((block) => block.sourceHeading)[index] ?? null;
+}
 
 /** A heading's words and the body directly under it. */
 export interface BlockSlice {
@@ -50,18 +74,9 @@ function slicePastHeading(doc: MarkdownDocument, headingNode: MarkdownHeading): 
 }
 
 /**
- * Parse `source` and return the section of the heading whose source range
- * covers `lineNumber` (1-indexed). Returns `null` if `lineNumber` isn't
- * on a heading line.
- */
-export function findBlockSliceAtLine(source: string, lineNumber: number): BlockSlice | null {
-  return findBlockSliceAtLineInDoc(parseMarkdown(source), lineNumber);
-}
-
-/**
- * {@link findBlockSliceAtLine} over an already-parsed document. Callers that
- * re-run on every keystroke should pass the context's debounced `markdownDoc`
- * rather than re-parse the whole source each time.
+ * The section of the heading whose source range covers `lineNumber`
+ * (1-indexed), or `null` when that line is not a heading. Callers that re-run
+ * on every keystroke should pass the context's debounced `markdownDoc`.
  */
 export function findBlockSliceAtLineInDoc(
   doc: MarkdownDocument,

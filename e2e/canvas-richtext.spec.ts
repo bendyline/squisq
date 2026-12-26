@@ -14,11 +14,6 @@ import { switchView } from './view-tabs';
 
 test.use({ viewport: { width: 1500, height: 950 } });
 
-// ProseMirror binds select-all to `Mod-a` — Cmd on macOS, Ctrl elsewhere.
-// Use the platform-correct modifier so select-all works locally (Mac) and
-// in CI (Linux). Matches the convention in editor.spec.ts / timeline.spec.ts.
-const SELECT_ALL = process.platform === 'darwin' ? 'Meta+a' : 'Control+a';
-
 async function clickInsert(page: Page, name: string) {
   await page.locator('.squisq-toolbar button[aria-label="Insert"]').click();
   await page.getByRole('menuitem', { name }).click();
@@ -62,9 +57,9 @@ test('double-click opens an inline editor and the toolbar bolds the selection', 
 
   // Replace the text, select all, and click Bold in the top toolbar.
   await overlay.click();
-  await page.keyboard.press(SELECT_ALL);
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('Hello bold');
-  await page.keyboard.press(SELECT_ALL);
+  await page.keyboard.press('ControlOrMeta+a');
   await page.locator('.squisq-toolbar button[aria-label^="Bold"]').click();
 
   // The overlay now carries a <strong> run.
@@ -90,7 +85,7 @@ test('double-click opens an inline editor and the toolbar bolds the selection', 
   await page.locator('[data-testid="raw-editor"]').waitFor({ state: 'visible' });
   await expect(async () => {
     const md = await readSavedMarkdown(page);
-    expect(md).toContain('Hello bold');
+    expect(md).toContain('**Hello bold**');
     expect(md).toContain('{[text');
     expect(md).not.toContain('layers=');
   }).toPass({ timeout: 3_000 });
@@ -150,11 +145,11 @@ test('a bulleted list renders inside the textbox', async ({ page }) => {
   const overlay = page.locator('.squisq-scene-text-overlay .ProseMirror');
   await expect(overlay).toBeVisible({ timeout: 3_000 });
   await overlay.click();
-  await page.keyboard.press(SELECT_ALL);
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('Apple');
   await page.keyboard.press('Enter');
   await page.keyboard.type('Banana');
-  await page.keyboard.press(SELECT_ALL);
+  await page.keyboard.press('ControlOrMeta+a');
   await page.locator('.squisq-toolbar button[aria-label="Bullet list"]').click();
   // The toolbar click re-focuses the editor asynchronously; a real click
   // on the overlay restores focus synchronously so the outside-click below
@@ -163,6 +158,7 @@ test('a bulleted list renders inside the textbox', async ({ page }) => {
   await overlay.click();
   // Commit outside the overlay so the list persists and re-renders rich.
   await page.mouse.click(box.x + box.width / 2, box.y - 60);
+  await expect(page.locator('.squisq-scene-text-overlay')).toHaveCount(0);
 
   // The list renders as a real <ul><li> inside the canvas textbox.
   await expect(page.locator('.squisq-scene-widget-host ul li').first()).toContainText('Apple', {
@@ -176,18 +172,19 @@ test('Escape cancels the edit without changing the text', async ({ page }) => {
   await seed.scrollIntoViewIfNeeded();
   const box = await seed.boundingBox();
   if (!box) throw new Error('no seed box');
+  await expect(seed).toHaveText('Layout');
 
   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
   const overlay = page.locator('.squisq-scene-text-overlay .ProseMirror');
   await expect(overlay).toBeVisible({ timeout: 3_000 });
   await overlay.click();
-  await page.keyboard.press(SELECT_ALL);
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('discarded');
   await page.keyboard.press('Escape');
 
   // Overlay closes and the original seed text is unchanged.
   await expect(page.locator('.squisq-scene-text-overlay')).toHaveCount(0);
-  await expect(page.locator('[data-layer-id="text-1"]').first()).toBeVisible();
+  await expect(seed).toHaveText('Layout');
 });
 
 test('drawing shape palette opens from the Shape tool (gutter toolbar, light)', async ({
@@ -203,8 +200,6 @@ test('drawing shape palette opens from the Shape tool (gutter toolbar, light)', 
     .locator('.squisq-scene-block-toolbar button', { hasText: 'Shape' })
     .waitFor({ state: 'visible' });
 
-  // Clicking the Shape tool opens the palette. The toolbar now lives in the
-  // right gutter, so the palette opens toward the canvas (to its LEFT).
   await page.locator('.squisq-scene-block-toolbar button', { hasText: 'Shape' }).click();
   const palette = page.locator('.squisq-shape-palette');
   await expect(palette).toBeVisible({ timeout: 3_000 });
@@ -242,7 +237,7 @@ test('diagram node label is editable inline (plain text)', async ({ page }) => {
   const overlay = page.locator('.squisq-scene-text-overlay .ProseMirror');
   await expect(overlay).toBeVisible({ timeout: 3_000 });
   await overlay.click();
-  await page.keyboard.press(SELECT_ALL);
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('Renamed');
   await page.mouse.click(box.x + box.width / 2, box.y - 120);
   await expect(page.locator('.squisq-scene-text-overlay')).toHaveCount(0);

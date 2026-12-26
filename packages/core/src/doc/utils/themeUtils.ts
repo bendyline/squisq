@@ -11,7 +11,8 @@ import type { ThemeColorScheme, RenderStyle } from '../../schemas/Theme.js';
 import type { Animation, AnimationType, ImageTreatment } from '../../schemas/Doc.js';
 import { MOTION_PROFILES, type MotionProfile } from '../../schemas/Motion.js';
 import { resolveFontFamily } from '../../schemas/fontStacks.js';
-import { titleTypeScale } from '../../schemas/LayoutStrategy.js';
+import { themeTextMarginPct, titleTypeScale } from '../../schemas/LayoutStrategy.js';
+import { ownEntry } from './ownEntry.js';
 import {
   hexToOklch,
   oklchDarken,
@@ -19,10 +20,6 @@ import {
   relativeLuminance,
   withAlpha,
 } from '../../schemas/colorUtils.js';
-
-// ============================================
-// Color Scheme Resolution
-// ============================================
 
 /** Fallback color scheme when a name is not found in the theme. */
 const FALLBACK_COLOR_SCHEME: ThemeColorScheme = {
@@ -33,23 +30,19 @@ const FALLBACK_COLOR_SCHEME: ThemeColorScheme = {
 
 /**
  * Resolve a named color scheme from the theme, with a safe fallback.
- * Templates call this instead of `COLOR_SCHEMES[name]`.
  */
 export function resolveColorScheme(
   context: TemplateContext,
   name: string | undefined,
 ): ThemeColorScheme {
   const schemes = context.theme.colorSchemes;
-  if (name && name in schemes) return schemes[name];
+  const named = name && ownEntry(schemes, name);
+  if (named) return named;
   // Fall back to first defined scheme, then hard fallback
   const keys = Object.keys(schemes);
   if (keys.length > 0) return schemes[keys[0]];
   return FALLBACK_COLOR_SCHEME;
 }
-
-// ============================================
-// Font Family Resolution
-// ============================================
 
 /** Safe system font fallbacks. */
 const FALLBACK_BODY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -76,10 +69,6 @@ export function getThemeFont(context: TemplateContext, role: 'title' | 'body' | 
   }
 }
 
-// ============================================
-// Font Sizing
-// ============================================
-
 /**
  * Calculate a theme-aware scaled font size.
  * Applies the theme's typography scale multipliers on top of the
@@ -105,6 +94,19 @@ export function themedFontSize(
     : (theme.typography.bodyScale ?? 1.0);
 
   return Math.round(basePx * fontScale * layoutScale * themeScale);
+}
+
+/** Size of a caption over a picture, a clip or a map: body text by the layout's `captionScale`. */
+export function captionFontSize(basePx: number, context: TemplateContext): number {
+  return Math.round(themedFontSize(basePx, context) * context.layout.captionScale);
+}
+
+/**
+ * The margin between a slide's sides and its text, in percent of the width:
+ * the theme's `style.blockPadding`, else the template's `own`.
+ */
+export function textMarginPct(context: TemplateContext, own: number): number {
+  return themeTextMarginPct(context.theme) ?? own;
 }
 
 // ============================================
@@ -160,10 +162,7 @@ export function themedEntrance(
 // Motion Profile Helpers
 // ============================================
 
-/**
- * The motion profile in force for this block. Contexts built without one
- * (older callers, tests) behave as `calm`, which is the pre-profile output.
- */
+/** The motion profile in force for this block. A context without one behaves as `calm`. */
 export function getMotionProfile(context: TemplateContext): MotionProfile {
   return context.motion ?? MOTION_PROFILES.calm;
 }
@@ -171,9 +170,9 @@ export function getMotionProfile(context: TemplateContext): MotionProfile {
 /**
  * Profile-aware entrance for a text or caption layer.
  *
- * Under `calm` the template's fallback is returned untouched (same object),
- * so calm output is byte-identical to pre-profile output. Other profiles
- * swap in their entrance type, duration and easing while keeping the
+ * Under `calm` the `themedEntrance` result is returned as is: the fallback
+ * object itself, unless the theme sets another type. Other profiles, and a
+ * `calm` whose `textEntrance` is overridden, swap in their entrance type, duration and easing while keeping the
  * template's authored delay (scaled by the profile's `delayScale`), so
  * staggers survive. The theme's `defaultTextAnimation` still applies first
  * through `themedEntrance`, and a `typewriter` theme keeps its typewriter.
@@ -189,9 +188,16 @@ export function motionEntrance(
 ): Animation {
   const themed = themedEntrance(context, layerType, fallback);
   const profile = getMotionProfile(context);
-  if (profile.name === 'calm') return themed;
-  if (themed.type === 'typewriter' || themed.type === 'none') return themed;
   const { textEntrance } = profile;
+  const plain = MOTION_PROFILES.calm.textEntrance;
+  const isPlainCalm =
+    profile.name === 'calm' &&
+    textEntrance.type === plain.type &&
+    textEntrance.duration === plain.duration &&
+    textEntrance.easing === plain.easing &&
+    textEntrance.delayScale === plain.delayScale;
+  if (isPlainCalm) return themed;
+  if (themed.type === 'typewriter' || themed.type === 'none') return themed;
   return {
     ...themed,
     type: textEntrance.type,

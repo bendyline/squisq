@@ -1,18 +1,16 @@
 /**
  * Unicode text for PDF export.
  *
- * The 14 standard PDF fonts encode only WinAnsi (see `winAnsi.ts`), so Greek,
- * Cyrillic, Vietnamese, arrows, math, box drawing, CJK, emoji and most symbols
- * used to reach the page as `?` or an ASCII stand-in. When a document holds
- * such text, the writer embeds Unicode fonts beside the standard ones and
- * draws those characters with them. The bundled faces are DejaVu Sans for
+ * The 14 standard PDF fonts encode only WinAnsi (see `winAnsi.ts`): no Greek,
+ * Cyrillic, Vietnamese, arrows, math, box drawing, CJK, emoji or most symbols.
+ * When a document holds such text, the writer embeds Unicode fonts beside the
+ * standard ones and draws it with them. The bundled faces are DejaVu Sans for
  * alphabets and symbols, monochrome Noto Emoji, Noto Sans SC for Chinese and
  * Japanese, and Noto Sans KR for Korean; each of the last three loads only for
  * a document with text in its scripts.
  *
  * Text is split into runs, each with the font that draws it:
- * - characters WinAnsi encodes keep the standard font, so ordinary Latin text
- *   looks exactly as it did before;
+ * - characters WinAnsi encodes, ordinary Latin text included, keep the standard font;
  * - a word the main Unicode face can draw is drawn in it whole, so its letters
  *   and punctuation match rather than alternating faces mid-word;
  * - otherwise each character (a letter with its marks, a whole emoji sequence)
@@ -24,7 +22,7 @@
 
 import fontkit from '@pdf-lib/fontkit';
 import type { PDFDocument, PDFFont } from 'pdf-lib';
-import { subsetSafeFontkit } from './fontkitSubset.js';
+import { subsetFont } from './fontkitSubset.js';
 import { isInvisibleOrSpace, isWinAnsiEncodable, type WinAnsiTracker } from './winAnsi.js';
 
 type FontBytes = Uint8Array | ArrayBuffer;
@@ -211,23 +209,23 @@ function asBytes(data: FontBytes): Uint8Array {
 }
 
 /**
- * Embed the Unicode faces and pair each standard font with the ones that
+ * Subset the Unicode faces and pair each standard font with the ones that
  * stand in for it. Italic shares the upright face: drawing a fallback word
- * upright inside italic text reads better than dropping it.
+ * upright inside italic text reads better than dropping it. The caller embeds
+ * the faces it draws with (see `subsetFont`).
  */
 export async function embedUnicodeFaces(
   pdfDoc: PDFDocument,
   fonts: PdfUnicodeFonts,
   standard: StandardFonts,
 ): Promise<Map<PDFFont, UnicodeFaces>> {
-  pdfDoc.registerFontkit(subsetSafeFontkit);
   const faces = new Map<FontBytes, Promise<UnicodeFace>>();
   const faceFor = (data: FontBytes): Promise<UnicodeFace> => {
     let face = faces.get(data);
     if (!face) {
       const bytes = asBytes(data);
       const metrics = fontkit.create(bytes);
-      face = pdfDoc.embedFont(bytes, { subset: true }).then((font) => ({
+      face = subsetFont(pdfDoc, bytes).then((font) => ({
         font,
         covers: (codePoint: number) => metrics.hasGlyphForCodePoint(codePoint),
       }));
@@ -261,7 +259,7 @@ export interface TextRun {
 
 /**
  * Splits text into runs pdf-lib can draw. With no Unicode faces this is the
- * WinAnsi sanitizer alone, exactly as before.
+ * WinAnsi sanitizer alone.
  */
 export class PdfTextRuns {
   constructor(
@@ -269,7 +267,9 @@ export class PdfTextRuns {
     private readonly faces: ReadonlyMap<PDFFont, UnicodeFaces> = new Map(),
   ) {}
 
-  split(text: string, font: PDFFont): TextRun[] {
+  split(source: string, font: PDFFont): TextRun[] {
+    // The standard fonts draw a soft hyphen as a hyphen wherever it stands.
+    const text = source.replace(/\u00ad/g, '');
     const faces = this.faces.get(font);
     if (!faces || !hasUnencodableText(text)) return [{ text: this.tracker.clean(text), font }];
 

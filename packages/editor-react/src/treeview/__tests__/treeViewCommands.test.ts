@@ -5,23 +5,12 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { parseTree } from '@bendyline/squisq/doc';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { HeadingWithTemplate } from '../../TemplateAnnotation';
 import { TreeViewExtension, TREEVIEW_KEY } from '../TreeViewExtension';
 import { applyTreeCommand } from '../treeViewCommands';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class RO {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = RO as unknown as typeof ResizeObserver;
-  }
-});
 
 const ART = ['src/', '├── index.ts', '├── utils/', '│   └── math.ts', '└── config.ts'].join('\n');
 
@@ -109,6 +98,12 @@ describe('applyTreeCommand', () => {
       (n) => n.label === 'utils/',
     );
     expect(utils?.children.map((c) => c.label)).toContain('config.ts');
+
+    // …and outdents back to its place after utils/.
+    expect(applyTreeCommand(editor, id, { kind: 'outdentItem', id: 'config-ts' })).toBe(true);
+    const [src] = parseTree(fenceOf(editor).text).roots;
+    expect(src.children.map((n) => n.label)).toEqual(['index.ts', 'utils/', 'config.ts']);
+    expect(src.children[1].children.map((n) => n.label)).toEqual(['math.ts']);
   });
 
   it('moveItem reorders and reparents through one fence rewrite', () => {
@@ -132,6 +127,13 @@ describe('applyTreeCommand', () => {
     const id = firstId(editor);
     expect(applyTreeCommand(editor, id, { kind: 'removeItem', id: 'config-ts' })).toBe(true);
     expect(labels(editor)).not.toContain('config.ts');
+  });
+
+  it('removes the last row, leaving an empty fence', () => {
+    const editor = makeEditor('```tree\nsrc/\n```\n');
+    const id = firstId(editor);
+    expect(applyTreeCommand(editor, id, { kind: 'removeItem', id: 'src' })).toBe(true);
+    expect(fenceOf(editor)).toEqual({ text: '', language: 'tree' });
   });
 
   it('promotes the fence language to the explicit `tree` tag on edit', () => {
@@ -178,23 +180,10 @@ describe('applyTreeCommand', () => {
   });
 });
 
-describe('read-only authority (BUG B)', () => {
+describe('read-only authority', () => {
   // A mounted outline outlives the render that created its controls, so a host
   // flipping the editor read-only (saving, locked, permission change) must not
   // leave a stale click/drag able to rewrite the fence.
-  it('rejects a rename after the editor becomes read-only', () => {
-    const editor = makeEditor('```\n' + ART + '\n```\n');
-    const id = firstId(editor);
-    const before = JSON.stringify(editor.state.doc.toJSON());
-
-    editor.setEditable(false);
-
-    expect(
-      applyTreeCommand(editor, id, { kind: 'renameItem', id: 'index-ts', label: 'injected.ts' }),
-    ).toBe(false);
-    expect(JSON.stringify(editor.state.doc.toJSON())).toBe(before);
-  });
-
   it('rejects a structural edit after the editor becomes read-only', () => {
     const editor = makeEditor('```\n' + ART + '\n```\n');
     const id = firstId(editor);

@@ -32,14 +32,6 @@ import {
 
 export type { AudioFileEncoder, AudioFileEncoderOptions, AudioFileFormat } from './shared.js';
 
-type LossyModule = typeof import('./lossyEncoder.js');
-
-let lossyModule: Promise<LossyModule> | null = null;
-function loadLossyModule(): Promise<LossyModule> {
-  lossyModule ??= import('./lossyEncoder.js');
-  return lossyModule;
-}
-
 function validateOptions(options: AudioFileEncoderOptions): void {
   if (options.format !== 'wav' && !(options.format in LOSSY_FORMATS)) {
     throw new RangeError(`Unknown audio file format: ${String(options.format)}`);
@@ -70,7 +62,7 @@ function validateOptions(options: AudioFileEncoderOptions): void {
 export async function supportedAudioFileFormats(): Promise<readonly AudioFileFormat[]> {
   const formats: AudioFileFormat[] = [];
   try {
-    const lossy = await loadLossyModule();
+    const lossy = await import('./lossyEncoder.js');
     for (const info of [LOSSY_FORMATS.m4a, LOSSY_FORMATS['opus-webm']]) {
       if (await lossy.canEncodeLossyFormat(info)) formats.push(info.format);
     }
@@ -91,7 +83,7 @@ export async function createAudioFileEncoder(
 ): Promise<AudioFileEncoder> {
   validateOptions(options);
   if (options.format === 'wav') return createWavEncoder(options);
-  const lossy = await loadLossyModule();
+  const lossy = await import('./lossyEncoder.js');
   return lossy.createLossyEncoder(options, LOSSY_FORMATS[options.format]);
 }
 

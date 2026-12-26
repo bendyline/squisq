@@ -4,25 +4,7 @@ import {
   normalizeShapeKind,
   isShapeName,
 } from '../doc/templates/drawingLayout.js';
-import type { Block } from '../schemas/Doc.js';
-
-/** Build a drawing child: `template` is the shape, geometry rides in overrides. */
-function shape(
-  id: string,
-  template: string,
-  overrides: Record<string, string> = {},
-  extra: Partial<Block> = {},
-): Block {
-  return {
-    id,
-    startTime: 0,
-    duration: 0,
-    audioSegment: 0,
-    template,
-    templateOverrides: overrides,
-    ...extra,
-  } as Block;
-}
+import { child, shape } from './sceneTestUtils.js';
 
 describe('normalizeShapeKind', () => {
   it('maps aliases to canonical kinds', () => {
@@ -162,6 +144,20 @@ describe('computeDrawingLayout', () => {
       shape('p', 'path', { x: '0', y: '0', d: 'M 0 0 L 10 10' }),
     ]);
     expect(layout.shapes[0].d).toBe('M 0 0 L 10 10');
+  });
+
+  it('takes a path’s box from its data when the annotation leaves it out', () => {
+    const [stroke] = computeDrawingLayout([
+      shape('p', 'path', { d: 'm 100 210 l 200 0 0 80 z' }),
+    ]).shapes;
+    expect(stroke).toMatchObject({ x: 100, y: 210, width: 200, height: 80, pinned: true });
+  });
+
+  it('reads the body of a text shape without a heading or text=', () => {
+    const [text] = computeDrawingLayout([
+      child('t', 'text', { x: '0', y: '0' }, 'Low tide'),
+    ]).shapes;
+    expect(text.text).toBe('Low tide');
   });
 
   it('returns an empty layout for no children', () => {

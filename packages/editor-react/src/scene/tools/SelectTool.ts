@@ -7,14 +7,14 @@
  *                          fixed-anchor side; the opposite side moves
  *                          with the pointer)
  *   - Press on the pane → clear selection (unless shift) and start a
- *                          marquee box; release commits the box
- *                          intersection as the new selection
+ *                          marquee box; the layers it touches are
+ *                          selected as it is drawn, with shift in
+ *                          addition to those that were
  *   - Delete / Backspace → remove every selected layer
  *
- * Drag state lives at module scope (one Scene mounted at a time in
- * practice). The Scene polls `getActiveMoveOffset()` /
- * `getActiveResize()` each render to draw a live preview of the
- * in-flight gesture against the selected layers' real positions.
+ * Drag state lives in the Scene's `interaction` object, so Scenes don't share
+ * a gesture. The Scene polls `getActiveMoveOffset()` / `getActiveResize()`
+ * each render to draw a live preview of it.
  */
 
 import { createElement, type JSX } from 'react';
@@ -37,6 +37,8 @@ interface MarqueeDragState {
   startS: { x: number; y: number };
   currentV: { x: number; y: number };
   movedPastThreshold: boolean;
+  /** Layers that stay selected whatever the box touches. */
+  kept: readonly string[];
 }
 
 interface ResizeDragState {
@@ -46,6 +48,7 @@ interface ResizeDragState {
   startV: { x: number; y: number };
   startBounds: { x: number; y: number; width: number; height: number };
   currentBounds: { x: number; y: number; width: number; height: number };
+  movedPastThreshold: boolean;
 }
 
 type DragState = MoveDragState | MarqueeDragState | ResizeDragState;
@@ -64,6 +67,11 @@ function setDragState(interaction: SceneInteractionState, state: DragState | nul
 function pointerCoords(e: React.PointerEvent): { sx: number; sy: number } {
   const rect = (e.currentTarget as Element).getBoundingClientRect();
   return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
+}
+
+function dispatchTogether(ctx: SceneToolContext, commands: SceneCommand[]): void {
+  if (commands.length === 1) ctx.dispatch(commands[0]);
+  else if (commands.length > 1) ctx.dispatch({ kind: 'batch', commands });
 }
 
 function getLayerOrigin(ctx: SceneToolContext, id: string): { x: number; y: number } | null {
@@ -112,6 +120,7 @@ export function beginHandleDrag(
     startV: args.startV,
     startBounds: args.startBounds,
     currentBounds: args.startBounds,
+    movedPastThreshold: false,
   });
 }
 
@@ -160,10 +169,9 @@ export const SelectTool: SceneTool = {
         startS: { x: sx, y: sy },
         currentV: v,
         movedPastThreshold: false,
+        kept: e.shiftKey ? [...ctx.selection] : [],
       });
     }
-
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
   },
 
   onPointerMove(e, ctx) {
@@ -174,6 +182,10 @@ export const SelectTool: SceneTool = {
 
     if (dragState.kind === 'resize') {
       dragState.currentBounds = applyResize(dragState.startBounds, dragState.corner, v);
+      if (!dragState.movedPastThreshold) {
+        const start = ctx.viewportToScreen(dragState.startV.x, dragState.startV.y);
+        dragState.movedPastThreshold = Math.hypot(sx - start.x, sy - start.y) >= DRAG_THRESHOLD_PX;
+      }
       return;
     }
 
@@ -181,13 +193,18 @@ export const SelectTool: SceneTool = {
     if (!dragState.movedPastThreshold) {
       const dx = sx - dragState.startS.x;
       const dy = sy - dragState.startS.y;
-      if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) dragState.movedPastThreshold = true;
+      if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+        dragState.movedPastThreshold = true;
+        // Not on the press: a captured pointer sends its click to the canvas,
+        // so a connector could never be clicked.
+        (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+      }
     }
 
-    if (dragState.kind === 'marquee') {
+    if (dragState.kind === 'marquee' && dragState.movedPastThreshold) {
       const box = boxFromCorners(dragState.startV, v);
       const inside = ctx.hitItems.filter((it) => rectIntersects(it.bounds, box)).map((it) => it.id);
-      ctx.setSelection(inside);
+      ctx.setSelection([...dragState.kept, ...inside]);
     }
   },
 
@@ -201,21 +218,18 @@ export const SelectTool: SceneTool = {
     ) {
       const dx = dragState.currentV.x - dragState.startV.x;
       const dy = dragState.currentV.y - dragState.startV.y;
-      for (const [id, origin] of dragState.layerStarts) {
-        const cmd: SceneCommand = {
-          kind: 'moveLayer',
-          id,
-          x: origin.x + dx,
-          y: origin.y + dy,
-        };
-        ctx.dispatch(cmd);
+      const moves: SceneCommand[] = [];
+      // Paint order puts a container before its children. The container's move
+      // carries them along, so their own moves then find them in place.
+      for (const { id } of ctx.hitItems) {
+        const origin = dragState.layerStarts.get(id);
+        if (origin) moves.push({ kind: 'moveLayer', id, x: origin.x + dx, y: origin.y + dy });
       }
-    } else if (dragState.kind === 'resize') {
+      dispatchTogether(ctx, moves);
+    } else if (dragState.kind === 'resize' && dragState.movedPastThreshold) {
       const { x, y, width, height } = dragState.currentBounds;
-      // Keep the final origin + size in one command. In particular, the ASCII
-      // diagram adapter must render/reparse only once: committing a move and
-      // then a resize used to normalize the art between the two halves of one
-      // pointer gesture and could snap the node to a different grid position.
+      // One command for origin + size: the ASCII diagram adapter reparses per
+      // command, so a separate move could snap the node to another grid position.
       ctx.dispatch({ kind: 'resizeLayer', id: dragState.layerId, x, y, width, height });
     }
     (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
@@ -233,9 +247,10 @@ export const SelectTool: SceneTool = {
 
   onKeyDown(e, ctx) {
     if (e.key === 'Delete' || e.key === 'Backspace') {
-      for (const id of ctx.selection) {
-        ctx.dispatch({ kind: 'removeLayer', id });
-      }
+      dispatchTogether(
+        ctx,
+        [...ctx.selection].map((id) => ({ kind: 'removeLayer', id })),
+      );
       ctx.setSelection([]);
       e.preventDefault();
     } else if (e.key === 'Escape') {
@@ -276,7 +291,7 @@ export function getActiveResize(interaction: SceneInteractionState): {
   bounds: { x: number; y: number; width: number; height: number };
 } | null {
   const dragState = getDragState(interaction);
-  if (!dragState || dragState.kind !== 'resize') return null;
+  if (!dragState || dragState.kind !== 'resize' || !dragState.movedPastThreshold) return null;
   return { layerId: dragState.layerId, bounds: dragState.currentBounds };
 }
 

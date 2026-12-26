@@ -98,7 +98,6 @@ export function alignNarration(
       lastSpeechEnd > 0 ? lastSpeechEnd : takeDuration,
       takeDuration,
       c,
-      0,
     );
   }
 
@@ -450,9 +449,6 @@ function deriveWordTimings(
   for (let u = prevKnownIdx + 1; u < n; u++) {
     words[u] = { tokenIndex: u, tSec: prevKnownT, interpolated: true };
   }
-  if (prevKnownIdx === -1) {
-    for (let u = 0; u < n; u++) words[u] = { tokenIndex: u, tSec: 0, interpolated: true };
-  }
   // Monotonic.
   let running = 0;
   for (const w of words) {
@@ -523,7 +519,6 @@ function proportionalAlignment(
   effectiveDuration: number,
   takeDuration: number,
   c: AlignConfig,
-  detectedSyllables: number,
 ): NarrationAlignment {
   const total = Math.max(1, script.totalSyllables);
   const words: WordTiming[] = script.tokens.map((_, k) => ({
@@ -532,5 +527,5 @@ function proportionalAlignment(
     interpolated: true,
   }));
   const blocks = deriveBlockRanges(script, words, [], takeDuration, effectiveDuration, c);
-  return { words, blocks, detectedSyllables, cost: 0 };
+  return { words, blocks, detectedSyllables: 0, cost: 0 };
 }

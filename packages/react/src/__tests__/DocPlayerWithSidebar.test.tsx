@@ -52,6 +52,23 @@ async function settle() {
   });
 }
 
+it('keeps the overlay controls off the video unless it is fullscreen', () => {
+  const player = (isFullscreen?: boolean) => (
+    <DocPlayerWithSidebar
+      doc={minimalDoc()}
+      audioController={controller()}
+      isFullscreen={isFullscreen}
+    />
+  );
+  const { container, rerender } = render(player());
+  expect(container.querySelector('.doc-player__controls')).toBeNull();
+  expect(container.querySelector('.doc-player__scrubber')).not.toBeNull();
+
+  rerender(player(true));
+  expect(container.querySelector('.doc-player__controls')).not.toBeNull();
+  expect(container.querySelector('.doc-player__scrubber')).toBeNull();
+});
+
 describe('DocPlayerWithSidebar tick interval', () => {
   beforeEach(() => {
     sidebarRender.mockClear();

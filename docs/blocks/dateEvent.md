@@ -69,8 +69,7 @@ mood color is deepened so the date keeps its contrast.
 
 ## Tips
 
-- Always write a description. A heading-only Date Event repeats the date in the description slot
-  on a slide.
+- Always write a description. A heading-only Date Event shows the date and nothing about it.
 - Keep the description to a sentence or two; it shrinks to fit, and clamps with an ellipsis only
   when it runs very long.
 - On a [dashboard](../guide/display-modes.md#dashboard), a short Date Event renders with larger

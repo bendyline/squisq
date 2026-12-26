@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/react';
 import { DocControlsSlideshow } from '../DocControlsSlideshow';
 import type { PlaybackState, SlideNavActions } from '../types';
+import { makeState as makePlaybackState } from './playbackFixtures';
 
 const slides = [
   { id: 'intro', label: '1', summary: 'Introduction' },
@@ -9,23 +10,8 @@ const slides = [
   { id: 'next', label: '3', summary: 'What comes next' },
 ];
 
-function makeState(overrides: Partial<PlaybackState> = {}): PlaybackState {
-  return {
-    isPlaying: false,
-    currentTime: 0,
-    totalDuration: 60,
-    currentBlockIndex: 2,
-    totalBlocks: 10,
-    docProgress: 0.2,
-    hasCaptions: false,
-    captionsEnabled: false,
-    captionMode: 'off',
-    currentSegmentIndex: 0,
-    currentSegmentName: null,
-    currentBlock: null,
-    ...overrides,
-  };
-}
+const makeState = (overrides: Partial<PlaybackState> = {}) =>
+  makePlaybackState({ currentBlockIndex: 2, totalBlocks: 10, ...overrides });
 
 function makeSlideNav(overrides: Partial<SlideNavActions> = {}): SlideNavActions {
   return {
@@ -36,15 +22,6 @@ function makeSlideNav(overrides: Partial<SlideNavActions> = {}): SlideNavActions
 }
 
 describe('DocControlsSlideshow', () => {
-  it('renders prev, next buttons and slide counter', () => {
-    const { getByTestId } = render(
-      <DocControlsSlideshow state={makeState()} slideNav={makeSlideNav()} />,
-    );
-    expect(getByTestId('slide-prev')).toBeTruthy();
-    expect(getByTestId('slide-next')).toBeTruthy();
-    expect(getByTestId('slide-counter')).toBeTruthy();
-  });
-
   it('shows correct slide counter text', () => {
     const { getByTestId } = render(
       <DocControlsSlideshow
@@ -85,18 +62,7 @@ describe('DocControlsSlideshow', () => {
     );
     const controls = getByTestId('slideshow-controls');
     const player = controls.parentElement as HTMLElement;
-    const rect = (top: number, height: number) =>
-      ({
-        x: 0,
-        y: top,
-        top,
-        right: 640,
-        bottom: top + height,
-        left: 0,
-        width: 640,
-        height,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    const rect = (top: number, height: number) => new DOMRect(0, top, 640, height);
     const playerBounds = vi.spyOn(player, 'getBoundingClientRect').mockReturnValue(rect(0, 480));
     const controlsBounds = vi
       .spyOn(controls, 'getBoundingClientRect')

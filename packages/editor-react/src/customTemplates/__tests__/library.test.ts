@@ -1,18 +1,20 @@
 /**
  * library — localStorage-backed library of user-defined templates.
  *
- * Verifies the CRUD shape (list / save / delete / clear), and that
+ * Verifies the CRUD shape (list / save / delete), and that
  * each operation persists across reads. Uses jsdom's localStorage.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { createElement, type ReactNode } from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
 import {
   listLibraryTemplates,
   saveLibraryTemplate,
   deleteLibraryTemplate,
-  clearLibrary,
   LIBRARY_STORAGE_KEY,
 } from '../library';
+import { CustomTemplateProvider, useCustomTemplates } from '../CustomTemplateContext';
 import type { CustomTemplateDefinition } from '@bendyline/squisq/schemas';
 
 function defn(name: string, label = name): CustomTemplateDefinition {
@@ -33,7 +35,10 @@ function defn(name: string, label = name): CustomTemplateDefinition {
 
 describe('library', () => {
   beforeEach(() => {
-    clearLibrary();
+    window.localStorage.clear();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('returns an empty list when no templates are saved', () => {
@@ -71,13 +76,6 @@ describe('library', () => {
     expect(after.map((t) => t.name)).toEqual(['b']);
   });
 
-  it('clearLibrary wipes everything', () => {
-    saveLibraryTemplate(defn('a'));
-    saveLibraryTemplate(defn('b'));
-    clearLibrary();
-    expect(listLibraryTemplates()).toEqual([]);
-  });
-
   it('gracefully recovers from a corrupt payload', () => {
     window.localStorage.setItem(LIBRARY_STORAGE_KEY, '{not-valid-json');
     expect(listLibraryTemplates()).toEqual([]);
@@ -106,5 +104,50 @@ describe('library', () => {
       JSON.stringify({ version: 1, templates: [malformed, defn('valid')] }),
     );
     expect(listLibraryTemplates().map((template) => template.name)).toEqual(['valid']);
+  });
+
+  it('reports a save that the browser refuses, and lists only what is stored', () => {
+    saveLibraryTemplate(defn('a'));
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    expect(() => saveLibraryTemplate(defn('b'))).toThrow(
+      /storage for this site is full or blocked/,
+    );
+    expect(deleteLibraryTemplate('a').map((t) => t.name)).toEqual(['a']);
+    expect(listLibraryTemplates().map((t) => t.name)).toEqual(['a']);
+  });
+
+  it('shows every mounted provider what is saved and deleted elsewhere on the page', () => {
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(CustomTemplateProvider, {
+        docTemplates: [],
+        onDocTemplatesChange: () => {},
+        children,
+      });
+    const { result } = renderHook(() => useCustomTemplates(), { wrapper });
+    const other = renderHook(() => useCustomTemplates(), { wrapper });
+    const names = () => result.current!.allTemplates.map((t) => t.name);
+
+    act(() => void saveLibraryTemplate(defn('a')));
+    expect(names()).toEqual(['a']);
+    act(() => other.result.current!.upsertLibraryTemplate(defn('b')));
+    expect(names()).toEqual(['a', 'b']);
+    act(() => void deleteLibraryTemplate('a'));
+    expect(names()).toEqual(['b']);
+  });
+
+  it('keeps stored entries it cannot read when saving and deleting', () => {
+    const newer = { name: 'newer', label: 'Newer', layers: [{ id: 'x', type: 'hologram' }] };
+    window.localStorage.setItem(
+      LIBRARY_STORAGE_KEY,
+      JSON.stringify({ version: 1, templates: [newer, defn('a')] }),
+    );
+    saveLibraryTemplate(defn('b'));
+    deleteLibraryTemplate('a');
+    expect(JSON.parse(window.localStorage.getItem(LIBRARY_STORAGE_KEY)!)).toEqual({
+      version: 1,
+      templates: [newer, defn('b')],
+    });
   });
 });

@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from 'react';
 import type { ImageEditCanvas, ImageEditLayer } from '@bendyline/squisq/schemas';
+import { resolvePosition } from '../layerGeometry.js';
 
 interface Props {
   layer: ImageEditLayer & { type: 'image' };
@@ -33,11 +34,7 @@ export function EditorImageLayer({ layer, canvas, resolveAssetUrl }: Props) {
 
   if (!href) return null;
 
-  const p = layer.position;
-  const x = typeof p.x === 'number' ? p.x : 0;
-  const y = typeof p.y === 'number' ? p.y : 0;
-  const width = typeof p.width === 'number' ? p.width : canvas.width;
-  const height = typeof p.height === 'number' ? p.height : canvas.height;
+  const { x, y, width, height } = resolvePosition(layer, canvas);
   const fit = layer.content.fit ?? 'fill';
   const par = fit === 'cover' ? 'xMidYMid slice' : fit === 'contain' ? 'xMidYMid meet' : 'none';
 

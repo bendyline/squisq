@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample, waitForAppReady } from './appReady';
 import { selectUseMode, switchView } from './view-tabs';
 
 /**
@@ -15,10 +15,7 @@ const EDITOR_LABEL = '.squisq-mermaid-diagram-widget-host span.edgeLabel';
 const PAGE_LABEL = '.squisq-page .squisq-mermaid-rendered span.edgeLabel';
 
 async function openSample(page: Page, id: string): Promise<void> {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption(id);
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, id);
 }
 
 async function openMarkdown(page: Page, lines: string[]): Promise<void> {

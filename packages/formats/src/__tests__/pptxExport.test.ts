@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import JSZip from 'jszip';
 import type { MarkdownBlockNode, MarkdownDocument } from '@bendyline/squisq/markdown';
-import type { Doc, Transition } from '@bendyline/squisq/schemas';
+import type { Doc, Layer, Transition } from '@bendyline/squisq/schemas';
 import { THEMES, TRANSITION_TYPES, VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
-import { parseMarkdown } from '@bendyline/squisq/markdown';
+import { extractPlainText, parseMarkdown } from '@bendyline/squisq/markdown';
 import {
   buildPreviewDoc,
   expandDocBlocks,
@@ -11,10 +12,18 @@ import {
   resolvePersistentLayers,
   resolveThemeForDoc,
 } from '@bendyline/squisq/doc';
+import {
+  createPresentationPlan,
+  PRESENTATION_KEY,
+  serializePresentationPlan,
+} from '@bendyline/squisq/transform';
 import { docToPptx, markdownDocToPptx } from '../pptx/export';
 import { pptxToMarkdownDoc } from '../pptx/import';
 import { openPackage, getPartRelationships, getPartXml } from '../ooxml/reader';
 import { NS_DRAWINGML, NS_PML, NS_PML_2010, NS_R } from '../ooxml/namespaces';
+import { SLIDE_WIDTH } from '../pptx/styles';
+import { pngOfSize } from './pngFixture';
+import { zipPart } from './zipFixtures';
 
 function docWithSecondSlideTransition(transition: Transition): MarkdownDocument {
   return {
@@ -147,6 +156,153 @@ describe('markdownDocToPptx transitions', () => {
   });
 });
 
+describe('PPTX transition direction', () => {
+  it.each([
+    ['pan', 'up', 'pan', 'u'],
+    ['pan', 'right', 'pan', 'r'],
+    ['reveal', 'right', 'reveal', 'r'],
+    // PowerPoint cannot open a file whose reveal goes up or down.
+    ['reveal', 'up', 'reveal', 'l'],
+    ['wind', 'up', 'pan', null],
+  ])('writes %s %s as %s dir=%s', async (type, direction, tag, dir) => {
+    const markdown = `## One\n\nA\n\n## Two {[content transition=${type} transitionDirection=${direction}]}\n\nB`;
+    const md = parseMarkdown(markdown);
+    for (const bytes of [
+      await markdownDocToPptx(md),
+      await docToPptx(markdownToDoc(md), { includeCoverSlide: false }),
+    ]) {
+      const slide = (await getPartXml(await openPackage(bytes), 'ppt/slides/slide2.xml'))!;
+      const child = slide.getElementsByTagNameNS(NS_PML_2010, tag)[0];
+      expect(child).toBeDefined();
+      expect(child!.getAttribute('dir')).toBe(dir);
+    }
+  });
+});
+
+describe('markdownDocToPptx slides', () => {
+  const slideXml = async (markdown: string, options?: Parameters<typeof markdownDocToPptx>[1]) =>
+    zipPart(await markdownDocToPptx(parseMarkdown(markdown), options), 'ppt/slides/slide1.xml');
+
+  /** The boxes of the slide's text shapes and pictures, by name. */
+  const boxes = (xml: string) =>
+    [
+      ...xml.matchAll(
+        /<p:cNvPr id="\d+" name="([^"]+)".*?<a:off x="(\d+)" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/g,
+      ),
+    ].map(([, name, ...numbers]) => {
+      const [x, y, width, height] = numbers.map(Number) as [number, number, number, number];
+      return { name, x, y, width, height };
+    });
+
+  it('uses the whole width of the slide', async () => {
+    const [title, body] = boxes(await slideXml('# Title\n\n- point'));
+    for (const box of [title!, body!]) expect(box.x * 2 + box.width).toBe(SLIDE_WIDTH);
+    expect(body!.width).toBeGreaterThan(SLIDE_WIDTH * 0.85);
+  });
+
+  it('prints no block tag', async () => {
+    const xml = await slideXml(
+      '## Results\n\nSales grew 40% {[statHighlight]}\n\n### Said\n\n{[quote]}\n\n> Good.',
+    );
+    expect(xml).toContain('Sales grew 40%');
+    expect(xml).not.toContain('{[');
+  });
+
+  it('keeps the shape of a picture', async () => {
+    const images = new Map([['p.png', pngOfSize(800, 1600).buffer]]);
+    const [, picture] = boxes(await slideXml('# A\n\n![portrait](p.png)', { images }));
+    expect(picture!.height / picture!.width).toBeCloseTo(2, 3);
+  });
+
+  it('sets several pictures beside each other, clear of the text', async () => {
+    const images = new Map(
+      ['a.png', 'b.png', 'c.png'].map((name) => [name, pngOfSize(1600, 900).buffer]),
+    );
+    const markdown = '# A\n\nSome text\n\n![a](a.png)\n\n![b](b.png)\n\n![c](c.png)';
+    const all = boxes(await slideXml(markdown, { images }));
+    expect(all.map((box) => box.name)).toEqual(['Title', 'Content', 'a', 'b', 'c']);
+    all.forEach((one, index) => {
+      expect(one.x + one.width).toBeLessThanOrEqual(SLIDE_WIDTH);
+      for (const other of all.slice(index + 1)) {
+        const apart =
+          one.x + one.width <= other.x ||
+          other.x + other.width <= one.x ||
+          one.y + one.height <= other.y ||
+          other.y + other.height <= one.y;
+        expect(apart, `${one.name} overlaps ${other.name}`).toBe(true);
+      }
+    });
+  });
+
+  it('raises and lowers letters in a title as in the body', async () => {
+    expect(await slideXml('# H<sub>2</sub>O and m<sup>2</sup>')).toMatch(
+      /baseline="-25000".*baseline="30000"/,
+    );
+  });
+
+  it('draws a sub-heading in the title colour of the theme', async () => {
+    const xml = await slideXml('## Slide\n\n### Part\n\nText', { themeId: 'documentary' });
+    const colorOf = (text: string) =>
+      new RegExp(
+        `srgbClr val="(\\w+)"/></a:solidFill>(?:<a:latin[^>]*/>)?</a:rPr><a:t>${text}<`,
+      ).exec(xml)?.[1];
+    expect(colorOf('Part')).toBe(colorOf('Slide'));
+    expect(colorOf('Part')).not.toBe(colorOf('Text'));
+  });
+
+  it('gives a second paragraph of a list item no number of its own', async () => {
+    const markdown =
+      '# A\n\n3. First\n\n   More about first\n\n4. Second\n\n   - Nested\n\n     More\n\n5. Third';
+    const bytes = await markdownDocToPptx(parseMarkdown(markdown));
+    expect(
+      (await slideParagraphs(bytes)).map(({ text, bullet, level, startAt }) => [
+        text,
+        bullet,
+        level,
+        startAt,
+      ]),
+    ).toEqual([
+      ['A', null, null, null],
+      ['First', 'number', 0, '3'],
+      ['More about first', null, 0, null],
+      ['Second', 'number', 0, '4'],
+      ['Nested', 'char', 1, null],
+      ['More', null, 1, null],
+      ['Third', 'number', 0, '5'],
+    ]);
+  });
+
+  it('sets the body in the font and size the caller asks for', async () => {
+    const options = { defaultFont: 'Garamond', defaultFontSize: 28 };
+    for (const themeId of [undefined, 'documentary']) {
+      const xml = await slideXml('# A\n\nText\n\n- one\n  - two', { themeId, ...options });
+      const levels = [...xml.matchAll(/<a:lvl(\d)pPr><a:defRPr sz="2800">.*?typeface="(\w+)"/g)];
+      expect(levels.slice(0, 2).map((match) => [match[1], match[2]])).toEqual([
+        ['1', 'Garamond'],
+        ['2', 'Garamond'],
+      ]);
+    }
+  });
+});
+
+describe('docToPptx font options', () => {
+  it('sets body text in the font the caller asks for, and says that it sizes text itself', async () => {
+    const warnings: string[] = [];
+    const doc = markdownToDoc(parseMarkdown('## A\n\nSome body text.'));
+    const xml = await zipPart(
+      await docToPptx(doc, {
+        includeCoverSlide: false,
+        defaultFont: 'Garamond',
+        defaultFontSize: 28,
+        onWarning: (message) => warnings.push(message),
+      }),
+      'ppt/slides/slide1.xml',
+    );
+    expect(xml).toMatch(/typeface="Garamond"\/>(?:(?!<a:t>).)*<a:t>Some body text\./);
+    expect(warnings).toEqual([expect.stringContaining('defaultFontSize')]);
+  });
+});
+
 describe('markdownDocToPptx thematic breaks', () => {
   it('drops thematic breaks used redundantly before slide headings and reports them', async () => {
     const warnings: string[] = [];
@@ -253,6 +409,126 @@ async function relsOf(bytes: ArrayBuffer, path: string): Promise<Element[]> {
   return Array.from(xml!.getElementsByTagNameNS(REL_NS, 'Relationship'));
 }
 
+describe('markdownDocToPptx lists and links', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  it('marks task items with their boxes and starts a numbered list at its number', async () => {
+    const pkg = await openPackage(
+      await markdownDocToPptx(parseMarkdown('- [x] done\n- [ ] open\n- plain\n\n4. four\n5. five')),
+    );
+    const slide = (await getPartXml(pkg, 'ppt/slides/slide1.xml'))!;
+    const bullets = [...slide.getElementsByTagNameNS(NS_DRAWINGML, 'buChar')];
+    expect(bullets.map((bullet) => bullet.getAttribute('char'))).toEqual(['☑', '☐', '•']);
+    const numbers = [...slide.getElementsByTagNameNS(NS_DRAWINGML, 'buAutoNum')];
+    expect(numbers.map((number) => number.getAttribute('startAt'))).toEqual(['4', '4']);
+  });
+
+  it('keeps the link of formatted text, a title and a picture', async () => {
+    const pkg = await openPackage(
+      await markdownDocToPptx(
+        parseMarkdown(
+          '# See [the *report*](https://example.com/title)\n\n' +
+            'Read [**bold** `code` ~~old~~ plain](https://example.com/body) and more.\n\n' +
+            '[![Logo](logo.png)](https://example.com/picture)',
+        ),
+        { images: new Map([['logo.png', PNG.buffer]]) },
+      ),
+    );
+    const slide = (await getPartXml(pkg, 'ppt/slides/slide1.xml'))!;
+    const targets = new Map(
+      (await getPartRelationships(pkg, 'ppt/slides/slide1.xml')).map((rel) => [rel.id, rel.target]),
+    );
+    const linkOf = (element: Element): string | undefined => {
+      const click = element.getElementsByTagNameNS(NS_DRAWINGML, 'hlinkClick')[0];
+      return click && targets.get(click.getAttributeNS(NS_R, 'id')!);
+    };
+    const runs = [...slide.getElementsByTagNameNS(NS_DRAWINGML, 'r')].map((run) => [
+      run.getElementsByTagNameNS(NS_DRAWINGML, 't')[0]!.textContent,
+      linkOf(run),
+    ]);
+    const title = 'https://example.com/title';
+    const body = 'https://example.com/body';
+    expect(runs).toEqual([
+      ['See ', undefined],
+      ['the ', title],
+      ['report', title],
+      ['Read ', undefined],
+      ['bold', body],
+      [' ', body],
+      ['code', body],
+      [' ', body],
+      ['old', body],
+      [' plain', body],
+      [' and more.', undefined],
+    ]);
+    const picture = slide.getElementsByTagNameNS(NS_PML, 'pic')[0]!;
+    expect(linkOf(picture)).toBe('https://example.com/picture');
+  });
+
+  it('gives a reference-style link its target', async () => {
+    const markdown = 'See [the guide][g].\n\n[g]: https://example.com/guide';
+    const pkg = await openPackage(await markdownDocToPptx(parseMarkdown(markdown)));
+    const targets = (await getPartRelationships(pkg, 'ppt/slides/slide1.xml')).map(
+      (rel) => rel.target,
+    );
+    expect(targets).toContain('https://example.com/guide');
+  });
+});
+
+describe('markdownDocToPptx directive containers', () => {
+  it('keeps the content of a container, with its label as a bold line', async () => {
+    const markdown =
+      'Before.\n\n:::details[Ending]\nThe **end**.\n\n- one\n:::\n\n' +
+      '- item\n\n  :::note-to-self\n  Nested.\n  :::\n\n' +
+      ':::docx-header\nRunning header.\n:::';
+    const bytes = await markdownDocToPptx(parseMarkdown(markdown));
+    expect((await slideParagraphs(bytes)).map(({ text, bullet }) => [text, bullet])).toEqual([
+      ['Before.', null],
+      ['Ending', null],
+      ['The end.', null],
+      ['one', 'char'],
+      ['item', 'char'],
+      ['Nested.', null],
+    ]);
+    const slide = (await getPartXml(await openPackage(bytes), 'ppt/slides/slide1.xml'))!;
+    const bold = [...slide.getElementsByTagNameNS(NS_DRAWINGML, 'r')]
+      .filter((run) => run.getElementsByTagNameNS(NS_DRAWINGML, 'rPr')[0]?.getAttribute('b'))
+      .map((run) => run.textContent);
+    expect(bold).toEqual(['Ending', 'end']);
+  });
+});
+
+describe('docToPptx with a saved presentation', () => {
+  const SOURCE =
+    '# Start with an idea\n\nWrite a few bullet points. Build a clear story.[^note]\n\n' +
+    '## Keep your voice\n\nNarration runs locally. Turn the text into a video.\n\n' +
+    '[^note]: From the handbook.';
+
+  /** The deck's slide count and warnings, for `text` with the plan made from {@link SOURCE}. */
+  async function exported(text: string, plan?: string) {
+    const parsed = parseMarkdown(text);
+    parsed.frontmatter = {
+      ...parsed.frontmatter,
+      [PRESENTATION_KEY]:
+        plan ??
+        serializePresentationPlan(createPresentationPlan(markdownToDoc(parseMarkdown(SOURCE)))),
+    };
+    const warnings: string[] = [];
+    await docToPptx(markdownToDoc(parsed), { onWarning: (message) => warnings.push(message) });
+    return warnings;
+  }
+
+  it('says so when the presentation no longer fits the text, or cannot be read', async () => {
+    expect(await exported(SOURCE)).toEqual([]);
+    expect(await exported(SOURCE.replace('clear story', 'short story'))).toEqual([
+      expect.stringMatching(/sections as written.*text has changed/),
+    ]);
+    expect(await exported(SOURCE, 'not a plan')).toEqual([
+      expect.stringMatching(/sections as written.*presentation is invalid/),
+    ]);
+  });
+});
+
 describe('PPTX relationship ID allocation', () => {
   const SLIDES = 120;
 
@@ -266,7 +542,6 @@ describe('PPTX relationship ID allocation', () => {
     // PowerPoint rejected the file outright.
     const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
     expect(duplicates).toEqual([]);
-    expect(new Set(ids).size).toBe(ids.length);
 
     expect(rels.filter((r) => r.getAttribute('Type') === `${OFFICE_REL}/slide`)).toHaveLength(
       SLIDES,
@@ -286,12 +561,6 @@ describe('PPTX relationship ID allocation', () => {
     const theme = byType('theme');
     expect(theme).toHaveLength(1);
     expect(theme[0]!.getAttribute('Target')).toBe('theme/theme1.xml');
-
-    // Neither may be shadowed by a slide rel sharing its Id.
-    for (const rel of [...master, ...theme]) {
-      const id = rel.getAttribute('Id');
-      expect(rels.filter((r) => r.getAttribute('Id') === id)).toHaveLength(1);
-    }
   });
 
   it('points presentation.xml sldMasterId/sldId at declared relationships', async () => {
@@ -421,22 +690,6 @@ const SLIDESHOW_CORPUS: Doc[] = [
   } as unknown as Doc,
 ];
 
-function expectedSlideshowSlideCount(doc: Doc, themeId: string): number {
-  const theme = resolveThemeForDoc(doc, themeId);
-  const blocks = expandDocBlocks(flattenRenderableBlocks(doc.blocks), {
-    audioSegments: doc.audio.segments.map(({ startTime, duration }) => ({ startTime, duration })),
-    viewport: VIEWPORT_PRESETS.landscape,
-    persistentLayers: resolvePersistentLayers({ persistentLayers: doc.persistentLayers }, theme),
-    theme,
-    customTemplates: doc.customTemplates,
-    // Mirror the discrete deck the exporter emits: the >20s pacing split re-shows
-    // one authored slide as identical copies, which belong to timed video, not a
-    // .pptx. Model the distinct authored slides the same way docToPptx does.
-    splitLongBlocks: false,
-  });
-  return blocks.length + (doc.startBlock ? 1 : 0);
-}
-
 async function pptxSlideCount(bytes: ArrayBuffer): Promise<number> {
   const pkg = await openPackage(bytes);
   const presentation = await getPartXml(pkg, 'ppt/presentation.xml');
@@ -505,13 +758,12 @@ describe('PPTX template text geometry', () => {
 });
 
 describe('docToPptx slideshow parity', () => {
-  it('matches the player slide count across representative content and every built-in theme', async () => {
-    for (const source of SLIDESHOW_CORPUS) {
+  it('writes one slide per authored block, and the cover, in every built-in theme', async () => {
+    const expected = [3, 1, 2];
+    for (const [index, source] of SLIDESHOW_CORPUS.entries()) {
       for (const themeId of Object.keys(THEMES)) {
-        const doc = { ...source, themeId };
-        const expected = expectedSlideshowSlideCount(doc, themeId);
-        const actual = await pptxSlideCount(await docToPptx(doc, { themeId }));
-        expect(actual, `${source.articleId} / ${themeId}`).toBe(expected);
+        const actual = await pptxSlideCount(await docToPptx({ ...source, themeId }, { themeId }));
+        expect(actual, `${source.articleId} / ${themeId}`).toBe(expected[index]);
       }
     }
   });
@@ -551,6 +803,11 @@ describe('docToPptx slideshow parity', () => {
       await docToPptx(doc, { themeId: 'documentary', includeCoverSlide: false }),
     );
     expect(withCover).toBe(withoutCover + 1);
+    // The document's setting takes every word the player takes.
+    for (const setting of ['hide', 'hidden', 'off', false]) {
+      const hidden = { ...doc, frontmatter: { 'squisq-cover-slide': setting } };
+      expect(await pptxSlideCount(await docToPptx(hidden)), String(setting)).toBe(withoutCover);
+    }
   });
 
   it('uses the same 16:9 canvas as the landscape slideshow viewport', async () => {
@@ -611,7 +868,7 @@ async function pptxSlideTexts(bytes: ArrayBuffer): Promise<string[]> {
 }
 
 /** The slide sequence the player renders for the same markdown. */
-function slideshowBlockCount(doc: Doc): number {
+function slideshowBlocks(doc: Doc) {
   const theme = resolveThemeForDoc(doc, doc.themeId);
   const projected = buildPreviewDoc(doc);
   return expandDocBlocks(flattenRenderableBlocks(projected.blocks), {
@@ -619,13 +876,13 @@ function slideshowBlockCount(doc: Doc): number {
     persistentLayers: resolvePersistentLayers({ persistentLayers: doc.persistentLayers }, theme),
     theme,
     customTemplates: doc.customTemplates,
-  }).length;
+  });
 }
 
 describe('docToPptx markdown-authored parity', () => {
   it('uses the same image slides as the player before and after adding a document take', async () => {
     const markdown =
-      '## Field notes {[content]}\n\nObservations.\n\n![East](east.png)\n\n![West](west.png)\n\n## Summary {[content]}\n\nClosing notes.';
+      '## Field notes {[diagram]}\n\n### East\n\n![East](east.png)\n\n### West\n\n## Summary {[content]}\n\nClosing notes.';
     const ordinary = markdownToDoc(parseMarkdown(markdown));
     const narrated = markdownToDoc(
       parseMarkdown(`{[audio src=take.webm anchor=document]}\n\n${markdown}`),
@@ -681,7 +938,7 @@ describe('docToPptx markdown-authored parity', () => {
 
     const count = await pptxSlideCount(await docToPptx(doc, { includeCoverSlide: false }));
     expect(count).toBe(authored);
-    expect(count).toBe(slideshowBlockCount(doc));
+    expect(count).toBe(slideshowBlocks(doc).length);
   });
 
   it('keeps the managed cover as slide 1, matching the slideshow cover', async () => {
@@ -693,7 +950,7 @@ describe('docToPptx markdown-authored parity', () => {
     );
     expect(doc.startBlock).toBeDefined();
     const count = await pptxSlideCount(await docToPptx(doc));
-    expect(count).toBe(slideshowBlockCount(doc) + 1);
+    expect(count).toBe(slideshowBlocks(doc).length + 1);
   });
 
   it('draws the cover as slide 1 when that slide would only repeat it', async () => {
@@ -703,7 +960,7 @@ describe('docToPptx markdown-authored parity', () => {
     );
     const texts = await pptxSlideTexts(await docToPptx(doc));
 
-    expect(texts).toHaveLength(slideshowBlockCount(doc));
+    expect(texts).toHaveLength(slideshowBlocks(doc).length);
     expect(texts[0]).toContain('Video review');
     expect(texts[0]).toContain('A clear opening sentence.');
     expect(texts.slice(1).join(' ')).not.toContain('Video review');
@@ -718,7 +975,7 @@ describe('docToPptx markdown-authored parity', () => {
     );
     const texts = await pptxSlideTexts(await docToPptx(buildPreviewDoc(doc)));
 
-    expect(texts).toHaveLength(slideshowBlockCount(doc));
+    expect(texts).toHaveLength(slideshowBlocks(doc).length);
     expect(texts[0]).toContain('Video review');
     expect(texts.slice(1).join(' ')).not.toContain('Video review');
   });
@@ -819,6 +1076,24 @@ async function slideParagraphs(bytes: ArrayBuffer, index = 1): Promise<ExportedP
 }
 
 describe('docToPptx native lists', () => {
+  it('writes no start number that the file format does not allow', async () => {
+    const markdown = '## Codes\n\nThe codes.\n\n- First\n- Second\n\n99999. far\n100000. farther';
+    const doc = markdownToDoc(parseMarkdown(markdown), {
+      articleId: 'high-numbers',
+      generateCoverBlock: false,
+    });
+    for (const bytes of [
+      await docToPptx(doc, { includeCoverSlide: false }),
+      await markdownDocToPptx(parseMarkdown(markdown)),
+    ]) {
+      const items = (await slideParagraphs(bytes)).filter(({ text }) => text.startsWith('far'));
+      expect(items.map(({ bullet, startAt }) => [bullet, startAt])).toEqual([
+        ['number', null],
+        ['number', null],
+      ]);
+    }
+  });
+
   it('writes content-body list items as PowerPoint bullets, not bullet characters', async () => {
     // Regression: the content template's body reached PowerPoint as lines
     // beginning with a typed `• `, so they were not a list (no hanging
@@ -905,23 +1180,8 @@ describe('docToPptx native lists', () => {
 // Text size
 // ============================================
 
-/** The first player-ready slide's layers, as the exporter materializes them. */
-function materializedSlide(doc: Doc) {
-  const theme = resolveThemeForDoc(doc, doc.themeId);
-  const projected = buildPreviewDoc(doc);
-  const [block] = expandDocBlocks(flattenRenderableBlocks(projected.blocks), {
-    viewport: VIEWPORT_PRESETS.landscape,
-    persistentLayers: resolvePersistentLayers({ persistentLayers: doc.persistentLayers }, theme),
-    theme,
-    customTemplates: doc.customTemplates,
-    splitLongBlocks: false,
-    mergeShortBlocks: false,
-  });
-  return block!;
-}
-
 function nominalFontSize(doc: Doc, layerId: string): number {
-  const layer = materializedSlide(doc).layers?.find((candidate) => candidate.id === layerId);
+  const layer = slideshowBlocks(doc)[0]!.layers?.find((candidate) => candidate.id === layerId);
   if (layer?.type !== 'text') throw new Error(`no text layer ${layerId}`);
   return layer.content.style.fontSize;
 }
@@ -955,7 +1215,7 @@ describe('docToPptx text size', () => {
       parseMarkdown('## Numbers {[dataTable]}\n\n| A | B |\n| --- | --- |\n| 1 | 2 |'),
       { articleId: 'table-size', generateCoverBlock: false },
     );
-    const block = materializedSlide(doc);
+    const block = slideshowBlocks(doc)[0]!;
     const title = block.layers?.find((layer) => layer.type === 'text');
     if (title?.type !== 'text') throw new Error('no title layer');
     const paragraphs = await slideParagraphs(await docToPptx(doc, { includeCoverSlide: false }));
@@ -1000,8 +1260,8 @@ function nativeTables(slide: Document): string[][][] {
 
 describe('docToPptx — native tables', () => {
   it('writes a table in a slide body as a native table, the words around it as text', async () => {
-    // The review's case: an ordinary section with a sentence and a table was
-    // written as lines of spaced words ("Item Cost Notes").
+    // An ordinary section with a sentence and a table was written as lines of
+    // spaced words ("Item Cost Notes").
     const doc = markdownToDoc(
       parseMarkdown(
         '## Budget {[content]}\n\nWhat we expect to spend.\n\n| Item | Cost | Notes |\n| --- | --: | --- |\n' +
@@ -1071,13 +1331,99 @@ describe('docToPptx — native tables', () => {
     );
     const back = await pptxToMarkdownDoc(await docToPptx(doc, { includeCoverSlide: false }));
     const table = back.children.find((node) => node.type === 'table');
-    expect(table?.type).toBe('table');
+    expect(
+      table?.children.map((row) => row.children.map((cell) => extractPlainText(cell))),
+    ).toEqual([
+      ['Item', 'Cost'],
+      ['Venue', '1200'],
+    ]);
   });
 });
 
 // ============================================
 // Backgrounds, layouts and the master
 // ============================================
+
+/** Every linked run on a slide: its words and where a click goes. */
+async function slideLinks(bytes: ArrayBuffer, index: number): Promise<[string, string][]> {
+  const pkg = await openPackage(bytes);
+  const path = `ppt/slides/slide${index}.xml`;
+  const slide = (await getPartXml(pkg, path))!;
+  const targets = new Map(
+    (await getPartRelationships(pkg, path)).map((rel) => [
+      rel.id,
+      rel.targetMode === 'External' ? rel.target : `internal ${rel.target}`,
+    ]),
+  );
+  return Array.from(slide.getElementsByTagNameNS(NS_DRAWINGML, 'hlinkClick')).map((link) => {
+    const run = link.parentNode!.parentNode as Element;
+    const words = run.getElementsByTagNameNS(NS_DRAWINGML, 't')[0]!.textContent ?? '';
+    const jumps = link.getAttribute('action') === 'ppaction://hlinksldjump';
+    const target = targets.get(link.getAttributeNS(NS_R, 'id')!)!;
+    expect(jumps).toBe(target.startsWith('internal'));
+    return [words, target];
+  });
+}
+
+describe('docToPptx links', () => {
+  const deck = (markdown: string) =>
+    docToPptx(markdownToDoc(parseMarkdown(markdown)), { includeCoverSlide: false });
+
+  it('keeps the links of prose, lists, tables and headings', async () => {
+    const bytes = await deck(
+      [
+        '# The [home page](https://home.example)',
+        '',
+        'Read [the **guide**](https://guide.example/a?b=1&c=2), or [the spec][spec].\\',
+        'Then [here](https://one.example) and [here](https://two.example).',
+        '',
+        '1. Ask [support](mailto:help@example.com)',
+        '',
+        '| Site | Docs |',
+        '| --- | --- |',
+        '| A | see [docs](https://a.example) |',
+        '',
+        '[spec]: https://spec.example',
+        '',
+        '# Points {[listBlock]}',
+        '',
+        '- One [thing](https://thing.example)',
+        '- Two',
+        '',
+        '# Sites {[dataTable]}',
+        '',
+        '| Site | Docs |',
+        '| --- | --- |',
+        '| A | [docs](https://a.example) |',
+        '| B | [docs](https://b.example) |',
+      ].join('\n'),
+    );
+    expect(await slideLinks(bytes, 1)).toEqual([
+      ['home page', 'https://home.example'],
+      ['the guide', 'https://guide.example/a?b=1&c=2'],
+      ['the spec', 'https://spec.example'],
+      ['here', 'https://one.example'],
+      ['here', 'https://two.example'],
+      ['support', 'mailto:help@example.com'],
+      ['docs', 'https://a.example'],
+    ]);
+    expect(await slideLinks(bytes, 2)).toEqual([['thing', 'https://thing.example']]);
+    expect(await slideLinks(bytes, 3)).toEqual([
+      ['docs', 'https://a.example'],
+      ['docs', 'https://b.example'],
+    ]);
+  });
+
+  it('turns a link to a heading into a jump to its slide, and leaves unsafe links as words', async () => {
+    const bytes = await deck(
+      '# One\n\nSee [prices](#two), [nothing](#three), [file](file:///C:/x.txt) and [rel](a.html).\n\n# Two\n\nText.',
+    );
+    expect(await slideLinks(bytes, 1)).toEqual([['prices', 'internal slide2.xml']]);
+    expect(await pptxSlideTexts(bytes)).toEqual(
+      expect.arrayContaining([expect.stringContaining('nothing')]),
+    );
+  });
+});
 
 /** Every shape or picture on a slide that covers the whole slide. */
 function fullSlideShapes(slide: Document): string[] {
@@ -1186,6 +1532,27 @@ describe('docToPptx backgrounds', () => {
     expect(master!.getElementsByTagNameNS(NS_PML, 'clrMap')[0]?.getAttribute('bg1')).toBe('dk1');
   });
 
+  it('reads every CSS colour of a custom theme and skips an accent that is none', async () => {
+    const accents = async (secondary: string) => {
+      const doc = markdownToDoc(parseMarkdown('## One\n\nBody.'));
+      const base = THEMES.standard;
+      const colors = { ...base.colors, primary: '#112233', secondary };
+      const customThemes = [{ ...base, id: 'mine', colors }];
+      const bytes = await docToPptx({ ...doc, themeId: 'mine', customThemes });
+      const theme = await getPartXml(await openPackage(bytes), 'ppt/theme/theme1.xml');
+      return ['accent1', 'accent2'].map((name) =>
+        theme!
+          .getElementsByTagNameNS(NS_DRAWINGML, name)[0]!
+          .getElementsByTagNameNS(NS_DRAWINGML, 'srgbClr')[0]!
+          .getAttribute('val'),
+      );
+    };
+    expect(await accents('teal')).toEqual(['112233', '008080']);
+    const [first, second] = await accents('no colour');
+    expect(first).toBe('112233');
+    expect(second).not.toBe('000000');
+  });
+
   it('makes a full-bleed photo the slide background, cropped to the slide', async () => {
     const doc = {
       articleId: 'photo-bg',
@@ -1203,15 +1570,10 @@ describe('docToPptx backgrounds', () => {
         },
       ],
     } as unknown as Doc;
-    // A square PNG header: enough for the exporter to read its size.
-    const png = new Uint8Array(24);
-    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    new DataView(png.buffer).setUint32(16, 800);
-    new DataView(png.buffer).setUint32(20, 800);
     const pkg = await openPackage(
       await docToPptx(doc, {
         includeCoverSlide: false,
-        images: new Map([['photo.png', png.buffer]]),
+        images: new Map([['photo.png', pngOfSize(800, 600).buffer]]),
       }),
     );
     const slide = await getPartXml(pkg, 'ppt/slides/slide1.xml');
@@ -1221,8 +1583,118 @@ describe('docToPptx backgrounds', () => {
     const embed = blip?.getAttributeNS(NS_R, 'embed');
     const rels = await getPartRelationships(pkg, 'ppt/slides/slide1.xml');
     expect(rels.find((rel) => rel.id === embed)?.type).toMatch(/\/image$/);
-    expect(background?.getElementsByTagNameNS(NS_DRAWINGML, 'srcRect')[0]?.getAttribute('t')).toBe(
-      '21875',
+    // Cropped toward its upper part, as the player crops a photo of this shape.
+    const crop = background!.getElementsByTagNameNS(NS_DRAWINGML, 'srcRect')[0]!;
+    expect([crop.getAttribute('t'), crop.getAttribute('b')]).toEqual(['10500', '14500']);
+  });
+
+  it('shows a portrait whole over a dimmed copy, under the slide’s own scrim', async () => {
+    const markdown = '## A person {[sectionHeader imageSrc=photo.png]}';
+    const bytes = await docToPptx(markdownToDoc(parseMarkdown(markdown)), {
+      includeCoverSlide: false,
+      images: new Map([['photo.png', pngOfSize(1000, 1500).buffer]]),
+    });
+    const xml = await zipPart(bytes, 'ppt/slides/slide1.xml');
+    const [background, shapes] = xml.split('<p:spTree>') as [string, string];
+    expect(background).toMatch(/<a:blip r:embed="\w+"><a:lum [^>]*\/><\/a:blip>/);
+    // 720 of the canvas's 1920 px wide, in the middle, and as tall as the slide.
+    expect(shapes).toMatch(
+      /^.*?<p:pic>.*?<a:off x="3810000" y="0"\/><a:ext cx="4572000" cy="6858000"\/>/,
     );
+    expect(shapes).not.toContain('<a:srcRect');
+    const order = [...shapes.matchAll(/<p:(pic|sp)>|<a:t>/g)].map((match) => match[1] ?? 'text');
+    expect(order[0]).toBe('pic');
+    // One file for the two pictures.
+    expect(xml.match(/r:embed="(\w+)"/g)!.length).toBe(2);
+    expect((await JSZip.loadAsync(bytes)).file(/^ppt\/media\//)).toHaveLength(1);
+  });
+
+  /** The XML of a slide holding exactly `layers`. */
+  async function layerSlideXml(layers: Layer[], images: Map<string, ArrayBuffer>) {
+    const timing = { startTime: 0, duration: 5, audioSegment: 0 };
+    const doc: Doc = {
+      articleId: 'layers',
+      duration: 10,
+      audio: { segments: [] },
+      blocks: [
+        { id: 'heading', template: 'sectionHeader', title: 'A', ...timing },
+        { id: 'layers', layers, ...timing, startTime: 5 },
+      ],
+    };
+    const bytes = await docToPptx(doc, { includeCoverSlide: false, images });
+    return zipPart(bytes, 'ppt/slides/slide2.xml');
+  }
+
+  it('keeps the point the author names in view', async () => {
+    const photo: Layer = {
+      id: 'photo',
+      type: 'image',
+      position: { x: 0, y: 0, width: 480, height: 270 },
+      content: { src: 'p.png', alt: '', fit: 'cover', focus: { x: 0.5, y: 0.1 } },
+    };
+    const xml = await layerSlideXml([photo], new Map([['p.png', pngOfSize(1000, 1500).buffer]]));
+    expect(xml).toContain('<a:srcRect t="6250" b="56250"/>');
+  });
+
+  it('crops a map and a video poster as the player does', async () => {
+    const position = { x: 0, y: 0, width: 1600, height: 900 };
+    const xml = await layerSlideXml(
+      [
+        {
+          id: 'map',
+          type: 'map',
+          position,
+          content: {
+            center: { lat: 1, lng: 2 },
+            zoom: 3,
+            style: 'terrain',
+            staticSrc: 'square.png',
+          },
+        },
+        {
+          id: 'video',
+          type: 'video',
+          position,
+          content: { src: 'v.mp4', posterSrc: 'square.png', alt: 'Clip', clipStart: 0, clipEnd: 5 },
+        },
+        {
+          id: 'embed',
+          type: 'videoEmbed',
+          position,
+          content: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+        },
+      ],
+      new Map([
+        ['square.png', pngOfSize(1000, 1000).buffer],
+        ['https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', pngOfSize(480, 360).buffer],
+      ]),
+    );
+    expect(xml.match(/<a:srcRect[^>]*>/g)).toEqual([
+      '<a:srcRect t="21875" b="21875"/>',
+      '<a:srcRect t="21875" b="21875"/>',
+      '<a:srcRect t="12500" b="12500"/>',
+    ]);
+  });
+
+  it('names an image part after its bytes when its URL has no file extension', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer;
+    const markdown =
+      '# A\n\n![a](https://picsum.photos/200/300)\n\n![b](photo.png?v=1.2)\n\n![c](notes/C#.gif)';
+    const bytes = await markdownDocToPptx(parseMarkdown(markdown), {
+      images: new Map([
+        ['https://picsum.photos/200/300', jpeg],
+        ['photo.png?v=1.2', pngOfSize(10, 10).buffer],
+        ['notes/C#.gif', pngOfSize(11, 10).buffer],
+      ]),
+    });
+    const files = (await JSZip.loadAsync(bytes)).file(/^ppt\/media\//).map((file) => file.name);
+    expect(files).toEqual([
+      'ppt/media/image_s0_1.jpg',
+      'ppt/media/image_s0_2.png',
+      'ppt/media/image_s0_3.png',
+    ]);
+    const types = await zipPart(bytes, '[Content_Types].xml');
+    expect(types).toContain('Extension="jpg" ContentType="image/jpeg"');
+    expect(types).toContain('Extension="png" ContentType="image/png"');
   });
 });

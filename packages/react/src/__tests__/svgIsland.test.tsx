@@ -4,7 +4,7 @@
  * on slides — never as inline author markup.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import type { Block } from '@bendyline/squisq/schemas';
@@ -87,6 +87,19 @@ describe('SvgIslandImage', () => {
     );
   });
 
+  it('follows a change of the surrounding text color', () => {
+    const view = (color: string) => (
+      <div style={{ color }}>
+        <SvgIslandImage source={ICON} />
+      </div>
+    );
+    const { container, rerender } = render(view('rgb(1, 2, 3)'));
+    rerender(view('rgb(250, 251, 252)'));
+    expect(decode(container.querySelector('img')!.getAttribute('src'))).toContain(
+      'color="rgb(250, 251, 252)"',
+    );
+  });
+
   it('draws a still on request', () => {
     const { container } = render(<SvgIslandImage source={ANIMATED} isStatic />);
     const markup = decode(container.querySelector('img')!.getAttribute('src'));
@@ -148,13 +161,34 @@ describe('svg layers on slides', () => {
 });
 
 describe('decodeSvgImages', () => {
-  it('resolves for data and blob hrefs and ignores remote ones', async () => {
+  it('decodes data and blob hrefs, and never requests a remote one', async () => {
     const { container } = render(
       <svg>
         <image href="data:image/png;base64,iVBORw0KGgo=" />
+        <image href="blob:https://example.com/1" />
         <image href="https://example.com/x.png" />
       </svg>,
     );
+    // The test DOM's Image has no `decode()`, which must not reject.
     await expect(decodeSvgImages(container)).resolves.toBeUndefined();
+
+    const requested: string[] = [];
+    const decode = vi.fn(async () => {});
+    vi.stubGlobal(
+      'Image',
+      class {
+        decode = decode;
+        set src(url: string) {
+          requested.push(url);
+        }
+      },
+    );
+    try {
+      await decodeSvgImages(container);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(requested).toEqual(['data:image/png;base64,iVBORw0KGgo=', 'blob:https://example.com/1']);
+    expect(decode).toHaveBeenCalledTimes(2);
   });
 });

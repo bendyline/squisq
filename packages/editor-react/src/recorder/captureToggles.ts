@@ -119,23 +119,24 @@ export function captureSummary(
   // screen/tab picker whose video we discard — worth flagging in the summary.
   const systemNote =
     ' Your computer’s audio is mixed in — you’ll pick a screen or tab to share it.';
-  const withSystem = systemAudioOn && !screenOn && (micOn || cameraOn);
   if (cameraOn && screenOn) {
-    // Dual capture already routes system audio to the screen clip (described).
-    return micOn
-      ? 'Screen capture plus your camera as picture-in-picture; microphone on the camera clip, system audio on the screen clip when available. Saved as two video clips.'
-      : 'Screen capture plus your camera as picture-in-picture (no microphone). Saved as two video clips.';
+    const microphone = micOn ? '; microphone on the camera clip' : ' (no microphone)';
+    const system = systemAudioOn
+      ? `${micOn ? ',' : ';'} system audio on the screen clip when available`
+      : '';
+    return `Screen capture plus your camera as picture-in-picture${microphone}${system}. Saved as two video clips.`;
   }
   if (cameraOn) {
     const base = micOn
       ? 'Camera video with your microphone. Saved as a video clip.'
       : 'Camera video only (no microphone). Saved as a video clip.';
-    return withSystem ? `${base}${systemNote}` : base;
+    return systemAudioOn ? `${base}${systemNote}` : base;
   }
   if (screenOn) {
-    return micOn
-      ? 'Screen capture with your microphone mixed in. System audio when available.'
-      : 'Screen capture (no microphone). System audio when available.';
+    const base = micOn
+      ? 'Screen capture with your microphone mixed in.'
+      : 'Screen capture (no microphone).';
+    return systemAudioOn ? `${base} System audio when available.` : base;
   }
   if (micOn) {
     return systemAudioOn

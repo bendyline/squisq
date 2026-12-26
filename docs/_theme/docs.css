@@ -512,7 +512,9 @@ a:hover {
 
 /*
  * Article typography stops at preview stages: a Page view preview is the
- * player's own HTML and must look exactly as it does in the editor.
+ * player's own HTML and must look exactly as it does in the editor. The
+ * exclusion sits in :where() so it adds no weight: a component's own class
+ * below still overrides the plain element rules.
  */
 
 /* ── Article ──────────────────────────────────────────────────────── */
@@ -529,44 +531,44 @@ a:hover {
   max-width: none;
 }
 
-.sq-breadcrumb {
+.sq-article .sq-breadcrumb {
   margin: 0 0 6px;
   color: var(--sq-text-muted);
   font-size: 13px;
   font-weight: 550;
 }
 
-.sq-article h1:not(.sq-preview-stage *),
-.sq-article h2:not(.sq-preview-stage *),
-.sq-article h3:not(.sq-preview-stage *),
-.sq-article h4:not(.sq-preview-stage *) {
+.sq-article h1:where(:not(.sq-preview-stage *)),
+.sq-article h2:where(:not(.sq-preview-stage *)),
+.sq-article h3:where(:not(.sq-preview-stage *)),
+.sq-article h4:where(:not(.sq-preview-stage *)) {
   position: relative;
   color: var(--sq-text);
   line-height: 1.25;
   letter-spacing: -0.01em;
 }
 
-.sq-article h1:not(.sq-preview-stage *) {
+.sq-article h1:where(:not(.sq-preview-stage *)) {
   margin: 0 0 18px;
   font-size: 2.35rem;
   font-weight: 750;
   letter-spacing: -0.02em;
 }
 
-.sq-article h2:not(.sq-preview-stage *) {
+.sq-article h2:where(:not(.sq-preview-stage *)) {
   margin: 2.4em 0 0.7em;
   padding-top: 0.4em;
   font-size: 1.55rem;
   font-weight: 700;
 }
 
-.sq-article h3:not(.sq-preview-stage *) {
+.sq-article h3:where(:not(.sq-preview-stage *)) {
   margin: 1.9em 0 0.5em;
   font-size: 1.2rem;
   font-weight: 680;
 }
 
-.sq-article h4:not(.sq-preview-stage *) {
+.sq-article h4:where(:not(.sq-preview-stage *)) {
   margin: 1.6em 0 0.4em;
   font-size: 1.02rem;
   font-weight: 680;
@@ -585,41 +587,41 @@ a:hover {
   opacity: 1;
 }
 
-.sq-article p:not(.sq-preview-stage *),
-.sq-article ul:not(.sq-preview-stage *),
-.sq-article ol:not(.sq-preview-stage *) {
+.sq-article p:where(:not(.sq-preview-stage *)),
+.sq-article ul:where(:not(.sq-preview-stage *)),
+.sq-article ol:where(:not(.sq-preview-stage *)) {
   margin: 0 0 1.05em;
 }
 
-.sq-article li + li:not(.sq-preview-stage *) {
+.sq-article li + li:where(:not(.sq-preview-stage *)) {
   margin-top: 0.3em;
 }
 
-.sq-article li > ul:not(.sq-preview-stage *),
-.sq-article li > ol:not(.sq-preview-stage *) {
+.sq-article li > ul:where(:not(.sq-preview-stage *)),
+.sq-article li > ol:where(:not(.sq-preview-stage *)) {
   margin: 0.3em 0 0;
 }
 
-.sq-article img:not(.sq-preview-stage *) {
+.sq-article img:where(:not(.sq-preview-stage *)) {
   max-width: 100%;
   height: auto;
   border-radius: 8px;
 }
 
-.sq-article hr:not(.sq-preview-stage *) {
+.sq-article hr:where(:not(.sq-preview-stage *)) {
   margin: 2.4em 0;
   border: 0;
   border-top: 1px solid var(--sq-border);
 }
 
-.sq-article blockquote:not(.sq-preview-stage *) {
+.sq-article blockquote:where(:not(.sq-preview-stage *)) {
   margin: 0 0 1.2em;
   padding: 2px 0 2px 18px;
   border-left: 3px solid var(--sq-border-strong);
   color: var(--sq-text-soft);
 }
 
-.sq-article :not(pre) > code:not(.sq-preview-stage *) {
+.sq-article :not(pre) > code:where(:not(.sq-preview-stage *)) {
   padding: 0.12em 0.38em;
   border-radius: 5px;
   background: var(--sq-inline-code-bg);
@@ -628,18 +630,18 @@ a:hover {
   overflow-wrap: anywhere;
 }
 
-.sq-article :is(h1, h2, h3, h4) code:not(.sq-preview-stage *) {
+.sq-article :is(h1, h2, h3, h4) code:where(:not(.sq-preview-stage *)) {
   padding: 0;
   background: none;
   font-size: 0.9em;
 }
 
-.sq-article code:not(.sq-preview-stage *),
+.sq-article code:where(:not(.sq-preview-stage *)),
 .sq-code pre {
   font-variant-ligatures: none;
 }
 
-.sq-article table:not(.sq-preview-stage *) {
+.sq-article table:where(:not(.sq-preview-stage *)) {
   display: block;
   width: max-content;
   max-width: 100%;
@@ -650,28 +652,28 @@ a:hover {
   line-height: 1.5;
 }
 
-.sq-article th:not(.sq-preview-stage *),
-.sq-article td:not(.sq-preview-stage *) {
+.sq-article th:where(:not(.sq-preview-stage *)),
+.sq-article td:where(:not(.sq-preview-stage *)) {
   padding: 8px 12px;
   border-bottom: 1px solid var(--sq-border);
   text-align: left;
   vertical-align: top;
 }
 
-.sq-article th:not(.sq-preview-stage *) {
+.sq-article th:where(:not(.sq-preview-stage *)) {
   border-bottom-color: var(--sq-border-strong);
   color: var(--sq-text);
   font-weight: 650;
   white-space: nowrap;
 }
 
-.sq-article td code:not(.sq-preview-stage *) {
+.sq-article td code:where(:not(.sq-preview-stage *)) {
   white-space: nowrap;
 }
 
 /* Alerts: `> [!NOTE]` quotes, as the exporter writes them. */
 
-.sq-article .squisq-md-alert:not(.sq-preview-stage *) {
+.sq-article .squisq-md-alert:where(:not(.sq-preview-stage *)) {
   --squisq-alert-color: var(--sq-note);
   --sq-alert-bg: var(--sq-note-bg);
   margin: 0 0 1.3em;
@@ -682,31 +684,31 @@ a:hover {
   color: var(--sq-text);
 }
 
-.sq-article .squisq-md-alert-tip:not(.sq-preview-stage *) {
+.sq-article .squisq-md-alert-tip:where(:not(.sq-preview-stage *)) {
   --squisq-alert-color: var(--sq-tip);
   --sq-alert-bg: var(--sq-tip-bg);
 }
 
-.sq-article .squisq-md-alert-important:not(.sq-preview-stage *),
-.sq-article .squisq-md-alert-warning:not(.sq-preview-stage *) {
+.sq-article .squisq-md-alert-important:where(:not(.sq-preview-stage *)),
+.sq-article .squisq-md-alert-warning:where(:not(.sq-preview-stage *)) {
   --squisq-alert-color: var(--sq-warn);
   --sq-alert-bg: var(--sq-warn-bg);
 }
 
-.sq-article .squisq-md-alert-caution:not(.sq-preview-stage *) {
+.sq-article .squisq-md-alert-caution:where(:not(.sq-preview-stage *)) {
   --squisq-alert-color: var(--sq-danger);
   --sq-alert-bg: var(--sq-danger-bg);
 }
 
-.squisq-md-alert > p:last-child:not(.sq-preview-stage *) {
+.sq-article .squisq-md-alert > p:last-child:where(:not(.sq-preview-stage *)) {
   margin-bottom: 0;
 }
 
-.squisq-md-alert-title:not(.sq-preview-stage *) {
+.sq-article .squisq-md-alert-title:where(:not(.sq-preview-stage *)) {
   display: flex;
   align-items: center;
   gap: 0.45em;
-  margin: 0 0 4px !important;
+  margin: 0 0 4px;
   color: var(--squisq-alert-color);
   font-weight: 700;
 }
@@ -881,16 +883,26 @@ a:hover {
   height: 100%;
 }
 
-.sq-preview-stage[data-state='error']::after {
+.sq-preview-stage::after {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
   padding: 24px;
   color: var(--sq-text-muted);
-  content: 'This preview needs JavaScript to run.';
+  content: none;
   font-size: 14px;
   text-align: center;
+}
+
+.sq-preview-stage[data-state='error']::after {
+  content: 'This preview could not be loaded.';
+}
+
+@media (scripting: none) {
+  .sq-preview-stage::after {
+    content: 'This preview needs JavaScript to run.';
+  }
 }
 
 .sq-preview-bar {
@@ -937,8 +949,8 @@ a:hover {
   margin: -6px 0 28px;
 }
 
-.sq-lede {
-  margin: 0 0 14px !important;
+.sq-article .sq-lede {
+  margin: 0 0 14px;
   color: var(--sq-text-soft);
   font-size: 1.15rem;
   line-height: 1.55;
@@ -1025,7 +1037,7 @@ a:hover {
   font-weight: 650;
 }
 
-.sq-card-tag {
+.sq-article .sq-card-tag {
   align-self: flex-start;
   margin: 0 14px;
   padding: 0.05em 0.4em;
@@ -1115,7 +1127,7 @@ a:hover {
 /* ── Responsive ───────────────────────────────────────────────────── */
 
 @media (max-width: 1180px) {
-  .sq-layout {
+  .sq-layout--nav {
     grid-template-columns: 240px minmax(0, 1fr);
   }
 
@@ -1154,7 +1166,6 @@ a:hover {
     display: block;
   }
 
-  .sq-layout--home ~ * .sq-menu,
   body:has(.sq-layout--home) .sq-menu {
     display: none;
   }

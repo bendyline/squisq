@@ -1,8 +1,9 @@
 /*
- * Write › Summarize — the style choice, then either the host's Custom designer
- * or the slides the chosen style makes. The view fills the editing area and
- * scrolls as a whole; its body keeps a usable height so a designer laid out as
- * panes (a slide list beside a detail pane) can scroll inside them.
+ * Edit › Summaries — the style choice, then either the Custom designer (a host
+ * may replace it) or the slides the chosen style makes. The view fills the
+ * editing area and scrolls as a whole; its body keeps a usable height so a
+ * designer laid out as panes (a slide list beside a detail pane) can scroll
+ * inside them.
  */
 
 .squisq-summarize {
@@ -248,7 +249,7 @@
 
 /* The Custom designer lays its slide list beside a detail pane, which needs
    height to work in: below it, the designer folds into one column. The view
-   scrolls past the style cards to reach it on a short window. */
+   scrolls past the style choice to reach it on a short window. */
 .squisq-summarize[data-designing] .squisq-summarize-body {
   min-height: 560px;
 }
@@ -416,15 +417,6 @@
 
 :is(.squisq-summary-designer, .squisq-summary-designer-bar) p {
   margin: 0;
-}
-
-.squisq-summary-designer-header {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .squisq-summary-designer-fields {
@@ -801,7 +793,7 @@
 .squisq-summary-designer-layout-problem {
   color: var(--squisq-text);
   padding-inline-start: 8px;
-  border-inline-start: 3px solid var(--squisq-warning, var(--squisq-accent-strong));
+  border-inline-start: 3px solid var(--squisq-warning);
 }
 
 /* Summaries in the document the deck does not use now, with a way to remove them. */

@@ -4,7 +4,8 @@ import { markdownToDoc } from '../doc/markdownToDoc';
 import { docToMarkdown } from '../doc/docToMarkdown';
 import { materializeLayers } from './materializeTestUtils';
 import { profileBlockContents, recommendTemplatesForBlock } from '../recommend/templates';
-import type { Block, Layer } from '../schemas/Doc';
+import type { Block, Layer, TreeLayer } from '../schemas/Doc';
+import { VIEWPORT_PRESETS } from '../schemas/Viewport';
 import type { TreeTemplateItem } from '../schemas/BlockTemplates';
 
 const TREE_ART = ['src/', '├── index.ts', '├── components/', '│   └── App.tsx', '└── utils/'].join(
@@ -135,12 +136,33 @@ describe('explicit {[tree]} annotation', () => {
     expect((block?.templateData?.items as TreeTemplateItem[])?.length).toBe(1);
   });
 
+  it('reads plain indentation, unless a list is the tree', () => {
+    const items = (md: string) =>
+      findBlock(convert(md), 'Files')?.templateData?.items as TreeTemplateItem[] | undefined;
+    const indented = fenced('src\n  index.ts\n  utils\n    a.ts');
+    const [src] = items(`## Files {[tree]}\n\n${indented}`) ?? [];
+    expect(src.children.map((child) => child.label)).toEqual(['index.ts', 'utils']);
+    const listed = items(`## Files {[tree]}\n\n- docs/\n  - a.md\n\n${fenced('npm run tree')}`);
+    expect(listed?.map((item) => item.label)).toEqual(['docs/']);
+  });
+
   it('converts a nested markdown list under an explicit annotation', () => {
     const md = ['## Files {[tree]}', '', '- src/', '  - index.ts', '  - utils/', ''].join('\n');
     const block = findBlock(convert(md, { autoTemplates: false }), 'Files');
     const items = block?.templateData?.items as TreeTemplateItem[];
     expect(items?.[0].label).toBe('src/');
     expect(items?.[0].children.map((c) => c.label)).toEqual(['index.ts', 'utils/']);
+  });
+
+  it.each([
+    ['- src\n  - src\n  - a\n- src', ['src', 'src-2', 'a', 'src-3']],
+    ['- API 2\n- API\n- API', ['api-2', 'api', 'api-3']],
+  ])('gives list items their own ids in document order: %j', (list, expected) => {
+    const items = findBlock(convert(`## Files {[tree]}\n\n${list}\n`), 'Files')?.templateData
+      ?.items as TreeTemplateItem[];
+    const ids = (nodes: TreeTemplateItem[]): string[] =>
+      nodes.flatMap((node) => [node.id, ...ids(node.children)]);
+    expect(ids(items)).toEqual(expected);
   });
 
   it('records a diagnostic when the body does not parse as a tree', () => {
@@ -160,6 +182,33 @@ describe('rendering a derived tree through materializeBlockLayers', () => {
       expect(treeLayer.content.items[0].label).toBe('src/');
       expect(treeLayer.content.items[0].isDir).toBe(true);
     }
+  });
+});
+
+describe('an empty tree', () => {
+  it.each(['landscape', 'portrait'] as const)('boxes its hint in the %s frame', (orientation) => {
+    const [block] = convert('## Files {[tree]}').blocks.slice(-1);
+    const viewport = VIEWPORT_PRESETS[orientation];
+    const hint = materializeLayers(
+      { ...block!, title: 'Long heading '.repeat(12) },
+      { viewport },
+    ).find((l) => l.id === 'tree-empty')!;
+    expect(Number(hint.position.width)).toBeLessThan(viewport.width);
+  });
+});
+
+describe('a long tree', () => {
+  it.each(['landscape', 'portrait'] as const)('fits every row in its box in %s', (orientation) => {
+    for (const title of ['## Files\n\n', ''])
+      for (const rows of [17, 26, 35, 40]) {
+        const art = ['root/', ...Array.from({ length: rows - 1 }, (_, i) => `├── file-${i}.ts`)];
+        const [block] = convert(`${title}${fenced(art.join('\n'), 'tree')}`).blocks.slice(-1);
+        const layers = materializeLayers(block!, { viewport: VIEWPORT_PRESETS[orientation] });
+        const tree = layers.find((l): l is TreeLayer => l.type === 'tree')!;
+        // As TreeLayer lays it out: 24px above and below, 1.7em and 2px a row.
+        const needed = 48 + rows * (tree.content.style.fontSize * 1.7 + 2);
+        expect(needed, `${rows} rows`).toBeLessThanOrEqual(Number(tree.position.height));
+      }
   });
 });
 

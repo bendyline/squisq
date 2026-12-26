@@ -41,10 +41,10 @@ A dollar sign followed by a number stays a dollar sign, so `$5 and $10` is prose
 HTML that could run code or load other pages — scripts, styles, forms, and frames other than
 recognized video players — is removed when the document is shown.
 
-> [!WARNING]
-> Put a space after a colon in prose. A colon immediately followed by a letter, as in
-> `ratio:high`, is read as a Markdown directive, and the word after the colon disappears from the
-> rendered views. `Note: high` and times like `10:30` are fine.
+> [!NOTE]
+> A colon and a word, as in `ratio:high` or `re:Invent`, is ordinary text. Only a word followed
+> directly by a label or settings, as in `:term[the text]` or `:term{color=red}`, is read as a
+> Markdown directive.
 
 ### Alerts
 
@@ -308,7 +308,7 @@ under it, and when the body is clearly one kind of thing it picks the matching t
 | A short passage and one table, code sample or quotation                | [Insight](../blocks/insight.md)                                                                      |
 | One table                                                              | [Data Table](../blocks/dataTable.md)                                                                 |
 | One video — a video file or a YouTube or Vimeo link — and nothing else | [Video with Caption](../blocks/videoWithCaption.md)                                                  |
-| Two to four images, with no other text                                 | [Photo Grid](../blocks/photoGrid.md)                                                                 |
+| Two to four images, and nothing else                                   | [Photo Grid](../blocks/photoGrid.md)                                                                 |
 | Paragraphs that include an image                                       | [Left Feature](../blocks/leftFeature.md) and [Right Feature](../blocks/rightFeature.md), alternating |
 | One blockquote                                                         | [Quote](../blocks/quote.md)                                                                          |
 | A short line built around a figure (`18%`, `$2.3M`, `3×`)              | [Stat Highlight](../blocks/statHighlight.md)                                                         |

@@ -18,6 +18,7 @@
 import type { CustomTemplateDefinition, Theme } from '@bendyline/squisq/schemas';
 import { openPackage, throwIfOoxmlAborted } from '../ooxml/reader.js';
 import type { OoxmlOpenOptions } from '../ooxml/reader.js';
+import { officeFormatOf } from '../ooxml/readUtils.js';
 import type { OoxmlPackage } from '../ooxml/types.js';
 import { ConversionError } from '../registry/errors.js';
 import type { ExtractedFileTheme, InferSourceFormat } from './types.js';
@@ -104,13 +105,8 @@ function waitForAbortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T>
  * and carries `dbk` semantics this path doesn't want.)
  */
 function sniffOoxmlFormat(pkg: OoxmlPackage): InferSourceFormat | undefined {
-  const values = [...pkg.contentTypes.overrides.values(), ...pkg.contentTypes.defaults.values()];
-  for (const ct of values) {
-    if (ct.includes('wordprocessingml')) return 'docx';
-    if (ct.includes('presentationml')) return 'pptx';
-    if (ct.includes('spreadsheetml')) return 'xlsx';
-  }
-  return undefined;
+  const { overrides, defaults } = pkg.contentTypes;
+  return officeFormatOf([...overrides.values(), ...defaults.values()].join('\n'));
 }
 
 const EXTRACTORS: Record<
@@ -164,7 +160,16 @@ export async function inferThemeFromFile(
     );
   }
 
-  const extraction = await EXTRACTORS[format](pkg);
+  let extraction: ExtractedFileTheme | null;
+  try {
+    extraction = await EXTRACTORS[format](pkg);
+  } catch (err: unknown) {
+    if (options.signal?.aborted) throw options.signal.reason ?? err;
+    throw new ConversionError('invalid-input', 'The theme of this file is damaged.', {
+      cause: err,
+      format,
+    });
+  }
   throwIfOoxmlAborted(options.signal);
   if (!extraction) {
     throw new ConversionError('invalid-input', 'No theme part found in this file.', { format });

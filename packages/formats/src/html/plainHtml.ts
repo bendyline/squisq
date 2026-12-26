@@ -29,9 +29,13 @@ import {
   type HtmlPolicy,
   type MarkdownDocument,
   type MarkdownNode,
+  type HtmlElement,
   type HtmlNode,
   type MarkdownBlockNode,
+  type MarkdownInlineHtml,
   type MarkdownImage,
+  type MarkdownTable,
+  type MarkdownTableCell,
   type VideoEmbed,
   readAlert,
   readFrontmatterThemeId,
@@ -62,6 +66,8 @@ import { alertColorCss, alertHtml } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex, footnoteIds } from '../shared/footnotes.js';
 import { imageSizeAttributes } from '../shared/images.js';
+import { resolveReferences } from '../shared/references.js';
+import { containerBlocks } from '../shared/text.js';
 
 // ── Public Types ───────────────────────────────────────────────────
 
@@ -86,9 +92,9 @@ export interface PlainHtmlExportOptions {
   links?: Map<string, string>;
   /**
    * Optional Squisq theme. When provided, the rendered page uses the
-   * theme's colors and typography, and any Google-hosted fonts the
-   * theme references are loaded via a `<link>` to fonts.googleapis.com
-   * so the face renders correctly without host preloads.
+   * theme's colors and typography. Google-hosted fonts the theme references
+   * are loaded via a `<link>` to fonts.googleapis.com only when
+   * {@link externalResources} is `allow`.
    *
    * When omitted, the function falls back (in order) to {@link themeId}
    * and then to `doc.frontmatter.themeId` — so an authored
@@ -108,7 +114,7 @@ export interface PlainHtmlExportOptions {
   themeRegistry?: ThemeRegistry;
   /**
    * Optional FontAwesome CSS text to inline into the rendered page,
-   * replacing the default cross-origin `<link>` to cdnjs. Required for
+   * instead of a cross-origin `<link>` to cdnjs. Required for
    * sandboxed iframe previews where tracking prevention or stricter
    * origin policies can silently drop cross-origin font fetches —
    * inlining keeps the icons resolvable purely from same-origin
@@ -206,8 +212,8 @@ interface RenderCtx {
  *
  * When `options.theme` is provided, the output adopts the theme's
  * colors and typography. Google-hosted fonts referenced by the theme
- * are loaded via a single `<link>` to fonts.googleapis.com so the page
- * renders consistently when opened standalone.
+ * are loaded via a single `<link>` to fonts.googleapis.com only with
+ * `externalResources: 'allow'`.
  */
 export function markdownDocToPlainHtml(
   doc: MarkdownDocument,
@@ -305,7 +311,7 @@ function renderPlainHtml(
 ): RenderedPlainHtml {
   // Accessory sections (slide summaries) are side information, not the page;
   // left in, their footnote references would number notes too.
-  const doc = withoutAccessorySections(source);
+  const doc = resolveReferences(withoutAccessorySections(source));
   const {
     title = 'Document',
     images,
@@ -317,16 +323,9 @@ function renderPlainHtml(
     videoEmbeds,
     icons,
   } = options;
-  // Fall back chain for theme: explicit `theme` → explicit `themeId`
-  // option → doc frontmatter `themeId`. Hosts whose export dialog
-  // tracks themes by id can pass `themeId` straight through; authored
-  // docs with `themeId: warm-earth` in frontmatter get styled
-  // automatically when neither is supplied.
-  // Resolution is doc-scoped via `resolveThemeForDoc`, so an inline
-  // `squisq-custom-themes` id resolves here with no global registration —
-  // and `readFrontmatterThemeId` picks up the editor's canonical
-  // `squisq-theme` key. Stays undefined when nothing selects a theme so
-  // un-themed exports render unstyled (unchanged behavior).
+  // The frontmatter lookup also reads the canonical `squisq-theme` key, and
+  // an inline `squisq-custom-themes` id resolves with no global registration.
+  // With no theme selected the page uses DEFAULT_CSS.
   const resolveId = themeId ?? readFrontmatterThemeId(doc.frontmatter);
   const theme =
     options.theme ??
@@ -363,11 +362,8 @@ function renderPlainHtml(
     ? renderRunning('footer', running.footer, runningValues, ctx)
     : '';
   const fontsLink = theme && externalResources === 'allow' ? renderFontsLink(theme) : '';
-  // Resolve how to load FontAwesome — only when an icon was drawn with it
-  // rather than as SVG. When the host supplies `iconsCss` (typical for
-  // sandboxed iframe previews where cross-origin font fetches get blocked),
-  // we inline it as a `<style>` block; otherwise we fall back to the
-  // public cdnjs `<link>` after an external-resource opt-in.
+  // Only icons drawn with Font Awesome need a stylesheet: `iconsCss` if given,
+  // else the CDN link after an external-resource opt-in.
   let iconsLink = '';
   if (ctx.usesFontIcons) {
     iconsLink = iconsCss
@@ -486,7 +482,7 @@ function docUsesSvgIslands(doc: MarkdownDocument): boolean {
 /**
  * Walk the document's top-level children, grouping headings that carry
  * a `leftFeature` / `rightFeature` template annotation with the body
- * blocks that follow them (up to the next sibling-or-higher heading).
+ * blocks that follow them (up to the next heading of any depth).
  * Each group renders as a single `<section class="squisq-feature ...">`
  * with a media column and a text column — the plain-HTML analogue of
  * the SVG layer layout produced by `materializeBlockLayers` for the same templates.
@@ -573,6 +569,7 @@ interface MarkdownHeadingLike {
   type: 'heading';
   depth: number;
   children?: MarkdownNode[];
+  attributes?: { id?: string };
   templateAnnotation?: { template?: string };
 }
 
@@ -603,12 +600,11 @@ function renderFeatureSection(
   side: 'leftFeature' | 'rightFeature',
   ctx: RenderCtx | undefined,
 ): string {
-  const headingTag = `h${Math.min(Math.max(heading.depth ?? 2, 1), 6)}`;
-  const headingHtml = `<${headingTag}>${childrenToHtml({ children: heading.children }, ctx)}</${headingTag}>`;
+  const headingHtml = headingToHtml(heading, ctx);
 
-  const featured = takeFirstImage(bodyNodes);
+  const featured = takeFirstImage(bodyNodes, ctx);
   const media = featured.image
-    ? renderFeatureImage(featured.image, ctx)
+    ? renderFeatureImage(featured.image)
     : '<div class="squisq-feature__media squisq-feature__media--empty"></div>';
 
   const textHtml = [headingHtml, ...featured.remaining.map((n) => topLevelBlockToHtml(n, ctx))]
@@ -626,42 +622,52 @@ ${textHtml}
 }
 
 interface FeaturedImage {
+  /** Safe to load: what {@link imageSrc} made of the authored URL. */
   src: string;
   alt: string;
   width?: number;
   height?: number;
+  /** Safe address of the raw HTML link around the image. */
+  href?: string;
 }
 
-function renderFeatureImage(img: FeaturedImage, ctx: RenderCtx | undefined): string {
-  const resolved = ctx?.images?.get(img.src) ?? img.src;
-  const safeSrc = sanitizeUrl(resolved, 'media');
-  if (!safeSrc) return '<div class="squisq-feature__media squisq-feature__media--empty"></div>';
-  const attrs = [`src="${escapeAttr(safeSrc)}"`, `alt="${escapeAttr(img.alt)}"`];
+function renderFeatureImage(img: FeaturedImage): string {
+  const attrs = [`src="${escapeAttr(img.src)}"`, `alt="${escapeAttr(img.alt)}"`];
   // Emit `width` / `height` attributes only when the source HTML had
   // them. The CSS rules then know to honor those values rather than
   // stretching the image to fill the column.
   if (typeof img.width === 'number') attrs.push(`width="${img.width}"`);
   if (typeof img.height === 'number') attrs.push(`height="${img.height}"`);
+  // A column narrower than the image caps its width; the height then follows.
+  if (typeof img.width === 'number' && typeof img.height === 'number') {
+    attrs.push(`style="aspect-ratio: ${img.width} / ${img.height}; height: auto"`);
+  }
   const sizedClass =
     typeof img.width === 'number' || typeof img.height === 'number'
       ? ' squisq-feature__media--sized'
       : '';
-  return `<div class="squisq-feature__media${sizedClass}"><img ${attrs.join(' ')} /></div>`;
+  const image = `<img ${attrs.join(' ')} />`;
+  const linked = img.href ? `<a href="${escapeAttr(img.href)}">${image}</a>` : image;
+  return `<div class="squisq-feature__media${sizedClass}">${linked}</div>`;
 }
 
 /**
  * Pull the first image reference out of a section's body — either a
  * markdown `image` node (possibly nested inside a paragraph) or a raw
- * HTML `<img>` (the WYSIWYG editor emits these for resized images).
+ * HTML `<img>`.
  * Returns the image plus the body with that image removed (so it's not
- * rendered a second time inside the text column).
+ * rendered a second time inside the text column). An image that cannot be
+ * drawn stays in the body, which shows its alt text.
  */
-function takeFirstImage(nodes: MarkdownNode[]): {
+function takeFirstImage(
+  nodes: MarkdownNode[],
+  ctx: RenderCtx | undefined,
+): {
   image: FeaturedImage | null;
   remaining: MarkdownNode[];
 } {
   for (let i = 0; i < nodes.length; i++) {
-    const found = extractFirstImageFromBlock(nodes[i]);
+    const found = extractFirstImageFromBlock(nodes[i], ctx);
     if (!found) continue;
     const remaining = [...nodes];
     if (found.replacement === null) {
@@ -679,40 +685,59 @@ function takeFirstImage(nodes: MarkdownNode[]): {
  * a paragraph that contains only the image (with optional whitespace),
  * we drop the whole paragraph; if there's surrounding text, we strip
  * the image from the paragraph's inline children and keep the rest.
- * For an `<img>` that stays raw HTML (one with a class or style) we drop
- * the block entirely.
+ * A raw HTML block is treated the same way: it goes only when the `<img>`
+ * and its wrappers were all it held.
  */
 function extractFirstImageFromBlock(
   block: MarkdownNode,
+  ctx: RenderCtx | undefined,
 ): { image: FeaturedImage; replacement: MarkdownNode | null } | null {
   if (!block || typeof block !== 'object') return null;
   const b = block as unknown as Record<string, unknown>;
   if (b.type === 'paragraph' && Array.isArray(b.children)) {
     const kids = b.children as MarkdownNode[];
-    const imgIdx = kids.findIndex(
-      (k) =>
-        (k as { type?: string }).type === 'image' &&
-        typeof (k as { url?: unknown }).url === 'string',
-    );
-    if (imgIdx >= 0) {
+    let src: string | null = null;
+    const imgIdx = kids.findIndex((k) => {
+      const { type, url } = k as { type?: string; url?: unknown };
+      // A clip written as an image is a player, which the text column shows.
+      if (type !== 'image' || typeof url !== 'string' || mediaKindForUrl(url)) return false;
+      src = imageSrc(url, ctx);
+      return src !== null;
+    });
+    if (src !== null) {
       const img = kids[imgIdx] as MarkdownImage;
-      const remainingKids = [...kids.slice(0, imgIdx), ...kids.slice(imgIdx + 1)].filter(
-        (k) => !isBlankInline(k),
-      );
+      const remainingKids = [...kids.slice(0, imgIdx), ...kids.slice(imgIdx + 1)];
+      while (remainingKids.length > 0 && isBlankInline(remainingKids[0]!)) remainingKids.shift();
+      while (remainingKids.length > 0 && isBlankInline(remainingKids[remainingKids.length - 1]!)) {
+        remainingKids.pop();
+      }
       const replacement =
         remainingKids.length === 0
           ? null
           : ({ ...(b as object), children: remainingKids } as MarkdownNode);
       return {
         // A resized image parses with the size it was given in the editor.
-        image: { src: img.url, alt: img.alt ?? '', width: img.width, height: img.height },
+        image: { src, alt: img.alt ?? '', width: img.width, height: img.height },
         replacement,
       };
     }
   }
-  if (b.type === 'htmlBlock' && Array.isArray(b.htmlChildren)) {
-    const hit = findHtmlImg(b.htmlChildren as HtmlNode[]);
-    if (hit) return { image: hit, replacement: null };
+  if (
+    b.type === 'htmlBlock' &&
+    Array.isArray(b.htmlChildren) &&
+    resolveHtmlPolicy(ctx) !== 'strip'
+  ) {
+    const nodes = resolveHtmlNodes(b.htmlChildren as HtmlNode[], ctx);
+    const hit = findHtmlImg(nodes, ctx);
+    if (hit) {
+      const htmlChildren = withoutHtmlElement(nodes, hit.element);
+      return {
+        image: hit.image,
+        replacement: htmlChildren.some(htmlNodeShows)
+          ? ({ ...(b as object), htmlChildren } as MarkdownNode)
+          : null,
+      };
+    }
   }
   return null;
 }
@@ -720,27 +745,62 @@ function extractFirstImageFromBlock(
 function isBlankInline(node: MarkdownNode): boolean {
   if (!node || typeof node !== 'object') return false;
   const n = node as { type?: string; value?: unknown };
+  if (n.type === 'break') return true;
   return n.type === 'text' && typeof n.value === 'string' && n.value.trim().length === 0;
 }
 
-function findHtmlImg(nodes: HtmlNode[]): FeaturedImage | null {
+/** The first image that can be drawn; `href` is the link the nodes are in. */
+function findHtmlImg(
+  nodes: HtmlNode[],
+  ctx: RenderCtx | undefined,
+  href?: string,
+): { image: FeaturedImage; element: HtmlElement } | null {
   for (const n of nodes) {
     if (n.type !== 'htmlElement') continue;
-    if (n.tagName.toLowerCase() === 'img') {
-      const src = n.attributes.src;
-      if (typeof src === 'string' && src) {
+    const tag = n.tagName.toLowerCase();
+    if (tag === 'img') {
+      const src = n.attributes.src ? imageSrc(n.attributes.src, ctx) : null;
+      if (src !== null) {
         return {
-          src,
-          alt: typeof n.attributes.alt === 'string' ? n.attributes.alt : '',
-          width: parseHtmlDim(n.attributes.width),
-          height: parseHtmlDim(n.attributes.height),
+          image: {
+            src,
+            alt: typeof n.attributes.alt === 'string' ? n.attributes.alt : '',
+            width: parseHtmlDim(n.attributes.width),
+            height: parseHtmlDim(n.attributes.height),
+            href,
+          },
+          element: n,
         };
       }
     }
-    const nested = findHtmlImg(n.children);
+    const link = tag === 'a' ? (linkHref(n.attributes.href, ctx) ?? undefined) : href;
+    const nested = findHtmlImg(n.children, ctx, link);
     if (nested) return nested;
   }
   return null;
+}
+
+/** The nodes without `target`, nor the wrappers that held nothing else. */
+function withoutHtmlElement(nodes: HtmlNode[], target: HtmlElement): HtmlNode[] {
+  return nodes.flatMap((node): HtmlNode[] => {
+    if (node === target) return [];
+    if (node.type !== 'htmlElement' || !holdsHtmlElement(node, target)) return [node];
+    const children = withoutHtmlElement(node.children, target);
+    return children.some(htmlNodeShows) ? [{ ...node, children }] : [];
+  });
+}
+
+function holdsHtmlElement(node: HtmlElement, target: HtmlElement): boolean {
+  return node.children.some(
+    (child) =>
+      child === target || (child.type === 'htmlElement' && holdsHtmlElement(child, target)),
+  );
+}
+
+/** Whether a node is more than white space, a line break or a `<picture>`'s alternative file. */
+function htmlNodeShows(node: HtmlNode): boolean {
+  if (node.type === 'htmlText') return node.value.trim() !== '';
+  return node.type === 'htmlElement' && !['br', 'source'].includes(node.tagName.toLowerCase());
 }
 
 function parseHtmlDim(raw: string | undefined): number | undefined {
@@ -763,7 +823,7 @@ const FEATURE_CSS = `  .squisq-feature {
   }
   .squisq-feature__media--empty { display: none; }
   /* Default: image fills the media column. */
-  .squisq-feature__media img {
+  .squisq-feature__media:not(.squisq-feature__media--sized) img {
     width: 100%;
     height: auto;
     display: block;
@@ -782,8 +842,8 @@ const FEATURE_CSS = `  .squisq-feature {
   /* Leave width and height untouched here -- the HTML attributes set
      the intrinsic dimensions, and CSS overrides would silently discard
      the author's sizing. max-width: 100% still keeps the image from
-     overflowing the column on narrow viewports; HTML5 derives the
-     aspect ratio from the width/height pair so the scale stays right. */
+     overflowing the column on narrow viewports; its own style keeps the
+     proportions of the width/height pair when that happens. */
   .squisq-feature__media--sized img {
     max-width: 100%;
     display: block;
@@ -827,10 +887,7 @@ const DEFAULT_CSS = `  :root { color-scheme: light; }
   hr { border: none; border-top: 1px solid #d1d5db; margin: 1.5em 0; }`;
 
 /**
- * Build the stylesheet for a themed page. We resolve fonts and colors
- * to CSS-ready strings up front (rather than emitting `--squisq-*`
- * custom properties everywhere) so the output works in environments
- * that strip CSS variables.
+ * Build the stylesheet for a themed page; the theme's values become `--plain-*` properties.
  */
 function renderThemedCss(theme: Theme): string {
   const bodyFamily = resolveFontFamily(theme.typography.bodyFont, 'system-ui, sans-serif');
@@ -849,7 +906,6 @@ function renderThemedCss(theme: Theme): string {
     --plain-text: ${c.text};
     --plain-muted: ${c.textMuted};
     --plain-primary: ${c.primary};
-    --plain-secondary: ${c.secondary};
     --plain-accent: ${c.highlight};
     --plain-bg-light: ${c.backgroundLight};
     --plain-body-font: ${bodyFamily};
@@ -954,14 +1010,19 @@ function renderFontsLink(theme: Theme): string {
 function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): string {
   if (!node) return '';
   switch (node.type) {
-    case 'heading': {
-      const depth = Math.min(Math.max(node.depth ?? 1, 1), 6);
-      return `<h${depth}>${childrenToHtml(node, ctx)}</h${depth}>`;
-    }
+    case 'heading':
+      return headingToHtml(node, ctx);
     case 'paragraph':
       return `<p>${childrenToHtml(node, ctx)}</p>`;
     case 'text':
       return escapeHtml(node.value ?? '');
+    case 'break':
+      return '<br />';
+    case 'mention':
+      return escapeHtml(`@${node.displayName}`);
+    case 'imageReference':
+      // One with a definition was made an image before the walk.
+      return escapeHtml(node.alt ?? '');
     case 'strong':
       return `<strong>${childrenToHtml(node, ctx)}</strong>`;
     case 'emphasis':
@@ -1007,8 +1068,9 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
         if (ctx) ctx.usesAlerts = true;
         return alertHtml(alert, childrenToHtml(alert, ctx));
       }
-      const body = childrenToHtml(node, ctx);
-      return node.type === 'blockquote' ? `<blockquote>${body}</blockquote>` : body;
+      return node.type === 'blockquote'
+        ? `<blockquote>${childrenToHtml(node, ctx)}</blockquote>`
+        : childrenToHtml({ children: containerBlocks(node) }, ctx);
     }
     case 'list': {
       const tag = node.ordered ? 'ol' : 'ul';
@@ -1025,28 +1087,30 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
       return `<li class="squisq-md-task">${box}${childrenToHtml(node, ctx)}</li>`;
     }
     case 'link': {
-      const original = node.url ?? '';
-      const rewritten = ctx?.links?.get(original) ?? original;
-      const safeHref = sanitizeUrl(rewritten, 'link');
+      const safeHref = linkHref(node.url ?? '', ctx);
       if (!safeHref) return childrenToHtml(node, ctx);
       return `<a href="${escapeAttr(safeHref)}">${childrenToHtml(node, ctx)}</a>`;
     }
     case 'image': {
       const original = node.url ?? '';
-      const resolved = ctx?.images?.get(original) ?? original;
       // Image syntax is markdown's only embed, so `![A clip](clip.mp4)` plays
       // rather than drawing a broken picture (as MarkdownRenderer does).
       const mediaKind = mediaKindForUrl(original);
       if (mediaKind) {
         const label = node.alt || node.title || undefined;
+        const resolved = ctx?.images?.get(original) ?? original;
         return mediaPlayerHtml(mediaKind, resolved, label, ctx) ?? escapeHtml(node.alt ?? '');
       }
-      const safeSrc = sanitizeUrl(resolved, 'media') ?? svgDataImageToHtmlSrc(resolved);
+      const safeSrc = imageSrc(original, ctx);
       if (!safeSrc) return escapeHtml(node.alt ?? '');
       return `<img src="${escapeAttr(safeSrc)}" alt="${escapeAttr(node.alt ?? '')}"${imageSizeAttributes(node)} />`;
     }
     case 'thematicBreak':
       return '<hr />';
+    case 'math':
+      return `<pre class="squisq-md-math-block"><code>${escapeHtml(node.value)}</code></pre>`;
+    case 'inlineMath':
+      return `<code class="squisq-md-inline-math">${escapeHtml(node.value)}</code>`;
     case 'table':
       return tableToHtml(node, ctx);
     case 'inlineIcon': {
@@ -1075,15 +1139,13 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
       // paragraph gets, not the snippet's fixed-size iframe and wrappers.
       const video = node.type === 'htmlBlock' ? findBlockVideoEmbed(node) : null;
       if (video) return videoEmbedToHtml(video.embed, video.title, ctx);
-      // Resized images and other authored HTML survive the round-trip
-      // as parsed `htmlChildren` — rewriting `<img src>` through the
-      // image map keeps the preview consistent with the markdown-image
-      // path. Other tags pass through unmodified.
+      // Rewriting an authored `<img src>` through the image map keeps the
+      // preview consistent with the markdown-image path.
       return htmlChildrenToHtml(resolveHtmlNodes(node.htmlChildren, ctx), ctx);
     }
     default: {
       // Unknown / unhandled node — recurse into children if any so we
-      // don't drop content (e.g. directives, footnotes).
+      // don't drop content (e.g. directives).
       const withChildren = node as { children?: unknown; value?: unknown };
       if (Array.isArray(withChildren.children)) {
         return childrenToHtml(node as { children: MarkdownNode[] }, ctx);
@@ -1101,29 +1163,104 @@ function childrenToHtml(
   ctx?: RenderCtx,
 ): string {
   if (!node.children) return node.value ? escapeHtml(node.value) : '';
+  if (resolveHtmlPolicy(ctx) !== 'strip' && node.children.some((n) => n?.type === 'htmlInline')) {
+    return pairedInlineToHtml(node.children, ctx);
+  }
   return node.children.map((child) => nodeToHtml(child, ctx)).join('');
 }
 
-function tableToHtml(
-  node: { children: { children: { children: MarkdownNode[]; isHeader?: boolean }[] }[] },
-  ctx?: RenderCtx,
+/**
+ * Markdown gives each inline HTML tag a node of its own, so `<a href>text</a>`
+ * arrives as three siblings. Match the tags up again and draw what lies
+ * between a pair inside its element; a tag with no partner is drawn alone.
+ */
+function pairedInlineToHtml(nodes: MarkdownNode[], ctx: RenderCtx | undefined): string {
+  const stack: Array<{ node: MarkdownNode; element: HtmlElement; raw: boolean; html: string }> = [];
+  let html = '';
+  const add = (part: string): void => {
+    const top = stack[stack.length - 1];
+    if (top) top.html += part;
+    else html += part;
+  };
+  const dropOpenTag = (): void => {
+    const orphan = stack.pop()!;
+    add(nodeToHtml(orphan.node, ctx) + orphan.html);
+  };
+  for (const [index, node] of nodes.entries()) {
+    const element = node.type === 'htmlInline' ? openTagElement(node) : null;
+    if (element) {
+      const { tagName } = element;
+      const raw =
+        resolveHtmlPolicy(ctx) === 'trusted' &&
+        isRawTextElement(tagName) &&
+        nodes.slice(index + 1).some((later) => closingTagName(later) === tagName);
+      stack.push({ node, element, raw, html: '' });
+      continue;
+    }
+    const closing = closingTagName(node);
+    const openAt = closing ? stack.map((open) => open.element.tagName).lastIndexOf(closing) : -1;
+    if (openAt < 0) {
+      const inRaw = stack[stack.length - 1]?.raw && 'value' in node;
+      add(inRaw ? (node.value ?? '') : nodeToHtml(node, ctx));
+      continue;
+    }
+    while (stack.length - 1 > openAt) dropOpenTag();
+    const pair = stack.pop()!;
+    const [safe] = resolveHtmlNodes([pair.element], ctx);
+    add(safe?.type === 'htmlElement' ? htmlElementToHtml(safe, ctx, pair.html) : pair.html);
+  }
+  while (stack.length > 0) dropOpenTag();
+  return html;
+}
+
+/** The element an inline tag opens, or null for a closing, void or complete one. */
+function openTagElement(node: MarkdownInlineHtml): HtmlElement | null {
+  const [element, ...rest] = node.htmlChildren ?? [];
+  if (element?.type !== 'htmlElement' || rest.length > 0) return null;
+  if (element.selfClosing || element.children.length > 0) return null;
+  return /^<[a-z]/i.test(node.rawHtml) && !/<\/|\/>$/.test(node.rawHtml) ? element : null;
+}
+
+/** The lowercase name in a closing inline tag; undefined for any other node. */
+function closingTagName(node: MarkdownNode): string | undefined {
+  if (node.type !== 'htmlInline') return undefined;
+  return /^<\/([a-z][^\s/>]*)\s*>$/i.exec(node.rawHtml)?.[1]?.toLowerCase();
+}
+
+/** A heading's element, with the id its attribute block sets so that links reach it. */
+function headingToHtml(
+  heading: Pick<MarkdownHeadingLike, 'depth' | 'children' | 'attributes'>,
+  ctx: RenderCtx | undefined,
 ): string {
+  const tag = `h${Math.min(Math.max(heading.depth ?? 1, 1), 6)}`;
+  const id = heading.attributes?.id;
+  const idAttr = id ? ` id="${escapeAttr(id)}"` : '';
+  return `<${tag}${idAttr}>${childrenToHtml({ children: heading.children }, ctx)}</${tag}>`;
+}
+
+/** What a link's address becomes on this page, or null when it is not safe to follow. */
+function linkHref(url: string | undefined, ctx: RenderCtx | undefined): string | null {
+  return url === undefined ? null : sanitizeUrl(ctx?.links?.get(url) ?? url, 'link');
+}
+
+function tableToHtml(node: MarkdownTable, ctx?: RenderCtx): string {
   const [headerRow, ...bodyRows] = node.children;
+  const cellToHtml = (tag: 'th' | 'td', cell: MarkdownTableCell, column: number): string => {
+    const align = node.align?.[column];
+    const style = align ? ` style="text-align: ${align}"` : '';
+    return `<${tag}${style}>${childrenToHtml(cell, ctx)}</${tag}>`;
+  };
   const parts: string[] = ['<table>'];
   if (headerRow) {
     parts.push('<thead><tr>');
-    for (const cell of headerRow.children) {
-      parts.push(`<th>${childrenToHtml(cell, ctx)}</th>`);
-    }
+    headerRow.children.forEach((cell, column) => parts.push(cellToHtml('th', cell, column)));
     parts.push('</tr></thead>');
   }
   if (bodyRows.length > 0) {
     parts.push('<tbody>');
     for (const row of bodyRows) {
       parts.push('<tr>');
-      for (const cell of row.children) {
-        parts.push(`<td>${childrenToHtml(cell, ctx)}</td>`);
-      }
+      row.children.forEach((cell, column) => parts.push(cellToHtml('td', cell, column)));
       parts.push('</tr>');
     }
     parts.push('</tbody>');
@@ -1141,74 +1278,85 @@ function resolveHtmlNodes(nodes: HtmlNode[] | undefined, ctx: RenderCtx | undefi
   return resolveHtmlPolicy(ctx) === 'trusted' ? nodes : sanitizeHtmlNodes(nodes);
 }
 
-function htmlChildrenToHtml(nodes: HtmlNode[] | undefined, ctx?: RenderCtx): string {
+/** Whether a parser keeps an element's text as written, entities included. */
+function isRawTextElement(tagName: string): boolean {
+  return ['script', 'style'].includes(tagName.toLowerCase());
+}
+
+function htmlChildrenToHtml(
+  nodes: HtmlNode[] | undefined,
+  ctx?: RenderCtx,
+  rawText = false,
+): string {
   if (!nodes || nodes.length === 0) return '';
   const trusted = resolveHtmlPolicy(ctx) === 'trusted';
-  const out: string[] = [];
-  for (const node of nodes) {
-    if (node.type === 'htmlText') {
-      // HtmlText already represents authored HTML — emit verbatim so
-      // entity references the user wrote (e.g. `&amp;`) survive.
-      out.push(trusted ? node.value : escapeHtml(node.value));
-      continue;
-    }
-    if (node.type === 'htmlComment') {
-      if (trusted) out.push(`<!--${node.value}-->`);
-      continue;
-    }
-    // htmlElement
-    const tag = node.tagName.toLowerCase();
-    if (tag === 'iframe') {
-      // A provider player nested in authored HTML; under `trusted` an
-      // unrecognized iframe still passes through verbatim, as before.
-      const video = videoEmbedFromIframe(node);
-      if (video) {
-        out.push(videoEmbedToHtml(video.embed, video.title, ctx, true));
-        continue;
+  return nodes
+    .map((node) => {
+      switch (node.type) {
+        case 'htmlText':
+          return rawText ? node.value : escapeHtml(node.value);
+        case 'htmlComment':
+          return trusted ? `<!--${node.value}-->` : '';
+        case 'htmlElement':
+          return htmlElementToHtml(node, ctx);
       }
+    })
+    .join('');
+}
+
+/** An element the policy has let through; `inner` is its content when already drawn. */
+function htmlElementToHtml(node: HtmlElement, ctx: RenderCtx | undefined, inner?: string): string {
+  const trusted = resolveHtmlPolicy(ctx) === 'trusted';
+  const tag = node.tagName.toLowerCase();
+  if (tag === 'iframe') {
+    // A provider player nested in authored HTML; under `trusted` an
+    // unrecognized iframe still passes through verbatim, as before.
+    const video = videoEmbedFromIframe(node);
+    if (video) return videoEmbedToHtml(video.embed, video.title, ctx, true);
+  }
+  const attrs = { ...node.attributes };
+  // Route media `src` attrs through the export's `ctx.images` URL
+  // map (which is actually a generic media map).
+  // Without this, raw <video>/<audio> tags inserted by the recorder
+  // ship as relative paths that resolve against the export host, not
+  // the original ContentContainer.
+  if (
+    (tag === 'img' || tag === 'video' || tag === 'audio' || tag === 'source') &&
+    typeof attrs.src === 'string'
+  ) {
+    attrs.src = ctx?.images?.get(attrs.src) ?? attrs.src;
+  }
+  if ((tag === 'video' || tag === 'audio') && typeof attrs.poster === 'string') {
+    attrs.poster = ctx?.images?.get(attrs.poster) ?? attrs.poster;
+  }
+  if (tag === 'a' && typeof attrs.href === 'string') {
+    attrs.href = ctx?.links?.get(attrs.href) ?? attrs.href;
+  }
+  if (!trusted) {
+    if (typeof attrs.src === 'string') {
+      // The sanitizer has dropped any SVG data URL written here, so one that
+      // is present came from the host's map.
+      const safeSrc = tag === 'img' ? safeImageUrl(attrs.src) : sanitizeUrl(attrs.src, 'media');
+      if (!safeSrc) delete attrs.src;
+      else attrs.src = safeSrc;
     }
-    const attrs = { ...node.attributes };
-    // Route media `src` attrs through the export's `ctx.images` URL
-    // map (which is actually a generic media map — see header comment).
-    // Without this, raw <video>/<audio> tags inserted by the recorder
-    // ship as relative paths that resolve against the export host, not
-    // the original ContentContainer.
-    if (
-      (tag === 'img' || tag === 'video' || tag === 'audio' || tag === 'source') &&
-      typeof attrs.src === 'string'
-    ) {
-      attrs.src = ctx?.images?.get(attrs.src) ?? attrs.src;
+    if (typeof attrs.poster === 'string') {
+      const safePoster = safeImageUrl(attrs.poster);
+      if (!safePoster) delete attrs.poster;
+      else attrs.poster = safePoster;
     }
-    if ((tag === 'video' || tag === 'audio') && typeof attrs.poster === 'string') {
-      attrs.poster = ctx?.images?.get(attrs.poster) ?? attrs.poster;
-    }
-    if (!trusted) {
-      if (typeof attrs.src === 'string') {
-        const safeSrc = sanitizeUrl(attrs.src, 'media');
-        if (!safeSrc) delete attrs.src;
-        else attrs.src = safeSrc;
-      }
-      if (typeof attrs.poster === 'string') {
-        const safePoster = sanitizeUrl(attrs.poster, 'media');
-        if (!safePoster) delete attrs.poster;
-        else attrs.poster = safePoster;
-      }
-      if (typeof attrs.href === 'string') {
-        const safeHref = sanitizeUrl(attrs.href, 'link');
-        if (!safeHref) delete attrs.href;
-        else attrs.href = safeHref;
-      }
-    }
-    const attrStr = Object.entries(attrs)
-      .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
-      .join('');
-    if (node.selfClosing) {
-      out.push(`<${tag}${attrStr} />`);
-    } else {
-      out.push(`<${tag}${attrStr}>${htmlChildrenToHtml(node.children, ctx)}</${tag}>`);
+    if (typeof attrs.href === 'string') {
+      const safeHref = sanitizeUrl(attrs.href, 'link');
+      if (!safeHref) delete attrs.href;
+      else attrs.href = safeHref;
     }
   }
-  return out.join('');
+  const attrStr = Object.entries(attrs)
+    .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
+    .join('');
+  if (node.selfClosing) return `<${tag}${attrStr} />`;
+  const content = inner ?? htmlChildrenToHtml(node.children, ctx, trusted && isRawTextElement(tag));
+  return `<${tag}${attrStr}>${content}</${tag}>`;
 }
 
 // ── Video embeds ───────────────────────────────────────────────────
@@ -1318,6 +1466,15 @@ function mediaAnnotationToHtml(
 const MEDIA_PLAYER_CSS = `  .squisq-media-clip { margin: 1.25em 0; }
   video.squisq-media { display: block; width: 100%; max-width: 720px; height: auto; border-radius: 6px; }
   audio.squisq-media { display: block; width: 100%; max-width: 480px; }`;
+
+/** What an authored image URL loads, or null when it is not safe to load. */
+function imageSrc(url: string, ctx: RenderCtx | undefined): string | null {
+  return safeImageUrl(ctx?.images?.get(url) ?? url);
+}
+
+function safeImageUrl(url: string): string | null {
+  return sanitizeUrl(url, 'media') ?? svgDataImageToHtmlSrc(url);
+}
 
 /**
  * An SVG image inlined as a `data:` URL (an attachment, in a single-file

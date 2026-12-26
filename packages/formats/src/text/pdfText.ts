@@ -244,23 +244,25 @@ async function readOldVersion(
 ): Promise<FileToRead[]> {
   const { budget, result } = reading;
   const old: DocumentText = { format: 'pdf', pieces: [], unread: [] };
-  // Most of it is known, and does not count.
+  // Most of it is known, and does not count: only what is new must fit in the rest.
   const version = new Version(pdfjs, pdf, undefined, file, {
     ...reading,
     result: old,
-    budget: new TextBudget(budget.remaining),
+    budget: new TextBudget(budget.limit + budget.remaining),
   });
   const files = await version.read();
   for (const { source, part, text } of old.pieces) {
     const lines = linesOf(text).filter((line) => !known.has(line));
     for (const line of lines) known.add(line);
     if (lines.length === 0) continue;
-    if (!withinLimits(() => budget.take(lines.join('\n')))) {
-      result.unread.push({ source, part, reason: 'limit' });
-      break;
+    if (withinLimits(() => budget.take(lines.join('\n')))) {
+      result.pieces.push({ source, kind: 'deleted', part, text: lines.join('\n') });
+    } else {
+      old.unread.push({ source, part, reason: 'limit' });
     }
-    result.pieces.push({ source, kind: 'deleted', part, text: lines.join('\n') });
   }
+  const listed = new Set(result.unread.map(({ part, reason }) => `${reason} ${part}`));
+  result.unread.push(...old.unread.filter(({ part, reason }) => !listed.has(`${reason} ${part}`)));
   return files.filter(
     ({ bytes, part }) => !attached.some((other) => isSameFile(other, part, bytes)),
   );
@@ -271,6 +273,7 @@ async function readOldVersion(
 class Version {
   hasForm = false;
   private readonly attached: FileToRead[] = [];
+  private readonly unread = new Set<string>();
   /** Form fields and notes that a page showed. */
   private readonly shown = new Set<unknown>();
 
@@ -303,6 +306,9 @@ class Version {
   }
 
   addUnread(source: string, part: string, reason: UnreadReason): void {
+    const entry = `${reason} ${part}`;
+    if (this.unread.has(entry)) return;
+    this.unread.add(entry);
     const { partPrefix, sourcePrefix } = this.file;
     this.reading.result.unread.push({
       source: sourcePrefix + source,
@@ -311,21 +317,35 @@ class Version {
     });
   }
 
+  /** Run a step that a damaged file can make fail, and list the part when it does. */
+  private async readOrList<Result>(
+    source: string,
+    part: string,
+    step: () => Promise<Result>,
+  ): Promise<Result | undefined> {
+    try {
+      return await step();
+    } catch {
+      this.addUnread(source, part, 'malformed');
+      return undefined;
+    }
+  }
+
   private async readPage(number: number): Promise<void> {
     const name = `Page ${number}`;
     const part = `pages/${number}`;
-    const page = await attempt(() => this.pdf.getPage(number));
-    if (!page) {
-      this.addUnread(name, part, 'malformed');
-      return;
-    }
+    const page = await this.readOrList(name, part, () => this.pdf.getPage(number));
+    if (!page) return;
     const strict = this.strict && (await attempt(() => this.strict!.getPage(number)));
     const complete = strict && (await attempt(() => strict.getTextContent()));
-    const { items = [] } = complete ?? (await attempt(() => page.getTextContent())) ?? {};
+    const { items = [] } =
+      complete ?? (await this.readOrList(name, part, () => page.getTextContent())) ?? {};
     const text = joinItems(items);
     if ((this.strict && !complete) || isUnreadable(text)) this.addUnread(name, part, 'malformed');
 
-    const operators = await attempt(() => page.getOperatorList({ intent: 'any' }));
+    const operators = await this.readOrList(name, part, () =>
+      page.getOperatorList({ intent: 'any' }),
+    );
     if (complete && operators) {
       // pdf.js does not say that it stopped at a picture, only stops.
       const upToPicture = await attempt(() => strict!.getOperatorList({ intent: 'any' }));
@@ -348,8 +368,8 @@ class Version {
         else elsewhere[place] += `${line}\n`;
       }
     }
-    const structure = await attempt(() => page.getStructTree());
-    const scripts = await attempt(() => page.getJSActions());
+    const structure = await this.readOrList(name, part, () => page.getStructTree());
+    const scripts = await this.readOrList(name, part, () => page.getJSActions());
     this.write(name, part, found, () => {
       found.add('text', text);
       for (const alternative of alternativesOf(structure)) found.add('detail', alternative);
@@ -359,8 +379,10 @@ class Version {
     this.writeText(`${name} (with invisible characters)`, part, elsewhere.invisible);
     this.writeText(`${name} (patterns and masks)`, part, elsewhere.drawing);
 
-    const annotations = (await attempt(() => page.getAnnotations({ intent: 'any' }))) ?? [];
-    this.readAnnotations(name, part, annotations, looks);
+    const annotations = await this.readOrList(name, part, () =>
+      page.getAnnotations({ intent: 'any' }),
+    );
+    this.readAnnotations(name, part, annotations ?? [], looks);
     page.cleanup();
     strict?.cleanup();
   }
@@ -404,7 +426,7 @@ class Version {
   private async readRest(): Promise<void> {
     const { pdf } = this;
     const scripts = new Collector(this.reading.budget);
-    const actions = await attempt(() => pdf.getJSActions());
+    const actions = await this.readOrList('Document', 'scripts', () => pdf.getJSActions());
     this.write('Document', 'scripts', scripts, () => {
       for (const script of stringsOf(actions)) scripts.add('script', script);
     });
@@ -412,13 +434,16 @@ class Version {
     await this.readProperties();
     await this.readFields();
     await this.readNames();
-    const attachments = await attempt(() => pdf.getAttachments());
+    const attachments = await this.readOrList('Attached files', 'attachments', () =>
+      pdf.getAttachments(),
+    );
     for (const attachment of Object.values(attachments ?? {})) this.attach(attachment);
   }
 
   private async readOutline(): Promise<void> {
     const found = new Collector(this.reading.budget);
-    const rest = [...((await attempt(() => this.pdf.getOutline())) ?? [])].reverse();
+    const outline = await this.readOrList('Bookmarks', 'bookmarks', () => this.pdf.getOutline());
+    const rest = [...(outline ?? [])].reverse();
     this.write('Bookmarks', 'bookmarks', found, () => {
       for (let item = rest.pop(); item; item = rest.pop()) {
         found.add('text', item.title);
@@ -431,10 +456,11 @@ class Version {
 
   private async readProperties(): Promise<void> {
     const found = new Collector(this.reading.budget);
-    const { info = {}, metadata } = (await attempt(() => this.pdf.getMetadata())) ?? {};
+    const source = 'Document properties';
+    const { info = {}, metadata } =
+      (await this.readOrList(source, 'properties', () => this.pdf.getMetadata())) ?? {};
     this.hasForm = info.IsXFAPresent === true;
     const { Custom: custom, ...standard } = info;
-    const source = 'Document properties';
     this.write(source, 'properties', found, () => {
       for (const [key, value] of Object.entries({ ...standard, ...(custom as object) })) {
         if (typeof value === 'string' && !DERIVED.has(key)) found.add('text', `${key}: ${value}`);
@@ -456,9 +482,9 @@ class Version {
   /** Fields that are on no page. */
   private async readFields(): Promise<void> {
     const found = new Collector(this.reading.budget);
-    const fields = (await attempt(() => this.pdf.getFieldObjects())) ?? {};
+    const fields = await this.readOrList('Form', 'fields', () => this.pdf.getFieldObjects());
     this.write('Form', 'fields', found, () => {
-      for (const field of Object.values(fields).flat()) {
+      for (const field of Object.values(fields ?? {}).flat()) {
         if (this.shown.has(field.id)) continue;
         for (const value of stringsOf(field.value)) found.add('text', value);
         for (const script of stringsOf(field.actions)) found.add('script', script);
@@ -471,11 +497,12 @@ class Version {
 
   private async readNames(): Promise<void> {
     const found = new Collector(this.reading.budget);
-    const layers = await attempt(async () =>
+    const source = 'Names of layers and places';
+    const layers = await this.readOrList(source, 'names', async () =>
       (await this.pdf.getOptionalContentConfig()).getGroups(),
     );
-    const places = await attempt(() => this.pdf.getDestinations());
-    this.write('Names of layers and places', 'names', found, () => {
+    const places = await this.readOrList(source, 'names', () => this.pdf.getDestinations());
+    this.write(source, 'names', found, () => {
       for (const { name } of Object.values(layers ?? {})) found.add('detail', name);
       for (const name of Object.keys(places ?? {})) {
         if (name.length >= LONG_NAME) found.add('detail', name);
@@ -505,7 +532,10 @@ class Version {
       found.add('detail', filename);
       found.add('detail', description);
     });
-    if (!ArrayBuffer.isView(content)) return;
+    if (!ArrayBuffer.isView(content)) {
+      this.addUnread(`Attached file ${name}`, part, 'malformed');
+      return;
+    }
     const bytes = new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
     const { depth, partPrefix, sourcePrefix } = this.file;
     const path = partPrefix + part;

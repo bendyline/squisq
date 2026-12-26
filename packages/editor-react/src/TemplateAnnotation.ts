@@ -2,12 +2,13 @@
  * TemplateAnnotation — Tiptap Heading Extension
  *
  * Extends Tiptap's built-in Heading node to support `data-template`,
- * `data-template-params`, and `data-template-empty` HTML attributes. These
- * attributes store the authored template annotation without exposing its raw
- * `{[…]}` syntax in the Write view.
+ * `data-template-params`, `data-template-empty` and `data-block-attrs` HTML
+ * attributes. These attributes store the authored template annotation and
+ * Pandoc attributes without exposing their raw `{[…]}` / `{…}` syntax in the
+ * Write view.
  *
- * When present, the heading renders a visible badge (styled CSS chip)
- * showing the template name, e.g. `[chart]`.
+ * Every heading ends in a badge (styled CSS chip) showing its block type's
+ * label between curly braces, or an empty-state badge when it names none.
  *
  * The tiptapBridge converts `### Title {[chart]}` markdown into
  * `<h3 data-template="chart">Title</h3>` and back, so this extension
@@ -243,9 +244,8 @@ export const HeadingWithTemplate = Heading.extend({
  * Like the template badge, this is an empty button: the sliders glyph and
  * the optional `summary` text are painted via CSS (`::before` / `::after` with
  * `content: attr(data-props-summary)`, using the Font Awesome font the editor
- * already loads). Keeping it childless is deliberate — `tiptapToMarkdown`
- * serializes the rendered heading HTML, so any real child node here would risk
- * leaking into the markdown; a `data-*` attribute is stripped with the span.
+ * already loads). Keeping it childless is deliberate: a copied heading carries
+ * this button, and a paste reads any text inside it as heading text.
  * Clicks are delegated in `WysiwygEditor`.
  */
 function propsBadgeSpec(summary: string): [string, Record<string, string>] {

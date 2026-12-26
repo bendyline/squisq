@@ -19,7 +19,8 @@ three kinds of author, and each is told what it needs:
   own entry for a template it uses its own way (Qualla's maps depend on pre-rendered images).
 - **An author that fills a headline and up to four points** gets `PRESENTATION_LAYOUT_GUIDE`:
   what each presentation layout shows. `PRESENTATION_LAYOUT_LABELS` names each layout for a
-  picker (a label and one line on what it shows), and `presentationLayoutNeeds(layout)` says what
+  picker (a label and one line on what it shows), and `presentationLayoutNeeds(layout)`, from
+  `@bendyline/squisq/transform`, says what
   a slide must have for it to apply ("exactly 4 points"), so a product that lets a person choose
   a slide's layout keeps no list of its own.
 - **An author that writes plain Markdown** gets `markdownShapeGuide()`: what in a heading and a
@@ -115,8 +116,9 @@ const { plan: worded, refined, retained } = await wordPresentationPlan(
 );
 ```
 
-- Requests go one at a time. A deck long enough to benefit, and short enough for a small model to
-  see at once, gets one `storyboard` request that plans every layout; then each slide gets a
+- Requests go one at a time. A deck of three or more slides to word gets a `storyboard` request
+  that plans its layouts together. A deck of more than 16 is planned in consecutive windows, one
+  `storyboard` request each, because a small model cannot see more at once. Then each slide gets a
   `slide` request, retried once with a correction that quotes what was wrong. A reply refused
   twice keeps the automatic slide.
 - `onBeat` reports each slide as soon as it resolves — the accepted slide, or null when the

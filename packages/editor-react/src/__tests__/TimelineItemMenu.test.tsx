@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TimelineItemMenu, type TimelineVideoMenuTarget } from '../TimelineItemMenu';
+import { TRANSITION_FLYOUT_PORTAL_ID } from '../TransitionPicker';
 
 const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
 const originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
@@ -21,6 +22,36 @@ afterEach(() => {
   } else {
     Reflect.deleteProperty(globalThis, 'ResizeObserver');
   }
+});
+
+describe('TimelineItemMenu dismissal', () => {
+  it('closes only the transition list on the first Escape', () => {
+    const onClose = vi.fn();
+    render(
+      <TimelineItemMenu
+        anchor={{ top: 10, right: 30, bottom: 30, left: 10 }}
+        target={{
+          kind: 'block',
+          title: 'Intro',
+          duration: 5,
+          explicitDuration: false,
+          startTime: null,
+          transition: { type: '', direction: '', duration: '' },
+        }}
+        onBlockDuration={vi.fn()}
+        onBlockStartTime={vi.fn()}
+        onBlockTransition={vi.fn()}
+        onVideoPatch={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Transition:/ }));
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' });
+    expect(document.getElementById(TRANSITION_FLYOUT_PORTAL_ID)).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('TimelineItemMenu viewport placement', () => {
@@ -51,7 +82,6 @@ describe('TimelineItemMenu viewport placement', () => {
 
     const target: TimelineVideoMenuTarget = {
       kind: 'video',
-      key: 'presenter',
       title: 'Presenter',
       placement: 'default',
       canUseContentPlacement: false,

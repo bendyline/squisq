@@ -1,8 +1,8 @@
 /**
  * @bendyline/squisq Markdown Module
  *
- * Provides a complete JSON representation of markdown documents with
- * perfect-fidelity round-trip conversion (markdown ↔ JSON).
+ * Provides a complete JSON representation of markdown documents. Converting
+ * markdown → JSON → markdown keeps the content and normalizes its spelling.
  *
  * Supports CommonMark + GFM (tables, strikethrough, task lists, footnotes) +
  * math ($...$, $$...$$) + directives (:::container, ::leaf, :text).
@@ -237,7 +237,7 @@ export {
 } from './utils.js';
 export type { FrontmatterUpdateValue } from './utils.js';
 
-// Source transforms (unwrap / wrap / cleanup) + wrap-state detection.
+// Source transforms (unwrap / wrap / cleanup / condense) + wrap-state detection.
 // Distinct from `@bendyline/squisq/transform` (slideshow style pipeline):
 // these rewrite markdown SOURCE TEXT.
 export {
@@ -270,8 +270,6 @@ export { condenseMarkdownSource } from './condenseMarkdown.js';
 export { mediaKindForUrl } from './mediaReference.js';
 export type { MediaReferenceKind } from './mediaReference.js';
 
-// Accessory sections (`### Headline {[summary]}`): side information that
-// exporters and renderers leave out — see doc/accessoryBlocks.ts.
 export { setHeadingLineParams } from './headingTags.js';
 export {
   applySourceTextEdits,
@@ -281,6 +279,8 @@ export {
   type SourceTextEdit,
 } from './sourceTextEdits.js';
 
+// Accessory sections (`### Headline {[summary]}`): side information that
+// exporters and renderers leave out — see doc/accessoryBlocks.ts.
 // The registry of accessory types is exported from `@bendyline/squisq/doc`.
 export {
   isAccessoryHeading,

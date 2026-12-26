@@ -30,6 +30,7 @@ import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { dataLinkHrefOf } from './dataCard/DataCardExtension';
 import { documentFinalAccessoryRun } from './accessoryBlocks/accessoryBlockRuns';
+import { textBoxBlocks } from './scene/textBoxBlocks';
 
 export const TRAILING_PARAGRAPH_KEY = new PluginKey('squisq-trailing-paragraph');
 
@@ -55,6 +56,8 @@ export function needsTrailingParagraph(doc: PMNode): boolean {
   const end = documentContentEnd(doc);
   const last = doc.resolve(end).nodeBefore;
   if (!last) return end !== doc.content.size;
+  // A layout shows its text boxes' text on the canvas and hides it here.
+  if (textBoxBlocks(doc).has(end - last.nodeSize)) return true;
   const name = last.type.name;
   // A paragraph is a place to type — unless it is a data card's link line,
   // which the card hides and draws over.
@@ -145,5 +148,3 @@ export const TrailingParagraphExtension = Extension.create({
     ];
   },
 });
-
-export default TrailingParagraphExtension;

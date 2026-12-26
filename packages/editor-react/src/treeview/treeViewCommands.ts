@@ -38,7 +38,12 @@ export type TreeCommand =
   | { kind: 'moveItemUp'; id: string }
   | { kind: 'moveItemDown'; id: string }
   | { kind: 'removeItem'; id: string }
-  | { kind: 'toggleDir'; id: string };
+  | { kind: 'toggleDir'; id: string }
+  /**
+   * Several edits as one fence rewrite. Every id names a row of the tree as it
+   * is before the batch: a rewrite between them would hand out new ids.
+   */
+  | { kind: 'batch'; commands: readonly TreeCommand[] };
 
 /** Re-export so the widget can rewrite raw fence text without a second copy. */
 export { replaceAsciiFenceText as replaceTreeFenceText } from '../asciiDiagram/asciiDiagramCommands';
@@ -70,34 +75,38 @@ function applyOp(editor: Editor, blockId: string, op: (t: Tree) => Tree): boolea
   return replaceAsciiFenceText(editor, pos, rendered, 'tree');
 }
 
+/** The tree with `cmd` applied; the same object when it changes nothing. */
+function runCommand(tree: Tree, cmd: TreeCommand): Tree {
+  switch (cmd.kind) {
+    case 'addItem':
+      return addItemOp(tree, cmd.targetId, cmd.position, cmd.label, cmd.isDir);
+    case 'renameItem':
+      return renameItemOp(tree, cmd.id, cmd.label);
+    case 'indentItem':
+      return indentItemOp(tree, cmd.id);
+    case 'outdentItem':
+      return outdentItemOp(tree, cmd.id);
+    case 'moveItem':
+      return moveItemOp(tree, cmd.id, cmd.targetId, cmd.position);
+    case 'moveItemUp':
+      return moveItemUpOp(tree, cmd.id);
+    case 'moveItemDown':
+      return moveItemDownOp(tree, cmd.id);
+    case 'removeItem':
+      return removeItemOp(tree, cmd.id);
+    case 'toggleDir':
+      return toggleDirOp(tree, cmd.id);
+    case 'batch':
+      return cmd.commands.reduce(runCommand, tree);
+  }
+  const _exhaustive: never = cmd;
+  void _exhaustive;
+  return tree;
+}
+
 export function applyTreeCommand(editor: Editor, blockId: string, cmd: TreeCommand): boolean {
   // Commands may outlive the render that created their controls. Enforce the
   // editor's current authority at dispatch time, not only in widget props.
   if (!editor.isEditable) return false;
-
-  switch (cmd.kind) {
-    case 'addItem':
-      return applyOp(editor, blockId, (t) =>
-        addItemOp(t, cmd.targetId, cmd.position, cmd.label, cmd.isDir),
-      );
-    case 'renameItem':
-      return applyOp(editor, blockId, (t) => renameItemOp(t, cmd.id, cmd.label));
-    case 'indentItem':
-      return applyOp(editor, blockId, (t) => indentItemOp(t, cmd.id));
-    case 'outdentItem':
-      return applyOp(editor, blockId, (t) => outdentItemOp(t, cmd.id));
-    case 'moveItem':
-      return applyOp(editor, blockId, (t) => moveItemOp(t, cmd.id, cmd.targetId, cmd.position));
-    case 'moveItemUp':
-      return applyOp(editor, blockId, (t) => moveItemUpOp(t, cmd.id));
-    case 'moveItemDown':
-      return applyOp(editor, blockId, (t) => moveItemDownOp(t, cmd.id));
-    case 'removeItem':
-      return applyOp(editor, blockId, (t) => removeItemOp(t, cmd.id));
-    case 'toggleDir':
-      return applyOp(editor, blockId, (t) => toggleDirOp(t, cmd.id));
-  }
-  const _exhaustive: never = cmd;
-  void _exhaustive;
-  return false;
+  return applyOp(editor, blockId, (tree) => runCommand(tree, cmd));
 }

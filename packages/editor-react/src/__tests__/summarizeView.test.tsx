@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Edit › Summaries: the Write tab's mode for choosing how slides and video
  * summarize the document. It takes the Write surface's place (which stays
  * mounted behind it, so its changes stay undoable), offers None, Custom and the
@@ -8,7 +6,7 @@
  * `squisq-transform`, and shows either the host's Custom designer or the slides
  * the chosen style makes.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 
@@ -23,6 +21,7 @@ vi.mock('../PreviewPanel', () => ({
 }));
 
 import { EditorShell, type EditorShellProps } from '../EditorShell';
+import './resizeObserverStub';
 
 const TWO_SECTIONS = '# One\n\nThe first section.\n\n## Two\n\nThe second section.\n';
 const FACTS = [
@@ -34,33 +33,6 @@ const FACTS = [
   '',
   'We open three new offices in March 2026 and hire forty people across the regions. Sales should reach $12 million by 2027.',
 ].join('\n');
-
-beforeEach(() => {
-  if (typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: (query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(() => false),
-      }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
-});
 
 afterEach(cleanup);
 
@@ -132,7 +104,7 @@ describe('Edit › Summaries', () => {
     expect(view.hidden).toBe(false);
     // Nothing on the toolbar may act on the hidden editor.
     expect(screen.queryByRole('button', { name: 'Insert' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Bold' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Bold/ })).toBeNull();
   });
 
   it('offers None, Custom, and the built-in styles from a dropdown, and writes the choice', async () => {
@@ -187,9 +159,11 @@ describe('Edit › Summaries', () => {
     expect(nameOf(document.activeElement!)).toBe('None');
     fireEvent.keyDown(list, { key: 'ArrowDown' });
     expect(nameOf(document.activeElement!)).toBe('Custom');
-    fireEvent.keyDown(list, { key: 'End' });
     fireEvent.keyDown(list, { key: 'Home' });
     expect(nameOf(document.activeElement!)).toBe('None');
+    fireEvent.keyDown(list, { key: 'End' });
+    const options = within(list).getAllByRole('option');
+    expect(document.activeElement).toBe(options[options.length - 1]);
 
     // Escape closes without choosing, and gives focus back to the field.
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
@@ -214,18 +188,50 @@ describe('Edit › Summaries', () => {
     expect(groupNames(slides)).toEqual(['One 1 slide', 'Two 1 slide']);
   });
 
+  it('leaves out a layout nobody has touched, as the slideshow does', async () => {
+    const layout = [
+      '## Layout {[layout]}',
+      '',
+      '###  {#text-1} {[text x=360 y=380 width=1200 height=320 fontSize=64]}',
+      '',
+      'Layout',
+    ].join('\n');
+    renderShell({ initialMarkdown: `${TWO_SECTIONS}\n${layout}\n` });
+    const view = openSummarize();
+    await waitFor(() => expect(within(view).getByText('2 slides')).toBeTruthy());
+    expect(within(view).queryByRole('group', { name: /Layout/ })).toBeNull();
+  });
+
+  it('opens the style list tall enough for its wrapped descriptions', () => {
+    // Unplaced, the list is as wide as its longest line; placed, lines wrap.
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.style.width ? 500 : 400;
+      });
+    renderShell();
+    const list = openStyles(openSummarize());
+    height.mockRestore();
+    expect(list.style.maxHeight).toBe('502px');
+  });
+
   it('groups a style’s slides by block, and sets apart the slides it adds', async () => {
     renderShell({ initialMarkdown: `---\nsquisq-transform: narrative\n---\n\n${FACTS}` });
     const view = openSummarize();
     const slides = await within(view).findByRole('group', { name: 'Slides' });
-    // A section header and a dated event from Next, then the closing title.
+    // The text under Results, a section header and a dated event from Next, then
+    // the closing title.
     await waitFor(() =>
-      expect(groupNames(slides)).toEqual(['Next 2 slides', 'Document title 1 slide']),
+      expect(groupNames(slides)).toEqual([
+        'Results 1 slide',
+        'Next 2 slides',
+        'Document title 1 slide',
+      ]),
     );
     const groups = within(slides).getAllByRole('group');
-    expect(groups.map((group) => group.hasAttribute('data-added'))).toEqual([false, true]);
+    expect(groups.map((group) => group.hasAttribute('data-added'))).toEqual([false, false, true]);
     // Numbered through the deck, not within each group.
-    expect(within(groups[1]!).getByRole('img').getAttribute('aria-label')).toMatch(/^Slide 3/);
+    expect(within(groups[2]!).getByRole('img').getAttribute('aria-label')).toMatch(/^Slide 4/);
   });
 
   it('shows the host’s designer for Custom, and the slides for every other style', async () => {
@@ -271,13 +277,17 @@ describe('Edit › Summaries', () => {
     });
     const style = styleTrigger(view, /Custom/);
     const row = style.closest('.squisq-summarize-controls')!;
+    const suggest = await within(designer).findByRole<HTMLButtonElement>('button', {
+      name: 'Suggest with AI',
+    });
+    await waitFor(() => expect(suggest.disabled).toBe(false));
     // The style, the length, supporting slides, and the actions, in that order.
     const controls = [
       style,
       length,
       within(designer).getByRole('checkbox', { name: 'Add supporting slides' }),
       within(designer).getByRole('button', { name: 'Reset design' }),
-      await within(designer).findByRole('button', { name: 'Suggest with AI' }),
+      suggest,
     ];
     for (const control of controls) expect(row.contains(control)).toBe(true);
     for (let at = 1; at < controls.length; at++)
@@ -307,18 +317,6 @@ describe('Edit › Summaries', () => {
     expect(document.activeElement).toBe(minimal);
     expect(minimal.title).toBe('');
     expect(within(view).queryByRole('region', { name: 'Summarization designer' })).toBeNull();
-  });
-
-  it('lends the host’s assistant to the built-in designer', async () => {
-    renderShell({
-      initialMarkdown: `---\nsquisq-transform: dynamic-slides\n---\n\n${TWO_SECTIONS}`,
-      summarizationAssistant: { readiness: () => null, suggestSlides: async () => undefined },
-    });
-    const view = openSummarize();
-    const suggest = await within(view).findByRole<HTMLButtonElement>('button', {
-      name: 'Suggest with AI',
-    });
-    await waitFor(() => expect(suggest.disabled).toBe(false));
   });
 
   it('keeps the designer mounted while Use is open', () => {

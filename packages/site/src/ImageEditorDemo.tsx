@@ -18,7 +18,6 @@ import { ImageEditor, type EditorColorScheme } from '@bendyline/squisq-editor-re
 
 /** Build a small radial-gradient PNG that we can hand to the editor. */
 async function buildSeedPng(width = 480, height = 320): Promise<Blob | null> {
-  if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;

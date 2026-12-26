@@ -6,15 +6,12 @@
  * relationships, content types, and core properties.
  */
 
-// ============================================
-// Package
-// ============================================
+declare const ooxmlPackageBrand: unique symbol;
 
 /**
  * An opened OOXML package. Instances are created only by `openPackage`; the
  * archive remains private so every part read goes through the bounded reader.
  */
-declare const ooxmlPackageBrand: unique symbol;
 export interface OoxmlPackage {
   /** Nominal brand: callers cannot manually construct a safety-bypassing package. */
   readonly [ooxmlPackageBrand]: never;
@@ -35,10 +32,6 @@ export interface ContentTypeMap {
   defaults: Map<string, string>;
 }
 
-// ============================================
-// Relationships
-// ============================================
-
 /**
  * An OOXML relationship entry (from any _rels/*.rels file).
  */
@@ -52,10 +45,6 @@ export interface Relationship {
   /** "Internal" (default) or "External" for hyperlinks */
   targetMode?: 'Internal' | 'External';
 }
-
-// ============================================
-// Core Properties
-// ============================================
 
 /**
  * Document core properties from docProps/core.xml (Dublin Core metadata).
@@ -71,10 +60,6 @@ export interface CoreProperties {
   created?: string;
   modified?: string;
 }
-
-// ============================================
-// Package Builder
-// ============================================
 
 /**
  * A part (file) that will be written into an OOXML package.

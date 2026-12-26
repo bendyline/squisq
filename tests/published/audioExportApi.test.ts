@@ -13,10 +13,11 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { REPO_ROOT } from './_packages';
+import { reachableFiles } from './_reachable';
 
 const videoReactDist = resolve(REPO_ROOT, 'packages/video-react/dist');
 
@@ -36,25 +37,9 @@ const TYPE_EXPORTS = [
   'AudioTimelineClip',
 ] as const;
 
-/** Relative files a module imports STATICALLY (dynamic `import()` excluded). */
-function staticImports(file: string): string[] {
-  const source = readFileSync(file, 'utf8');
-  const specifiers = [
-    ...source.matchAll(/^(?:import|export)\s+(?:[^'"]*?\s+from\s+)?["'](\.{1,2}\/[^"']+)["']/gm),
-  ].map((match) => match[1]);
-  return specifiers.map((specifier) => resolve(dirname(file), specifier));
-}
-
-function staticGraph(entry: string): Set<string> {
-  const seen = new Set<string>();
-  const pending = [entry];
-  while (pending.length > 0) {
-    const file = pending.pop()!;
-    if (seen.has(file)) continue;
-    seen.add(file);
-    pending.push(...staticImports(file));
-  }
-  return seen;
+/** The files a built entry loads STATICALLY (dynamic `import()` excluded). */
+function staticGraph(entry: string): string[] {
+  return reachableFiles(entry, videoReactDist, { isStaticOnly: true }).files;
 }
 
 describe('audio export API (published)', () => {
@@ -73,7 +58,7 @@ describe('audio export API (published)', () => {
 
   it('keeps mediabunny writers off the encoder entry static import graph', () => {
     const graph = staticGraph(resolve(videoReactDist, 'encoder/index.js'));
-    const eager = [...graph].filter((file) =>
+    const eager = graph.filter((file) =>
       /\bMp4OutputFormat\b/.test(readFileSync(file, 'utf8').replace(/import\([^)]*\)/g, '')),
     );
     expect(eager).toEqual([]);

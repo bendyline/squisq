@@ -74,14 +74,30 @@
   flex: none;
 }
 
+/* Task-list items: the same rules as core's TASK_LIST_CSS. */
+.squisq-md-task {
+  list-style: none;
+  position: relative;
+}
+
+.squisq-md-task > .squisq-md-checkbox {
+  position: absolute;
+  inset-inline-start: -1.45em;
+  top: 0.3em;
+  top: calc((1lh - 1em) / 2);
+  box-sizing: border-box;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  font: inherit;
+}
+
 /**
  * Doc Animations
  *
  * CSS keyframe animations for the visual doc system.
- * Designed to be ES2015/Chrome 49 compatible for Coherent GT (MSFS).
  *
  * Animation classes are applied dynamically based on Doc.
- * Each animation has variants for common durations.
  */
 
 /* ============================================
@@ -292,7 +308,6 @@
 
 .squisq-flashcards__canvas {
   width: min(720px, 100%);
-  aspect-ratio: 16 / 9;
   margin-top: 18px;
   overflow: hidden;
   border-radius: calc(var(--squisq-flashcards-radius) * 0.65);
@@ -593,7 +608,6 @@
 
 .squisq-flashcards--compact .squisq-flashcards__progress {
   height: 3px;
-  margin-top: 0;
   margin-bottom: 10px;
 }
 
@@ -789,6 +803,24 @@
   }
   to {
     transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes slowZoomCombinedPanUp {
+  from {
+    transform: translateY(0) scale(1);
+  }
+  to {
+    transform: translateY(-5%) scale(1.12);
+  }
+}
+
+@keyframes slowZoomCombinedPanDown {
+  from {
+    transform: translateY(-5%) scale(1.12);
+  }
+  to {
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -1505,6 +1537,9 @@
     opacity: 1;
     filter: brightness(1) contrast(1);
     transform: scale(1);
+    /* Glitter plays this under a mask. */
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }
 
@@ -1950,6 +1985,8 @@
     clip-path: inset(0);
     transform: translateY(0) skewX(0);
     filter: contrast(1);
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }
 
@@ -2150,12 +2187,10 @@
   from {
     opacity: 0;
     transform: rotate(-42deg) translateX(18%) scale(0.76);
-    transform-origin: 50% 50%;
   }
   to {
     opacity: 1;
     transform: rotate(0deg) translateX(0) scale(1);
-    transform-origin: 50% 50%;
   }
 }
 
@@ -2163,12 +2198,10 @@
   from {
     opacity: 1;
     transform: rotate(0deg) translateX(0) scale(1);
-    transform-origin: 50% 50%;
   }
   to {
     opacity: 0;
     transform: rotate(42deg) translateX(-18%) scale(0.76);
-    transform-origin: 50% 50%;
   }
 }
 
@@ -3049,6 +3082,16 @@
     calc(var(--anim-delay, 0s) + var(--squisq-step-offset, 0s)) both;
 }
 
+.anim-slowZoom-panUp {
+  animation: slowZoomCombinedPanUp var(--anim-duration, 8s) var(--anim-easing, linear)
+    calc(var(--anim-delay, 0s) + var(--squisq-step-offset, 0s)) both;
+}
+
+.anim-slowZoom-panDown {
+  animation: slowZoomCombinedPanDown var(--anim-duration, 8s) var(--anim-easing, linear)
+    calc(var(--anim-delay, 0s) + var(--squisq-step-offset, 0s)) both;
+}
+
 .anim-zoomIn {
   animation: zoomIn var(--anim-duration, 0.5s) var(--anim-easing, ease-out)
     calc(var(--anim-delay, 0s) + var(--squisq-step-offset, 0s)) both;
@@ -3234,104 +3277,12 @@
   max-height: 100%;
 }
 
-.doc-player__media-clips {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-.doc-player__media-clips--full-frame,
-.doc-player__media-clips--picture-in-picture {
-  z-index: 10;
-}
-
-.doc-player__media-video {
-  position: absolute;
-  display: block;
-  object-fit: cover;
-  opacity: 0;
-  visibility: hidden;
-}
-
-.doc-player__media-video--active {
-  opacity: 1;
-  visibility: visible;
-}
-
-.doc-player__media-clips--background .doc-player__media-video,
-.doc-player__media-clips--full-frame .doc-player__media-video {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
 .doc-player__media-clips--picture-in-picture .doc-player__media-video {
-  /* Fallback size when no data-pip-size is set; the size rules below win. */
-  width: 22%;
-  /* Square is the compatibility default; data-pip-shape can opt into wide. */
-  aspect-ratio: 1;
   /* Framed by the theme via CSS custom properties on the player root
      (derived by pipStyleVars); fall back to the historical look when unset. */
   border: var(--squisq-pip-border, max(1px, 0.12vw) solid rgba(255, 255, 255, 0.72));
   border-radius: var(--squisq-pip-radius, 14%);
   box-shadow: var(--squisq-pip-shadow, 0 0.75em 2em rgba(0, 0, 0, 0.34));
-}
-
-.doc-player__media-clips--picture-in-picture[data-pip-shape='wide'] .doc-player__media-video {
-  aspect-ratio: 16 / 9;
-}
-
-/* Two selectable sizes, orthogonal to the corner (data-pip-position). */
-.doc-player__media-clips--picture-in-picture[data-pip-size='small'] .doc-player__media-video {
-  width: 9%;
-}
-
-.doc-player__media-clips--picture-in-picture[data-pip-size='large'] .doc-player__media-video {
-  width: 15%;
-}
-
-/* Portrait viewports get a proportionally larger PiP so the presenter stays legible. */
-.doc-player[data-orientation='portrait']
-  .doc-player__media-clips--picture-in-picture
-  .doc-player__media-video {
-  width: 34%;
-}
-
-.doc-player[data-orientation='portrait']
-  .doc-player__media-clips--picture-in-picture[data-pip-size='small']
-  .doc-player__media-video {
-  width: 15%;
-}
-
-.doc-player[data-orientation='portrait']
-  .doc-player__media-clips--picture-in-picture[data-pip-size='large']
-  .doc-player__media-video {
-  width: 23%;
-}
-
-.doc-player__media-clips--picture-in-picture[data-pip-position='top-left']
-  .doc-player__media-video {
-  top: 4%;
-  left: 3%;
-}
-
-.doc-player__media-clips--picture-in-picture[data-pip-position='top-right']
-  .doc-player__media-video {
-  top: 4%;
-  right: 3%;
-}
-
-.doc-player__media-clips--picture-in-picture[data-pip-position='bottom-left']
-  .doc-player__media-video {
-  bottom: 6%;
-  left: 3%;
-}
-
-.doc-player__media-clips--picture-in-picture[data-pip-position='bottom-right']
-  .doc-player__media-video {
-  right: 3%;
-  bottom: 6%;
 }
 
 .doc-player__viewport {
@@ -3364,10 +3315,6 @@
    DEFAULT_SETTLE_MS in hooks/useSlideSwipe.ts. Like the block slide/push
    transitions, this is a brief, purposeful motion, so it is intentionally left
    running under prefers-reduced-motion (only long ambient loops are frozen). */
-.doc-player__block--active.doc-player__block--dragging {
-  transition: none;
-}
-
 .doc-player__block--active.doc-player__block--settling {
   transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -3425,16 +3372,6 @@
 .block-svg[class*='transition-'] {
   backface-visibility: hidden;
   will-change: transform, opacity, filter, clip-path;
-}
-
-/* Layer containers within SVG */
-.block-layer {
-  overflow: hidden;
-}
-
-.block-layer--image {
-  /* Images need overflow visible for Ken Burns */
-  overflow: visible;
 }
 
 /* ── Read-only Mermaid rendering (page Markdown + slide foreignObject) ── */
@@ -3777,6 +3714,8 @@
   .anim-slowZoom-out,
   .anim-slowZoom-panLeft,
   .anim-slowZoom-panRight,
+  .anim-slowZoom-panUp,
+  .anim-slowZoom-panDown,
   .anim-panLeft,
   .anim-panRight,
   .squisq-image--portrait-pan-left,

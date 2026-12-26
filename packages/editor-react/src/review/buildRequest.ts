@@ -13,12 +13,10 @@
  * heading, because the same paragraph reads differently under a different one.
  */
 
+import { extractPlainText, parseMarkdown } from '@bendyline/squisq/markdown';
 import { blankProtectedSpans } from '@bendyline/squisq/proof';
 import type { ReviewBlockInput, ReviewDocumentRef, ReviewRequest } from '@bendyline/squisq/review';
 import { getBlockSlices } from '../blockRange.js';
-
-/** An ATX heading, matched against a block's FIRST line only. */
-const HEADING = /^\s{0,3}#{1,6}\s+(.+)$/;
 
 export interface BuildReviewRequestOptions {
   source: string;
@@ -46,9 +44,9 @@ export function buildReviewRequest(options: BuildReviewRequestOptions): ReviewRe
 
     // A section block opens with its own heading; one that does not inherits
     // the heading of the section it sits under.
-    const firstLine = slice.text.slice(0, indexOfNewline(slice.text));
-    const headingMatch = HEADING.exec(firstLine.trimEnd());
-    if (headingMatch) heading = headingMatch[1]?.trim() || null;
+    // No heading holds a blank line, so the rest need not be parsed.
+    const [first] = parseMarkdown(slice.text.split(/\n[ \t]*\r?\n/, 1)[0]).children;
+    if (first?.type === 'heading') heading = extractPlainText(first).trim() || null;
 
     const text = masked.slice(slice.range.startOffset, slice.range.endOffset);
     // An all-blank block is whitespace, a masked code fence, or the single
@@ -84,11 +82,6 @@ export function changedBlockKeys(
     if (before.get(block.key) !== block.text) changed.push(block.key);
   }
   return changed;
-}
-
-function indexOfNewline(text: string): number {
-  const index = text.indexOf('\n');
-  return index === -1 ? text.length : index;
 }
 
 function countNewlines(text: string): number {

@@ -108,12 +108,12 @@ template-params
 These are the values `{[list]}` reads from its tag. Each is plain text, and a misspelled key is
 silently ignored rather than reported:
 
-| Parameter        | What it does                                                                                   | Values                                                                                                             |
-| ---------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `title`          | The title above the items, in place of the heading                                             | Text                                                                                                               |
-| `ordered`        | `ordered=true` numbers the items even when the Markdown list has bullets                       | `true`                                                                                                             |
-| `colorScheme`    | The section's accent color in [page view](../guide/display-modes.md#page); slides don't use it | A [color scheme](../guide/themes.md#color-schemes) name such as `blue`, `green`, `purple`, `red`, `orange`, `teal` |
-| `imageTreatment` | Regrades the accent image for this block, overriding the theme                                 | `none`, `mono`, `duotone`, `warm`, `cool`                                                                          |
+| Parameter        | What it does                                                                                                    | Values                                                                                                             |
+| ---------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `title`          | The title above the items, in place of the heading                                                              | Text                                                                                                               |
+| `ordered`        | `ordered=true` numbers the items even when the Markdown list has bullets                                        | `true`                                                                                                             |
+| `colorScheme`    | The accent color of the rule and the markers, and of the section in [page view](../guide/display-modes.md#page) | A [color scheme](../guide/themes.md#color-schemes) name such as `blue`, `green`, `purple`, `red`, `orange`, `teal` |
+| `imageTreatment` | Regrades the accent image for this block, overriding the theme                                                  | `none`, `mono`, `duotone`, `warm`, `cool`                                                                          |
 
 The items always come from the list in the body — an `items=` value on the tag is not read. (A
 `json data` fence with an `items` array can supply them instead; see "Structured data fences" in

@@ -28,6 +28,7 @@ import type {
   MarkdownBlockNode,
   MarkdownDocument,
   MarkdownImage,
+  MarkdownInlineNode,
   MarkdownListItem,
   MarkdownTable,
   MarkdownTableCell,
@@ -70,8 +71,8 @@ export interface PptxImportOptions extends OoxmlOpenOptions {
   /**
    * Infer a Squisq theme from the deck's theme part (colors + fonts) and
    * carry it in the returned document's frontmatter (`squisq-custom-themes`
-   * + `squisq-theme`). Default: true — pass false for a legacy import with
-   * no frontmatter.
+   * + `squisq-theme`). Default: true — pass false for an import with no
+   * theme frontmatter.
    */
   inferTheme?: boolean;
   /**
@@ -117,12 +118,31 @@ async function orderedSlidePaths(pkg: OoxmlPackage, mainPart: string): Promise<s
   return out;
 }
 
-/** Concatenate the DrawingML text runs (`a:t`) inside a paragraph element. */
+/** A paragraph's text runs (`a:t`), with a newline for each line break (`a:br`) between them. */
 function paragraphText(para: Element): string {
-  const ts = para.getElementsByTagNameNS(NS_DRAWINGML, 't');
+  const nodes = para.getElementsByTagNameNS(NS_DRAWINGML, '*');
   let s = '';
-  for (let i = 0; i < ts.length; i++) s += ts[i]!.textContent ?? '';
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    if (node.localName === 't') s += node.textContent ?? '';
+    else if (node.localName === 'br') s += '\n';
+  }
   return s.trim();
+}
+
+/** Text for a place that holds one line: a heading, a table cell, a template parameter. */
+function onOneLine(text: string): string {
+  return text.replace(/\s*\n\s*/g, ' ');
+}
+
+/** A paragraph's text as Markdown, its line breaks kept. */
+function textWithBreaks(text: string): MarkdownInlineNode[] {
+  return text
+    .split(/\s*\n\s*/)
+    .flatMap((line, index): MarkdownInlineNode[] => [
+      ...(index > 0 ? [{ type: 'break' as const }] : []),
+      { type: 'text', value: line },
+    ]);
 }
 
 /** One paragraph of a slide's text, with its list formatting. */
@@ -212,7 +232,9 @@ function tableToMarkdown(tbl: Element): MarkdownTable {
     const cells: MarkdownTableCell[] = [];
     for (let c = 0; c < tcs.length; c++) {
       const paras = tcs[c]!.getElementsByTagNameNS(NS_DRAWINGML, 'p');
-      const text = Array.from({ length: paras.length }, (_, i) => paragraphText(paras[i]!))
+      const text = Array.from({ length: paras.length }, (_, i) =>
+        onOneLine(paragraphText(paras[i]!)),
+      )
         .filter(Boolean)
         .join(' ');
       cells.push({
@@ -392,7 +414,7 @@ function paragraphBlocks(paragraphs: readonly SlideParagraph[]): MarkdownBlockNo
   for (const paragraph of paragraphs) {
     const content: MarkdownBlockNode = {
       type: 'paragraph',
-      children: [{ type: 'text', value: paragraph.text }],
+      children: textWithBreaks(paragraph.text),
     };
     if (!paragraph.list) {
       flush();
@@ -435,7 +457,7 @@ async function convertSlide(
       const paragraph = slideParagraph(paras[p]!, bulletByDefault);
       if (paragraph.text) paragraphs.push(paragraph);
     }
-    const texts = paragraphs.map((paragraph) => paragraph.text);
+    const texts = paragraphs.map((paragraph) => onOneLine(paragraph.text));
     if (texts.length === 0) continue;
     if (isTitleShape(sp) && !title) {
       title = texts.join(' ');
@@ -501,7 +523,13 @@ async function convertSlide(
     const paragraphs = body.slice(start, end).flatMap((entry) => entry.paragraphs);
     out.push(
       ...(alert
-        ? [alertBlockquote(alert.kind, paragraphs[0]!.text, paragraphBlocks(paragraphs.slice(1)))]
+        ? [
+            alertBlockquote(
+              alert.kind,
+              onOneLine(paragraphs[0]!.text),
+              paragraphBlocks(paragraphs.slice(1)),
+            ),
+          ]
         : paragraphBlocks(paragraphs)),
     );
     start = end;

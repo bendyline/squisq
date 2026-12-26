@@ -14,6 +14,6 @@ export const magazineStyle: TransformStyleConfig = {
   blocksPerSection: { max: 5 },
   transitionStyle: 'dissolve',
   suggestedThemeId: 'magazine',
-  templateMap: { quote: 'pullQuote', impactLine: 'fullBleedQuote' },
+  templateMap: { quote: 'pullQuote' },
   page: { spacing: 'comfortable', emphasisCurve: 'front-loaded' },
 };

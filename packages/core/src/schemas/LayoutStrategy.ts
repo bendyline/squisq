@@ -13,16 +13,20 @@
 
 import type { ViewportOrientation, ViewportConfig } from './Viewport.js';
 import { calculateFontScale } from './Viewport.js';
+import type { Theme } from './Theme.js';
 
 /**
- * Layout hints for template positioning based on orientation.
+ * Layout hints for template positioning based on orientation. The built-in
+ * templates measure where a third line and two columns go, so they read
+ * `tertiaryY` and the four `column…` positions only when a theme sets them
+ * (`renderStyle.layoutOverrides`).
  */
 export interface LayoutHints {
   /** Primary content Y position (percentage string, e.g., "35%") */
   primaryY: string;
   /** Secondary content Y position (percentage string) */
   secondaryY: string;
-  /** Tertiary/detail Y position (percentage string) */
+  /** Middle of a third line, such as the source of a fact card (percentage string) */
   tertiaryY: string;
   /**
    * Title font size multiplier (relative to base). With `titleCapPx` set this
@@ -41,13 +45,13 @@ export interface LayoutHints {
    * `titleScale`.
    */
   titleCapPx?: number;
-  /** Two-column: left X position (percentage string) */
+  /** Two columns side by side: the middle of the left one (percentage string) */
   columnLeftX: string;
-  /** Two-column: right X position (percentage string) */
+  /** Two columns side by side: the middle of the right one (percentage string) */
   columnRightX: string;
-  /** Two-column in portrait: top Y position for stacked layout */
+  /** Two stacked columns: the middle of the top one (percentage string) */
   columnTopY: string;
-  /** Two-column in portrait: bottom Y position for stacked layout */
+  /** Two stacked columns: the middle of the bottom one (percentage string) */
   columnBottomY: string;
   /** Whether two-column should stack vertically */
   stackColumns: boolean;
@@ -55,9 +59,9 @@ export interface LayoutHints {
   maxTextWidth: string;
   /** Horizontal padding from edges (percentage string) */
   horizontalPadding: string;
-  /** Caption position Y for imageWithCaption (percentage string) */
+  /** Caption position Y on a map (percentage string) */
   captionY: string;
-  /** Caption font size multiplier */
+  /** Size of a caption on a picture, a clip or a map, as a multiple of its usual one */
   captionScale: number;
 }
 
@@ -103,7 +107,7 @@ const LAYOUT_CONFIGS: Record<ViewportOrientation, LayoutHints> = {
     maxTextWidth: '90%',
     horizontalPadding: '5%',
     captionY: '75%',
-    captionScale: 0.85,
+    captionScale: 1.0,
   },
   square: {
     primaryY: '30%',
@@ -119,9 +123,24 @@ const LAYOUT_CONFIGS: Record<ViewportOrientation, LayoutHints> = {
     maxTextWidth: '85%',
     horizontalPadding: '7.5%',
     captionY: '82%',
-    captionScale: 0.9,
+    captionScale: 1.0,
   },
 };
+
+/** Text never gives more than this share of the width to each side. */
+const MAX_TEXT_MARGIN_PCT = 20;
+
+/** The number in a percentage string (`'5%'` is 5); undefined for anything else. */
+export function parsePercent(value: unknown): number | undefined {
+  const match = typeof value === 'string' && /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(value);
+  return match ? Number(match[1]) : undefined;
+}
+
+/** The side margin a theme asks for (`style.blockPadding`), in percent of the width. */
+export function themeTextMarginPct(theme: Theme): number | undefined {
+  const margin = parsePercent(theme.style.blockPadding);
+  return margin === undefined ? undefined : Math.min(margin, MAX_TEXT_MARGIN_PCT);
+}
 
 /**
  * Get layout hints for a given orientation.

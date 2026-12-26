@@ -1,8 +1,7 @@
 /**
  * Wording a deck with a model (`wordPresentationPlan`): the loop every host
  * runs — storyboard, one request per slide, one corrected retry — with the
- * transport faked. Ported from DocBlocks, which ran this loop itself before it
- * moved here, together with its checks on how a slide reply is read.
+ * transport faked. Also covers how a slide reply is read.
  */
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '../markdown/index.js';

@@ -2,10 +2,9 @@
  * SceneCommand — the union of edits a Scene tool can request.
  *
  * Tools never mutate state directly. They produce a SceneCommand and the
- * host adapter (DiagramAdapter / LayoutAdapter / DrawingAdapter) decides
- * how to apply it — for diagrams that means a Tiptap transaction that
- * updates a heading's Pandoc attrs; for layouts/drawings it's a write to
- * the heading's `dataLayers` attr.
+ * host (DiagramCanvas / LayoutAdapter / DrawingAdapter) decides how to apply
+ * it — diagrams rewrite their ASCII fence; layouts and drawings write the
+ * block's child headings.
  *
  * Keeping the command shape adapter-agnostic is what lets the same Scene
  * component drive three different editing surfaces.
@@ -41,9 +40,12 @@ export type SceneCommand =
    */
   | { kind: 'setLayerAttr'; id: string; path: string; value: unknown }
   /** Create an edge between two diagram nodes (diagram mode only). */
-  | { kind: 'addEdge'; source: string; target: string; type?: string }
-  /** Remove an edge by source/target (and optional type). */
-  | { kind: 'removeEdge'; source: string; target: string; type?: string }
+  | { kind: 'addEdge'; source: string; target: string }
+  /**
+   * Remove an edge by source/target. `id` tells apart several edges between
+   * the same two layers, in a scene whose edges have ids.
+   */
+  | { kind: 'removeEdge'; source: string; target: string; id?: string }
   /**
    * Rename a labeled layer (e.g. a diagram node card or a TextLayer). The
    * adapter decides whether this writes to TextLayer.content.text, a
@@ -56,16 +58,20 @@ export type SceneCommand =
    * (stored by adapters that can persist it — layout). Adapters that only
    * keep plain text (diagram/drawing headings) ignore `html`.
    */
-  | { kind: 'setLayerText'; id: string; text: string; html?: string };
+  | { kind: 'setLayerText'; id: string; text: string; html?: string }
+  /**
+   * One gesture over several layers. The ids belong to the scene the gesture
+   * started from, and a write can renumber derived ids, so an adapter resolves
+   * them all before it writes and makes one edit.
+   */
+  | { kind: 'batch'; commands: readonly SceneCommand[] };
 
 /**
- * An edge in diagram mode. Lives outside the Layer schema because edges
- * are derived from a node's `connectsTo` rather than being authored as
- * top-level visual layers — the Scene renders them as PathLayers, but
- * the adapter never writes a PathLayer to the markdown.
+ * An edge of a diagram, or a connector of a drawing. Lives outside the Layer
+ * schema: `<DiagramEdges>` draws it, and it is never written as a layer.
  */
 export interface SceneEdge {
-  /** Stable edge id (`source->target` or `source->target:type`). */
+  /** Stable edge id: `source->target`, or a drawing connector's heading id. */
   id: string;
   source: string;
   target: string;

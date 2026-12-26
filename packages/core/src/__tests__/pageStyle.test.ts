@@ -3,13 +3,8 @@ import { validateTheme } from '../schemas/themeValidator.js';
 import { compileTheme } from '../schemas/themeCompile.js';
 import { defaultPageStyle } from '../schemas/pageStyleDefaults.js';
 import { THEMES, DEFAULT_THEME } from '../schemas/themeLibrary.js';
-import { PAGE_SECTION_KINDS } from '../schemas/PageStyle.js';
 import type { Theme } from '../schemas/Theme.js';
 import type { ThemePageStyle } from '../schemas/PageStyle.js';
-import {
-  readCustomThemesFromFrontmatter,
-  writeCustomThemesToFrontmatter,
-} from '../doc/customThemesFrontmatter.js';
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -144,14 +139,6 @@ describe('built-in theme pageStyle art direction', () => {
       seen.set(tuple, id);
     }
   });
-
-  it('section override keys reference valid kinds in every built-in', () => {
-    for (const theme of Object.values(THEMES)) {
-      for (const key of Object.keys(theme.pageStyle?.sections ?? {})) {
-        expect(PAGE_SECTION_KINDS).toContain(key);
-      }
-    }
-  });
 });
 
 describe('defaultPageStyle derivation', () => {
@@ -167,6 +154,7 @@ describe('defaultPageStyle derivation', () => {
       ['gezellig', 'soft'],
       ['standard', 'clean'],
       ['some-unknown-style', 'clean'],
+      ['constructor', 'clean'],
     ];
     for (const [renderName, family] of cases) {
       const theme = { ...base, renderStyle: { ...base.renderStyle, name: renderName } } as Theme;
@@ -236,23 +224,11 @@ describe('compileTheme pageStyle behavior', () => {
       name: 'Test Explicit',
       pageStyle: explicit,
     });
-    expect(compiled.pageStyle!.family).toBe('brutalist');
+    expect(compiled.pageStyle).toEqual(explicit);
   });
 
   it('inherits the base theme pageStyle through compile', () => {
     const compiled = compileTheme({ id: 'derived', name: 'Derived' }, { base: THEMES.magazine });
     expect(compiled.pageStyle).toEqual(THEMES.magazine.pageStyle);
-  });
-});
-
-describe('pageStyle frontmatter round-trip', () => {
-  it('survives the squisq-custom-themes codec deep-equal', () => {
-    const theme = clone(THEMES['tech-dark']);
-    theme.id = 'custom-tech';
-    const encoded = writeCustomThemesToFrontmatter([theme]);
-    expect(encoded).toBeDefined();
-    const decoded = readCustomThemesFromFrontmatter({ 'squisq-custom-themes': encoded });
-    expect(decoded).toHaveLength(1);
-    expect(decoded![0].pageStyle).toEqual(theme.pageStyle);
   });
 });

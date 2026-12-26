@@ -10,8 +10,8 @@
 
 import { act, fireEvent, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { VideoExportResult, VideoExportState } from '../hooks/useVideoExport';
-import type { Doc } from '@bendyline/squisq/schemas';
+import type { MediaProvider } from '@bendyline/squisq/schemas';
+import { completedExport, exportResult, minimalDoc } from './videoExportFixtures';
 
 const useVideoExportMock = vi.hoisted(() => vi.fn());
 
@@ -21,37 +21,7 @@ vi.mock('../hooks/useVideoExport', () => ({
 
 import { VideoExportModal } from '../VideoExportModal';
 
-const doc: Doc = {
-  articleId: 'export-escape-test',
-  duration: 5,
-  blocks: [{ id: 'b1', startTime: 0, duration: 5, audioSegment: 0, layers: [] }],
-  audio: { segments: [] },
-};
-
-function exportResult(state: VideoExportState): VideoExportResult {
-  const complete = state === 'complete';
-  return {
-    state,
-    progress: complete ? 100 : 40,
-    phase: '',
-    currentFrameTime: null,
-    processingFps: null,
-    duration: 5,
-    outputFormat: 'mp4',
-    backend: 'webcodecs',
-    downloadUrl: complete ? 'blob:export' : null,
-    outputBlob: complete ? new Blob(['video'], { type: 'video/mp4' }) : null,
-    fileSize: complete ? 5 : 0,
-    audioIncluded: false,
-    audioSkippedReason: null,
-    error: state === 'error' ? 'Encoder unavailable' : null,
-    elapsed: 2,
-    estimatedRemaining: 0,
-    startExport: vi.fn(async () => {}),
-    cancel: vi.fn(),
-    reset: vi.fn(),
-  };
-}
+const doc = minimalDoc();
 
 function pressEscape(): void {
   fireEvent.keyDown(document, { key: 'Escape' });
@@ -66,7 +36,10 @@ describe('VideoExportModal Escape', () => {
 
   for (const state of ['idle', 'error'] as const) {
     it(`closes on Escape when ${state === 'idle' ? 'choosing options' : 'an export failed'}`, () => {
-      const result = exportResult(state);
+      const result = exportResult({
+        state,
+        error: state === 'error' ? 'Encoder unavailable' : null,
+      });
       useVideoExportMock.mockReturnValue(result);
       render(<VideoExportModal doc={doc} onClose={onClose} />);
 
@@ -79,7 +52,7 @@ describe('VideoExportModal Escape', () => {
 
   for (const state of ['preparing', 'capturing', 'encoding'] as const) {
     it(`ignores Escape while ${state}, which would cancel the export`, () => {
-      const result = exportResult(state);
+      const result = exportResult({ state });
       useVideoExportMock.mockReturnValue(result);
       render(<VideoExportModal doc={doc} onClose={onClose} />);
 
@@ -91,7 +64,7 @@ describe('VideoExportModal Escape', () => {
   }
 
   it('exports the chosen preset while preserving the audio choice', async () => {
-    const result = exportResult('idle');
+    const result = exportResult({ state: 'idle' });
     useVideoExportMock.mockReturnValue(result);
     const { getByRole, container } = render(
       <VideoExportModal doc={doc} onClose={onClose} defaultConfig={{ audioPolicy: 'omit' }} />,
@@ -125,9 +98,38 @@ describe('VideoExportModal Escape', () => {
     );
   });
 
+  it('exports with the media given in defaultConfig unless a prop replaces it', async () => {
+    const result = exportResult({ state: 'idle' });
+    useVideoExportMock.mockReturnValue(result);
+    const images = new Map([['a.png', new ArrayBuffer(1)]]);
+    const defaultConfig = {
+      images,
+      audio: new Map([['take.mp3', new ArrayBuffer(1)]]),
+      mediaProvider: { resolveUrl: async (src: string) => src } as unknown as MediaProvider,
+    };
+    const { getByRole, rerender } = render(
+      <VideoExportModal doc={doc} onClose={onClose} defaultConfig={defaultConfig} />,
+    );
+    await act(async () => fireEvent.click(getByRole('button', { name: 'Export Video' })));
+    expect(result.startExport).toHaveBeenLastCalledWith(
+      doc,
+      expect.objectContaining(defaultConfig),
+    );
+
+    const own = new Map([['b.png', new ArrayBuffer(1)]]);
+    rerender(
+      <VideoExportModal doc={doc} onClose={onClose} defaultConfig={defaultConfig} images={own} />,
+    );
+    await act(async () => fireEvent.click(getByRole('button', { name: 'Export Video' })));
+    expect(result.startExport).toHaveBeenLastCalledWith(
+      doc,
+      expect.objectContaining({ ...defaultConfig, images: own }),
+    );
+  });
+
   for (const format of ['mp4', 'gif'] as const) {
     it(`previews the completed ${format} before saving without autoplay`, () => {
-      const result = { ...exportResult('complete'), outputFormat: format };
+      const result = completedExport(format);
       useVideoExportMock.mockReturnValue(result);
       const { container } = render(<VideoExportModal doc={doc} onClose={onClose} />);
       const preview = container.querySelector(format === 'gif' ? 'img' : 'video');
@@ -139,7 +141,7 @@ describe('VideoExportModal Escape', () => {
   }
 
   it('ignores Escape over a finished export that has not been saved', () => {
-    useVideoExportMock.mockReturnValue(exportResult('complete'));
+    useVideoExportMock.mockReturnValue(completedExport());
     render(<VideoExportModal doc={doc} onClose={onClose} />);
 
     pressEscape();
@@ -148,7 +150,7 @@ describe('VideoExportModal Escape', () => {
   });
 
   it('closes on Escape once the finished export has been saved', async () => {
-    useVideoExportMock.mockReturnValue(exportResult('complete'));
+    useVideoExportMock.mockReturnValue(completedExport());
     const saveOutput = vi.fn(async () => true);
     const { getByRole } = render(
       <VideoExportModal doc={doc} onClose={onClose} saveOutput={saveOutput} />,
@@ -164,7 +166,7 @@ describe('VideoExportModal Escape', () => {
   });
 
   it('places host save options above Save and disables them while saving', async () => {
-    useVideoExportMock.mockReturnValue(exportResult('complete'));
+    useVideoExportMock.mockReturnValue(completedExport());
     let finishSave: (value: boolean) => void = () => {};
     const saveOutput = () =>
       new Promise<boolean>((resolve) => {
@@ -195,7 +197,7 @@ describe('VideoExportModal Escape', () => {
   });
 
   it('keeps ignoring Escape when the save picker was cancelled', async () => {
-    useVideoExportMock.mockReturnValue(exportResult('complete'));
+    useVideoExportMock.mockReturnValue(completedExport());
     const saveOutput = vi.fn(async () => false);
     const { getByRole } = render(
       <VideoExportModal doc={doc} onClose={onClose} saveOutput={saveOutput} />,

@@ -6,14 +6,23 @@
  * that is only a link to a video page, or for a provider `<iframe>` embed
  * snippet. See `@bendyline/squisq/markdown`'s `findBlockVideoEmbed`.
  *
- * The iframe's attributes come from core's `videoEmbedIframeAttributes`, the
- * single definition every renderer and exporter shares; its `src` is rebuilt
- * from the validated video id, never the author's URL. Layout is responsive:
+ * The iframe's `src`, `title` and `allow` come from core's
+ * `videoEmbedIframeAttributes`; the other attributes are typed in below and must
+ * match what it returns. `src` is rebuilt from the validated video id, never the
+ * author's URL. Layout is responsive:
  * the frame fills its column at the provider's aspect ratio (16:9, or 9:16
  * for YouTube Shorts), so authored `width`/`height` are not honored.
+ *
+ * A link to the video's page stands in for a player that may not load here:
+ * the host's resource policy blocks the provider, or the provider refuses.
  */
 import type { CSSProperties } from 'react';
-import { videoEmbedIframeAttributes, type VideoEmbed } from '@bendyline/squisq/markdown';
+import {
+  isResourceUrlAllowed,
+  videoEmbedIframeAttributes,
+  type VideoEmbed,
+} from '@bendyline/squisq/markdown';
+import { useResourcePolicy } from './hooks/MediaContext.js';
 
 export interface VideoEmbedFrameProps {
   /** The recognized video (`parseVideoEmbedUrl` / `findBlockVideoEmbed`). */
@@ -83,7 +92,8 @@ export function VideoEmbedFrame({
   const portrait = embed.aspectRatio < 1;
   const caption = showCaption && !inline ? title?.trim() : '';
   const Root = inline ? 'span' : 'figure';
-  const linkInstead = playerRefusedHere(embed);
+  const policy = useResourcePolicy();
+  const linkInstead = playerRefusedHere(embed) || !isResourceUrlAllowed(attrs.src, policy);
   return (
     <Root
       className={`squisq-video-embed ${className ?? ''}`.trim()}
@@ -101,7 +111,7 @@ export function VideoEmbedFrame({
             rel="noopener noreferrer"
             style={{
               ...LINK_CARD_STYLE,
-              ...(embed.thumbnailUrl
+              ...(isResourceUrlAllowed(embed.thumbnailUrl, policy)
                 ? { backgroundImage: `url(${JSON.stringify(embed.thumbnailUrl)})` }
                 : {}),
             }}
@@ -130,5 +140,3 @@ export function VideoEmbedFrame({
     </Root>
   );
 }
-
-export default VideoEmbedFrame;

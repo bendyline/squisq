@@ -1,9 +1,9 @@
-/** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { EditorProvider } from '../EditorContext';
 import { VideoMedia } from '../tiptap/TiptapVideo';
+import { fakeMediaProvider } from './fakeMediaRecorder';
 
 const CLIP = 'notes_files/clip.mp4';
 
@@ -15,15 +15,8 @@ function mountVideo(provider: MediaProvider | null) {
   );
 }
 
-function providerResolving(resolve: MediaProvider['resolveUrl']): MediaProvider {
-  return {
-    resolveUrl: vi.fn(resolve),
-    addMedia: vi.fn(async (name) => name),
-    listMedia: vi.fn(async () => []),
-    removeMedia: vi.fn(async () => {}),
-    dispose: vi.fn(),
-  };
-}
+const providerResolving = (resolve: MediaProvider['resolveUrl']) =>
+  fakeMediaProvider({ resolveUrl: vi.fn(resolve) });
 
 afterEach(cleanup);
 

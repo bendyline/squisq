@@ -1,4 +1,4 @@
-import { type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { waitForAppReady } from './appReady';
 import { selectUseMode, selectWriteMode, type UseMode, type WriteMode } from './view-tabs';
 
@@ -45,10 +45,9 @@ export interface StatusBarReading {
 }
 
 /**
- * Open the default sample and read the status bar in each view. A view that
- * hides the bar (Document's print preview, on a desktop) is left out.
- * `minControlHeight` is what every button, select and the playback
- * timeline's clickable strip must reach.
+ * Open the default sample and read the status bar in each view; it must show
+ * in all of them. `minControlHeight` is what every button, select and the
+ * playback timeline's clickable strip must reach.
  */
 export async function readStatusBarInEveryView(
   page: Page,
@@ -67,7 +66,7 @@ export async function readStatusBarInEveryView(
     await select();
     const controls = VIEW_CONTROLS[view];
     if (controls) await bar.locator(`.squisq-status-view ${controls}`).waitFor();
-    if (!(await bar.isVisible())) continue;
+    await expect(bar).toBeVisible();
     const reading = await bar.evaluate((element, min) => {
       const named = (el: Element) => {
         const box = el.getBoundingClientRect();

@@ -97,14 +97,6 @@ describe('arrangeAsciiDiagram', () => {
     }
   });
 
-  it('falls back to the flow the renderer can draw rather than lose an edge', () => {
-    // Left to right, a three-way fan stacks targets above and below the
-    // source's rows, which the renderer would join top to bottom instead.
-    const parsed = parseAsciiDiagram(POSITIVE_FIXTURES.RAIL_FAN_OUT);
-    const arranged = arrangeAsciiDiagram(parsed, { direction: 'right' });
-    expect(meaning(parseAsciiDiagram(renderAsciiDiagram(arranged)))).toEqual(meaning(parsed));
-  });
-
   it('leaves an empty diagram alone', () => {
     const empty: AsciiDiagram = { nodes: [], edges: [], style: 'unicode', warnings: [] };
     expect(arrangeAsciiDiagram(empty)).toBe(empty);

@@ -138,9 +138,9 @@ function seekVideoByAssignment(
       watchdog.clear();
       clearInterval(readinessPoll);
       if (presentGrace !== null) clearTimeout(presentGrace);
-      video.removeEventListener('seeked', handleMediaReady);
-      video.removeEventListener('loadeddata', handleMediaReady);
-      video.removeEventListener('canplay', handleMediaReady);
+      video.removeEventListener('seeked', requestPresentedFrame);
+      video.removeEventListener('loadeddata', requestPresentedFrame);
+      video.removeEventListener('canplay', requestPresentedFrame);
       ownerDocument.removeEventListener('visibilitychange', handleVisibilityChange);
       if (videoFrameRequest !== null && typeof video.cancelVideoFrameCallback === 'function') {
         video.cancelVideoFrameCallback(videoFrameRequest);
@@ -211,9 +211,6 @@ function seekVideoByAssignment(
         }
       }, VIDEO_FRAME_PRESENT_GRACE_MS);
     };
-    function handleMediaReady(): void {
-      requestPresentedFrame();
-    }
     const watchdog = createCaptureWatchdog(ownerDocument, timeoutMs, fail);
     const assignTargetTime = (): boolean => {
       try {
@@ -256,9 +253,7 @@ function seekVideoByAssignment(
     // The poll also notices a seek that was lost: the element idle (not seeking,
     // metadata loaded) away from the target. A block's clip mounts before its
     // MediaProvider URL resolves, and loading the resolved source resets the
-    // element to 0 after the first assignment; nothing else asked again, so the
-    // first frame of a clip whose block had just mounted timed out at
-    // currentTime 0 with readyState 4. The seek is issued again a few times.
+    // element to 0 after the first assignment. The seek is issued again a few times.
     const pollReadiness = (): void => {
       requestPresentedFrame();
       if (
@@ -275,9 +270,9 @@ function seekVideoByAssignment(
       assignTargetTime();
     };
     const readinessPoll = setInterval(pollReadiness, VIDEO_FRAME_READINESS_POLL_MS);
-    video.addEventListener('seeked', handleMediaReady);
-    video.addEventListener('loadeddata', handleMediaReady);
-    video.addEventListener('canplay', handleMediaReady);
+    video.addEventListener('seeked', requestPresentedFrame);
+    video.addEventListener('loadeddata', requestPresentedFrame);
+    video.addEventListener('canplay', requestPresentedFrame);
     ownerDocument.addEventListener('visibilitychange', handleVisibilityChange);
 
     watchdog.arm();
@@ -367,7 +362,7 @@ function advanceSequentialCaptureVideo(
     const resumeWhenActive = (): void => {
       if (settled || isInactive()) return;
       // The media clock may have crossed the requested timestamp just before
-      // Chromium delivered blur/visibility suspension. Capture that frame
+      // Chromium delivered the visibility suspension. Capture that frame
       // without briefly restarting playback and introducing another jump.
       check();
       if (settled) return;
@@ -397,11 +392,12 @@ function advanceSequentialCaptureVideo(
 /**
  * Select a video frame and resolve only when it is decodable.
  *
- * Indexed sources use an exact currentTime seek. Capture-marked recorder WebMs
- * advance short monotonic playback steps and pause at each requested frame:
- * those files commonly lack Cues, so assigning currentTime for every output
- * frame becomes progressively slower even when all bytes are locally buffered,
- * while continuous wall-clock playback produces irregular repeated/skipped frames.
+ * Sources marked `data-capture-sequential` advance short monotonic playback steps
+ * and pause at each requested frame. Recorder WebMs commonly lack Cues, so assigning
+ * currentTime for every output frame becomes progressively slower even when all bytes
+ * are locally buffered, while continuous wall-clock playback produces irregular
+ * repeated/skipped frames. Unmarked sources, and steps over
+ * `MAX_SEQUENTIAL_CAPTURE_STEP_SECONDS`, use an exact currentTime seek.
  */
 export function seekVideoToFrame(
   video: HTMLVideoElement,
@@ -423,9 +419,8 @@ export function seekVideoToFrame(
       video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
       step <= VIDEO_TIME_TOLERANCE_SECONDS
     ) {
-      // Continuous low-rate playback normally advances less than one source
-      // frame during html2canvas. If a slow render lets it get ahead, pause and
-      // let the document clock catch up without ever seeking backward.
+      // Already at or past the target: pause an element that got ahead and let
+      // the document clock catch up without ever seeking backward.
       if (step < -VIDEO_TIME_TOLERANCE_SECONDS) video.pause();
       return Promise.resolve();
     }

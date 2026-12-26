@@ -219,5 +219,3 @@ export const HostFenceExtension = Extension.create<HostFenceExtensionOptions>({
     ];
   },
 });
-
-export default HostFenceExtension;

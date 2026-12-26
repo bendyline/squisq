@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 import { render, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Block, Doc, TableLayer } from '@bendyline/squisq/schemas';
@@ -105,6 +103,12 @@ describe('SlideshowDataGrid', () => {
     const grid = rendered.querySelector<HTMLElement>('.squisq-slideshow-data-grid');
     expect(grid?.style.getPropertyValue('--squisq-grid-header-bg')).toBe('#c98f65');
     expect(grid?.style.getPropertyValue('--squisq-grid-bg')).toBe('#231f1c');
+    // The footer, the sort arrow and the resizer are drawn on the header fill.
+    for (const token of ['text-muted', 'accent', 'resize-handle']) {
+      expect(grid?.style.getPropertyValue(`--squisq-grid-${token}`)).toBe(
+        layer.content.style.headerColor,
+      );
+    }
     expect(rendered.querySelector('.squisq-grid-filterrow')).toBeNull();
     expect(rendered.querySelector('[data-testid="bounded-fallback"]')).toBeNull();
   });

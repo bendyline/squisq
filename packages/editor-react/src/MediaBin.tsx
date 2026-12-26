@@ -8,21 +8,22 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { MediaProvider, MediaEntry } from '@bendyline/squisq/schemas';
+import { dataSidecarPrefix } from '@bendyline/squisq/doc';
 import { isSvgImageSource } from '@bendyline/squisq/markdown';
 import { sanitizedSvgImageUrl } from '@bendyline/squisq-react';
+import { useEditorContextOptional } from './EditorContext';
 import { ownsContextMenuProps } from './EditorContextMenu';
 import { MediaPreviewDialog } from './MediaPreviewDialog';
 import {
   SQUISQ_MEDIA_MIME,
   buildSquisqMediaReference,
+  fileReference,
   mediaMimeType,
   squisqMediaKind,
 } from './mediaDragMime';
 import { filterVisibleMediaEntries } from './mediaEntries';
-
-// ============================================
-// Types
-// ============================================
+import { addMediaUnderUnusedName } from './utils/addMediaUnderUnusedName';
+import { classifyFile, dataMimeType, dataSidecarName, resolveDocBasename } from './utils/dropUtils';
 
 export interface MediaBinProps {
   /** The active MediaProvider (null when no media context is available) */
@@ -40,8 +41,7 @@ export interface MediaBinProps {
    * `name` is the uploader-chosen filename before storage renamed
    * it. Consumers typically use this to insert a markdown image ref
    * at the editor's cursor so the file actually participates in the
-   * outgoing message — previously files went to the bin and nowhere
-   * else, leaving the message body empty when the user hit Send.
+   * outgoing message.
    */
   onMediaUploaded?: (relativePath: string, name: string, mimeType: string) => void | Promise<void>;
   /**
@@ -69,11 +69,16 @@ export interface MediaBinProps {
    * data card's "Show in Attachments" lands on the file it names.
    */
   highlightPath?: string | null;
+  /**
+   * Whether the document is read-only: files can be previewed, dragged and
+   * downloaded, but not added, recorded or removed.
+   */
+  readOnly?: boolean;
 }
 
-// ============================================
-// Helpers
-// ============================================
+function reasonOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -103,7 +108,7 @@ function isImageMime(mimeType: string): boolean {
   return mimeType.startsWith('image/');
 }
 
-/** Images, video and audio — the files a drop on the panel accepts. */
+/** Images, video and audio — what a drag must hold for the panel to take it. */
 function isMediaFile(file: Pick<File, 'name' | 'type'>): boolean {
   return squisqMediaKind(mediaMimeType(file)) !== 'file';
 }
@@ -156,10 +161,6 @@ function triggerBrowserDownload(url: string, filename: string): void {
   link.remove();
 }
 
-// ============================================
-// Component
-// ============================================
-
 export function MediaBin({
   mediaProvider,
   isDark,
@@ -172,7 +173,9 @@ export function MediaBin({
   isRecorderOpen = false,
   allowBinaryDownloads = true,
   highlightPath = null,
+  readOnly = false,
 }: MediaBinProps) {
+  const workspaceContainer = useEditorContextOptional()?.workspaceContainer ?? null;
   const [entries, setEntries] = useState<MediaEntry[]>([]);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -186,6 +189,8 @@ export function MediaBin({
   }, [highlightPath, entries]);
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  /** What went wrong with the last upload or removal, one line per file. */
+  const [problems, setProblems] = useState<string[]>([]);
   const [isDropActive, setIsDropActive] = useState(false);
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -202,9 +207,20 @@ export function MediaBin({
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const dropDepthRef = useRef(0);
 
+  /** Show each problem in the panel and leave the detail on the console. */
+  const reportProblems = useCallback((failed: { what: string; error: unknown }[]) => {
+    setProblems(failed.map(({ what, error }) => `${what}: ${reasonOf(error)}`));
+    for (const { what, error } of failed) console.warn(`[squisq-editor] ${what}:`, error);
+  }, []);
+
+  const providerRef = useRef(mediaProvider);
+  providerRef.current = mediaProvider;
+
   const updateEntries = useCallback(
     async (provider: MediaProvider) => {
       const list = sortMediaEntries(filterVisibleMediaEntries(await provider.listMedia()));
+      // Another document may have opened while the file was stored or removed.
+      if (providerRef.current !== provider) return;
       setEntries(list);
       onCountChange?.(list.length);
 
@@ -218,7 +234,7 @@ export function MediaBin({
           }
         }
       }
-      setThumbUrls(urls);
+      if (providerRef.current === provider) setThumbUrls(urls);
     },
     [onCountChange],
   );
@@ -226,7 +242,7 @@ export function MediaBin({
   useEffect(() => {
     if (!contextMenu) return;
 
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       if (contextMenuRef.current?.contains(event.target as Node)) return;
       setContextMenu(null);
     };
@@ -235,13 +251,14 @@ export function MediaBin({
     };
     const close = () => setContextMenu(null);
 
-    document.addEventListener('mousedown', handlePointerDown);
+    // Capture: drawings, diagrams and code snippets keep their presses to themselves.
+    document.addEventListener('pointerdown', handlePointerDown, true);
     document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('scroll', close, true);
     window.addEventListener('resize', close);
 
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown, true);
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('scroll', close, true);
       window.removeEventListener('resize', close);
@@ -280,6 +297,8 @@ export function MediaBin({
           }
         }
         if (!cancelled) setThumbUrls(urls);
+      } catch (error: unknown) {
+        if (!cancelled) reportProblems([{ what: 'The files could not be listed', error }]);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -289,9 +308,9 @@ export function MediaBin({
     return () => {
       cancelled = true;
     };
-  }, [mediaProvider, refreshKey, onCountChange]);
+  }, [mediaProvider, refreshKey, onCountChange, reportProblems]);
 
-  // ---- Upload ----
+  const canAdd = mediaProvider !== null && !readOnly;
 
   const handleUploadClick = useCallback(() => {
     fileInputRef.current?.click();
@@ -301,26 +320,51 @@ export function MediaBin({
     async (files: readonly File[]) => {
       if (files.length === 0 || !mediaProvider) return;
       setLoading(true);
+      const failed: { what: string; error: unknown }[] = [];
+      const stored: [relativePath: string, name: string, mimeType: string][] = [];
       try {
         for (const file of files) {
-          const buffer = await file.arrayBuffer();
-          const mimeType = mediaMimeType(file);
-          const relativePath = await mediaProvider.addMedia(file.name, buffer, mimeType);
-          if (onMediaUploaded) {
-            try {
-              await onMediaUploaded(relativePath, file.name, mimeType);
-            } catch {
-              /* callback is a nice-to-have; don't abort the upload batch */
-            }
+          try {
+            const isData = classifyFile(file) === 'data';
+            const mimeType = isData ? dataMimeType(file) : mediaMimeType(file);
+            const name = isData
+              ? dataSidecarName(
+                  file.name,
+                  dataSidecarPrefix(await resolveDocBasename(workspaceContainer)),
+                )
+              : file.name;
+            const relativePath = await addMediaUnderUnusedName(
+              mediaProvider,
+              name,
+              await file.arrayBuffer(),
+              mimeType,
+            );
+            stored.push([relativePath, file.name, mimeType]);
+          } catch (error: unknown) {
+            failed.push({ what: `${file.name} was not added`, error });
           }
         }
-        // Re-scan
-        await updateEntries(mediaProvider);
+        // Reported in one go: a render between two reports can move the caret
+        // the host inserts at, which would turn their order around.
+        for (const upload of stored) {
+          try {
+            const inserting = onMediaUploaded?.(...upload);
+            if (inserting) await inserting;
+          } catch {
+            /* callback is a nice-to-have; don't abort the upload batch */
+          }
+        }
+        try {
+          await updateEntries(mediaProvider);
+        } catch (error: unknown) {
+          failed.push({ what: 'The files could not be listed', error });
+        }
       } finally {
+        reportProblems(failed);
         setLoading(false);
       }
     },
-    [mediaProvider, onMediaUploaded, updateEntries],
+    [mediaProvider, onMediaUploaded, reportProblems, updateEntries, workspaceContainer],
   );
 
   const handleFileChange = useCallback(
@@ -336,23 +380,23 @@ export function MediaBin({
 
   const handleDragEnter = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
-      if (!mediaProvider || loading || !dataTransferMayContainMedia(event.dataTransfer)) return;
+      if (!canAdd || loading || !dataTransferMayContainMedia(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
       dropDepthRef.current += 1;
       setIsDropActive(true);
     },
-    [loading, mediaProvider],
+    [canAdd, loading],
   );
 
   const handleDragOver = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
-      if (!mediaProvider || loading || !dataTransferMayContainMedia(event.dataTransfer)) return;
+      if (!canAdd || loading || !dataTransferMayContainMedia(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = 'copy';
     },
-    [loading, mediaProvider],
+    [canAdd, loading],
   );
 
   const handleDragLeave = useCallback(
@@ -368,21 +412,23 @@ export function MediaBin({
 
   const handleDrop = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
-      const mediaFiles = Array.from(event.dataTransfer.files).filter(isMediaFile);
-      if (!mediaProvider || (!isDropActive && mediaFiles.length === 0)) return;
+      const files = Array.from(event.dataTransfer.files);
+      if (!canAdd || (!isDropActive && !files.some(isMediaFile))) return;
       event.preventDefault();
       event.stopPropagation();
       dropDepthRef.current = 0;
       setIsDropActive(false);
-      if (mediaFiles.length > 0) void uploadFiles(mediaFiles);
+      // The drop is taken from the editor below, so none of its files may be left out.
+      void uploadFiles(files);
     },
-    [isDropActive, mediaProvider, uploadFiles],
+    [canAdd, isDropActive, uploadFiles],
   );
 
   const handleRemoveEntry = useCallback(
     async (entry: MediaEntry) => {
-      if (!mediaProvider) return;
+      if (!mediaProvider || readOnly) return;
       setContextMenu(null);
+      setProblems([]);
       setLoading(true);
       try {
         await mediaProvider.removeMedia(entry.name);
@@ -397,11 +443,13 @@ export function MediaBin({
           }
         }
         await updateEntries(mediaProvider);
+      } catch (error: unknown) {
+        reportProblems([{ what: `${basenameForPath(entry.name)} was not removed`, error }]);
       } finally {
         setLoading(false);
       }
     },
-    [mediaProvider, onMediaRemoved, updateEntries],
+    [mediaProvider, onMediaRemoved, readOnly, reportProblems, updateEntries],
   );
 
   const handleDownloadEntry = useCallback(
@@ -423,13 +471,19 @@ export function MediaBin({
     [downloadingPath, mediaProvider],
   );
 
-  const openContextMenu = useCallback((entry: MediaEntry, x: number, y: number) => {
-    setContextMenu({ entry, x, y });
-  }, []);
+  const openContextMenu = useCallback(
+    (entry: MediaEntry, x: number, y: number) => {
+      // Remove is the menu's only item.
+      if (!readOnly) setContextMenu({ entry, x, y });
+    },
+    [readOnly],
+  );
 
-  // A preview belongs to the provider that resolved its URL.
+  // A preview belongs to the provider that resolved its URL, and a problem to
+  // the one that had it.
   useEffect(() => {
     setPreview(null);
+    setProblems([]);
   }, [mediaProvider]);
 
   const openPreview = useCallback(
@@ -506,14 +560,13 @@ export function MediaBin({
         aria-busy={loading}
         {...ownsContextMenuProps}
       >
-        {/* Header */}
         <div className="squisq-media-bin-header">
           <span className="squisq-media-bin-title">
             Attachments {entries.length > 0 && `(${entries.length})`}
           </span>
 
           <div className="squisq-media-bin-actions">
-            {onRecord && (
+            {onRecord && !readOnly && (
               <button
                 type="button"
                 className="squisq-media-bin-record"
@@ -535,29 +588,43 @@ export function MediaBin({
               </button>
             )}
 
-            <button
-              type="button"
-              className="squisq-media-bin-upload"
-              onClick={handleUploadClick}
-              disabled={!mediaProvider || loading}
-              title={
-                mediaProvider ? 'Add files' : 'Load a content zip or select a storage slot first'
-              }
-              aria-label="Add files"
-            >
-              <svg
-                className="squisq-media-bin-add-icon"
-                viewBox="0 0 16 16"
-                aria-hidden="true"
-                focusable="false"
+            {!readOnly && (
+              <button
+                type="button"
+                className="squisq-media-bin-upload"
+                onClick={handleUploadClick}
+                disabled={!mediaProvider || loading}
+                title={
+                  mediaProvider ? 'Add files' : 'Load a content zip or select a storage slot first'
+                }
+                aria-label="Add files"
               >
-                <path d="M8 3v10M3 8h10" />
-              </svg>
-            </button>
+                <svg
+                  className="squisq-media-bin-add-icon"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M8 3v10M3 8h10" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* File list */}
+        {problems.length > 0 && (
+          <div className="squisq-media-bin-problems" role="alert">
+            <div>
+              {problems.map((problem, index) => (
+                <div key={index}>{problem}</div>
+              ))}
+            </div>
+            <button type="button" aria-label="Dismiss" onClick={() => setProblems([])}>
+              ×
+            </button>
+          </div>
+        )}
+
         <div className="squisq-media-bin-list" ref={listRef}>
           {!mediaProvider && (
             <div className="squisq-media-bin-empty">
@@ -567,23 +634,18 @@ export function MediaBin({
             </div>
           )}
 
-          {mediaProvider && entries.length === 0 && !loading && (
+          {mediaProvider && entries.length === 0 && !loading && problems.length === 0 && (
             <div className="squisq-media-bin-empty">No files yet.</div>
           )}
 
           {entries.map((entry) => {
             const thumb = thumbUrls[entry.name];
             const basename = basenameForPath(entry.name);
-            const altText = basename.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' ');
             const isUnused = !!usedMediaPaths && !usedMediaPaths.has(entry.name);
             const isPreviewable = squisqMediaKind(entry.mimeType) !== 'file';
 
             const handleDragStart = (e: React.DragEvent<HTMLDivElement>) => {
-              const payload = {
-                name: entry.name,
-                mimeType: entry.mimeType,
-                alt: altText,
-              };
+              const payload = fileReference(entry.name, basename, entry.mimeType);
               e.dataTransfer.setData(SQUISQ_MEDIA_MIME, JSON.stringify(payload));
               e.dataTransfer.setData('text/plain', buildSquisqMediaReference(payload));
               e.dataTransfer.effectAllowed = 'copy';
@@ -611,7 +673,6 @@ export function MediaBin({
                 onDragStart={handleDragStart}
                 onKeyDown={(e) => handleItemKeyDown(entry, e)}
               >
-                {/* Thumbnail or icon */}
                 {thumb ? (
                   <img
                     src={thumb}
@@ -623,7 +684,6 @@ export function MediaBin({
                   <span className="squisq-media-bin-icon">{iconForMime(entry.mimeType)}</span>
                 )}
 
-                {/* Name + size */}
                 <div className="squisq-media-bin-meta">
                   <div className="squisq-media-bin-name">{basename}</div>
                   <div className="squisq-media-bin-detail-row">
@@ -666,7 +726,7 @@ export function MediaBin({
           </div>
         )}
 
-        {contextMenu && (
+        {contextMenu && !readOnly && (
           <div
             ref={contextMenuRef}
             className="squisq-media-bin-context-menu"
@@ -686,7 +746,6 @@ export function MediaBin({
           </div>
         )}
 
-        {/* Hidden file input */}
         <input
           ref={fileInputRef}
           type="file"

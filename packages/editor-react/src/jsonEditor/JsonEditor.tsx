@@ -36,7 +36,7 @@ export interface JsonEditorProps {
   density?: 'comfortable' | 'compact';
   /** Optional consumer-supplied validator (e.g. ajv-backed). */
   validate?: JsonFormValidator;
-  /** Notified after validation runs. */
+  /** Called with the errors of the first validation, and again whenever they change. */
   onValidate?: (errors: readonly JsonFormValidationError[]) => void;
   /** Optional CSS class for the outer container. */
   className?: string;
@@ -54,7 +54,7 @@ export function JsonEditor(props: JsonEditorProps) {
     onValidate,
     className,
   } = props;
-  const { style } = useJsonEditorTokens(theme, surface);
+  const style = useJsonEditorTokens(theme, surface);
 
   // No onChange → fully inert (still validates if a validator is supplied).
   const handleChange = onChange ?? (() => {});
@@ -70,7 +70,6 @@ export function JsonEditor(props: JsonEditorProps) {
         rootSchema={schema}
         rootData={value}
         onRootChange={handleChange}
-        density={density}
         validate={validate}
         onValidate={onValidate}
       >

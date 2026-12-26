@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  PROOFING_REVIEW_SOURCE,
-  proofFindingToReviewFinding,
-  type ReviewEvent,
-  type ReviewFinding,
-} from '../review/index.js';
+import { PROOFING_REVIEW_SOURCE, proofFindingToReviewFinding } from '../review/index.js';
 import type { ProofFinding } from '../proof/index.js';
 
 function proofFinding(overrides: Partial<ProofFinding> = {}): ProofFinding {
@@ -75,37 +70,5 @@ describe('proofFindingToReviewFinding', () => {
     const review = proofFindingToReviewFinding(original);
     expect(review.suggestions).not.toBe(original.suggestions);
     expect(review.suggestions[0]).not.toBe(original.suggestions[0]);
-  });
-});
-
-describe('review event shape', () => {
-  it('allows findings to arrive in more than one batch', () => {
-    // An expensive reviewer should show its first block before its last one
-    // returns, so `findings` is additive rather than a final answer.
-    const events: ReviewEvent[] = [
-      { type: 'findings', findings: [] },
-      { type: 'progress', blockKey: 1 },
-      { type: 'findings', findings: [] },
-      { type: 'done' },
-    ];
-    expect(events.filter((event) => event.type === 'findings')).toHaveLength(2);
-  });
-
-  it('describes a block-level rewrite, which a span replacement cannot', () => {
-    const finding: ReviewFinding = {
-      id: 'r1',
-      source: 'assist',
-      start: 0,
-      end: 40,
-      blockKey: 2,
-      severity: 'suggestion',
-      category: 'clarity',
-      message: 'This paragraph buries its point.',
-      rationale: 'The conclusion arrives after three clauses of setup.',
-      originalText: 'It is not unreasonable to suppose that...',
-      suggestions: [{ text: 'We should ship on Tuesday.', kind: 'replaceBlock', label: 'Tighten' }],
-    };
-    expect(finding.suggestions[0]?.kind).toBe('replaceBlock');
-    expect(finding.rationale).toBeTruthy();
   });
 });

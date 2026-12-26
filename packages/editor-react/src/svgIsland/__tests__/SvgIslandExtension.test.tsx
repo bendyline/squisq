@@ -1,9 +1,7 @@
-/** @vitest-environment jsdom */
-
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { markdownToTiptap, tiptapToMarkdown } from '../../tiptapBridge';
 import {
   SVG_ISLAND_KEY,
@@ -16,6 +14,7 @@ import {
 import { CODE_SNIPPET_KEY, CodeSnippetExtension } from '../../codeSnippet/CodeSnippetExtension';
 import { shouldPasteAsSvgFence } from '../svgPaste';
 import { describeSvgIslandRemovals } from '../svgIslandRemovals';
+import { trackEditor } from '../../__tests__/testEditors';
 
 vi.mock('../../codeSnippet/CodeSnippetWidget', () => ({ CodeSnippetWidget: () => null }));
 // The side toolbar measures the editor gutter with ResizeObserver (not in jsdom).
@@ -29,35 +28,28 @@ vi.mock('../../codeSnippet/FenceMonacoEditor', () => ({
 const ICON = '<svg viewBox="0 0 24 12"><rect width="24" height="12" fill="currentColor"/></svg>';
 const MARKDOWN = `# Logo\n\nIntro.\n\n\`\`\`svg\n${ICON}\n\`\`\`\n\n\`\`\`xml\n${ICON}\n\`\`\`\n`;
 
-const editors: Editor[] = [];
-
 function makeEditor(
   markdown: string,
   options: { hostSvg?: boolean; element?: HTMLElement } = {},
 ): Editor {
-  const editor = new Editor({
-    ...(options.element ? { element: options.element } : {}),
-    extensions: [
-      StarterKit,
-      SvgIslandExtension.configure({
-        renderers: () => (options.hostSvg ? { svg: () => null } : undefined),
-      }),
-      CodeSnippetExtension,
-    ],
-    content: markdownToTiptap(markdown),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      ...(options.element ? { element: options.element } : {}),
+      extensions: [
+        StarterKit,
+        SvgIslandExtension.configure({
+          renderers: () => (options.hostSvg ? { svg: () => null } : undefined),
+        }),
+        CodeSnippetExtension,
+      ],
+      content: markdownToTiptap(markdown),
+    }),
+  );
 }
 
 function islandsOf(editor: Editor) {
   return SVG_ISLAND_KEY.getState(editor.state)?.entries ?? [];
 }
-
-afterEach(() => {
-  for (const editor of editors) editor.destroy();
-  editors.length = 0;
-});
 
 describe('SvgIslandExtension', () => {
   it('claims svg fences and leaves xml fences to the code-snippet inset', () => {
@@ -76,6 +68,9 @@ describe('SvgIslandExtension', () => {
     expect(
       found.some((deco) => (deco.spec as { key?: string }).key?.startsWith('squisq-svg-island-')),
     ).toBe(true);
+    expect(
+      editor.view.dom.querySelector('pre.squisq-svg-island-fence-hidden')?.textContent,
+    ).toContain(ICON);
   });
 
   it('yields to a host-registered svg fence renderer', () => {
@@ -151,6 +146,37 @@ describe('SvgIslandWidget in a live editor', () => {
     }
   });
 
+  it('leaves the larger view for the source, and with the button that opened it', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    try {
+      makeEditor(MARKDOWN, { element });
+      const click = (title: string) =>
+        waitFor(() => {
+          const button = document.querySelector<HTMLButtonElement>(`button[title="${title}"]`)!;
+          expect(button).not.toBeNull();
+          fireEvent.click(button);
+        });
+      const overlay = () => document.querySelector('.squisq-diagram-maximized-overlay');
+      await click('Show larger');
+      expect(overlay()).not.toBeNull();
+      await click('Show in the page');
+      expect(overlay()).toBeNull();
+
+      await click('Show larger');
+      await click('Edit SVG source');
+      expect(overlay()).toBeNull();
+      expect(element.querySelector('.squisq-svg-island-source')).not.toBeNull();
+      // The source is still open, behind the larger view: the button goes back to it.
+      await click('Show larger');
+      await click('Edit SVG source');
+      expect(overlay()).toBeNull();
+      expect(element.querySelector('.squisq-svg-island-source')).not.toBeNull();
+    } finally {
+      element.remove();
+    }
+  });
+
   it('shows the source of a fence that is not an island', async () => {
     const element = document.createElement('div');
     document.body.append(element);
@@ -174,6 +200,7 @@ describe('shouldPasteAsSvgFence', () => {
     `\n  ${ICON}\n`,
     `<?xml version="1.0"?>\n<!-- made by hand -->\n${ICON}`,
     '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>',
+    `<!-- one -->\n<!-- two -->\n${ICON}\n<!-- three --><!-- four -->\n`,
   ])('accepts a lone SVG document: %j', (text) => {
     expect(shouldPasteAsSvgFence(text)).toBe(true);
   });
@@ -184,6 +211,9 @@ describe('shouldPasteAsSvgFence', () => {
     `<div>${ICON}</div>`,
     '<svg><p>breaks out</p></svg>',
     '```svg\n<svg/>\n```',
+    // Must not take exponential time: with 60 comments that is forever.
+    `${'<!-- a -->\n'.repeat(60)}# Heading`,
+    `${ICON}${'<!-- a -->\n'.repeat(60)}# Heading`,
   ])('rejects anything else: %j', (text) => {
     expect(shouldPasteAsSvgFence(text)).toBe(false);
   });

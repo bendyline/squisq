@@ -19,11 +19,11 @@ import type {
 } from '../schemas/BlockTemplates.js';
 import type { ExtractedElement } from '../generate/contentExtractor.js';
 import type { TransformStyleConfig, TransformImage } from './types.js';
-import type { AnalyzedBlock } from './blockAnalyzer.js';
+import { drawsOwnChildren, type AnalyzedBlock } from './blockAnalyzer.js';
 import { mapElementToBlock } from '../generate/templateMapper.js';
 import { SeededRandom } from '../random/SeededRandom.js';
 import { estimateTimeFromText } from '../timing/narrationTiming.js';
-import { summarizeBlock, summarizeHighlight } from './contentSummary.js';
+import { sectionVideos, summarizeBlock, summarizeHighlight } from './contentSummary.js';
 
 /** Accent positions to rotate through. */
 const ACCENT_POSITIONS: AccentPosition[] = [
@@ -33,7 +33,7 @@ const ACCENT_POSITIONS: AccentPosition[] = [
   'corner-inset',
 ];
 
-/** Ambient motions to rotate on image blocks. */
+/** Ambient motions to pick from for images. */
 const AMBIENT_MOTIONS: Array<'zoomIn' | 'zoomOut' | 'panLeft' | 'panRight'> = [
   'zoomIn',
   'zoomOut',
@@ -41,10 +41,9 @@ const AMBIENT_MOTIONS: Array<'zoomIn' | 'zoomOut' | 'panLeft' | 'panRight'> = [
   'panRight',
 ];
 
-/** A selected element paired with its source block. */
+/** A selected element with the index of its source block. */
 interface SelectedExtraction {
   element: ExtractedElement;
-  sourceBlock: Block;
   /** Index in the original analyzed blocks array. */
   sourceIndex: number;
 }
@@ -60,22 +59,18 @@ export interface SelectionResult {
 }
 
 /**
- * Select extractions and build a transformed block sequence.
- *
- * @param analyzed - Analyzed blocks from blockAnalyzer.
- * @param config - The transform style configuration.
- * @param images - Available images for interleaving.
- * @param seed - Random seed for deterministic output.
+ * Select extractions and build a transformed block sequence. `narrated` says
+ * that the source's timing is a recorded voice, which the slides keep to.
  */
 export function selectAndBuild(
   analyzed: AnalyzedBlock[],
   config: TransformStyleConfig,
   images: TransformImage[],
   seed: number,
+  narrated = false,
 ): SelectionResult {
   const rng = new SeededRandom(seed);
 
-  // 1. Collect all extractions across all blocks, filtered by config
   const candidates = collectCandidates(analyzed, config);
 
   // 2. Determine how many blocks to transform. `transformRatio` scales
@@ -91,8 +86,7 @@ export function selectAndBuild(
   const maxTransforms = Math.min(ratioCap, budgetCap);
   const selected = candidates.slice(0, maxTransforms);
 
-  // 3. Build the output block sequence
-  const result = buildBlockSequence(analyzed, selected, config, images, rng);
+  const result = buildBlockSequence(analyzed, selected, config, images, rng, narrated);
 
   return result;
 }
@@ -111,13 +105,14 @@ function collectCandidates(
     const ab = analyzed[i];
     // Skip blocks with no meaningful text
     if (ab.bodyWordCount < 5) continue;
+    // A highlight replaces its block, and this one's children are its picture.
+    if (drawsOwnChildren(ab.block)) continue;
 
     for (const element of ab.extractions) {
       if (element.confidence < config.minConfidence) continue;
 
       candidates.push({
         element,
-        sourceBlock: ab.block,
         sourceIndex: i,
       });
     }
@@ -159,6 +154,7 @@ function buildBlockSequence(
   config: TransformStyleConfig,
   images: TransformImage[],
   rng: SeededRandom,
+  narrated: boolean,
 ): SelectionResult {
   // Map: sourceIndex → list of selected extractions for that block
   const blockExtractions = new Map<number, SelectedExtraction[]>();
@@ -170,6 +166,7 @@ function buildBlockSequence(
 
   // Limit extractions per block: cap at blocksPerSection.max and ensure
   // template type variety within each block (no two same-type extractions).
+  // Chosen by preference, they are shown in the order they are spoken.
   for (const [idx, list] of blockExtractions) {
     const diverse: SelectedExtraction[] = [];
     const usedTypes = new Set<string>();
@@ -179,7 +176,10 @@ function buildBlockSequence(
       diverse.push(sel);
       if (diverse.length >= config.blocksPerSection.max) break;
     }
-    blockExtractions.set(idx, diverse);
+    blockExtractions.set(
+      idx,
+      diverse.sort((a, b) => a.element.sourcePosition - b.element.sourcePosition),
+    );
   }
 
   const blocks: Array<Block | TemplateBlock> = [];
@@ -190,9 +190,7 @@ function buildBlockSequence(
   let imageIndex = 0;
   let accentPositionIndex = 0;
   let elementsSinceImage = 0;
-  let prevTemplateType = '';
 
-  // Calculate image interleaving interval
   const totalTransformed = Array.from(blockExtractions.values()).reduce(
     (sum, list) => sum + list.length,
     0,
@@ -207,36 +205,54 @@ function buildBlockSequence(
     const extractions = blockExtractions.get(i);
 
     if (!extractions || extractions.length === 0) {
-      // Compact styles bound every fallback instead of retaining walls of text.
-      blocks.push(config.contentMode === 'brief' ? summarizeBlock(ab.block, 'brief') : ab.block);
-      if (config.contentMode === 'brief') transformedCount++;
+      if (config.contentMode === 'brief') {
+        // Compact styles bound every fallback instead of retaining walls of text.
+        blocks.push(summarizeBlock(ab.block, 'brief'));
+        transformedCount++;
+      } else {
+        // The sections under this one follow as blocks of their own.
+        blocks.push(drawsOwnChildren(ab.block) ? ab.block : { ...ab.block, children: undefined });
+      }
       continue;
     }
 
+    // The author's videos stay with the slides that replace their section. They
+    // are its pictures then: no accent and no picture slide in between.
+    const videos = sectionVideos(ab.block);
+    const illustrated = config.interleaveImages && !videos.clips.length && !videos.hosted.length;
+    const withVideos = <T extends TemplateBlock>(slide: T, hosted: boolean): T => {
+      const contents = [...videos.clips, ...(hosted ? videos.hosted : [])];
+      return config.contentMode || !contents.length
+        ? slide
+        : { ...slide, summaryMode: 'brief', contents };
+    };
+
     // Insert section header before a group of transformed blocks (if enabled)
+    let headerSeconds = 0;
     if (config.insertSectionHeaders && ab.block.title) {
+      headerSeconds = ab.block.duration > 0 ? Math.min(3, ab.block.duration * 0.2) : 3;
       const headerBlock: SectionHeaderInput = {
         template: 'sectionHeader',
         id: `transform-header-${blockIdCounter++}`,
-        duration: ab.block.duration > 0 ? Math.min(3, ab.block.duration * 0.2) : 3,
+        duration: headerSeconds,
         audioSegment: ab.block.audioSegment,
         title: ab.block.title,
         colorScheme: config.colorSchemes[colorIndex % config.colorSchemes.length],
         sourceBlockId: ab.block.id,
       };
-      blocks.push(headerBlock);
+      blocks.push(withVideos(headerBlock, false));
       insertedCount++;
     }
 
-    // Convert each selected extraction to a template block.
-    // Track the last template used globally (not just within this block)
-    // to avoid consecutive same-template slides across the entire output.
-    for (const sel of extractions) {
+    // What plays in a section starts with it, and so do the slides showing it,
+    // unless a voice says when each is due.
+    const plays = !!ab.block.media?.length || videos.clips.length > 0;
+    const slideTimes = timeSlides(ab, extractions, !narrated && plays ? headerSeconds : undefined);
+    for (const [slot, sel] of extractions.entries()) {
       const colorScheme = config.colorSchemes[colorIndex % config.colorSchemes.length];
 
-      // Build accent image if we have images in the pool
       let accentImage: AccentImage | undefined;
-      if (images.length > 0 && config.interleaveImages) {
+      if (images.length > 0 && illustrated) {
         const img = images[imageIndex % images.length];
         accentImage = {
           src: img.src,
@@ -249,25 +265,15 @@ function buildBlockSequence(
         accentPositionIndex++;
       }
 
-      // `sourcePosition` is a CHAR OFFSET into the analyzed plain text;
-      // `sourceStartTime` is doc-timeline SECONDS. Convert via spoken-word
-      // proportion over the source block's timing — which, when the doc
-      // carries a narration take (applyNarrationTiming ran upstream), is
-      // the recorded voice: summarized slides land where the words are
-      // actually spoken.
-      const slideShare = ab.block.duration > 0 ? ab.block.duration / extractions.length : 6;
-      const offsetInBlock =
-        ab.block.duration > 0
-          ? estimateTimeFromText(ab.plainText, sel.element.sourcePosition, ab.block.duration)
-          : 0;
+      const { start, duration } = slideTimes[slot]!;
       let templateBlock = mapElementToBlock(sel.element, {
         id: `transform-${blockIdCounter++}`,
-        duration: slideShare,
+        duration,
         audioSegment: ab.block.audioSegment,
         colorScheme,
         accentImage,
-        sourceStartTime: ab.block.startTime + offsetInBlock,
-        sourceDuration: slideShare,
+        sourceStartTime: start,
+        sourceDuration: duration,
         sourceBlockId: ab.block.id,
         sourceCharOffset: sel.element.sourcePosition,
       });
@@ -284,8 +290,9 @@ function buildBlockSequence(
       if (config.contentMode === 'brief') {
         templateBlock = summarizeHighlight(templateBlock, ab.block);
       }
+      // An online player starts over on every slide, so it is on one of them.
+      templateBlock = withVideos(templateBlock, slot === 0);
 
-      // Apply transition based on style
       if (config.transitionStyle !== 'cut') {
         const transitionType: TransitionType =
           config.transitionStyle === 'mixed'
@@ -297,23 +304,13 @@ function buildBlockSequence(
         };
       }
 
-      // Avoid consecutive same-template blocks by bumping color for variety
-      if (templateBlock.template === prevTemplateType) {
-        colorIndex++;
-      }
-      prevTemplateType = templateBlock.template;
-
       blocks.push(templateBlock);
       transformedCount++;
       colorIndex++;
       elementsSinceImage++;
 
       // Interleave standalone image at intervals
-      if (
-        config.interleaveImages &&
-        imageIndex < images.length &&
-        elementsSinceImage >= imageInterval
-      ) {
+      if (illustrated && imageIndex < images.length && elementsSinceImage >= imageInterval) {
         const img = images[imageIndex];
         const imageBlock: ImageWithCaptionInput = {
           template: 'imageWithCaption',
@@ -334,6 +331,42 @@ function buildBlockSequence(
   }
 
   return { blocks, transformedCount, insertedCount };
+}
+
+/** A slide shown for less than this is merged away in timed playback. */
+const READABLE_SECONDS = 5;
+
+/**
+ * When each of a section's slides starts and how long it shows, in seconds on
+ * the doc timeline. `sourcePosition` is a CHAR OFFSET into the analyzed plain
+ * text, converted by spoken-word proportion over the section's timing — which,
+ * when the doc carries a narration take (applyNarrationTiming ran upstream), is
+ * the recorded voice: slides land where the words are actually spoken. Each
+ * holds until the next one starts or the section ends, and long enough to read.
+ * With `opensAfter` the first starts that long into the section instead.
+ */
+function timeSlides(
+  { block, plainText }: AnalyzedBlock,
+  extractions: SelectedExtraction[],
+  opensAfter?: number,
+): Array<{ start: number; duration: number }> {
+  if (!(block.duration > 0)) {
+    return extractions.map(() => ({ start: block.startTime, duration: 6 }));
+  }
+  const starts = extractions.map(
+    ({ element }) =>
+      block.startTime + estimateTimeFromText(plainText, element.sourcePosition, block.duration),
+  );
+  if (opensAfter !== undefined) starts[0] = block.startTime + opensAfter;
+  const least = Math.min(READABLE_SECONDS, block.duration / extractions.length);
+  let shownFrom = block.startTime;
+  return starts.map((start, i) => {
+    shownFrom = Math.max(shownFrom, start);
+    const until = starts[i + 1] ?? block.startTime + block.duration;
+    const duration = Math.max(least, until - shownFrom);
+    shownFrom += duration;
+    return { start, duration };
+  });
 }
 
 /**

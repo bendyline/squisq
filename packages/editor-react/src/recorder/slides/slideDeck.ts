@@ -25,9 +25,7 @@
  *
  * The projection runs ONCE for the whole deck rather than per block, so each
  * card is materialized with its real `blockIndex`/`totalBlocks` — accent
- * rotation and first-slide art direction then match what playback shows,
- * which per-block `resolveBlockVisual` cannot do (it renders every block as
- * slide 1 of 1).
+ * rotation and first-slide art direction then match what playback shows.
  */
 
 import type { Block, Doc, DocBlock, Theme, ViewportConfig } from '@bendyline/squisq/schemas';

@@ -26,17 +26,6 @@ export const PAGE_HEIGHT_A4 = 841.89;
 export const DEFAULT_MARGIN = 72;
 
 // ============================================
-// Fonts — pdf-lib standard font names
-// ============================================
-
-export const FONT_REGULAR = 'Helvetica';
-export const FONT_BOLD = 'Helvetica-Bold';
-export const FONT_ITALIC = 'Helvetica-Oblique';
-export const FONT_BOLD_ITALIC = 'Helvetica-BoldOblique';
-export const FONT_MONO = 'Courier';
-export const FONT_MONO_BOLD = 'Courier-Bold';
-
-// ============================================
 // Font Sizes
 // ============================================
 
@@ -63,25 +52,19 @@ export const CODE_FONT_SIZE = 10;
 /** Line height multiplier (leading). */
 export const LINE_HEIGHT_FACTOR = 1.4;
 
-/** Space above a heading. */
 export const HEADING_SPACE_BEFORE = 18;
 
-/** Space below a heading. */
 export const HEADING_SPACE_AFTER = 6;
 
-/** Space between paragraphs. */
 export const PARAGRAPH_SPACING = 8;
 
 /** Extra indent per list nesting level. */
 export const LIST_INDENT = 24;
 
-/** Bullet character for unordered lists. */
 export const BULLET_CHAR = '\u2022'; // •
 
-/** Indent for blockquotes. */
 export const BLOCKQUOTE_INDENT = 24;
 
-/** Width of the blockquote left bar. */
 export const BLOCKQUOTE_BAR_WIDTH = 3;
 
 /** An alert's panel: its text stands this far in from the coloured bar… */
@@ -97,7 +80,6 @@ export const ALERT_PADDING = 8;
 export const COLOR_TEXT = { r: 0.12, g: 0.12, b: 0.14 };
 export const COLOR_HEADING = { r: 0.08, g: 0.08, b: 0.1 };
 export const COLOR_LINK = { r: 0.05, g: 0.27, b: 0.73 };
-export const COLOR_CODE_BG = { r: 0.95, g: 0.95, b: 0.97 };
 export const COLOR_CODE_TEXT = { r: 0.2, g: 0.2, b: 0.22 };
 export const COLOR_BLOCKQUOTE_BAR = { r: 0.75, g: 0.75, b: 0.78 };
 export const COLOR_BLOCKQUOTE_TEXT = { r: 0.35, g: 0.35, b: 0.38 };
@@ -115,7 +97,6 @@ export const TABLE_CELL_PAD_X = 6;
 /** Table cell vertical padding in points. */
 export const TABLE_CELL_PAD_Y = 4;
 
-/** Table border line width. */
 export const TABLE_BORDER_WIDTH = 0.5;
 
 // ============================================
@@ -124,7 +105,7 @@ export const TABLE_BORDER_WIDTH = 0.5;
 
 /**
  * Minimum font size (in PDF points) to consider as a heading.
- * Anything ≥ this and larger than the detected body size is a heading.
+ * Anything ≥ this and more than 1pt over the body size is a heading.
  */
 export const IMPORT_HEADING_MIN_SIZE = 13;
 
@@ -148,25 +129,30 @@ export const IMPORT_HEADING_SIZE_RANGES: Array<{ min: number; depth: number }> =
 export const IMPORT_PARAGRAPH_GAP = 4;
 
 /**
- * Characters that indicate an unordered list bullet at the start of a line.
+ * Characters that are a list bullet wherever they start a line.
  */
 export const IMPORT_BULLET_CHARS = new Set([
   '\u2022',
   '\u2023',
   '\u25E6',
   '\u2043',
-  '-',
-  '*',
-  '\u2013',
-  '\u2014',
   '\u25AA',
   '\u25AB',
 ]);
 
 /**
- * Regex to detect an ordered list prefix (e.g. "1.", "2)", "iv.").
+ * A hyphen, an asterisk or a dash used as a bullet. A space must follow it:
+ * "-5" and "*Prices" are text.
  */
-export const IMPORT_ORDERED_PREFIX = /^(\d+|[a-z]+|[ivxlcdm]+)[.)]\s/i;
+export const IMPORT_DASH_BULLET = /^[-*\u2013\u2014]\s/;
+
+/**
+ * An ordered list prefix (e.g. "1.", "2)", "b.", "iv."): a number of up to
+ * three digits, one letter, or a Roman numeral up to 39. Longer runs of
+ * letters or digits are the end of a sentence ("budget.", "1999.").
+ */
+export const IMPORT_ORDERED_PREFIX =
+  /^(?:(\d{1,3})|([a-z])|(?=[ivx]{2})(x{0,3}(?:ix|iv|v?i{0,3})))([.)])\s+/i;
 
 /**
  * Column alignment tolerance — text items whose x-positions differ by

@@ -7,12 +7,11 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, act, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import type { Doc } from '@bendyline/squisq/schemas';
 import { EditorProvider, useEditorContext } from '../EditorContext';
+import type { MediaEditRenderManager } from '@bendyline/squisq-video-react/media-edit';
 import { TimelineTrack } from '../TimelineTrack';
-
-afterEach(cleanup);
 
 const MD = [
   '# Intro {[duration=12]}',
@@ -60,14 +59,14 @@ function fireTouch(
   });
 }
 
-function renderTimeline() {
+function renderTimeline(markdown = MD, clipLabel = 'rec') {
   render(
-    <EditorProvider initialMarkdown={MD} initialView="wysiwyg">
+    <EditorProvider initialMarkdown={markdown} initialView="wysiwyg">
       <SourceProbe />
       <TimelineTrack />
     </EditorProvider>,
   );
-  return screen.getByText('rec').closest('.squisq-timeline-clip') as HTMLElement;
+  return screen.getByText(clipLabel).closest('.squisq-timeline-clip') as HTMLElement;
 }
 
 describe('TimelineTrack embedded-clip interaction', () => {
@@ -109,7 +108,6 @@ describe('TimelineTrack embedded-clip interaction', () => {
     const play = vi
       .spyOn(window.HTMLMediaElement.prototype, 'play')
       .mockImplementation(() => Promise.resolve());
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const multiVideoMarkdown = [
       '# Intro {[duration=12]}',
       '',
@@ -180,7 +178,7 @@ describe('TimelineTrack embedded-clip interaction', () => {
 
     expect(latestSource).toContain('<video src="video/rec.webm"');
     expect(latestSource).toContain('data-squisq-video-start-at=');
-    expect(latestSource).toContain('data-squisq-video-clip-end="12"');
+    expect(latestSource).not.toContain('clip-end');
     expect(latestSource).not.toContain('{[video');
   });
 
@@ -205,8 +203,72 @@ describe('TimelineTrack embedded-clip interaction', () => {
 
     expect(latestSource).toContain('<audio src="audio/take.webm" controls');
     expect(latestSource).toContain('data-squisq-audio-start-at=');
-    expect(latestSource).toContain('data-squisq-audio-clip-end="12"');
+    expect(latestSource).not.toContain('clip-end');
     expect(latestSource).not.toContain('{[audio');
+  });
+
+  // The played part of this clip is 0–5 and 10–20 of the file: 15 s, 270 px.
+  const CUT =
+    '# Intro {[duration=30]}\n\n<video src="rec.mp4" data-squisq-video-clip-end="20" data-squisq-video-cuts="5-10"></video>\n';
+
+  it('moves a cut clip without changing where it ends', () => {
+    const clip = renderTimeline(CUT);
+    expect(clip.style.width).toBe('270px');
+    firePointer(clip, 'pointerdown', 100);
+    firePointer(window, 'pointermove', 136);
+    firePointer(window, 'pointerup', 136);
+    expect(latestSource).toContain('data-squisq-video-start-at="2"');
+    expect(latestSource).toContain('data-squisq-video-clip-end="20"');
+  });
+
+  it('resizes a cut clip to the point in the file where the bar ends', () => {
+    const clip = renderTimeline(CUT);
+    const edge = clip.querySelector('.squisq-timeline-edge--right') as HTMLElement;
+    firePointer(edge, 'pointerdown', 270);
+    firePointer(window, 'pointermove', 252);
+    firePointer(window, 'pointerup', 252);
+    expect(latestSource).toBe(CUT.replace('"20"', '"19"'));
+  });
+
+  it('seeks to the start of a delayed clip on a click', () => {
+    const clip = renderTimeline(
+      '# Intro {[duration=30]}\n\n<video src="rec.mp4" data-squisq-video-start-at="5"></video>\n',
+    );
+    firePointer(clip, 'pointerdown', 100);
+    firePointer(window, 'pointerup', 100);
+    expect(screen.getByTestId('timeline-playhead').style.left).toBe('90px');
+  });
+
+  it('does not drag a media link that is part of a sentence', () => {
+    const source = '# Intro {[duration=30]}\n\nSee the [demo](rec.mp4) for the details.\n';
+    const clip = renderTimeline(source);
+    firePointer(clip, 'pointerdown', 100);
+    firePointer(window, 'pointermove', 136);
+    firePointer(window, 'pointerup', 136);
+    expect(latestSource).toBe(source);
+    expect(clip.querySelector('.squisq-timeline-edge')).toBeNull();
+    expect(clip.title).toContain('paragraph of its own');
+  });
+});
+
+describe('TimelineTrack in a read-only document', () => {
+  it('selects a clip on a press, and neither a drag nor a menu changes the source', () => {
+    render(
+      <EditorProvider initialMarkdown={MD} initialView="wysiwyg" readOnly>
+        <SourceProbe />
+        <TimelineTrack />
+      </EditorProvider>,
+    );
+    const clip = screen.getByText('rec').closest('.squisq-timeline-clip') as HTMLElement;
+    const edges = [...document.querySelectorAll('.squisq-timeline-edge')];
+    expect(edges.length).toBeGreaterThan(0);
+    for (const target of [clip, ...edges]) {
+      firePointer(target, 'pointerdown', 100);
+      firePointer(window, 'pointermove', 180);
+      firePointer(window, 'pointerup', 180);
+    }
+    expect(latestSource).toBe(MD);
+    expect(screen.queryAllByRole('button', { name: /options for/ })).toHaveLength(0);
   });
 });
 
@@ -228,6 +290,46 @@ describe('TimelineTrack item menus', () => {
     fireEvent.click(screen.getByTitle('Block transition'));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Fade' }));
     expect(latestSource.split('\n')[0]).toContain('transition=fade');
+  });
+
+  it('keeps a pinned start time while the field holds something invalid', () => {
+    renderTimeline(MD.replace('duration=12', 'startTime=5 duration=12'));
+    fireEvent.click(screen.getByRole('button', { name: 'Block options for Intro' }));
+    const field = screen.getByRole('spinbutton', { name: 'Block start time in seconds' });
+    fireEvent.change(field, { target: { value: '-3' } });
+    expect(latestSource.split('\n')[0]).toBe('# Intro {[startTime=5 duration=12]}');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(latestSource.split('\n')[0]).toBe('# Intro {[duration=12]}');
+  });
+
+  it('closes the options menu when the ruler or a bar edge is pressed', () => {
+    const clip = renderTimeline();
+    for (const target of [
+      screen.getByTestId('timeline-ruler'),
+      clip.querySelector('.squisq-timeline-edge--right') as HTMLElement,
+    ]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Video options for rec' }));
+      expect(screen.queryByRole('dialog', { name: 'Timeline video options' })).not.toBeNull();
+      firePointer(target, 'pointerdown', 100);
+      firePointer(window, 'pointerup', 100);
+      expect(screen.queryByRole('dialog', { name: 'Timeline video options' })).toBeNull();
+    }
+  });
+
+  it('loads block thumbnails from the host’s base path', () => {
+    const { container } = render(
+      <EditorProvider initialMarkdown={'# Intro\n\n![Hero](hero.png)\n'} initialView="wysiwyg">
+        <TimelineTrack basePath="/docs/assets" />
+      </EditorProvider>,
+    );
+    const thumbnail = container.querySelector('.squisq-timeline-block-thumb');
+    expect(thumbnail?.innerHTML).toContain('/docs/assets/hero.png');
+  });
+
+  it('rounds a length just under two minutes up to 2:00', () => {
+    renderTimeline(MD.replace('duration=12', 'duration=119.6'));
+    const block = document.querySelector<HTMLElement>('.squisq-timeline-block');
+    expect(block?.title).toBe('Intro — 2:00');
   });
 
   it('edits video placement, locking, PIP size, shape, and position', () => {
@@ -253,6 +355,45 @@ describe('TimelineTrack item menus', () => {
     expect(latestSource).toContain('data-squisq-video-pip-size="large"');
     expect(latestSource).toContain('data-squisq-video-pip-shape="wide"');
     expect(latestSource).toContain('data-squisq-video-pip-position="top-left"');
+  });
+
+  it('turns a video written as a link into a media tag when it is placed', () => {
+    render(
+      <EditorProvider
+        initialMarkdown={'# Intro {[duration=12]}\n\n![Harbor tour](video/rec.webm)\n\nBody.\n'}
+        initialView="wysiwyg"
+        mediaEditRenders={
+          {
+            sync: vi.fn(),
+            subscribe: () => () => {},
+            getVersion: () => 0,
+            getIndexVersion: () => 0,
+            processedAudio: () => undefined,
+            collectGarbage: vi.fn(async () => []),
+          } as unknown as MediaEditRenderManager
+        }
+      >
+        <SourceProbe />
+        <TimelineTrack />
+      </EditorProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Video options for rec' }));
+    expect(screen.queryByRole('button', { name: 'Edit clip…' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'PIP' }));
+    expect(screen.queryByRole('button', { name: 'Edit clip…' })).not.toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Picture-in-picture size' }), {
+      target: { value: 'large' },
+    });
+    expect(latestSource).toBe(
+      '# Intro {[duration=12]}\n\n' +
+        '{[video src=video/rec.webm title="Harbor tour" placement=picture-in-picture pipSize=large]}' +
+        '\n\nBody.\n',
+    );
+  });
+
+  it('offers no video options for a link among other text, which cannot keep them', () => {
+    renderTimeline('# Intro {[duration=12]}\n\nWatch [the tour](video/rec.webm) first.\n');
+    expect(screen.queryByRole('button', { name: 'Video options for rec' })).toBeNull();
   });
 });
 

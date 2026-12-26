@@ -27,7 +27,6 @@ export function isMarkdownFencedCodeModelLine(
   model: MarkdownTextModel,
   lineNumber: number,
 ): boolean {
-  if (!Number.isInteger(lineNumber) || lineNumber < 1) return false;
   return getCachedMarkdownFencedCodeLineMask(model)[lineNumber - 1] ?? false;
 }
 

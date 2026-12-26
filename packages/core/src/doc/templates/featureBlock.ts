@@ -2,9 +2,8 @@
  * Feature Block Templates — `leftFeature` and `rightFeature`
  *
  * Pairs a "feature" image on one side of the block with a title + body
- * paragraph on the other. The two templates are mirror images, so the
- * actual layer-builder lives here once and the per-side template files
- * just call it with a `side` parameter.
+ * paragraph on the other. The two templates are mirror images, so one
+ * layer-builder draws both, given a `side`.
  *
  * Used for editorial layouts like product highlights, profile cards,
  * and section intros where a single image deserves to sit next to a
@@ -21,6 +20,7 @@ import type {
 import {
   getThemeFont,
   motionEntrance,
+  textMarginPct,
   themedFontSize,
   themedImageTreatment,
 } from '../utils/themeUtils.js';
@@ -230,9 +230,7 @@ function buildFeatureLayers(
   // editor and we should respect that as a sizing hint instead of
   // stretching the image to fill the whole half.
   const sized = (imageWidth ?? 0) > 0 || (imageHeight ?? 0) > 0;
-  // In portrait the image stacks above the text rather than splitting
-  // horizontally — same flag the twoColumn template uses, so the two
-  // behave consistently on narrow viewports.
+  // In portrait the image stacks above the text rather than beside it.
   const stack = layout.stackColumns;
 
   const titleFont = getThemeFont(context, 'title');
@@ -249,18 +247,15 @@ function buildFeatureLayers(
   // "right" the column occupies the left half, inset from the card edge.
   // The mirror lives in the layout only — fully right-aligned
   // (ragged-left) running text on rightFeature was genuinely hard to read.
-  const COLUMN_INSET = 4; // % of block width — padding from card edge / divider
-  const textColumnWidth = stack ? 90 : summaryFeature ? 26 : 42;
-  const textXPct =
-    summaryFeature && !stack
-      ? side === 'left'
-        ? 69
-        : 5
-      : stack
-        ? (100 - textColumnWidth) / 2
-        : side === 'left'
-          ? 50 + COLUMN_INSET // text column starts just past the divider
-          : COLUMN_INSET + 2; // left edge of the left-half text column
+  const margin = textMarginPct(context, stack || summaryFeature ? 5 : side === 'left' ? 4 : 6);
+  // Where the column stands beside the media: just past the divider, or up to it.
+  const besideMedia = summaryFeature ? 69 : 54;
+  const textXPct = !stack && side === 'left' ? besideMedia : margin;
+  const textColumnWidth = stack
+    ? 100 - margin * 2
+    : side === 'left'
+      ? 100 - margin - besideMedia
+      : (summaryFeature ? 31 : 48) - margin;
   const textX = `${textXPct}%`;
   const columnWidthPx = (textColumnWidth / 100) * viewport.width;
   const textAnchor = 'top-left';
@@ -313,8 +308,7 @@ function buildFeatureLayers(
     : null;
   const bodyHeight = bodyFit?.heightPx ?? 0;
 
-  // Centre the measured stack on the band's midpoint (≈ where the old fixed
-  // 42% / 55% slots put a one-line title + short body), never above the top.
+  // Centre the measured stack on the band's midpoint, never above the top.
   const stackHeight = titleHeight + gap + bodyHeight;
   const stackTop = Math.max(bandTop, bandTop + (bandHeight - stackHeight) / 2);
   const titleY = stackTop;
@@ -324,13 +318,10 @@ function buildFeatureLayers(
     px >= columnWidthPx ? `${textColumnWidth}%` : `${((px / viewport.width) * 100).toFixed(2)}%`;
 
   // Paint our own background so the text column has a theme-paired
-  // surface to sit on. The host wrapper's surface isn't always theme-
-  // aware (e.g. the InlinePreviewGutter card uses a fixed light SVG
-  // background), and `theme.colors.text` is only guaranteed legible
-  // against `theme.colors.background` — themes like Gezellig pair
-  // cream text with a dark warm-brown background, which would
-  // disappear on a light wrapper. Matching the convention every other
-  // text-bearing template uses (see twoColumn / listBlock).
+  // surface to sit on. The host's surface may follow the editor chrome
+  // instead (the InlinePreviewGutter card), and `theme.colors.text` is only
+  // legible on `theme.colors.background`: Gezellig's cream text would
+  // disappear on a light card.
   const layers: Layer[] = [
     {
       type: 'shape',

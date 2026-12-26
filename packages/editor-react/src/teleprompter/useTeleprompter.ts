@@ -27,7 +27,6 @@ import { useMicAnalysis, type MicAnalysisHandle } from './useMicAnalysis';
 import {
   DEFAULT_TELEPROMPTER_PREFS,
   normalizeTeleprompterPrefs,
-  TELEPROMPTER_PREF_LIMITS,
   type PrompterTransport,
   type TeleprompterPrefs,
 } from './types';
@@ -38,6 +37,9 @@ const PUBLISH_INTERVAL_MS = 66;
 interface TeleprompterKeyEvent {
   readonly defaultPrevented: boolean;
   readonly key: string;
+  readonly altKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
   readonly repeat: boolean;
   readonly target: EventTarget | null;
   preventDefault: () => void;
@@ -122,17 +124,15 @@ function spokenWordTarget(
   // produces one *visible* word step, even around standalone punctuation.
   let index = Math.min(Math.max(Math.floor(currentPosition), 0), tokens.length);
   if (index < tokens.length) {
-    // Treat an omitted `spoken` field as spoken for compatibility with
-    // scripts produced by older core bundles; only explicit false is punctuation.
-    while (index >= 0 && tokens[index]?.spoken === false) index -= 1;
-    if (index < 0) index = tokens.findIndex((token) => token.spoken !== false);
+    while (index >= 0 && !tokens[index].spoken) index -= 1;
+    if (index < 0) index = tokens.findIndex((token) => token.spoken);
   }
   if (index < 0) return currentPosition;
 
   let remaining = Math.abs(Math.trunc(deltaWords));
   while (remaining > 0) {
     let candidate = index + direction;
-    while (candidate >= 0 && candidate < tokens.length && tokens[candidate]?.spoken === false) {
+    while (candidate >= 0 && candidate < tokens.length && !tokens[candidate].spoken) {
       candidate += direction;
     }
     if (candidate < 0) return 0;
@@ -428,7 +428,10 @@ export function useTeleprompter(opts: {
 
   const handleKeyDown = useCallback(
     (event: TeleprompterKeyEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || event.metaKey) return;
+      // AltGr (reported as Ctrl+Alt) and Option type the brackets on many layouts.
+      const typesBracket = event.altKey && (event.key === '[' || event.key === ']');
+      if ((event.ctrlKey || event.altKey) && !typesBracket) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (
@@ -462,15 +465,11 @@ export function useTeleprompter(opts: {
           break;
         case '[':
           event.preventDefault();
-          setPrefs({
-            baseWpm: Math.max(TELEPROMPTER_PREF_LIMITS.baseWpm.min, prefsRef.current.baseWpm - 10),
-          });
+          setPrefs({ baseWpm: prefsRef.current.baseWpm - 10 });
           break;
         case ']':
           event.preventDefault();
-          setPrefs({
-            baseWpm: Math.min(TELEPROMPTER_PREF_LIMITS.baseWpm.max, prefsRef.current.baseWpm + 10),
-          });
+          setPrefs({ baseWpm: prefsRef.current.baseWpm + 10 });
           break;
         case 'm':
         case 'M':

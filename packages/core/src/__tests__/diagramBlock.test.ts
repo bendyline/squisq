@@ -3,17 +3,9 @@ import { diagramBlock } from '../doc/templates/diagramBlock.js';
 import { createTemplateContext } from '../schemas/BlockTemplates.js';
 import { DEFAULT_THEME, resolveTheme } from '../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
-import type { Block, Layer, ShapeLayer, PathLayer, TextLayer } from '../schemas/Doc.js';
+import type { Block, ShapeLayer, PathLayer, TextLayer } from '../schemas/Doc.js';
 import type { DiagramBlockInput } from '../schemas/BlockTemplates.js';
-
-function makeBlock(overrides: Partial<Block> & { id: string }): Block {
-  return {
-    startTime: 0,
-    duration: 0,
-    audioSegment: 0,
-    ...overrides,
-  } as Block;
-}
+import { makeBlock } from './sceneTestUtils.js';
 
 function makeInput(overrides: Partial<DiagramBlockInput> = {}): DiagramBlockInput {
   return {
@@ -47,6 +39,27 @@ describe('diagramBlock template', () => {
       ).toBe(false);
     }
   });
+  it('gives every edge its own layers, even between the same nodes with the same label', () => {
+    const ctx = createTemplateContext(resolveTheme('warm-earth'), 0, 1, VIEWPORT_PRESETS.landscape);
+    const nodes = ['a', 'b'].map((id, i) => ({ id, label: id, x: i * 400, y: 0, w: 180, h: 64 }));
+    const edge = { source: 'a', target: 'b', label: 'sync' };
+    const ids = diagramBlock(makeInput({ nodes, edges: [edge, edge, edge] }), ctx).map((l) => l.id);
+    expect(ids.filter((id) => id.startsWith('edge-label-'))).toHaveLength(3);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it.each([
+    ['rounded', 10],
+    ['rect', 0],
+  ] as const)('draws nodeShape=%s with a corner radius of %i', (nodeShape, radius) => {
+    const ctx = createTemplateContext(resolveTheme('warm-earth'), 0, 1, VIEWPORT_PRESETS.landscape);
+    const nodes = [{ id: 'a', label: 'First', x: 0, y: 0, w: 180, h: 64 }];
+    const cards = diagramBlock(makeInput({ nodes, nodeShape }), ctx).filter(
+      (l): l is ShapeLayer => l.type === 'shape' && l.id !== 'diagram-bg',
+    );
+    expect(cards.map((card) => card.content.borderRadius)).toEqual([radius]);
+  });
+
   it('emits node card + label layers for each child', () => {
     const ctx = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
     ctx.children = [
@@ -119,7 +132,7 @@ describe('diagramBlock template', () => {
     expect(labels[0].content.text).toBe('requires');
   });
 
-  it('returns a single hint text layer when there are no children', () => {
+  it('draws only a hint on the slide surface when there are no children', () => {
     const ctx = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
     ctx.children = [];
     const layers = diagramBlock(makeInput({ title: 'Empty' }), ctx);
@@ -165,9 +178,7 @@ describe('diagramBlock integration with materializeBlockLayers', () => {
       ],
     };
     const layers = materializeBlockLayers(parentBlock, { persistentLayers: false }).layers;
-    // Should contain at least one shape (node card) and one path (edge).
-    const types = new Set(layers.map((l: Layer) => l.type));
-    expect(types.has('shape')).toBe(true);
-    expect(types.has('path')).toBe(true);
+    expect(layers.map((l) => l.id)).toEqual(expect.arrayContaining(['node-card-a', 'node-card-b']));
+    expect(layers.some((l) => l.type === 'path')).toBe(true);
   });
 });

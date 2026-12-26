@@ -1,4 +1,27 @@
-/** Writes small PDF files by hand, so that a test can put text where no export would. */
+/** Writes small PDF files by hand, so that a test can put text where no export would, and reads pages. */
+import { PDFArray, PDFRawStream, decodePDFRawStream, type PDFPage } from 'pdf-lib';
+
+/** The decoded content stream of a page. */
+export function pageContent(page: PDFPage): string {
+  const contents = page.node.Contents();
+  const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
+  return streams
+    .map((ref) => {
+      const stream = page.doc.context.lookup(ref);
+      if (!(stream instanceof PDFRawStream)) throw new Error('Expected a saved PDF stream');
+      return new TextDecoder().decode(decodePDFRawStream(stream).decode());
+    })
+    .join('\n');
+}
+
+/** The text a content stream draws, in drawing order. */
+export function drawnText(content: string): string {
+  return [...content.matchAll(/<([0-9A-F]*)> Tj/g)]
+    .map(([, hex]) =>
+      (hex!.match(/../g) ?? []).map((byte) => String.fromCharCode(parseInt(byte, 16))).join(''),
+    )
+    .join('');
+}
 
 /** The bodies of a file's objects, by number. */
 export type PdfObjects = Record<number, string>;

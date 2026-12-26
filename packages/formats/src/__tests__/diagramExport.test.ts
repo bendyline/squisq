@@ -22,14 +22,8 @@ import { markdownDocToDocx } from '../docx/export';
 import { markdownDocToEpub } from '../epub/export';
 import { markdownDocToPdf } from '../pdf/export';
 import { docToPptx } from '../pptx/export';
-
-/** A valid 1×1 PNG, decodable by pdf-lib. */
-const PNG = Uint8Array.from(
-  atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  ),
-  (char) => char.charCodeAt(0),
-);
+import { drawnText, pageContent } from './pdfFixtures';
+import { PNG } from './pngFixture';
 
 const SOURCE = [
   '# Report',
@@ -358,6 +352,7 @@ describe('exporters with diagram pictures', () => {
       .node.Resources()
       ?.lookupMaybe(PDFName.of('XObject'), PDFDict);
     expect(objects?.keys().length).toBe(1);
+    expect(drawnText(pageContent(pdf.getPages()[0]!))).toContain('[Image: Missing]');
   });
 
   it('PPTX draws Mermaid pictures and the drawing as native shapes', async () => {
@@ -378,8 +373,11 @@ describe('exporters with diagram pictures', () => {
     const all = slides.join('\n');
     expect(all).not.toContain('flowchart LR');
     expect(all).toContain('descr="Review flow"');
-    expect(all).toContain('Lead');
-    expect(all).toContain('Engineer');
+    const team = slides.find((slide) => slide.includes('Lead'))!;
+    expect(team).toContain('Engineer');
+    for (const name of ['shape-lead', 'shape-engineer', 'connector-block']) {
+      expect(team).toContain(`name="${name}"`);
+    }
   });
 });
 

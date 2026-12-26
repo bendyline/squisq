@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseMarkdown } from '../markdown/parse.js';
+import { stringifyMarkdown } from '../markdown/stringify.js';
+import { docToMarkdown } from '../doc/docToMarkdown.js';
 import { markdownToDoc } from '../doc/markdownToDoc.js';
 import { parseYamlSubset, replaceDataFence } from '../doc/structuredData.js';
 import type { MarkdownCodeBlock } from '../markdown/types.js';
@@ -52,6 +54,41 @@ describe('parseYamlSubset', () => {
   it('rejects nesting deeper than one level with a line-anchored error', () => {
     expect(() => parseYamlSubset('a:\n  b:\n    c: 1')).toThrow(/line 2/);
     expect(() => parseYamlSubset('a:\n  b: 1\n    c: 2')).toThrow(/line 3/);
+  });
+
+  it.each<[string, unknown]>([
+    [
+      '[[Q1, 1.2], [Q2, 1.4]]',
+      [
+        ['Q1', 1.2],
+        ['Q2', 1.4],
+      ],
+    ],
+    ['{lat: 47.6, lng: -122.3}', { lat: 47.6, lng: -122.3 }],
+    ['{"lat":47.6,"at":"9:30, daily"}', { lat: 47.6, at: '9:30, daily' }],
+    ['[{label: Seattle, at: [1, 2]}]', [{ label: 'Seattle', at: [1, 2] }]],
+    ["[Bob's, Al's]", ["Bob's", "Al's"]],
+    ['12 # city', 12],
+    ['[1, 2] # two', [1, 2]],
+    ['"a # b" # c', 'a # b'],
+    // Ordinary text that only looks like more.
+    ['Ticket #5', 'Ticket #5'],
+    ['3 #1 finishes', '3 #1 finishes'],
+    ['#ff0000', '#ff0000'],
+    ['[Draft] Plan', '[Draft] Plan'],
+    ['{[star]}', '{[star]}'],
+    ['Note: bring a coat', 'Note: bring a coat'],
+  ])('reads the inline value %s', (source, expected) => {
+    expect(parseYamlSubset(`a: ${source}`)).toEqual({ a: expected });
+    expect(parseYamlSubset(`a:\n  - ${source}`)).toEqual({ a: [expected] });
+    expect(parseYamlSubset(`a:\n  b: ${source}`)).toEqual({ a: { b: expected } });
+  });
+
+  it('rejects an inline value it cannot read, naming its line', () => {
+    for (const source of ['[1, 2', '[[1, 2], [3]', '{lat: 1', '{lat: 1, lng}']) {
+      expect(() => parseYamlSubset(`zoom: 1\na: ${source}`), source).toThrow(/^line 2: /);
+      expect(() => parseYamlSubset(`a:\n  - ${source}`), source).toThrow(/^line 2: /);
+    }
   });
 
   it('rejects mixing list items and mapping keys under one key', () => {
@@ -125,6 +162,16 @@ describe('replaceDataFence', () => {
     // Same length, other nodes untouched.
     expect(next).toHaveLength(contents.length);
     expect(next[0]).toBe(contents[0]);
+  });
+
+  it('writes a yaml data fence as JSON that reads back', () => {
+    const doc = toDoc('## Place {[map]}\n\n```yaml data\nzoom: 12\n```');
+    const next = replaceDataFence(doc.blocks[0].contents!, { zoom: 5, center: { lat: 47.6 } });
+    const reread = toDoc(
+      stringifyMarkdown(docToMarkdown({ ...doc, blocks: [{ ...doc.blocks[0], contents: next }] })),
+    );
+    expect(reread.diagnostics).toBeUndefined();
+    expect(reread.blocks[0].templateData).toEqual({ zoom: 5, center: { lat: 47.6 } });
   });
 
   it('does not mutate the input array or the original fence node', () => {
@@ -203,17 +250,6 @@ describe('deterministic conversion', () => {
 
   it('produces identical Docs for identical input', () => {
     expect(toDoc(md)).toEqual(toDoc(md));
-  });
-
-  it('omits captions.generatedAt unless a timestamp is supplied', () => {
-    const doc = toDoc(md);
-    expect(doc.captions).toBeDefined();
-    expect(doc.captions!.generatedAt).toBeUndefined();
-
-    const stamped = markdownToDoc(parseMarkdown(md), {
-      captionsGeneratedAt: '2026-06-10T00:00:00.000Z',
-    });
-    expect(stamped.captions!.generatedAt).toBe('2026-06-10T00:00:00.000Z');
   });
 });
 

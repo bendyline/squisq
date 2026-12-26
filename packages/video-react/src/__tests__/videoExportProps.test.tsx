@@ -9,18 +9,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, renderHook } from '@testing-library/react';
 import axe from 'axe-core';
+import { contrastRatio } from '@bendyline/squisq/schemas';
 import { VideoExportButton } from '../VideoExportButton';
 import { resolveVideoSaveActionLabel, VideoExportModal } from '../VideoExportModal';
 import { useVideoExport } from '../hooks/useVideoExport';
-import type { Doc } from '@bendyline/squisq/schemas';
+import { minimalDoc } from './videoExportFixtures';
 
-function minimalDoc(): Doc {
-  return {
-    articleId: 'export-test',
-    duration: 5,
-    blocks: [{ id: 'b1', startTime: 0, duration: 5, audioSegment: 0, layers: [] }],
-    audio: { segments: [] },
-  };
+function selectValue(container: HTMLElement, label: string): string {
+  return container.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!.value;
 }
 
 describe('VideoExportButton', () => {
@@ -34,6 +30,18 @@ describe('VideoExportButton', () => {
       <VideoExportButton doc={minimalDoc()} defaultConfig={{ quality: 'high', fps: 30 }} />,
     );
     expect(getByRole('button', { name: 'Export Video' })).toBeTruthy();
+  });
+
+  it('does not submit a form it is placed in', () => {
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const { getByRole } = render(
+      <form onSubmit={onSubmit}>
+        <VideoExportButton doc={minimalDoc()} />
+      </form>,
+    );
+    fireEvent.click(getByRole('button', { name: 'Export Video' }));
+    expect(getByRole('dialog', { name: 'Export Video' })).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('uses a GIF-specific default label when configured for GIF output', () => {
@@ -110,9 +118,44 @@ describe('VideoExportModal', () => {
 
   it('defaults MP4 export to 30fps', () => {
     const { container } = render(<VideoExportModal doc={minimalDoc()} onClose={() => {}} />);
-    expect((container.querySelector('[aria-label="Frame Rate"]') as HTMLSelectElement).value).toBe(
-      '30',
+    expect(selectValue(container, 'Frame Rate')).toBe('30');
+  });
+
+  it('shows a configured frame rate that is not one of the usual ones', () => {
+    const { container } = render(
+      <VideoExportModal doc={minimalDoc()} defaultConfig={{ fps: 25 }} onClose={() => {}} />,
     );
+    const rate = container.querySelector<HTMLSelectElement>('[aria-label="Frame Rate"]')!;
+    expect(rate.value).toBe('25');
+    expect(rate.selectedOptions[0].textContent).toBe('25 fps');
+
+    fireEvent.change(rate, { target: { value: '30' } });
+    expect(Array.from(rate.options, (option) => option.value)).toEqual(['10', '15', '24', '30']);
+  });
+
+  it.each(['light', 'dark'] as const)('keeps its small text readable in %s mode', (colorScheme) => {
+    const { container, getByRole, getByText } = render(
+      <VideoExportModal
+        doc={minimalDoc()}
+        colorScheme={colorScheme}
+        defaultConfig={{ outputFormat: 'gif', animationsEnabled: true }}
+        onClose={() => {}}
+      />,
+    );
+    const hex = (rgb: string) =>
+      `#${rgb
+        .match(/\d+/g)!
+        .map((part) => Number(part).toString(16).padStart(2, '0'))
+        .join('')}`;
+    const modal = container.querySelector<HTMLElement>('[data-squisq-video-export-modal]')!;
+    const muted = getByText(/Disabling motion/);
+    const primary = getByRole('button', { name: 'Export GIF' });
+    expect(
+      contrastRatio(hex(muted.style.color), hex(modal.style.background)),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(hex(primary.style.color), hex(primary.style.background)),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 
   it('seeds the initial selections from defaultConfig', () => {
@@ -130,28 +173,15 @@ describe('VideoExportModal', () => {
     );
     // No ffmpeg.wasm core configured: MP4 is the only format, so no picker.
     expect(container.querySelector('[aria-label="Format"]')).toBeNull();
-    expect((container.querySelector('[aria-label="Quality"]') as HTMLSelectElement).value).toBe(
-      'high',
-    );
-    expect((container.querySelector('[aria-label="Frame Rate"]') as HTMLSelectElement).value).toBe(
-      '30',
-    );
-    expect((container.querySelector('[aria-label="Orientation"]') as HTMLSelectElement).value).toBe(
-      'portrait',
-    );
-    expect((container.querySelector('[aria-label="Captions"]') as HTMLSelectElement).value).toBe(
-      'standard',
-    );
-    expect(
-      (container.querySelector('[aria-label="Animations and transitions"]') as HTMLSelectElement)
-        .value,
-    ).toBe('enabled');
+    expect(selectValue(container, 'Quality')).toBe('high');
+    expect(selectValue(container, 'Frame Rate')).toBe('30');
+    expect(selectValue(container, 'Orientation')).toBe('portrait');
+    expect(selectValue(container, 'Captions')).toBe('standard');
+    expect(selectValue(container, 'Animations and transitions')).toBe('enabled');
     expect(
       (container.querySelector('[aria-label="Include audio"]') as HTMLInputElement).checked,
     ).toBe(true);
-    expect((container.querySelector('[aria-label="Preset"]') as HTMLSelectElement).value).toBe(
-      'custom',
-    );
+    expect(selectValue(container, 'Preset')).toBe('custom');
     expect(container.textContent).toContain('Include audio');
     expect(container.textContent).not.toContain('Best effort');
   });
@@ -180,16 +210,9 @@ describe('VideoExportModal', () => {
     );
 
     expect(getByRole('heading', { name: 'Export Animated GIF' })).toBeTruthy();
-    expect((container.querySelector('[aria-label="Frame Rate"]') as HTMLSelectElement).value).toBe(
-      '10',
-    );
-    expect(
-      (container.querySelector('[aria-label="Animations and transitions"]') as HTMLSelectElement)
-        .value,
-    ).toBe('disabled');
-    expect((container.querySelector('[aria-label="Captions"]') as HTMLSelectElement).value).toBe(
-      'standard',
-    );
+    expect(selectValue(container, 'Frame Rate')).toBe('10');
+    expect(selectValue(container, 'Animations and transitions')).toBe('disabled');
+    expect(selectValue(container, 'Captions')).toBe('standard');
     expect(container.textContent).toContain('Landscape (960 × 540)');
     expect(getByRole('button', { name: 'Export GIF' })).toBeTruthy();
   });
@@ -225,31 +248,17 @@ describe('VideoExportModal', () => {
       target: { value: 'gif' },
     });
 
-    expect((container.querySelector('[aria-label="Frame Rate"]') as HTMLSelectElement).value).toBe(
-      '10',
-    );
-    expect(
-      (container.querySelector('[aria-label="Animations and transitions"]') as HTMLSelectElement)
-        .value,
-    ).toBe('disabled');
-    expect((container.querySelector('[aria-label="Captions"]') as HTMLSelectElement).value).toBe(
-      'standard',
-    );
+    expect(selectValue(container, 'Frame Rate')).toBe('10');
+    expect(selectValue(container, 'Animations and transitions')).toBe('disabled');
+    expect(selectValue(container, 'Captions')).toBe('standard');
 
     fireEvent.change(format, {
       target: { value: 'mp4' },
     });
 
-    expect((container.querySelector('[aria-label="Frame Rate"]') as HTMLSelectElement).value).toBe(
-      '30',
-    );
-    expect(
-      (container.querySelector('[aria-label="Animations and transitions"]') as HTMLSelectElement)
-        .value,
-    ).toBe('enabled');
-    expect((container.querySelector('[aria-label="Captions"]') as HTMLSelectElement).value).toBe(
-      'off',
-    );
+    expect(selectValue(container, 'Frame Rate')).toBe('30');
+    expect(selectValue(container, 'Animations and transitions')).toBe('enabled');
+    expect(selectValue(container, 'Captions')).toBe('off');
   });
 
   it('preserves an explicit captions-off override for GIF export', () => {
@@ -261,9 +270,7 @@ describe('VideoExportModal', () => {
       />,
     );
 
-    expect((container.querySelector('[aria-label="Captions"]') as HTMLSelectElement).value).toBe(
-      'off',
-    );
+    expect(selectValue(container, 'Captions')).toBe('off');
   });
 
   it('applies dark colors to the modal surface and native controls', () => {

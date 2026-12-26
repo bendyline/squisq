@@ -103,8 +103,7 @@ describe('what a model is asked', () => {
     // The storyboard is steered to every drawing, not only the first four.
     for (const shape of ['pyramid', 'funnel', 'hub', 'venn', 'matrix', 'stats', 'cycle', 'layers'])
       expect(storyboard.split(`"${shape}"`).length - 1, shape).toBeGreaterThanOrEqual(2);
-    // The point count no longer contradicts the layouts that take four.
-    expect(slide).not.toContain('Points are 0–3 short');
+    // The point count must not contradict the layouts that take four.
     expect(slide).toContain(`never more than ${PRESENTATION_LIMITS.points}`);
     expect(slide).toContain('exactly 4 points placed on two axes');
     expect(slide).toContain('add "xAxis" and "yAxis"');
@@ -255,6 +254,7 @@ describe('reading a model’s slide', () => {
     const refused = (value: Record<string, unknown> | string, index = matrix) =>
       readPresentationSlideReply(typeof value === 'string' ? value : reply(value), plan, index);
     expect(refused('Sure! Here is the slide.').problem).toBe('the reply is not a JSON object');
+    expect(refused('["People in two shifts"]').problem).toBe('the reply is not a JSON object');
     expect(refused({ cards: 'a', headline: 'h', points: [] }).problem).toBe(
       'the reply has a field that was not asked for, "cards"',
     );
@@ -436,13 +436,54 @@ describe('reading a model’s slide', () => {
     expect(bare.problem).toContain('"Guided setup shipped" states no figure');
   });
 
+  it('keeps the verb of a change, so it is not shown as a level', () => {
+    const changes = planOf(
+      '# Review\n\n## The quarter in numbers\n\nChurn fell by 30%. Support costs dropped 12% after the move. Weekly sign-ups rose by about 45%. Refunds shrank by 8%.',
+    );
+    const read = readPresentationSlideReply(
+      reply({
+        layout: 'stats',
+        headline: 'The quarter in numbers',
+        points: [
+          'Churn fell by 30%',
+          'Support costs dropped 12% after the move',
+          'Weekly sign-ups rose by about 45%',
+          '8%: Refunds shrank by',
+        ],
+      }),
+      changes,
+      slideAbout(changes, 'Churn fell'),
+    );
+    expect(read.beat?.points).toEqual([
+      '30%: Churn fell',
+      '12%: Support costs dropped after the move',
+      '45%: Weekly sign-ups rose',
+      '8%: Refunds shrank',
+    ]);
+  });
+
+  it.each([
+    ['thinking aloud first', (json: string) => `<think>{a list?}</think>${json}`],
+    ['a sentence after', (json: string) => `${json}\n\nHope this helps!`],
+    [
+      'a fence and a sentence before',
+      (json: string) => `Here it is:\n\n\`\`\`json\n${json}\n\`\`\``,
+    ],
+  ])('reads a reply with %s', (_name, wrap) => {
+    const slide = reply({
+      layout: 'matrix',
+      headline: 'Sort tasks by effort and impact',
+      points: quadrants,
+    });
+    expect(readPresentationSlideReply(wrap(slide), plan, matrix)).toEqual(
+      readPresentationSlideReply(slide, plan, matrix),
+    );
+    const board = JSON.stringify({ layouts: ['matrix'] });
+    expect(readPresentationStoryboardReply(wrap(board), plan, [matrix]).get(matrix)).toBe('matrix');
+  });
+
   it('names a matrix’s axes from its own points and puts each in its panel', () => {
-    const points = [
-      'Quick wins: little effort, high impact',
-      'Big bets: a lot of effort, high impact',
-      'Fill-ins: little effort, low impact',
-      'Time sinks: a lot of effort, low impact',
-    ];
+    const points = quadrants;
     const read = readPresentationSlideReply(
       reply({ layout: 'matrix', headline: 'Sort tasks by effort and impact', points }),
       plan,
@@ -508,6 +549,23 @@ describe('reading a model’s slide', () => {
       slideAbout(story, 'founded in 2016'),
     );
     expect(mixed.beat?.points[0]).toBe('Opened a second office in Berlin in 2022.');
+  });
+
+  it('leaves quantities that could be years where they are', () => {
+    const plant = planOf(
+      '# Harbor\n\n## The plant\n\nThe plant employs 1200 people. Its water arrives in 1800 homes along the river. Power reaches 2050 streetlights.',
+    );
+    const points = [
+      'The plant employs 1200 people',
+      'Its water arrives in 1800 homes',
+      'Power reaches 2050 streetlights',
+    ];
+    const read = readPresentationSlideReply(
+      reply({ layout: 'list', headline: 'What the plant supports', points }),
+      plant,
+      slideAbout(plant, 'employs 1200'),
+    );
+    expect(read.beat).toMatchObject({ layout: 'list', points });
   });
 
   it('draws two things and what they share as a Venn diagram when the passage says they share it', () => {
@@ -780,7 +838,7 @@ describe('a hub’s centre and a matrix’s axes', () => {
     expect(presentationLayoutNeeds('statement')).toBeUndefined();
     // Every layout that can refuse a slide says what it needs.
     for (const layout of PRESENTATION_LAYOUTS)
-      if (presentationLayoutProblem(layout, 'x'.repeat(70), [], '') && layout !== 'definition')
+      if (presentationLayoutProblem(layout, 'x'.repeat(70), [], ''))
         expect(presentationLayoutNeeds(layout), layout).toBeTruthy();
   });
 });
@@ -821,7 +879,7 @@ describe('a slide that summarizes a long passage', () => {
     const plan = keyPoints();
     const index = slideAbout(plan, 'What helped instead');
     expect(presentationSlideSummarizes(plan, index)).toBe(true);
-    // A slide that follows the text is a few sentences: it is condensed, as before.
+    // A slide that follows the text is a few sentences: it is condensed, not summarized.
     const following = planOf(LONG);
     expect(following.beats.length).toBeGreaterThan(plan.beats.length);
     for (const at of following.beats.keys())
@@ -842,7 +900,7 @@ describe('a slide that summarizes a long passage', () => {
       headline: plan.beats[index]!.headline,
     });
     expect(presentationSlidePrompt()).toContain('When "summarize" is true');
-    // A short passage is asked about as it always was.
+    // A short passage is sent with its current points.
     const following = planOf(LONG);
     const short = JSON.parse(presentationSlideRequest(following, 1)) as Record<string, unknown>;
     expect(short.summarize).toBeUndefined();

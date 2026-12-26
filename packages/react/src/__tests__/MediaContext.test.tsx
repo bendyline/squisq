@@ -32,6 +32,11 @@ describe('useMediaUrl', () => {
       </MediaContext.Provider>,
     );
     expect(screen.getByTestId('url').textContent).toBe('');
+    await act(async () => {
+      first.resolve('blob:first');
+      await first.promise;
+    });
+    expect(screen.getByTestId('url').textContent).toBe('blob:first');
 
     rerender(
       <MediaContext.Provider value={provider}>
@@ -41,8 +46,6 @@ describe('useMediaUrl', () => {
     expect(screen.getByTestId('url').textContent).toBe('');
 
     await act(async () => {
-      first.resolve('blob:first');
-      await first.promise;
       second.reject(new Error('missing'));
       await second.promise.catch(() => undefined);
     });

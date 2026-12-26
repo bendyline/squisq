@@ -63,8 +63,9 @@ document (`images/harbor.svg`) into a URL — `resolveUrl(path)` — and use `li
 `removeMedia`, and `dispose` to manage assets.
 
 `createMediaProviderFromContainer(container)` builds one over any container: it reads the bytes,
-serves them as cached `blob:` URLs, and revokes them on `dispose()`. Give it to the React
-components through `MediaContext`:
+serves them as cached `blob:` URLs, and revokes them on `dispose()`. A path may also be written
+percent-encoded (`my%20photo.png`) or with a query or fragment (`clip.mp4#t=2`). Give it to the
+React components through `MediaContext`:
 
 ```tsx
 import { useEffect, useMemo } from 'react';
@@ -178,6 +179,13 @@ else. When your live document is in an editor buffer rather than the container, 
 `content` — otherwise the safety snapshot captures the stale bytes in the container, or finds no
 document at all and the revert declines. Pass `snapshotCurrent: false` only when you have already
 saved the current state yourself.
+
+**One container, several documents.** Give the manager (or a call) a `basename` to work on one of
+them: `new DocumentVersionManager(workspace, { basename: 'notes' })` saves and replaces `notes.md`,
+whatever the primary document is. The result's `documentPath` names the file that was replaced. If
+the container holds no such file and you keep the live text yourself (you passed `content` or
+`snapshotCurrent: false`), nothing is written and there is no `documentPath`: read the snapshot
+with `readVersion` and apply it to your own copy.
 
 The editor wires this up for you: pass `allowVersioning` and a `workspaceContainer` to
 `EditorShell` and it snapshots on idle and shows a version-history panel.

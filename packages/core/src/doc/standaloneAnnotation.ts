@@ -28,6 +28,8 @@ export interface ParsedAnnotation {
   template?: string;
   /** Remaining `key=value` tokens, unquoted/unescaped. */
   params: Record<string, string>;
+  /** Later words that are not `key=value`, as written. They have no effect. */
+  ignoredWords?: string[];
 }
 
 /**
@@ -42,11 +44,13 @@ export function parseAnnotationInner(inner: string): ParsedAnnotation {
   const template = firstIsParam || tokens.length === 0 ? undefined : tokens[0];
   const startIdx = firstIsParam ? 0 : 1;
   const params: Record<string, string> = {};
+  const ignoredWords: string[] = [];
   for (let i = startIdx; i < tokens.length; i++) {
     const kv = splitKeyValueToken(tokens[i]);
     if (kv) params[kv.key] = kv.value;
+    else ignoredWords.push(tokens[i]);
   }
-  return { template, params };
+  return { template, params, ...(ignoredWords.length > 0 ? { ignoredWords } : {}) };
 }
 
 /**

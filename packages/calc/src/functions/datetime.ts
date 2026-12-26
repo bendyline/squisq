@@ -9,14 +9,47 @@ import {
   serialFromDate,
   serialFromDateParts,
   timePartsFromSerial,
+  weekdayFromSerial,
 } from '../dates.js';
+import type { Expr } from '../ast.js';
 import { NUM_ERROR, isCalcError } from '../errors.js';
-import type { CalcFunctionDef } from '../evaluate.js';
-import { argNumber, isMissing } from './helpers.js';
+import type { CalcFunctionDef, EvalContext } from '../evaluate.js';
+import type { CalcErrorValue } from '../types.js';
+import { argNumber } from './helpers.js';
 
-type Def = CalcFunctionDef;
+const timePart = (part: 'hour' | 'minute' | 'second'): CalcFunctionDef => ({
+  minArgs: 1,
+  maxArgs: 1,
+  fn: (args, ctx) => {
+    const serial = argNumber(args[0]!, ctx);
+    if (isCalcError(serial)) return serial;
+    return serial < 0 ? NUM_ERROR : timePartsFromSerial(serial)[part];
+  },
+});
 
-export const dateFunctions: Record<string, Def> = {
+/** EDATE and EOMONTH: a day in the month `months` away from a date. */
+function shiftMonths(
+  args: Expr[],
+  ctx: EvalContext,
+  pickDay: (day: number, lastDay: number) => number,
+): number | CalcErrorValue {
+  const serial = argNumber(args[0]!, ctx);
+  if (isCalcError(serial)) return serial;
+  const months = argNumber(args[1]!, ctx);
+  if (isCalcError(months)) return months;
+  // Unlike the other date functions, these drop the time without rounding it.
+  const parts = datePartsFromSerial(Math.floor(serial), ctx.date1904);
+  if (!parts) return NUM_ERROR;
+  const total = parts.month - 1 + Math.trunc(months);
+  const year = parts.year + Math.floor(total / 12);
+  const month = ((total % 12) + 12) % 12;
+  if (year < 1900) return NUM_ERROR;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const day = pickDay(parts.day, lastDay);
+  return serialFromDateParts(year, month + 1, day, ctx.date1904) ?? NUM_ERROR;
+}
+
+export const dateFunctions: Record<string, CalcFunctionDef> = {
   DATE: {
     minArgs: 3,
     maxArgs: 3,
@@ -83,43 +116,18 @@ export const dateFunctions: Record<string, Def> = {
       return parts ? parts.day : NUM_ERROR;
     },
   },
-  HOUR: {
-    minArgs: 1,
-    maxArgs: 1,
-    fn: (args, ctx) => {
-      const serial = argNumber(args[0]!, ctx);
-      if (isCalcError(serial)) return serial;
-      return timePartsFromSerial(serial).hour;
-    },
-  },
-  MINUTE: {
-    minArgs: 1,
-    maxArgs: 1,
-    fn: (args, ctx) => {
-      const serial = argNumber(args[0]!, ctx);
-      if (isCalcError(serial)) return serial;
-      return timePartsFromSerial(serial).minute;
-    },
-  },
-  SECOND: {
-    minArgs: 1,
-    maxArgs: 1,
-    fn: (args, ctx) => {
-      const serial = argNumber(args[0]!, ctx);
-      if (isCalcError(serial)) return serial;
-      return timePartsFromSerial(serial).second;
-    },
-  },
+  HOUR: timePart('hour'),
+  MINUTE: timePart('minute'),
+  SECOND: timePart('second'),
   WEEKDAY: {
     minArgs: 1,
     maxArgs: 2,
     fn: (args, ctx) => {
       const serial = argNumber(args[0]!, ctx);
       if (isCalcError(serial)) return serial;
-      const parts = datePartsFromSerial(serial, ctx.date1904);
-      if (!parts) return NUM_ERROR;
-      const sunday0 = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
-      const mode = isMissing(args[1]) ? 1 : argNumber(args[1]!, ctx);
+      if (!datePartsFromSerial(serial, ctx.date1904)) return NUM_ERROR;
+      const sunday0 = weekdayFromSerial(serial, ctx.date1904);
+      const mode = args[1] ? argNumber(args[1], ctx) : 1;
       if (isCalcError(mode)) return mode;
       switch (Math.trunc(mode)) {
         case 1:
@@ -148,43 +156,12 @@ export const dateFunctions: Record<string, Def> = {
   EDATE: {
     minArgs: 2,
     maxArgs: 2,
-    fn: (args, ctx) => {
-      const serial = argNumber(args[0]!, ctx);
-      if (isCalcError(serial)) return serial;
-      const months = argNumber(args[1]!, ctx);
-      if (isCalcError(months)) return months;
-      const parts = datePartsFromSerial(serial, ctx.date1904);
-      if (!parts) return NUM_ERROR;
-      const total = parts.month - 1 + Math.trunc(months);
-      const year = parts.year + Math.floor(total / 12);
-      const month = ((total % 12) + 12) % 12;
-      const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-      const result = serialFromDateParts(
-        year,
-        month + 1,
-        Math.min(parts.day, lastDay),
-        ctx.date1904,
-      );
-      return result === null ? NUM_ERROR : result;
-    },
+    fn: (args, ctx) => shiftMonths(args, ctx, Math.min),
   },
   EOMONTH: {
     minArgs: 2,
     maxArgs: 2,
-    fn: (args, ctx) => {
-      const serial = argNumber(args[0]!, ctx);
-      if (isCalcError(serial)) return serial;
-      const months = argNumber(args[1]!, ctx);
-      if (isCalcError(months)) return months;
-      const parts = datePartsFromSerial(serial, ctx.date1904);
-      if (!parts) return NUM_ERROR;
-      const total = parts.month - 1 + Math.trunc(months);
-      const year = parts.year + Math.floor(total / 12);
-      const month = ((total % 12) + 12) % 12;
-      const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-      const result = serialFromDateParts(year, month + 1, lastDay, ctx.date1904);
-      return result === null ? NUM_ERROR : result;
-    },
+    fn: (args, ctx) => shiftMonths(args, ctx, (_day, lastDay) => lastDay),
   },
   DAYS: {
     minArgs: 2,

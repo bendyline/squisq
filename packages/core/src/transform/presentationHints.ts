@@ -560,7 +560,6 @@ export function withPresentationDensity(
     if (slide.passage === undefined) return slide;
     if (slide.length === density) {
       const { length: _length, ...rest } = slide;
-      void _length;
       return rest;
     }
     return slide.length ? slide : { ...slide, length: hints.density };

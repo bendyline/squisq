@@ -34,6 +34,9 @@ describe('evaluateWhen', () => {
     expect(isSafeConditionRegex('^(a|aa)+$')).toBe(false);
     expect(isSafeConditionRegex('(a)\\1')).toBe(false);
     expect(isSafeConditionRegex('^Al')).toBe(true);
+    expect(isSafeConditionRegex('^(?:abc)+$')).toBe(true);
+    expect(isSafeConditionRegex('^(?:ab?)+$')).toBe(false);
+    expect(isSafeConditionRegex('^(?:(?:a){2})+$')).toBe(false);
     expect(
       evaluateWhen(
         { field: 'user.name', matches: '^(a+)+$' },

@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Editor } from '@tiptap/react';
@@ -8,6 +7,7 @@ import { markdownToTiptap } from '../../tiptapBridge';
 import { SceneBlockWidget } from '../SceneBlockWidget';
 import { getHeadingKey } from '../SceneBlockExtension';
 import { nodeAtOrNull } from '../nodeAtOrNull';
+import '../../__tests__/resizeObserverStub';
 
 /**
  * A scene widget outlives its heading by a tick: ProseMirror destroys the
@@ -27,13 +27,6 @@ const DOC = [
   '',
   '### Box {[rect x=10 y=10 w=20 h=20]}',
 ].join('\n');
-
-// The canvas measures its host; jsdom has no ResizeObserver.
-globalThis.ResizeObserver ??= class {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-};
 
 let editor: Editor | null = null;
 afterEach(() => {

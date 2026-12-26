@@ -3,11 +3,8 @@ import { waitForAppReady } from './appReady';
 
 /**
  * E2E for the codeContext feature: host-supplied markdown sections rendered
- * as Monaco view zones in the code surface. This is the test that retires
- * the zone-interactivity risk (z-index over .view-lines) against REAL
- * Monaco — strips must be clickable, expansion must grow the zone, links
- * must be intercepted without navigation, and streaming/re-anchoring prop
- * updates must reconcile live.
+ * as Monaco view zones in the code surface. Only real Monaco shows whether the
+ * zones sit above .view-lines (z-index) and so can be clicked at all.
  */
 
 async function openDemo(page: Page) {
@@ -59,6 +56,7 @@ test.describe('codeContext view zones', () => {
     const zone = page.locator('[data-section-id="loadProfile@4"]');
     await zone.locator('.squisq-ccx-strip').click();
     await zone.locator('a[href="#L9"]').click();
+    await expect(page.locator('.line-numbers.active-line-number')).toHaveText('9');
     await expect(page.getByTestId('link-log')).not.toContainText('#L9');
   });
 

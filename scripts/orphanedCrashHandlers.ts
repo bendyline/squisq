@@ -126,15 +126,13 @@ export function createOrphanedCrashHandlerSweeper(
 }
 
 /**
- * Sweeps for orphaned crash handlers every `intervalMs` until the returned
+ * Sweeps for orphaned crash handlers every 15 seconds until the returned
  * function is called. Windows only: elsewhere it does nothing.
  */
-export function watchOrphanedCrashHandlers(
-  options: OrphanedCrashHandlerSweepOptions & { intervalMs?: number } = {},
-): () => void {
-  if (process.platform !== 'win32' && options.listProcesses === undefined) return () => {};
-  const sweeper = createOrphanedCrashHandlerSweeper(options);
-  const timer = setInterval(() => void sweeper.sweep(), options.intervalMs ?? 15_000);
+export function watchOrphanedCrashHandlers(): () => void {
+  if (process.platform !== 'win32') return () => {};
+  const sweeper = createOrphanedCrashHandlerSweeper();
+  const timer = setInterval(() => void sweeper.sweep(), 15_000);
   timer.unref();
   return () => clearInterval(timer);
 }

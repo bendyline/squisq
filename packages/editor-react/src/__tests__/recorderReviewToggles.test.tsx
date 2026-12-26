@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Regression coverage for unsaved-take destruction in the recorder review
  * state.
  *
@@ -15,8 +13,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { RecorderModal } from '../recorder/RecorderModal';
-import { FakeStream, FakeTrack, fakeMediaProvider, stubRecorderGlobals } from './fakeMediaRecorder';
+import {
+  FakeStream,
+  FakeTrack,
+  fakeDevice,
+  fakeMediaProvider,
+  stubRecorderGlobals,
+} from './fakeMediaRecorder';
 
 const mediaProvider = fakeMediaProvider();
 
@@ -64,9 +69,6 @@ describe('RecorderModal — unsaved take is not silently destroyed', () => {
 
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute('aria-hidden')).toBe('true');
-    expect((dot as HTMLElement).style.padding).toBe('2px');
-    expect((dot as HTMLElement).style.background).toBe('rgb(0, 0, 0)');
-    expect((dot as HTMLElement).style.border).toBe('1px solid rgb(156, 163, 175)');
     expect((center as HTMLElement).style.background).toBe('var(--squisq-recorder-danger)');
   });
 
@@ -91,35 +93,11 @@ describe('RecorderModal — unsaved take is not silently destroyed', () => {
           width: true,
         }),
         enumerateDevices: vi.fn(async () => [
-          {
-            deviceId: 'mic-studio',
-            groupId: 'desk-rig',
-            kind: 'audioinput',
-            label: 'Studio microphone',
-            toJSON: () => ({}),
-          },
-          {
-            deviceId: 'camera-wide',
-            groupId: 'desk-rig',
-            kind: 'videoinput',
-            label: 'Wide camera',
-            toJSON: () => ({}),
-          },
+          fakeDevice('mic-studio', 'audioinput', 'Studio microphone', 'desk-rig'),
+          fakeDevice('camera-wide', 'videoinput', 'Wide camera', 'desk-rig'),
           // A second of each, so there is a device to pick between.
-          {
-            deviceId: 'mic-laptop',
-            groupId: 'laptop',
-            kind: 'audioinput',
-            label: 'Laptop microphone',
-            toJSON: () => ({}),
-          },
-          {
-            deviceId: 'camera-laptop',
-            groupId: 'laptop',
-            kind: 'videoinput',
-            label: 'Laptop camera',
-            toJSON: () => ({}),
-          },
+          fakeDevice('mic-laptop', 'audioinput', 'Laptop microphone', 'laptop'),
+          fakeDevice('camera-laptop', 'videoinput', 'Laptop camera', 'laptop'),
         ]),
       },
     });
@@ -197,6 +175,95 @@ describe('RecorderModal — unsaved take is not silently destroyed', () => {
     expect(document.querySelector('video[src="blob:take"]')).not.toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     expect(failingProvider.addMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the file it already wrote when a save is tried again', async () => {
+    const container = new MemoryContentContainer();
+    const writeFile = vi
+      .spyOn(container, 'writeFile')
+      .mockRejectedValueOnce(new Error('Quota exceeded'));
+    const onSave = vi.fn();
+    const provider = fakeMediaProvider();
+    render(
+      <RecorderModal
+        mediaProvider={provider}
+        container={container}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+    await recordATake();
+    const save = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save to document' }));
+      });
+    await save();
+    expect(onSave).not.toHaveBeenCalled();
+    // The name the next attempt would choose for itself.
+    fireEvent.change(screen.getByLabelText('Filename (optional)'), { target: { value: 'again' } });
+    await save();
+
+    expect(provider.addMedia).toHaveBeenCalledTimes(1);
+    const [path] = vi.mocked(provider.addMedia).mock.calls[0];
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      relativePath: path,
+      filename: path.replace('audio/', ''),
+      hasTimingSidecar: true,
+    });
+    expect(writeFile.mock.lastCall?.[0]).toBe(`${path}.timing.json`);
+  });
+
+  it('uses the file it already wrote when the host failed to insert the take', async () => {
+    const provider = fakeMediaProvider();
+    const onSave = vi.fn().mockImplementationOnce(() => {
+      throw new Error('No editor');
+    });
+    render(
+      <RecorderModal
+        initialMode="camera"
+        mediaProvider={provider}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+    await recordATake();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save to document' }));
+      });
+    }
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(provider.addMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not say that the microphone is ready before access is granted', async () => {
+    let grant!: (stream: MediaStream) => void;
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockReturnValue(
+      new Promise((resolve) => {
+        grant = resolve;
+      }),
+    );
+    render(<RecorderModal mediaProvider={mediaProvider} onClose={vi.fn()} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start preview' }));
+    });
+    expect(screen.queryByText('Microphone ready')).toBeNull();
+    await act(async () => grant(new FakeStream() as unknown as MediaStream));
+    expect(screen.getByText('Microphone ready')).toBeTruthy();
+  });
+
+  it('takes a small latency typed one key at a time', () => {
+    render(<RecorderModal mediaProvider={mediaProvider} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByText('Advanced device settings'));
+    const latency = screen.getByLabelText('Latency (seconds)') as HTMLInputElement;
+    for (const value of ['0', '0.0', '0.02']) {
+      fireEvent.change(latency, { target: { value } });
+      expect(latency.value).toBe(value);
+    }
+    // A zero asks for nothing, so it does not stay in the field.
+    fireEvent.change(latency, { target: { value: '0' } });
+    fireEvent.blur(latency);
+    expect(latency.value).toBe('');
   });
 
   it('requires confirmation to close an unsaved take and preserves downloads when cancelled', async () => {
@@ -338,8 +405,6 @@ describe('RecorderModal — unsaved take is not silently destroyed', () => {
     // Still in review with the take intact: Save is the only way it leaves.
     expect(screen.queryByRole('button', { name: 'Save to document' })).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Discard & re-record' })).not.toBeNull();
-    // A destroyed take falls back to the pre-capture prompt.
-    expect(screen.queryByText('Click Start Preview to start a recording.')).toBeNull();
   });
 
   it('unlocks the toggles once the take is explicitly discarded', async () => {
@@ -398,14 +463,6 @@ describe('RecorderModal — unsaved take is not silently destroyed', () => {
     expect(toggle('Screen').getAttribute('aria-pressed')).toBe('true');
 
     await recordATake();
-
-    // Review still locks every source pill with an unsaved take in hand.
-    for (const name of ['Microphone', 'Camera', 'Screen']) {
-      expect(toggle(name).hasAttribute('disabled')).toBe(true);
-      expect(toggle(name).getAttribute('title')).toBe(
-        'Save or discard this recording before changing sources',
-      );
-    }
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save to document' }));

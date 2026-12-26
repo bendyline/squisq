@@ -164,5 +164,3 @@ export function CodeSnippetWidget({
     </div>
   );
 }
-
-export default CodeSnippetWidget;

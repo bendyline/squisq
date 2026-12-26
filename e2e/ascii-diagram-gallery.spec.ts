@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 import { DIAGRAM_GALLERY_HEADINGS } from '../packages/site/src/diagramGallerySample';
 
 /**
@@ -13,10 +13,7 @@ import { DIAGRAM_GALLERY_HEADINGS } from '../packages/site/src/diagramGallerySam
  */
 
 async function loadGallery(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('diagram-gallery');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'diagram-gallery');
   // All nine canvases mount.
   await expect(page.locator('.squisq-ascii-diagram-widget-host')).toHaveCount(
     DIAGRAM_GALLERY_HEADINGS.length,

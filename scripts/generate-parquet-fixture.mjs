@@ -1,9 +1,8 @@
 /**
  * Generates `data-sample.parquet`, the checked-in fixture for the parquet
- * data-reader tests. Kept beside the fixture so it is reproducible and the
- * binary reviewable: re-run with
+ * data-reader tests, so the binary is reproducible and reviewable. Run
  *
- *   node packages/formats/src/__tests__/fixtures/generate-parquet-fixture.mjs
+ *   node scripts/generate-parquet-fixture.mjs
  *
  * Deliberately tiny (6 rows, 4 mixed-type columns, one null) — the reader
  * tests assert headers, typed values stringified, totalRows from metadata,

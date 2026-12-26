@@ -2,12 +2,7 @@
  *
  * A qualifying code fence is hidden behind its interactive outline widget
  * (TreeOutlineWidget). The raw art is always editable in the Source / Raw
- * view; there is no on-canvas source toggle.
- *
- * Colors use the editor-shell CSS custom properties (`--squisq-bg`,
- * `--squisq-input-bg`, `--squisq-border`, `--squisq-text`,
- * `--squisq-text-muted`) which the shell flips for `[data-theme='dark']`,
- * so the outline follows the editor's light/dark mode. */
+ * view; there is no on-canvas source toggle. */
 
 .squisq-wysiwyg-editor pre.squisq-tree-fence-hidden {
   display: none;
@@ -102,7 +97,7 @@
   bottom: -1px;
 }
 .squisq-tree-item--drop-child > .squisq-tree-row {
-  background: rgba(99, 102, 241, 0.12);
+  background: color-mix(in srgb, var(--squisq-accent) 12%, transparent);
   box-shadow: inset 0 0 0 1px var(--squisq-accent);
 }
 

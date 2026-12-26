@@ -5,15 +5,6 @@
  * video with a gradient background. Contains all playback controls: restart,
  * play/pause, time display, progress bar with block markers, segment indicator,
  * and caption toggle.
- *
- * This is the original control layout extracted from DocPlayer. It's used
- * for the 'overlay' controls layout mode (Flow mode, landscape default).
- *
- * Related Files:
- * - DocPlayer.tsx -- Parent component
- * - DocProgressBar.tsx -- Progress bar sub-component
- * - PlayPauseIcon.tsx -- Shared play/pause glyph, with the loading ring
- * - types.ts -- Shared type definitions
  */
 
 import type { ReactNode } from 'react';
@@ -72,8 +63,8 @@ export function DocControlsOverlay({
         zIndex: 100,
       }}
     >
-      {/* Restart button */}
       <button
+        type="button"
         onClick={actions.restart}
         style={{
           background: 'none',
@@ -93,8 +84,8 @@ export function DocControlsOverlay({
         </svg>
       </button>
 
-      {/* Play/Pause button */}
       <button
+        type="button"
         onClick={actions.toggle}
         style={{
           background: 'rgba(255,255,255,0.2)',
@@ -117,7 +108,6 @@ export function DocControlsOverlay({
         <PlayPauseIcon isPlaying={state.isPlaying} isBuffering={state.isBuffering} size={20} />
       </button>
 
-      {/* Time display */}
       <span style={{ color: 'white', fontSize: '12px', minWidth: '80px', fontFamily: 'monospace' }}>
         {formatTime(state.currentTime)} / {formatTime(state.totalDuration)}
       </span>
@@ -133,7 +123,6 @@ export function DocControlsOverlay({
         />
       </div>
 
-      {/* Segment indicator */}
       <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', whiteSpace: 'nowrap' }}>
         {state.currentBlockIndex + 1}/{state.totalBlocks}
       </span>
@@ -141,6 +130,7 @@ export function DocControlsOverlay({
       {/* Caption mode cycle button: off → standard → social → off */}
       {state.hasCaptions && (
         <button
+          type="button"
           onClick={() => actions.cycleCaptionMode()}
           style={{
             background: state.captionMode !== 'off' ? 'rgba(255,255,255,0.2)' : 'none',
@@ -174,9 +164,9 @@ export function DocControlsOverlay({
         </button>
       )}
 
-      {/* Fullscreen toggle button */}
       {actions.toggleFullscreen && (
         <button
+          type="button"
           onClick={actions.toggleFullscreen}
           style={{
             background: state.isFullscreen ? 'rgba(255,255,255,0.2)' : 'none',

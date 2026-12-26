@@ -15,7 +15,7 @@ export class GridIndex {
   private readonly cells = new Map<number, number[]>();
   private readonly cellSize: number;
   private readonly boxes: readonly Box[];
-  private stamp: Uint32Array;
+  private readonly stamp: Uint32Array;
   private round = 0;
 
   constructor(boxes: readonly Box[], cellSize: number) {
@@ -37,10 +37,7 @@ export class GridIndex {
 
   /** Indices of every box overlapping the rectangle, in ascending order. */
   query(x0: number, y0: number, x1: number, y1: number): number[] {
-    if (++this.round === 0xffffffff) {
-      this.stamp = new Uint32Array(this.boxes.length);
-      this.round = 1;
-    }
+    this.round++;
     const out: number[] = [];
     const [c0, r0, c1, r1] = this.span(x0, y0, x1, y1);
     for (let r = r0; r <= r1; r++) {

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
-import type {
-  MarkdownDocument,
-  MarkdownInlineIcon,
-  MarkdownInlineNode,
+import {
+  parseMarkdown,
+  type MarkdownDocument,
+  type MarkdownInlineIcon,
+  type MarkdownInlineNode,
 } from '@bendyline/squisq/markdown';
 import type { Doc } from '@bendyline/squisq/schemas';
 import { iconMarker } from '@bendyline/squisq/icon-marker';
@@ -13,6 +14,7 @@ import { markdownDocToDocx } from '../docx/export.js';
 import { markdownDocToPdf } from '../pdf/export.js';
 import { docToPptx, markdownDocToPptx } from '../pptx/export.js';
 import { markdownDocToEpub } from '../epub/export.js';
+import { drawnText, pageContent } from './pdfFixtures';
 
 const ICONS: MarkdownInlineNode[] = [
   { type: 'text', value: 'GitHub ' },
@@ -102,6 +104,37 @@ describe('portable inline Font Awesome exports', () => {
     expect(objects).toContain('/FontAwesome7Brands-Regular-');
     expect(objects).toContain('/FontAwesome7Free-Regular-');
     expect(objects).toContain('/FontAwesome7Free-Solid-');
+  });
+
+  it('draws the icon that opens a directive label, on the line of its text', async () => {
+    const pdf = await PDFDocument.load(
+      await markdownDocToPdf(parseMarkdown('::card[{[github]} Repo **bold** name]')),
+    );
+    const content = pageContent(pdf.getPage(0));
+    expect(content).toMatch(/\/FontAwesome7Brands-Regular-\S+ 11 Tf/);
+    expect(drawnText(content)).toContain('Repo bold name');
+    const baselines = [...content.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm/g)].map((match) => match[1]);
+    expect(new Set(baselines).size).toBe(1);
+  });
+
+  // fontkit cannot encode a subset of an OpenType face without a glyph, and
+  // throws where no caller can catch it.
+  it('leaves a face that draws nothing out of the PDF', async () => {
+    const unknown: MarkdownInlineIcon = {
+      type: 'inlineIcon',
+      token: 'no-such-icon',
+      family: 'brands',
+      name: 'no-such-icon',
+    };
+    const pdf = await PDFDocument.load(
+      await markdownDocToPdf({
+        type: 'document',
+        children: [{ type: 'paragraph', children: [unknown] }],
+      }),
+    );
+    expect(drawnText(pageContent(pdf.getPage(0)))).toContain('{[no-such-icon]}');
+    const objects = pdf.context.enumerateIndirectObjects().map(([, object]) => String(object));
+    expect(objects.join('\n')).not.toContain('FontAwesome');
   });
 
   it('preserves icon markers in materialized PPTX text layers', async () => {

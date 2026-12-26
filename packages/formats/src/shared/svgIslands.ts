@@ -91,15 +91,14 @@ export interface SvgIslandsAsImages {
 
 /**
  * Replace each usable ```svg fence with a paragraph holding only an image of
- * it at `<prefix>-N.svg`, for exporters whose image pipeline packages image
- * files (EPUB). Fences that do not parse stay code. Arrays are copied only on
- * the path to a replacement; the input document is not modified.
+ * it at `squisq-svg-island-N.svg`, for exporters whose image pipeline packages
+ * image files (EPUB). Fences that do not parse stay code. Arrays are copied only
+ * on the path to a replacement; the input document is not modified.
  */
 export function svgIslandsAsImages(
   doc: MarkdownDocument,
-  options: SvgIslandImageOptions & { prefix?: string } = {},
+  options: SvgIslandImageOptions = {},
 ): SvgIslandsAsImages {
-  const prefix = options.prefix ?? 'squisq-svg-island';
   const images = new Map<string, SvgIslandImage>();
 
   const replace = <T extends MarkdownNode>(nodes: readonly T[]): T[] => {
@@ -108,7 +107,7 @@ export function svgIslandsAsImages(
       if (node.type === 'code' && isSvgIslandLang((node as MarkdownCodeBlock).lang)) {
         const image = svgIslandImage((node as MarkdownCodeBlock).value, options);
         if (!image) return node;
-        const url = `${prefix}-${images.size + 1}.svg`;
+        const url = `squisq-svg-island-${images.size + 1}.svg`;
         images.set(url, image);
         changed = true;
         const picture: MarkdownImage = { type: 'image', url, alt: image.alt, title: null };
@@ -157,11 +156,7 @@ export function svgImageFromBytes(data: ArrayBuffer | Uint8Array): SvgIslandImag
  * re-serialization for an SVG (null — leave it out — when the file is not a
  * usable SVG), the bytes unchanged for anything else.
  */
-export function exportImageBytes(
-  path: string,
-  data: ArrayBuffer,
-  contentType?: string | null,
-): ArrayBuffer | null {
-  if (!isSvgImageEntry(path, contentType)) return data;
+export function exportImageBytes(path: string, data: ArrayBuffer): ArrayBuffer | null {
+  if (!isSvgImageEntry(path)) return data;
   return svgImageFromBytes(data)?.data ?? null;
 }

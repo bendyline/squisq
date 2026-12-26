@@ -1,32 +1,11 @@
 /**
  * Tests for container ZIP serialization: containerToZip, zipToContainer.
- *
- * Verifies round-trip fidelity: write files to a container, serialize to ZIP,
- * deserialize back, and confirm all files are intact.
  */
 
 import { describe, it, expect } from 'vitest';
 import JSZip from 'jszip';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { containerToZip, zipToContainer } from '../container/index';
-
-// ============================================
-// Helpers
-// ============================================
-
-/** Helper to read a Blob as ArrayBuffer (works in jsdom) */
-async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
-}
-
-// ============================================
-// containerToZip
-// ============================================
 
 describe('containerToZip', () => {
   it('creates a valid ZIP from an empty container', async () => {
@@ -36,7 +15,7 @@ describe('containerToZip', () => {
     expect(blob.size).toBeGreaterThan(0);
 
     // Should be parseable as a ZIP with no files
-    const zip = await JSZip.loadAsync(await blobToArrayBuffer(blob));
+    const zip = await JSZip.loadAsync(blob);
     expect(Object.keys(zip.files)).toHaveLength(0);
   });
 
@@ -47,7 +26,7 @@ describe('containerToZip', () => {
     await container.writeFile('timing.json', new TextEncoder().encode('{"duration":10}'));
 
     const blob = await containerToZip(container);
-    const zip = await JSZip.loadAsync(await blobToArrayBuffer(blob));
+    const zip = await JSZip.loadAsync(blob);
 
     const filenames = Object.keys(zip.files)
       .filter((f) => !zip.files[f].dir)
@@ -61,7 +40,7 @@ describe('containerToZip', () => {
     await container.writeDocument(markdown);
 
     const blob = await containerToZip(container);
-    const zip = await JSZip.loadAsync(await blobToArrayBuffer(blob));
+    const zip = await JSZip.loadAsync(blob);
 
     const content = await zip.file('index.md')!.async('string');
     expect(content).toBe(markdown);
@@ -73,10 +52,20 @@ describe('containerToZip', () => {
     await container.writeFile('image.png', binaryData, 'image/png');
 
     const blob = await containerToZip(container);
-    const zip = await JSZip.loadAsync(await blobToArrayBuffer(blob));
+    const zip = await JSZip.loadAsync(blob);
 
     const data = await zip.file('image.png')!.async('uint8array');
     expect(data).toEqual(binaryData);
+  });
+
+  it('checks the compression level only where it is used', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument('# T');
+    const stored = await containerToZip(container, { compression: 'STORE', compressionLevel: 0 });
+    expect((await JSZip.loadAsync(stored)).file('index.md')).toBeTruthy();
+    await expect(containerToZip(container, { compressionLevel: 0 })).rejects.toThrow(
+      /between 1 and 9/,
+    );
   });
 
   it('refuses to create a ZIP with an unsafe container path', async () => {
@@ -86,10 +75,6 @@ describe('containerToZip', () => {
     await expect(containerToZip(container)).rejects.toThrow(/path is unsafe/i);
   });
 });
-
-// ============================================
-// zipToContainer
-// ============================================
 
 describe('zipToContainer', () => {
   it('loads files from a ZIP', async () => {
@@ -180,13 +165,8 @@ describe('zipToContainer', () => {
   });
 });
 
-// ============================================
-// Round-trip
-// ============================================
-
 describe('containerToZip / zipToContainer round-trip', () => {
   it('round-trips a container with markdown and media', async () => {
-    // Create original container
     const original = new MemoryContentContainer();
     const markdown = '# Round Trip Test\n\n![hero](images/hero.jpg)\n\nSome text.';
     await original.writeDocument(markdown);
@@ -202,28 +182,22 @@ describe('containerToZip / zipToContainer round-trip', () => {
     );
     await original.writeFile('timing.json', new TextEncoder().encode('{"segments":[]}'));
 
-    // Serialize to ZIP
     const zipBlob = await containerToZip(original);
 
-    // Deserialize back
     const restored = await zipToContainer(zipBlob);
 
-    // Verify document
     expect(await restored.readDocument()).toBe(markdown);
     expect(await restored.getDocumentPath()).toBe('index.md');
 
-    // Verify all files present
     const entries = (await restored.listFiles()).map((e) => e.path).sort();
     expect(entries).toEqual(['audio/narration.mp3', 'images/hero.jpg', 'index.md', 'timing.json']);
 
-    // Verify binary content
     const heroData = new Uint8Array((await restored.readFile('images/hero.jpg'))!);
     expect(heroData).toEqual(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
 
     const audioData = new Uint8Array((await restored.readFile('audio/narration.mp3'))!);
     expect(audioData).toEqual(new Uint8Array([0x49, 0x44, 0x33]));
 
-    // Verify JSON sidecar
     const timingData = new TextDecoder().decode((await restored.readFile('timing.json'))!);
     expect(timingData).toBe('{"segments":[]}');
   });

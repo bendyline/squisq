@@ -5,7 +5,7 @@
  * pickers, trees, status bars) resolves to one of the `--squisq-*` tokens
  * declared here. Chrome CSS never writes a literal color: a host that
  * rebinds this token set gets a coherently re-themed editor, and does not
- * have to chase individual selectors across ~12k lines of stylesheet.
+ * have to chase individual selectors.
  *
  * This is the chrome counterpart to the document-side `Theme` object. The
  * document being edited is themed through `Theme` and the
@@ -14,8 +14,9 @@
  * app palette on the chrome while the document keeps the author's theme.
  *
  * Scoping. Declarations sit inside `:where()`, so they carry ZERO
- * specificity and a host overrides any of them with a single plain class
- * (`.my-app { --squisq-accent: … }`). Light values bind on the document
+ * specificity and a host overrides any of them with one rule on the same
+ * elements (`:root, [data-theme] { --squisq-accent: … }`); a class on a
+ * wrapper loses to the values below. Light values bind on the document
  * root and on any explicitly-light subtree; dark values bind on any
  * `[data-theme='dark']` element. Both selector families matter:
  *   - `.squisq-editor-shell` carries `data-theme`, so shell chrome flips.
@@ -30,7 +31,7 @@
  * role — do not reach for a literal, and do not start a parallel
  * per-feature palette. The per-feature families at the bottom are kept for
  * hosts that already bind them, but they DEFAULT to the core tokens, so
- * binding `--squisq-accent` alone recolors all of them.
+ * binding the `--squisq-accent` family recolors all of them.
  */
 
 :where(:root),
@@ -217,20 +218,25 @@
   --squisq-shadow-lg: 0 12px 32px rgb(var(--squisq-shadow-rgb) / 20%);
   --squisq-scrim: rgb(var(--squisq-shadow-rgb) / 45%);
 
-  /* Keyboard focus. One token so a host can make focus louder or quieter
-     everywhere at once. */
-  --squisq-focus-ring: var(--squisq-accent);
-
-  /* Match Monaco's canvas while its lazy-loaded editor is being prepared.
-     RawEditor uses these for its editable loading fallback. */
   --squisq-template-gallery-backdrop: rgb(var(--squisq-shadow-rgb) / 34%);
   --squisq-template-gallery-backdrop-blur: 1px;
 
+  /* Match Monaco's canvas while its lazy-loaded editor is being prepared.
+     RawEditor uses these for its editable loading fallback. */
   --squisq-editor-background: #ffffff;
   --squisq-editor-foreground: #1f2937;
 }
 
-:where([data-theme='dark']) {
+:where([data-theme='dark']),
+/* The exported ImageViewer and MediaBin take their theme as a prop. A Mermaid
+   card takes the document theme's surface, dark or light. */
+:where(
+    :is(
+      .squisq-image-viewer--dark,
+      .squisq-media-bin--dark,
+      .squisq-mermaid-canvas[data-surface='dark']
+    ):not([data-theme='dark'] *)
+  ) {
   --squisq-text-strong: #f9fafb;
   --squisq-text: #e5e7eb;
   --squisq-text-soft: #d1d5db;
@@ -321,8 +327,8 @@
 /*
  * Per-feature families. These names predate the core palette and are
  * already bound by hosts, so they stay — but their DEFAULTS now resolve to
- * the core tokens above. A host that binds only `--squisq-accent` gets a
- * coherent editor; a host that wants the layout designer to read
+ * the core tokens above. A host that binds only the `--squisq-accent` family
+ * gets a coherent editor; a host that wants the layout designer to read
  * differently from the toolbar can still say so.
  *
  * Declared for both themes at once: every value here is a `var()` onto a
@@ -330,7 +336,18 @@
  */
 :where(:root),
 :where([data-theme='light']),
-:where([data-theme='dark']) {
+:where([data-theme='dark']),
+:where(
+  :is(
+    .squisq-image-viewer--dark,
+    .squisq-media-bin--dark,
+    .squisq-mermaid-canvas[data-surface='dark']
+  ):not([data-theme='dark'] *)
+) {
+  /* Keyboard focus. One token so a host can make focus louder or quieter
+     everywhere at once. */
+  --squisq-focus-ring: var(--squisq-accent);
+
   --squisq-toolbar-icon: var(--squisq-text-muted);
 
   --squisq-preview-accent: var(--squisq-accent);
@@ -339,6 +356,7 @@
   --squisq-preview-card-bg: var(--squisq-surface);
   --squisq-preview-card-border: var(--squisq-border);
   --squisq-preview-card-title: var(--squisq-text-strong);
+  --squisq-preview-card-shadow: var(--squisq-shadow-sm);
   --squisq-preview-card-svg-bg: var(--squisq-surface-subtle);
   --squisq-preview-dot-halo: var(--squisq-desk-bg);
   --squisq-preview-empty-bg: var(--squisq-surface);
@@ -376,6 +394,7 @@
   --squisq-grid-dirty: var(--squisq-warning);
   --squisq-grid-error: var(--squisq-danger);
   --squisq-grid-resize-handle: var(--squisq-accent);
+  --squisq-grid-menu-shadow: var(--squisq-shadow-md);
 
   --squisq-layout-accent-text: var(--squisq-accent-strong);
   --squisq-layout-accent-bg: var(--squisq-accent);
@@ -415,7 +434,7 @@
   --squisq-mermaid-edge: var(--squisq-text-muted);
   /* Legacy aliases kept for hosts that already bind them. */
   --squisq-fg: var(--squisq-text);
-  --squisq-panel-bg: var(--squisq-surface);
+  --squisq-panel-bg: var(--squisq-surface-sunken);
   --squisq-danger-bg: var(--squisq-danger-soft);
   --squisq-danger-text: var(--squisq-danger-strong);
   --squisq-presentation-bg: var(--squisq-bg);

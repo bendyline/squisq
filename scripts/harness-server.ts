@@ -1,12 +1,14 @@
 /**
  * The Vite dev server behind the visual-review harnesses
  * (`generate-swatches.ts`, `generate-deck-review.ts`,
- * `generate-template-screenshots.mjs`). It renders workspace
- * *source* through package aliases, so a template, theme or planner edit shows
- * on the next capture without rebuilding any package, and serves the site's
- * public folder so pages load the self-hosted theme fonts.
+ * `generate-template-screenshots.mjs`, `generate-cross-browser-review.ts`). It
+ * renders core, graph, react and editor-react *source* through package aliases,
+ * so an edit there shows on the next capture without a rebuild; every other
+ * package comes from its `dist`. It also serves the site's public folder so
+ * pages load the self-hosted theme fonts.
  */
 import { createServer, type Plugin, type PluginOption, type ViteDevServer } from 'vite';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,38 +16,31 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE_PUBLIC_DIR = path.join(REPO_ROOT, 'packages', 'site', 'public');
 
-function workspaceSourceAliases(): Array<{ find: RegExp; replacement: string }> {
-  const core = (rel: string) => path.join(REPO_ROOT, 'packages', 'core', 'src', rel);
+interface SourceAlias {
+  find: RegExp;
+  replacement: string;
+}
+
+/** Every entry point core publishes. Its `dist` has the same layout as its `src`. */
+function coreSourceAliases(): SourceAlias[] {
+  const packageDir = path.join(REPO_ROOT, 'packages', 'core');
+  const manifest = JSON.parse(readFileSync(path.join(packageDir, 'package.json'), 'utf8')) as {
+    exports: Record<string, { import: string }>;
+  };
+  return Object.entries(manifest.exports).map(([subpath, entry]) => ({
+    find: new RegExp(`^@bendyline/squisq${subpath.slice(1)}$`),
+    replacement: path.join(
+      packageDir,
+      entry.import.replace('/dist/', '/src/').replace(/\.js$/, '.ts'),
+    ),
+  }));
+}
+
+export function workspaceSourceAliases(): SourceAlias[] {
   const reactPkg = (rel: string) => path.join(REPO_ROOT, 'packages', 'react', 'src', rel);
-  const coreSubpaths = [
-    'schemas',
-    'spatial',
-    'doc',
-    'storage',
-    'markdown',
-    'timing',
-    'random',
-    'generate',
-    'transform',
-    'versions',
-    'jsonForm',
-    'imageEdit',
-    'mediaEdit',
-    'icons',
-    'recommend',
-    'narration',
-    'fence',
-    'proof',
-    'table',
-  ];
-  const reactSubpaths = ['player', 'page', 'layers', 'hooks', 'markdown', 'json-view'];
+  const editorPkg = (rel: string) => path.join(REPO_ROOT, 'packages', 'editor-react', 'src', rel);
   return [
-    { find: /^@bendyline\/squisq\/icon-marker$/, replacement: core('icons/inlineIconMarker.ts') },
-    ...coreSubpaths.map((s) => ({
-      find: new RegExp(`^@bendyline/squisq/${s}$`),
-      replacement: core(`${s}/index.ts`),
-    })),
-    { find: /^@bendyline\/squisq$/, replacement: core('index.ts') },
+    ...coreSourceAliases(),
     // Core draws diagrams through the graph layout; alias it too, so a layout
     // edit shows on the next capture like a template edit does.
     {
@@ -53,11 +48,16 @@ function workspaceSourceAliases(): Array<{ find: RegExp; replacement: string }> 
       replacement: path.join(REPO_ROOT, 'packages', 'graph', 'src', 'index.ts'),
     },
     { find: /^@bendyline\/squisq-react\/styles$/, replacement: reactPkg('styles/index.css') },
-    ...reactSubpaths.map((s) => ({
-      find: new RegExp(`^@bendyline/squisq-react/${s}$`),
-      replacement: reactPkg(`${s}/index.ts`),
-    })),
     { find: /^@bendyline\/squisq-react$/, replacement: reactPkg('index.ts') },
+    {
+      find: /^@bendyline\/squisq-react\/diagram-pictures$/,
+      replacement: reactPkg('export/diagramPictures.ts'),
+    },
+    {
+      find: /^@bendyline\/squisq-editor-react\/styles$/,
+      replacement: editorPkg('styles/index.css'),
+    },
+    { find: /^@bendyline\/squisq-editor-react$/, replacement: editorPkg('index.ts') },
   ];
 }
 

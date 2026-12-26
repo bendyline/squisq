@@ -2,16 +2,19 @@
  * Edit the settings in one ATX heading line's tags.
  *
  * A heading carries its settings in a trailing `{[template key=value …]}`
- * tag, optionally after a Pandoc `{#id .class key=value}` block:
+ * tag, optionally beside a Pandoc `{#id .class key=value}` block. The two can
+ * come in either order:
  *
  * ```markdown
  * ## Results {#results .wide} {[barChart slideLayout=cards]}
+ * ## Results {[barChart slideLayout=cards]} {#results .wide}
  * ```
  *
  * {@link setHeadingLineParams} sets or removes keys in the `{[…]}` tag,
  * keeping the template name and every other parameter in its order, and
  * removes the same keys from the Pandoc block — a value there would win over
- * the one written. Text, id and classes are left as they are.
+ * the one written. Text, id, classes and the order of the two are left as they
+ * are.
  */
 
 import {
@@ -20,6 +23,7 @@ import {
   quoteAttrValue,
   splitKeyValueToken,
   tokenizeAttrTokens,
+  type TrailingAnnotationMatch,
 } from './attrTokens.js';
 import { parsePandocAttrTokens, serializePandocAttributes } from './convert.js';
 
@@ -40,17 +44,22 @@ export function setHeadingLineParams(
   let rest = line.replace(/[ \t]+$/, '');
   if (CLOSING_HASHES_RE.test(rest) && !matchTrailingTemplateAnnotation(rest)) return null;
 
-  let inner: string | null = null;
-  const tag = matchTrailingTemplateAnnotation(rest);
-  if (tag) {
-    inner = tag.inner.trim();
-    rest = rest.slice(0, tag.index).replace(/[ \t]+$/, '');
-  }
+  // Take both forms off the end of the line, in whichever order they come.
+  const take = (matchTag: (text: string) => TrailingAnnotationMatch | null) => {
+    const match = matchTag(rest);
+    if (!match) return null;
+    const source = rest.slice(match.index).trim();
+    rest = rest.slice(0, match.index).replace(/[ \t]+$/, '');
+    return { inner: match.inner.trim(), source };
+  };
+  let attr = take(matchTrailingPandocAttr);
+  const attrLast = attr !== null;
+  const tag = take(matchTrailingTemplateAnnotation);
+  attr ??= take(matchTrailingPandocAttr);
 
   let pandoc: string | null = null;
-  const attr = matchTrailingPandocAttr(rest);
   if (attr) {
-    const attrs = parsePandocAttrTokens(attr.inner.trim());
+    const attrs = parsePandocAttrTokens(attr.inner);
     let changed = false;
     if (attrs.params) {
       for (const key of Object.keys(updates)) {
@@ -65,18 +74,20 @@ export function setHeadingLineParams(
       const serialized = serializePandocAttributes(attrs);
       pandoc = serialized && serialized !== '{}' ? serialized : null;
     } else {
-      pandoc = rest.slice(attr.index).trim();
+      pandoc = attr.source;
     }
-    rest = rest.slice(0, attr.index).replace(/[ \t]+$/, '');
   }
 
-  const tokens = inner ? tokenizeAttrTokens(inner) : [];
+  const tokens = tag ? tokenizeAttrTokens(tag.inner) : [];
   const firstIsParam = tokens.length > 0 && tokens[0].indexOf('=') > 0;
   const template = firstIsParam || tokens.length === 0 ? undefined : tokens[0];
   const params = new Map<string, string>();
+  // Words with no `=` mean nothing in a tag, but they are the author's.
+  const words: string[] = [];
   for (let i = template ? 1 : 0; i < tokens.length; i++) {
     const kv = splitKeyValueToken(tokens[i]);
     if (kv) params.set(kv.key, kv.value);
+    else words.push(tokens[i]);
   }
   for (const [key, value] of Object.entries(updates)) {
     if (value === null) params.delete(key);
@@ -84,9 +95,9 @@ export function setHeadingLineParams(
   }
   const parts = template ? [template] : [];
   for (const [key, value] of params) parts.push(`${key}=${quoteAttrValue(value)}`);
+  if (parts.length) parts.push(...words);
+  const tagText = parts.length ? `{[${parts.join(' ')}]}` : null;
 
-  const pieces = [rest];
-  if (pandoc) pieces.push(pandoc);
-  if (parts.length) pieces.push(`{[${parts.join(' ')}]}`);
-  return pieces.join(' ');
+  const pieces = attrLast && tag ? [rest, tagText, pandoc] : [rest, pandoc, tagText];
+  return pieces.filter((piece) => piece !== null).join(' ');
 }

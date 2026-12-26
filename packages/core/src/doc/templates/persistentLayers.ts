@@ -5,8 +5,6 @@
  * into raw Layer arrays. These layers are injected into each block based on
  * per-block flags (useBottomLayer, useTopLayer).
  *
- * This is shared code used by both site and efb-app doc renderers.
- *
  * Related Files:
  * - schemas/BlockTemplates.ts - PersistentLayerConfig types
  */
@@ -50,9 +48,6 @@ const GRADIENT_PRESETS: Record<string, string> = {
 // Background Layer Expansion
 // ============================================
 
-/**
- * Expand a solid background config to a Layer.
- */
 function expandSolidBackground(config: SolidBackgroundConfig): Layer {
   return {
     type: 'shape',
@@ -65,9 +60,6 @@ function expandSolidBackground(config: SolidBackgroundConfig): Layer {
   };
 }
 
-/**
- * Expand a gradient background config to a Layer.
- */
 function expandGradientBackground(config: GradientBackgroundConfig): Layer {
   const gradient = config.gradient ?? GRADIENT_PRESETS[config.preset ?? 'dark-vignette'];
 
@@ -127,9 +119,6 @@ function expandImageBackground(config: ImageBackgroundConfig): Layer[] {
   return layers;
 }
 
-/**
- * Expand a pattern background config to a Layer.
- */
 function expandPatternBackground(config: PatternBackgroundConfig): Layer {
   // 'noise' is film grain: a full-bleed rect whose paint is replaced by a
   // static feTurbulence field clipped to the rect (see ShapeFilter).
@@ -208,9 +197,6 @@ function expandAmbientGradient(config: AmbientGradientConfig, theme?: Theme): La
 // Overlay Layer Expansion
 // ============================================
 
-/**
- * Expand a title caption config to Layers.
- */
 function expandTitleCaption(config: TitleCaptionConfig): Layer[] {
   const layers: Layer[] = [];
   const fontSize = config.fontSize ?? 18;
@@ -229,15 +215,11 @@ function expandTitleCaption(config: TitleCaptionConfig): Layer[] {
   // Position above player controls
   const bgYPos = isBottom ? (hasSubtitle ? '78%' : '84%') : '2%';
 
-  // Horizontal geometry is derived from ONE pill rect so both sides stay
-  // coherent. Everything else (thumbnail, text box) is placed relative to
-  // `pillX`/`pillW` rather than re-deriving edges from literals: a
-  // right-positioned caption used to draw the pill at 68%–96% while the text
-  // was still hard-coded to the left-edge offset (4.5%), so the title floated
-  // over the slide with no backing and the pill sat empty. Mirroring the pill
-  // around the same `pad` also keeps the right thumbnail inside it (it used to
-  // sit at 93%+6% = 99%, overhanging the pill's 98% edge).
-  const pillW = config.showThumbnail ? 30 : 28;
+  const hasThumbnail = !!config.showThumbnail && !!config.thumbnailSrc;
+
+  // Every x comes from this one pill rect, mirrored around `pad`, so the text
+  // and thumbnail stay inside the pill on both sides.
+  const pillW = hasThumbnail ? 30 : 28;
   const pillX = isLeft ? pad : 100 - pad - pillW;
   const bgXPos = `${pillX}%`;
 
@@ -254,8 +236,8 @@ function expandTitleCaption(config: TitleCaptionConfig): Layer[] {
   // The thumbnail hugs the pill's OUTER edge (left edge on the left, right
   // edge on the right) and the text takes the remaining inner width on the
   // other side, so text always reads away from the slide's frame.
-  const textX = config.showThumbnail && isLeft ? `${innerX + thumbWNum + thumbPad}%` : `${innerX}%`;
-  const textWidth = config.showThumbnail
+  const textX = hasThumbnail && isLeft ? `${innerX + thumbWNum + thumbPad}%` : `${innerX}%`;
+  const textWidth = hasThumbnail
     ? `${innerW - thumbWNum - thumbPad}%` // narrower when thumbnail takes space
     : `${innerW}%`;
 
@@ -279,7 +261,6 @@ function expandTitleCaption(config: TitleCaptionConfig): Layer[] {
     },
   });
 
-  // Thumbnail if configured
   if (config.showThumbnail && config.thumbnailSrc) {
     const thumbX = isLeft ? `${innerX}%` : `${pillX + pillW - thumbPad - thumbWNum}%`;
     // Center thumbnail vertically in pill
@@ -350,9 +331,6 @@ function expandTitleCaption(config: TitleCaptionConfig): Layer[] {
   return layers;
 }
 
-/**
- * Expand a corner branding config to a Layer.
- */
 function expandCornerBranding(config: CornerBrandingConfig): Layer {
   const isBottom = config.position.includes('bottom');
   const isLeft = config.position.includes('left');
@@ -396,30 +374,77 @@ function expandCornerBranding(config: CornerBrandingConfig): Layer {
   };
 }
 
-/**
- * Expand a progress indicator config to a Layer.
- * Note: Progress requires block context, returns placeholder bar.
- */
-function expandProgressIndicator(config: ProgressIndicatorConfig): Layer {
-  const color = config.color ?? 'rgba(255,255,255,0.3)';
-  const y = config.position === 'top' ? '1%' : '98%';
+/** Which slide of the deck the layers are for (`index` counts from 0). */
+export interface PersistentLayerSlide {
+  index: number;
+  total: number;
+}
 
-  // Simple bar style - actual progress would need to be set per-block
-  return {
-    type: 'shape',
-    id: 'persistent-progress',
-    content: {
-      shape: 'rect',
-      fill: color,
-      borderRadius: 2,
+/** The indicator spans at most this share of the frame, centred. */
+const PROGRESS_WIDTH = 90;
+const PROGRESS_LEFT = (100 - PROGRESS_WIDTH) / 2;
+
+/** Expand a progress indicator config to the layers of one slide of the deck. */
+function expandProgressIndicator(
+  config: ProgressIndicatorConfig,
+  { index, total }: PersistentLayerSlide,
+): Layer[] {
+  const color = config.color ?? 'rgba(255,255,255,0.3)';
+  const isTop = config.position === 'top';
+
+  if (config.style === 'fraction') {
+    return [
+      {
+        type: 'text',
+        id: 'persistent-progress',
+        content: {
+          text: `${index + 1} / ${total}`,
+          style: { fontSize: 20, color, textAlign: 'center' },
+        },
+        position: {
+          x: `${PROGRESS_LEFT}%`,
+          y: isTop ? '2%' : '95%',
+          width: `${PROGRESS_WIDTH}%`,
+        },
+      },
+    ];
+  }
+
+  if (config.style === 'dots') {
+    const spacing = Math.min(1.2, PROGRESS_WIDTH / total);
+    const size = spacing / 2;
+    const left = 50 - (spacing * (total - 1) + size) / 2;
+    return Array.from({ length: total }, (_, dot): Layer => ({
+      type: 'shape',
+      id: `persistent-progress-${dot}`,
+      content: {
+        shape: 'circle',
+        fill: color,
+        ...(dot === index ? {} : { fillOpacity: 0.35 }),
+      },
+      position: {
+        x: `${left + spacing * dot}%`,
+        y: isTop ? '1%' : '98%',
+        width: `${size}%`,
+        // Square in a 16:9 frame, where both units are the same number of pixels.
+        height: `${(size * 16) / 9}%`,
+      },
+    }));
+  }
+
+  return [
+    {
+      type: 'shape',
+      id: 'persistent-progress',
+      content: { shape: 'rect', fill: color, borderRadius: 2 },
+      position: {
+        x: `${PROGRESS_LEFT}%`,
+        y: isTop ? '1%' : '98%',
+        width: `${(PROGRESS_WIDTH * (index + 1)) / total}%`,
+        height: '0.5%',
+      },
     },
-    position: {
-      x: '5%',
-      y,
-      width: '90%',
-      height: '0.5%',
-    },
-  };
+  ];
 }
 
 // ============================================
@@ -427,9 +452,14 @@ function expandProgressIndicator(config: ProgressIndicatorConfig): Layer {
 // ============================================
 
 /**
- * Expand a single persistent layer (template or raw) to raw Layer(s).
+ * Expand one persistent layer to raw layers. `slide` says which slide they are
+ * for; without it a progress indicator has nothing to show and draws nothing.
  */
-export function expandPersistentLayer(layer: PersistentLayer, theme?: Theme): Layer[] {
+export function expandPersistentLayer(
+  layer: PersistentLayer,
+  theme?: Theme,
+  slide?: PersistentLayerSlide,
+): Layer[] {
   // If already a raw Layer, return an owned copy.
   if (!isPersistentLayerTemplate(layer)) {
     return [cloneData(layer as Layer)];
@@ -456,7 +486,7 @@ export function expandPersistentLayer(layer: PersistentLayer, theme?: Theme): La
     case 'cornerBranding':
       return [expandCornerBranding(config)];
     case 'progressIndicator':
-      return [expandProgressIndicator(config)];
+      return slide ? expandProgressIndicator(config, slide) : [];
     default:
       console.warn('Unknown persistent layer template:', (config as Record<string, unknown>).type);
       return [];
@@ -469,6 +499,7 @@ export function expandPersistentLayer(layer: PersistentLayer, theme?: Theme): La
 export function expandPersistentLayers(
   layers: PersistentLayer[] | undefined,
   theme?: Theme,
+  slide?: PersistentLayerSlide,
 ): Layer[] {
   if (!layers || layers.length === 0) {
     return [];
@@ -476,7 +507,7 @@ export function expandPersistentLayers(
 
   // Use reduce+concat instead of flatMap for Coherent GT compatibility (ES2017)
   return layers.reduce<Layer[]>(
-    (acc, layer) => acc.concat(expandPersistentLayer(layer, theme)),
+    (acc, layer) => acc.concat(expandPersistentLayer(layer, theme, slide)),
     [],
   );
 }

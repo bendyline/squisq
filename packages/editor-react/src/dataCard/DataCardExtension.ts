@@ -3,8 +3,8 @@
  *
  * A paragraph whose entire content is one link to a relative data file
  * (`[q3.csv](report_files/data/q3.csv)` — the graceful-degradation body link
- * under a `{[dataTable src=…]}` heading) is hidden and a summary card mounts
- * in its place: file name, size, rows × cols, and a small preview.
+ * under a `{[dataTable src=…]}` heading) is hidden and a card with the file's
+ * grid mounts in its place.
  *
  * Structurally a sibling of `fenceWidgets/HostFenceExtension`, claiming
  * PARAGRAPHS instead of code fences: same position registry with stable
@@ -16,9 +16,8 @@
  * stays deterministic per transaction. A claimed card whose file is missing
  * renders the error state instead of un-claiming.
  *
- * READ-ONLY by design in this phase: the card never touches the ProseMirror
- * document, so markdown round-trips byte-identically with the extension
- * active (`dataCard.test.tsx` holds that contract).
+ * Mounting a card does not change the ProseMirror document, so markdown
+ * round-trips byte-identically (`dataCard.test.tsx` holds that contract).
  */
 
 import { Extension } from '@tiptap/core';
@@ -254,5 +253,3 @@ export const DataCardExtension = Extension.create<DataCardExtensionOptions>({
     ];
   },
 });
-
-export default DataCardExtension;

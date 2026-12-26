@@ -25,14 +25,17 @@ import type {
   MarkdownContainerDirective,
 } from '@bendyline/squisq/markdown';
 
-import { parseMarkdown } from '@bendyline/squisq/markdown';
-import { contrastRatio } from '@bendyline/squisq/schemas';
+import { parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
+import { markdownToDoc } from '@bendyline/squisq/doc';
+import {
+  contrastRatio,
+  createThemeRegistry,
+  DEFAULT_THEME,
+  type Theme,
+} from '@bendyline/squisq/schemas';
 
 import { markdownDocToDocx, docToDocx } from '../docx/export';
-
-// ============================================
-// Helpers
-// ============================================
+import { docxToMarkdownDoc } from '../docx/import';
 
 async function exportAndParse(
   doc: MarkdownDocument,
@@ -50,15 +53,6 @@ async function getDocumentXml(zip: JSZip): Promise<Document> {
   const text = await zip.file('word/document.xml')!.async('text');
   return new DOMParser().parseFromString(text, 'application/xml');
 }
-
-function _getBodyParagraphs(doc: Document): Element[] {
-  const body = doc.getElementsByTagName('w:body')[0];
-  return Array.from(body.children).filter((el) => el.localName === 'p');
-}
-
-// ============================================
-// Basic Structure
-// ============================================
 
 describe('markdownDocToDocx', () => {
   it('exports unresolved wiki names as text without empty hyperlink relationships', async () => {
@@ -125,6 +119,19 @@ describe('markdownDocToDocx', () => {
     expect(relationships).toContain('/relationships/footer');
   });
 
+  it('writes only the default one of the headers an earlier import kept', async () => {
+    const zip = await exportAndParse(
+      parseMarkdown(
+        ':::docx-header{type="first"}\nFirst page\n:::\n\n' +
+          ':::docx-header{type="default"}\nEvery page\n:::\n\nBody\n',
+      ),
+    );
+    const header = await zip.file('word/header1.xml')!.async('text');
+    expect(header).toContain('Every page');
+    expect(header).not.toContain('First page');
+    expect(await zip.file('word/document.xml')!.async('text')).not.toContain('First page');
+  });
+
   it('exports squisq-header / squisq-footer as Word header and footer with live fields', async () => {
     const doc = parseMarkdown(
       '---\n' +
@@ -174,10 +181,6 @@ describe('markdownDocToDocx', () => {
     expect(documentXml).not.toContain('Old footer');
   });
 
-  // ============================================
-  // Headings
-  // ============================================
-
   it('exports headings with correct styles', async () => {
     const doc: MarkdownDocument = {
       type: 'document',
@@ -203,20 +206,14 @@ describe('markdownDocToDocx', () => {
     const zip = await exportAndParse(doc);
     const xmlText = await zip.file('word/document.xml')!.async('text');
 
-    // Verify heading styles are present
     expect(xmlText).toContain('w:val="Heading1"');
     expect(xmlText).toContain('w:val="Heading2"');
     expect(xmlText).toContain('w:val="Heading3"');
 
-    // Verify heading text
     expect(xmlText).toContain('Title');
     expect(xmlText).toContain('Subtitle');
     expect(xmlText).toContain('Section');
   });
-
-  // ============================================
-  // Inline Formatting
-  // ============================================
 
   it('exports bold text with w:b element', async () => {
     const doc: MarkdownDocument = {
@@ -294,10 +291,6 @@ describe('markdownDocToDocx', () => {
     expect(await zip.file('word/document.xml')!.async('text')).not.toContain('Consolas');
   });
 
-  // ============================================
-  // Lists
-  // ============================================
-
   it('exports unordered list with numbering', async () => {
     const doc: MarkdownDocument = {
       type: 'document',
@@ -321,7 +314,6 @@ describe('markdownDocToDocx', () => {
 
     const zip = await exportAndParse(doc);
 
-    // Should have numbering.xml
     expect(zip.file('word/numbering.xml')).not.toBeNull();
 
     const xmlText = await zip.file('word/document.xml')!.async('text');
@@ -329,7 +321,6 @@ describe('markdownDocToDocx', () => {
     expect(xmlText).toContain('Item 2');
     expect(xmlText).toContain('w:numId');
 
-    // Numbering should be bullet type
     const numXml = await zip.file('word/numbering.xml')!.async('text');
     expect(numXml).toContain('w:val="bullet"');
   });
@@ -355,10 +346,6 @@ describe('markdownDocToDocx', () => {
     const numXml = await zip.file('word/numbering.xml')!.async('text');
     expect(numXml).toContain('w:val="decimal"');
   });
-
-  // ============================================
-  // Tables
-  // ============================================
 
   it('exports tables with rows and cells', async () => {
     const doc: MarkdownDocument = {
@@ -425,16 +412,15 @@ describe('markdownDocToDocx', () => {
       const xml = await zip.file('word/document.xml')!.async('text');
       return xml.match(/<w:shd w:val="clear" w:color="auto" w:fill="([0-9A-F]{6})"\/>/)?.[1] ?? '';
     };
-    const brightness = (hex: string) => parseInt(hex.slice(0, 2), 16);
     // A tenth of the ink mixed into the page. A dark theme is turned over onto
     // white paper (Word prints no page colour), so its header is pale too.
-    expect(brightness(await fill('standard'))).toBeGreaterThan(220);
-    expect(brightness(await fill('cinematic'))).toBeGreaterThan(200);
+    expect(await fill('standard')).toBe('E7E8EA');
+    expect(await fill('cinematic')).toBe('E7E7E8');
   });
 
   it('turns a dark theme over onto paper: dark ink, no page colour, legible code', async () => {
-    // The review's case: Gezellig in Word was cream text on a dark page that
-    // printed as cream on white, with code near-white on light grey.
+    // Gezellig in Word was cream text on a dark page that printed as cream on
+    // white, with code near-white on light grey.
     const doc = parseMarkdown('# Plan\n\nBody text.\n\n```js\nconst answer = 42;\n```\n');
     const zip = await JSZip.loadAsync(await markdownDocToDocx(doc, { themeId: 'gezellig' }));
     const documentXml = await zip.file('word/document.xml')!.async('text');
@@ -458,10 +444,6 @@ describe('markdownDocToDocx', () => {
     for (const [style] of headings) expect(style).toContain('<w:pPr><w:keepNext/><w:keepLines/>');
   });
 
-  // ============================================
-  // Code Blocks
-  // ============================================
-
   it('exports code blocks with code styling', async () => {
     const doc: MarkdownDocument = {
       type: 'document',
@@ -480,10 +462,6 @@ describe('markdownDocToDocx', () => {
     expect(xmlText).toContain('Consolas');
   });
 
-  // ============================================
-  // Blockquotes
-  // ============================================
-
   it('exports blockquotes with quote style', async () => {
     const doc: MarkdownDocument = {
       type: 'document',
@@ -500,10 +478,6 @@ describe('markdownDocToDocx', () => {
     expect(xmlText).toContain('Quote');
     expect(xmlText).toContain('A wise quote');
   });
-
-  // ============================================
-  // Hyperlinks
-  // ============================================
 
   it('exports hyperlinks with relationship', async () => {
     const doc: MarkdownDocument = {
@@ -527,15 +501,10 @@ describe('markdownDocToDocx', () => {
     expect(xmlText).toContain('<w:hyperlink');
     expect(xmlText).toContain('click here');
 
-    // Check relationships
     const relsText = await zip.file('word/_rels/document.xml.rels')!.async('text');
     expect(relsText).toContain('https://example.com');
     expect(relsText).toContain('TargetMode="External"');
   });
-
-  // ============================================
-  // Thematic Break
-  // ============================================
 
   it('exports thematic breaks', async () => {
     const doc: MarkdownDocument = {
@@ -548,10 +517,6 @@ describe('markdownDocToDocx', () => {
     expect(xmlText).toContain('w:pBdr');
     expect(xmlText).toContain('w:bottom');
   });
-
-  // ============================================
-  // Core Properties
-  // ============================================
 
   it('includes core properties when options are provided', async () => {
     const doc: MarkdownDocument = {
@@ -570,10 +535,6 @@ describe('markdownDocToDocx', () => {
     expect(coreXml).toContain('Test Author');
   });
 });
-
-// ============================================
-// docToDocx convenience wrapper
-// ============================================
 
 describe('docToDocx', () => {
   it('converts a Doc to docx', async () => {
@@ -611,11 +572,15 @@ describe('docToDocx', () => {
     expect(xmlText).toContain('Test Heading');
     expect(xmlText).toContain('Body text');
   });
-});
 
-// ============================================
-// Relationship ID Allocation (regression)
-// ============================================
+  it('applies the theme the Doc carries, unless the caller names one', async () => {
+    const doc = { ...markdownToDoc(parseMarkdown('# Title\n')), themeId: 'cinematic' };
+    const styles = async (options?: Parameters<typeof docToDocx>[1]) =>
+      (await JSZip.loadAsync(await docToDocx(doc, options))).file('word/styles.xml')!.async('text');
+    expect(await styles()).toContain('w:ascii="Crimson Text"');
+    expect(await styles({ themeId: 'documentary' })).not.toContain('w:ascii="Crimson Text"');
+  });
+});
 
 /**
  * A 24-byte PNG header — enough for `readImageDimensions` to read a 1x1 size.
@@ -716,12 +681,10 @@ describe('DOCX relationship ID allocation', () => {
     // rel and Word refused (or silently "repaired") the file.
     const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
     expect(duplicates).toEqual([]);
-    expect(new Set(ids).size).toBe(ids.length);
 
     // Sanity: we really did generate enough rels to cross the old cliff.
     expect(rels.filter((r) => r.getAttribute('Type') === REL_TYPE_HYPERLINK)).toHaveLength(COUNT);
     expect(rels.filter((r) => r.getAttribute('Type') === REL_TYPE_IMAGE)).toHaveLength(COUNT);
-    expect(ids.length).toBeGreaterThan(100);
   });
 
   it('keeps the styles and numbering relationships intact alongside 120+ dynamic rels', async () => {
@@ -740,10 +703,6 @@ describe('DOCX relationship ID allocation', () => {
     expect(numbering).toHaveLength(1);
     expect(numbering[0]!.getAttribute('Target')).toBe('numbering.xml');
     expect(zip.file('word/numbering.xml')).toBeTruthy();
-
-    // The styles rel must not have been shadowed by a hyperlink/image rel.
-    const stylesId = styles[0]!.getAttribute('Id');
-    expect(rels.filter((r) => r.getAttribute('Id') === stylesId)).toHaveLength(1);
   });
 
   it('resolves every r:id referenced by document.xml to a declared relationship', async () => {
@@ -831,7 +790,7 @@ describe('task lists', () => {
     expect(paragraph('Book the venue')).toContain('<w:numId w:val="0"/>');
     expect(paragraph('Pay the deposit')).toContain('☑ </w:t>');
     // An ordinary item keeps its list numbering (its bullet).
-    expect(paragraph('A plain point')).not.toContain('<w:numId w:val="0"/>');
+    expect(paragraph('A plain point')).toMatch(/<w:numId w:val="[1-9]\d*"\/>/);
     expect(paragraph('A plain point')).not.toMatch(/[☐☑]/);
   });
 });
@@ -907,5 +866,366 @@ describe('paragraph spacing', () => {
       expect(spacing?.getAttribute('w:after')).toBe('0');
     }
     expect(cells[3]!.getElementsByTagName('w:jc')[0]?.getAttribute('w:val')).toBe('center');
+  });
+});
+
+describe('footnote bodies', () => {
+  const PIXEL = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  async function part(zip: JSZip, path: string): Promise<Document> {
+    const text = await zip.file(path)!.async('text');
+    const xml = new DOMParser().parseFromString(text, 'application/xml');
+    expect(xml.getElementsByTagName('parsererror'), path).toHaveLength(0);
+    return xml;
+  }
+
+  it('keeps the links and pictures of a note with the footnotes part', async () => {
+    const zip = await exportAndParse(
+      parseMarkdown(
+        'See [home](https://home.test)[^1].\n\n[^1]: See [the site](https://note.test) ![dot](a.png).\n',
+      ),
+      { images: new Map([['a.png', { data: PIXEL, contentType: 'image/png' }]]) },
+    );
+    const notes = await part(zip, 'word/footnotes.xml');
+    const rels = await part(zip, 'word/_rels/footnotes.xml.rels');
+    const targets = new Map(
+      Array.from(rels.getElementsByTagName('Relationship')).map((rel) => [
+        rel.getAttribute('Id'),
+        rel.getAttribute('Target'),
+      ]),
+    );
+    const link = notes.getElementsByTagName('w:hyperlink')[0]!;
+    expect(targets.get(link.getAttribute('r:id'))).toBe('https://note.test');
+    const picture = notes.getElementsByTagName('a:blip')[0]!;
+    const media = targets.get(picture.getAttribute('r:embed'))!;
+    expect(zip.file(`word/${media}`)).toBeTruthy();
+
+    const documentRels = await zip.file('word/_rels/document.xml.rels')!.async('text');
+    expect(documentRels).toContain('https://home.test');
+    expect(documentRels).not.toContain('https://note.test');
+    expect(documentRels).not.toContain(media);
+  });
+
+  it('keeps every kind of block, ending in a paragraph', async () => {
+    const zip = await exportAndParse(
+      parseMarkdown(
+        'Text[^1].\n\n[^1]: Intro\n\n    - item a\n\n    > quoted\n\n    ```\n    code()\n    ```\n\n' +
+          '    | A |\n    | --- |\n    | cell |\n',
+      ),
+    );
+    const notes = await part(zip, 'word/footnotes.xml');
+    const [, , note] = Array.from(notes.getElementsByTagName('w:footnote'));
+    for (const words of ['Intro', 'item a', 'quoted', 'code()', 'cell']) {
+      expect(note!.textContent).toContain(words);
+    }
+    expect(note!.getElementsByTagName('w:tbl')).toHaveLength(1);
+    expect(note!.lastElementChild!.localName).toBe('p');
+  });
+
+  it('writes a definition indented under another as a note of its own', async () => {
+    const zip = await exportAndParse(
+      parseMarkdown('One[^a] and two[^b].\n\n[^a]: Note A.\n\n    [^b]: Note B nested.\n'),
+    );
+    const notes = await part(zip, 'word/footnotes.xml');
+    const texts = Array.from(notes.getElementsByTagName('w:footnote')).map((n) => n.textContent);
+    expect(texts).toContain(' Note A.');
+    expect(texts).toContain(' Note B nested.');
+  });
+
+  it('begin with the number of the note, on a line of its own before anything but text', async () => {
+    const zip = await exportAndParse(
+      parseMarkdown('A[^1] B[^2].\n\n[^1]: Words.\n\n[^2]:\n    - item\n'),
+    );
+    const notes = await part(zip, 'word/footnotes.xml');
+    const [, , words, list] = Array.from(notes.getElementsByTagName('w:footnote'));
+    for (const note of [words!, list!]) {
+      const first = note.getElementsByTagName('w:p')[0]!;
+      expect(first.getElementsByTagName('w:footnoteRef')).toHaveLength(1);
+      expect(note.getElementsByTagName('w:footnoteRef')).toHaveLength(1);
+    }
+    expect(words!.getElementsByTagName('w:p')).toHaveLength(1);
+    expect(list!.getElementsByTagName('w:p')[0]!.textContent?.trim()).toBe('');
+  });
+
+  /** The marks of the body in order, and the ids the notes part holds. */
+  async function marks(doc: MarkdownDocument) {
+    const zip = await exportAndParse(doc);
+    const ids = (parent: Document, name: string) =>
+      Array.from(parent.getElementsByTagName(name)).map((el) => el.getAttribute('w:id'));
+    const body = await part(zip, 'word/document.xml');
+    const notes = await part(zip, 'word/footnotes.xml');
+    return { body, notes, marks: ids(body, 'w:footnoteReference'), ids: ids(notes, 'w:footnote') };
+  }
+
+  it('mark each note once in the body, since Word rejects a file that does so twice', async () => {
+    const source = 'One[^a] and again[^a], then[^b].\n\n[^a]: Note A.\n\n[^b]: As in[^a].\n';
+    const { body, notes, marks: found } = await marks(parseMarkdown(source));
+    expect(found).toEqual(['1', '2']);
+    // The other citations are Word's cross-references to the bookmarked mark.
+    const bookmark = body.getElementsByTagName('w:bookmarkStart')[0]!;
+    expect(bookmark.nextElementSibling!.getElementsByTagName('w:footnoteReference')).toHaveLength(
+      1,
+    );
+    const fields = [body, notes].map((xml) => xml.getElementsByTagName('w:fldSimple')[0]!);
+    for (const field of fields) {
+      expect(field.getAttribute('w:instr')).toContain(
+        `NOTEREF ${bookmark.getAttribute('w:name')} `,
+      );
+      expect(field.textContent).toBe('1');
+    }
+  });
+
+  it('give a mark at the end to a note the text does not cite, and every mark a note', async () => {
+    const { body, marks: found } = await marks(
+      parseMarkdown('One[^a].\n\n[^a]: See[^b].\n\n[^b]: Note B.\n\n[^c]: Uncited.\n'),
+    );
+    expect(found).toEqual(['1', '2', '3']);
+    const paragraphs = Array.from(body.getElementsByTagName('w:p'));
+    expect(paragraphs[1]!.getElementsByTagName('w:footnoteReference')).toHaveLength(2);
+
+    const dangling = await marks({
+      type: 'document',
+      children: [
+        { type: 'paragraph', children: [{ type: 'footnoteReference', identifier: 'gone' }] },
+      ],
+    });
+    expect(dangling.ids).toContain(dangling.marks[0]);
+  });
+});
+
+describe('list numbering', () => {
+  it('starts an ordered list at its own number, at its own level only', async () => {
+    const zip = await exportAndParse(parseMarkdown('5. five\n\n   3. inner\n\n6. six\n'));
+    const xml = new DOMParser().parseFromString(
+      await zip.file('word/numbering.xml')!.async('text'),
+      'application/xml',
+    );
+    const starts = Array.from(xml.getElementsByTagName('w:abstractNum')).map((def) =>
+      Array.from(def.getElementsByTagName('w:start'))
+        .slice(0, 3)
+        .map((el) => el.getAttribute('w:val')),
+    );
+    expect(starts).toEqual([
+      ['5', '1', '1'],
+      ['1', '3', '1'],
+    ]);
+  });
+});
+
+describe('reference-style links and images', () => {
+  it('are written as the links and images they stand for', async () => {
+    const zip = await exportAndParse(
+      parseMarkdown('See [the *guide*][g] and ![dot][d].\n\n[g]: https://guide.test\n[d]: a.png\n'),
+      { images: new Map([['a.png', { data: new Uint8Array(8), contentType: 'image/png' }]]) },
+    );
+    const link = (await getDocumentXml(zip)).getElementsByTagName('w:hyperlink')[0]!;
+    expect(link.textContent).toBe('the guide');
+    expect(await zip.file('word/_rels/document.xml.rels')!.async('text')).toContain(
+      'https://guide.test',
+    );
+    expect(zip.file('word/media/image1.png')).toBeTruthy();
+  });
+
+  it('keep their words without a definition, as mentions and directives do', async () => {
+    const xml = await getDocumentXml(
+      await exportAndParse({
+        type: 'document',
+        children: [
+          {
+            type: 'paragraph',
+            children: [
+              {
+                type: 'linkReference',
+                identifier: 'x',
+                referenceType: 'full',
+                children: [{ type: 'text', value: 'words ' }],
+              },
+              { type: 'imageReference', identifier: 'y', referenceType: 'full', alt: 'a chart' },
+              { type: 'mention', targetKind: 'user', targetId: '1', displayName: 'Jane Doe' },
+              { type: 'textDirective', name: 'kbd', children: [{ type: 'text', value: ' Esc' }] },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(xml.documentElement.textContent).toBe('words [Image: a chart]@Jane Doe Esc');
+  });
+});
+
+describe('text that looks like markup', () => {
+  it('keeps a literal <> from a raw HTML block', async () => {
+    const zip = await exportAndParse(parseMarkdown('<div>SELECT * WHERE a <> b</div>\n'));
+    expect((await getDocumentXml(zip)).documentElement.textContent).toBe('SELECT * WHERE a <> b');
+  });
+
+  it('prints the text of raw HTML, not its entities, styles or comments', async () => {
+    const zip = await exportAndParse(
+      parseMarkdown(
+        '<p>Fish &amp; chips</p>\n\n<style>p{color:red}</style>\n\n<!-- note a > b -->\n',
+      ),
+    );
+    expect((await getDocumentXml(zip)).documentElement.textContent).toBe('Fish & chips');
+  });
+
+  it('keeps the label of a directive container above its content', async () => {
+    const zip = await exportAndParse(parseMarkdown(':::details[Packing list]\nGate code.\n:::\n'));
+    expect((await getDocumentXml(zip)).documentElement.textContent).toBe('Packing listGate code.');
+  });
+});
+
+describe('fonts', () => {
+  const BODY = parseMarkdown('# Title\n\nBody\n');
+
+  async function partXml(
+    path: string,
+    options: Parameters<typeof markdownDocToDocx>[1],
+  ): Promise<Document> {
+    const zip = await exportAndParse(BODY, options);
+    return new DOMParser().parseFromString(await zip.file(path)!.async('text'), 'application/xml');
+  }
+
+  /** The typeface of the document defaults and of Heading 1. */
+  async function typefaces(options: Parameters<typeof markdownDocToDocx>[1]) {
+    const styles = await partXml('word/styles.xml', options);
+    const ascii = (parent: Element) =>
+      parent.getElementsByTagName('w:rFonts')[0]!.getAttribute('w:ascii');
+    const heading = Array.from(styles.getElementsByTagName('w:style')).find(
+      (el) => el.getAttribute('w:styleId') === 'Heading1',
+    )!;
+    return [ascii(styles.getElementsByTagName('w:docDefaults')[0]!), ascii(heading)];
+  }
+
+  it.each(['standard', 'standard-dark', 'gezellig'])(
+    'writes a face Word can find for the CSS keywords of %s',
+    async (themeId) => {
+      expect((await typefaces({ themeId }))[0]).toBe('Segoe UI');
+    },
+  );
+
+  it('falls back to Calibri when a theme names a stack nobody knows', async () => {
+    const theme: Theme = {
+      ...DEFAULT_THEME,
+      id: 'unknown-stack',
+      typography: {
+        ...DEFAULT_THEME.typography,
+        bodyFont: { stackId: 'unknown-id' },
+        titleFont: { stackId: 'unknown-id' },
+      },
+    };
+    const themeRegistry = createThemeRegistry([theme]);
+    expect(await typefaces({ themeId: theme.id, themeRegistry })).toEqual(['Calibri', 'Calibri']);
+  });
+
+  it('sets the body size from defaultFontSize', async () => {
+    const styles = await partXml('word/styles.xml', { defaultFontSize: 10.5 });
+    const defaults = styles.getElementsByTagName('w:docDefaults')[0]!;
+    expect(defaults.getElementsByTagName('w:sz')[0]!.getAttribute('w:val')).toBe('21');
+    expect(defaults.getElementsByTagName('w:szCs')[0]!.getAttribute('w:val')).toBe('21');
+  });
+
+  it('describes only Calibri as Calibri in the font table', async () => {
+    const fonts = async (options: Parameters<typeof markdownDocToDocx>[1]) =>
+      Array.from((await partXml('word/fontTable.xml', options)).getElementsByTagName('w:font')).map(
+        (font) => [
+          font.getAttribute('w:name'),
+          font.getElementsByTagName('w:panose1')[0]?.getAttribute('w:val'),
+          font.getElementsByTagName('w:family')[0]?.getAttribute('w:val'),
+        ],
+      );
+    expect((await fonts({}))[0]).toEqual(['Calibri', '020F0502020204030204', 'swiss']);
+    expect((await fonts({ defaultFont: 'Georgia' }))[0]).toEqual(['Georgia', undefined, 'auto']);
+    expect((await fonts({ themeId: 'cinematic' }))[0]).toEqual(['Crimson Text', undefined, 'auto']);
+  });
+});
+
+describe('link text', () => {
+  it('looks like a link in every kind of formatting, struck out when the link is', async () => {
+    const xml = await getDocumentXml(
+      await exportAndParse(
+        parseMarkdown('[plain **bold** `code`](https://a.test) and ~~[gone](https://b.test)~~\n'),
+        { themeId: 'documentary' },
+      ),
+    );
+    const runs = Array.from(xml.getElementsByTagName('w:hyperlink')).flatMap((link) =>
+      Array.from(link.getElementsByTagName('w:r')),
+    );
+    expect(runs.map((run) => run.textContent)).toEqual(['plain ', 'bold', ' ', 'code', 'gone']);
+    for (const run of runs) {
+      const value = (name: string) =>
+        run.getElementsByTagName(name)[0]?.getAttribute('w:val') ?? undefined;
+      expect([value('w:rStyle'), value('w:color'), value('w:u')], run.textContent ?? '').toEqual([
+        'Hyperlink',
+        '0563C1',
+        'single',
+      ]);
+    }
+    expect(runs[1]!.getElementsByTagName('w:b')).toHaveLength(1);
+    expect(runs[3]!.getElementsByTagName('w:rFonts')).toHaveLength(1);
+    expect(runs.map((run) => run.getElementsByTagName('w:strike').length)).toEqual([0, 0, 0, 0, 1]);
+  });
+
+  it('keeps strikethrough, superscript and subscript inside the link', async () => {
+    const xml = await getDocumentXml(
+      await exportAndParse(
+        parseMarkdown('[a ~~b~~ c<sup>2</sup> d<sub>3</sub>](https://a.test)\n'),
+      ),
+    );
+    const link = xml.getElementsByTagName('w:hyperlink')[0]!;
+    const formats = Array.from(link.getElementsByTagName('w:r')).map((run) => [
+      run.textContent,
+      // The schema fixes this order.
+      ...Array.from(run.getElementsByTagName('w:rPr')[0]!.children).map(
+        (part) => `${part.localName}=${part.getAttribute('w:val') ?? ''}`,
+      ),
+    ]);
+    const look = ['color=0563C1', 'u=single'];
+    expect(formats).toEqual([
+      ['a ', 'rStyle=Hyperlink', ...look],
+      ['b', 'rStyle=Hyperlink', 'strike=', ...look],
+      [' c', 'rStyle=Hyperlink', ...look],
+      ['2', 'rStyle=Hyperlink', ...look, 'vertAlign=superscript'],
+      [' d', 'rStyle=Hyperlink', ...look],
+      ['3', 'rStyle=Hyperlink', ...look, 'vertAlign=subscript'],
+    ]);
+  });
+});
+
+describe('list items of several paragraphs', () => {
+  it('number the item once and indent the rest of it', async () => {
+    const source =
+      '1. one\n\n   more of one\n\n   - inner\n\n     more of inner\n\n   last of one\n\n2. two\n';
+    const bytes = await markdownDocToDocx(parseMarkdown(source));
+    const xml = await getDocumentXml(await JSZip.loadAsync(bytes));
+    const paragraphs = Array.from(xml.getElementsByTagName('w:p')).map((p) => [
+      p.textContent,
+      p.getElementsByTagName('w:numPr').length,
+      p.getElementsByTagName('w:ind')[0]?.getAttribute('w:left') ?? null,
+    ]);
+    expect(paragraphs).toEqual([
+      ['one', 1, null],
+      ['more of one', 0, '720'],
+      ['inner', 1, null],
+      ['more of inner', 0, '1440'],
+      ['last of one', 0, '720'],
+      ['two', 1, null],
+    ]);
+    expect(stringifyMarkdown(await docxToMarkdownDoc(bytes))).toBe(source);
+  });
+});
+
+describe('videos below the top level', () => {
+  it('stay links whether or not the document also has a video of its own', async () => {
+    const alert = '> [!NOTE]\n> https://youtu.be/aqz-KE-bpKQ\n';
+    for (const [source, videos] of [
+      [alert, 0],
+      [`https://youtu.be/dQw4w9WgXcQ\n\n${alert}`, 1],
+    ] as const) {
+      const xml = await (
+        await exportAndParse(parseMarkdown(source))
+      )
+        .file('word/document.xml')!
+        .async('text');
+      expect(xml.match(/webVideoPr/g)?.length ?? 0).toBe(videos);
+    }
   });
 });

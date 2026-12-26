@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { detectAsciiDiagram, parseAsciiDiagram } from '../doc/asciiDiagram/index.js';
+import {
+  detectAsciiDiagram,
+  parseAsciiDiagram,
+  renderAsciiDiagram,
+} from '../doc/asciiDiagram/index.js';
 import {
   BIDIRECTIONAL,
   CONTAINER_EMBEDDED_TITLE,
@@ -76,6 +80,58 @@ describe('parseAsciiDiagram — boxes and labels', () => {
       'cache',
       'cache-2',
     ]);
+  });
+
+  it.each([
+    [
+      'boxes',
+      [
+        '┌────────┐    ┌────────┐    ┌──────────┐',
+        '│ Worker ├───►│ Worker ├───►│ Worker 2 │',
+        '└────────┘    └────────┘    └──────────┘',
+      ],
+    ],
+    ['rail labels', ['Worker', '  │', '  ▼', 'Worker', '  │', '  ▼', 'Worker 2']],
+    [
+      'boxes and a rail label',
+      [
+        '┌────────┐    ┌────────┐',
+        '│ Worker ├───►│ Worker │',
+        '└────────┘    └───┬────┘',
+        '                  │',
+        '                  ▼',
+        '              Worker 2',
+      ],
+    ],
+  ])('gives %s different ids when a label looks like a numbered id', (_what, art) => {
+    const d = parseAsciiDiagram(art.join('\n'));
+    const [first, second, third] = d.nodes.map((n) => n.id);
+    expect(new Set([first, second, third]).size).toBe(3);
+    expect(d.edges.map((e) => [e.source, e.target])).toEqual([
+      [first, second],
+      [second, third],
+    ]);
+    const redrawn = parseAsciiDiagram(renderAsciiDiagram(d));
+    expect(redrawn.nodes.map((n) => n.label)).toEqual(['Worker', 'Worker', 'Worker 2']);
+  });
+
+  it('keeps the words no box or edge uses, below the drawing', () => {
+    const art = [
+      'Checkout, as of May',
+      '┌──────┐',
+      '│ Cart │   one per customer',
+      '└──┬───┘',
+      '   ▼',
+      '┌──────┐',
+      '│ Till │',
+      '└──────┘',
+    ].join('\n');
+    const d = parseAsciiDiagram(art);
+    expect(d.notes).toEqual(['Checkout, as of May', 'one per customer']);
+    const redrawn = renderAsciiDiagram(d);
+    expect(redrawn.split('\n').slice(-2)).toEqual(d.notes);
+    expect(parseAsciiDiagram(redrawn).notes).toEqual(d.notes);
+    expect(renderAsciiDiagram(parseAsciiDiagram(redrawn))).toBe(redrawn);
   });
 
   it('parses rounded and double-line corners', () => {
@@ -433,6 +489,13 @@ describe('parseAsciiDiagram — rail labels', () => {
     expect(edgeKeys(RAIL_LINEAR)).toEqual(['api-gateway->database', 'client-request->api-gateway']);
   });
 
+  it('promotes names in any script', () => {
+    const art = ['Клиент', '  │', '  ▼', '网关', '  │', '  ▼', 'Βάση'].join('\n');
+    const d = parseAsciiDiagram(art);
+    expect(d.nodes.map((n) => n.label)).toEqual(['Клиент', '网关', 'Βάση']);
+    expect(d.edges).toHaveLength(2);
+  });
+
   it('reads a `+---+` fan-out bus as edges from the label above it', () => {
     expect(labels(RAIL_FAN_OUT)).toEqual(['ingest', 'parse', 'verify', 'store']);
     expect(edgeKeys(RAIL_FAN_OUT)).toEqual(['ingest->parse', 'ingest->store', 'ingest->verify']);
@@ -482,12 +545,10 @@ describe('parseAsciiDiagram — rail labels', () => {
   });
 
   it('declines rail labels that nothing connects', () => {
-    const art = ['--------', 'alpha', 'beta', 'gamma', '--------'].join('\n');
+    const art = ['alpha', '  |', '', '', '  |', 'beta'].join('\n');
     const detection = detectAsciiDiagram(art);
     expect(detection.isDiagram).toBe(false);
-    expect(detection.reasons.join(' ')).toMatch(
-      /rail-labels-unconnected|too-few-boxes|too-few-corner-candidates/,
-    );
+    expect(detection.reasons).toEqual(['rail-labels-unconnected(2)']);
   });
 
   it('lets a drawn box keep the coordinate space in mixed art', () => {

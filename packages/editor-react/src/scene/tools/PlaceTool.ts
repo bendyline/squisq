@@ -17,10 +17,6 @@ export interface PlaceToolOptions {
   id: string;
   /** Label shown in the toolbar / palette button. */
   label: string;
-  /** Optional keyboard shortcut. */
-  shortcut?: string;
-  /** Cursor while the tool is armed. Default `'crosshair'`. */
-  cursor?: string;
   /** Build the layer to drop, given the click point in viewport units. */
   build: (point: { x: number; y: number }) => Layer;
 }
@@ -29,8 +25,7 @@ export function createPlaceTool(options: PlaceToolOptions): SceneTool {
   return {
     id: options.id,
     label: options.label,
-    cursor: options.cursor ?? 'crosshair',
-    shortcut: options.shortcut,
+    cursor: 'crosshair',
 
     onPointerDown(e, ctx) {
       if (e.button !== 0) return;

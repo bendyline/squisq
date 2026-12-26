@@ -1,32 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createTemplateContext } from '../../../schemas/BlockTemplates.js';
-import type { Layer, TextLayer } from '../../../schemas/Doc.js';
+import type { TextLayer } from '../../../schemas/Doc.js';
 import { DEFAULT_THEME, getAvailableThemes, resolveTheme } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
 import { estimateProseLineCount } from '../captionUtils.js';
 import { pullQuote } from '../pullQuote.js';
-
-const SHORT =
-  'The waterfront redesign opened to the public in June, and weekend foot traffic doubled within a month.';
-
-const LONG = [
-  'When the harbor authority first proposed closing the arterial, the loudest objection was congestion: four lanes of traffic had to go somewhere, and the bypass was already busy at the evening peak. The counts told a different story. Roughly a third of the trips simply disappeared, absorbed by the ferry, the new cycle track, and people choosing to walk the last kilometre. The bypass gained about two hundred vehicles an hour, well inside its capacity, and average speeds there did not change in a measurable way.',
-  'What changed most was how long people stayed. Before the redesign the median visit to the promenade lasted fourteen minutes; afterwards it stretched to thirty-one, and the evening ferry — once nearly empty after nine — now runs full on Fridays and Saturdays. The tidal garden survived its first storm season with minor planting losses, the merchants voted to extend their hours, and the authority is now drafting the same treatment for the fishing quay on the north shore.',
-].join('\n');
-
-const BULLETS_MANY = [
-  'Weekend foot traffic doubled within the first month',
-  'Vehicle throughput on the bypass held steady at 1,900 per hour',
-  'Median dwell time rose from 14 to 31 minutes',
-  'Ferry service extended to 11 pm on Fridays and Saturdays',
-  'The tidal garden survived its first storm season',
-  'Roughly a third of arterial trips disappeared rather than diverting, absorbed by the ferry, the cycle track, and people walking the last kilometre',
-  'Merchants voted to extend evening hours after dwell times more than doubled',
-  'Noise at the promenade edge fell from 71 dB to 58 dB at the evening peak',
-  'Cycle counts on the protected track average 2,400 per weekday and 3,900 on weekends',
-  'The north-shore fishing quay is next: the authority is drafting the same shared-surface treatment for a 2027 start',
-].join('\n');
+import { BULLETS_MANY, LONG, SENTENCE as SHORT, pct, textLayer } from './swatchTestUtils.js';
 
 const ABSURD = Array.from({ length: 12 }, () => LONG).join('\n');
 
@@ -53,16 +33,6 @@ function render(
   return { context, layers };
 }
 
-function textLayer(layers: Layer[], id: string): TextLayer {
-  const layer = layers.find((l): l is TextLayer => l.type === 'text' && l.id === id);
-  expect(layer, `text layer ${id}`).toBeDefined();
-  return layer!;
-}
-
-function pctOf(value: string | number | undefined): number {
-  return parseFloat(String(value));
-}
-
 /** Estimated bottom edge (percent of viewport height) of a top-left anchored text layer. */
 function estimatedBottomPct(
   layer: TextLayer,
@@ -70,12 +40,12 @@ function estimatedBottomPct(
   viewportHeight: number,
 ): number {
   const { fontSize, lineHeight = 1.4, maxLines } = layer.content.style;
-  const widthPx = (pctOf(layer.position.width) / 100) * viewportWidth;
+  const widthPx = (pct(layer.position.width) / 100) * viewportWidth;
   const lines = Math.min(
     estimateProseLineCount(layer.content.text, fontSize, widthPx),
     maxLines ?? Number.POSITIVE_INFINITY,
   );
-  return pctOf(layer.position.y) + ((lines * fontSize * lineHeight) / viewportHeight) * 100;
+  return pct(layer.position.y) + ((lines * fontSize * lineHeight) / viewportHeight) * 100;
 }
 
 describe('pullQuote swatch geometry', () => {
@@ -112,12 +82,12 @@ describe('pullQuote swatch geometry', () => {
     const { context, layers } = render(SHORT);
     const quote = textLayer(layers, 'quote-text');
     expect(quote.content.style.fontSize).toBe(themedFontSize(52, context, true));
-    const top = pctOf(quote.position.y);
+    const top = pct(quote.position.y);
     expect(top).toBeGreaterThan(30);
     expect(top).toBeLessThan(50);
     // The attribution hangs directly under the quote, not near the bottom.
     const attribution = textLayer(layers, 'attribution');
-    expect(pctOf(attribution.position.y)).toBeLessThan(70);
+    expect(pct(attribution.position.y)).toBeLessThan(70);
   });
 
   it('steps the quote size down for a long body and keeps the attribution below it', () => {
@@ -129,10 +99,10 @@ describe('pullQuote swatch geometry', () => {
     expect(quote.content.style.maxLines).toBeUndefined();
 
     const quoteBottom = estimatedBottomPct(quote, landscape.width, landscape.height);
-    expect(pctOf(attribution.position.y)).toBeGreaterThan(quoteBottom);
+    expect(pct(attribution.position.y)).toBeGreaterThan(quoteBottom);
     const attrBottom = estimatedBottomPct(attribution, landscape.width, landscape.height);
     expect(attrBottom).toBeLessThanOrEqual(92);
-    expect(pctOf(quote.position.y)).toBeGreaterThanOrEqual(10);
+    expect(pct(quote.position.y)).toBeGreaterThanOrEqual(10);
   });
 
   it('honours forced line breaks from list bodies when fitting', () => {
@@ -140,7 +110,7 @@ describe('pullQuote swatch geometry', () => {
     const quote = textLayer(layers, 'quote-text');
     const attribution = textLayer(layers, 'attribution');
     const quoteBottom = estimatedBottomPct(quote, landscape.width, landscape.height);
-    expect(pctOf(attribution.position.y)).toBeGreaterThan(quoteBottom);
+    expect(pct(attribution.position.y)).toBeGreaterThan(quoteBottom);
     expect(estimatedBottomPct(attribution, landscape.width, landscape.height)).toBeLessThanOrEqual(
       92,
     );
@@ -153,7 +123,7 @@ describe('pullQuote swatch geometry', () => {
     expect(quote.content.style.fontSize).toBe(floor);
     expect(quote.content.style.maxLines).toBeGreaterThan(0);
     const attribution = textLayer(layers, 'attribution');
-    expect(pctOf(attribution.position.y)).toBeGreaterThan(
+    expect(pct(attribution.position.y)).toBeGreaterThan(
       estimatedBottomPct(quote, landscape.width, landscape.height),
     );
     expect(estimatedBottomPct(attribution, landscape.width, landscape.height)).toBeLessThanOrEqual(
@@ -171,17 +141,15 @@ describe('pullQuote swatch geometry', () => {
     const deco = textLayer(short.layers, 'deco-quote');
     const quote = textLayer(short.layers, 'quote-text');
     expect(deco.content.style.fontSize).toBe(themedFontSize(200, short.context, true));
-    expect(pctOf(deco.position.y)).toBeLessThan(pctOf(quote.position.y));
-    expect(pctOf(deco.position.y)).toBeGreaterThan(0);
+    expect(pct(deco.position.y)).toBeLessThan(pct(quote.position.y));
+    expect(pct(deco.position.y)).toBeGreaterThan(0);
 
     const tall = render(ABSURD);
-    const tallDeco = tall.layers.find((l) => l.id === 'deco-quote');
-    if (tallDeco && tallDeco.type === 'text') {
-      expect(pctOf(tallDeco.position.y)).toBeGreaterThan(0);
-      expect(pctOf(tallDeco.position.y)).toBeLessThan(
-        pctOf(textLayer(tall.layers, 'quote-text').position.y),
-      );
-    }
+    const tallDeco = textLayer(tall.layers, 'deco-quote');
+    expect(pct(tallDeco.position.y)).toBeGreaterThan(0);
+    expect(pct(tallDeco.position.y)).toBeLessThan(
+      pct(textLayer(tall.layers, 'quote-text').position.y),
+    );
   });
 
   it('keeps every text layer inside the frame in every built-in theme and variant', () => {
@@ -192,7 +160,7 @@ describe('pullQuote swatch geometry', () => {
         const { layers } = render(text, {}, theme);
         for (const layer of layers) {
           if (layer.type !== 'text') continue;
-          const y = pctOf(layer.position.y);
+          const y = pct(layer.position.y);
           expect(y, `${id}: ${layer.id} y`).toBeGreaterThanOrEqual(0);
           expect(y, `${id}: ${layer.id} y`).toBeLessThan(100);
           if (layer.position.anchor === 'top-left') {

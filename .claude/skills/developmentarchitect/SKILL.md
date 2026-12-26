@@ -26,18 +26,6 @@ fix them or flag them with specific file paths and actionable next steps. Optimi
 
 ---
 
-## When This Skill Runs
-
-Run this skill:
-
-- Periodically (monthly or after major feature work) as a health check
-- After adding a new package or subpath export
-- When the user asks for an architecture review, code quality audit, or refactoring plan
-- When you notice growing friction — things that used to be easy are getting hard
-- Before major new feature work, to ensure the foundation is solid
-
----
-
 ## Squisq Architecture Map
 
 Before reviewing, internalize the full system. Squisq is an open-source monorepo of
@@ -46,40 +34,6 @@ canonical, kept-fresh architecture summary lives in the **`AGENTS.md`** files: t
 holds repo-wide rules and an index, each `packages/*/AGENTS.md` holds that package's source map
 and exports, and `docs/agents/*.md` holds the design decisions by topic. Treat them as
 authoritative whenever they disagree with this skill.
-
-```
-squisq/
-  package.json              # npm workspaces root
-  tsconfig.base.json        # Shared TS settings (strict mode, ES2020, ESNext modules)
-  packages/
-    core/                   # @bendyline/squisq — headless, zero-framework-dependency, no Node deps
-    graph/                  # @bendyline/squisq-graph — graph layout, zero dependencies (core depends on it)
-    calc/                   # @bendyline/squisq-calc — spreadsheet calculation engines, zero dependencies
-    react/                  # @bendyline/squisq-react — React component library
-    formats/                # @bendyline/squisq-formats — document format converters
-    grid-react/             # @bendyline/squisq-grid-react — virtualized data grid for sidecar tables
-    editor-react/           # @bendyline/squisq-editor-react — markdown/doc editor
-    video/                  # @bendyline/squisq-video — browser-pure MP4 foundation (renderHtml + ffmpeg.wasm)
-    video-react/            # @bendyline/squisq-video-react — WebCodecs + ffmpeg.wasm fallback UI
-    cli/                    # @bendyline/squisq-cli — `squisq` bin for convert + video
-    site/                   # Dev site (not published)
-```
-
-### Package Inventory
-
-| Package          | npm Name                         | Purpose                                                                                                            | Key Dependencies                                                             |
-| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| **graph**        | `@bendyline/squisq-graph`        | Compound layered graph layout, inline and Web Worker engines                                                       | none                                                                         |
-| **core**         | `@bendyline/squisq`              | Schemas, themes, templates, markdown, spatial, storage, versions, jsonForm, icons, imageEdit, transform, recommend | graph, unified/remark, ngeohash, localforage, genson-js, hast-util-from-html |
-| **calc**         | `@bendyline/squisq-calc`         | Calc engine contract, formula parser, in-house evaluator, IronCalc adapter                                         | none (`@ironcalc/wasm` optional peer)                                        |
-| **formats**      | `@bendyline/squisq-formats`      | DOCX/PDF/HTML/EPUB/PPTX/XLSX/CSV export + import where supported, OOXML infrastructure                             | core, jszip, pdf-lib, pdfjs-dist, xmldom (`hyparquet` optional peer)         |
-| **react**        | `@bendyline/squisq-react`        | DocPlayer, BlockRenderer, layers, hooks, LinearDocView, MarkdownRenderer, JsonView, standalone IIFE                | core, graph, mermaid, react                                                  |
-| **grid-react**   | `@bendyline/squisq-grid-react`   | Virtualized, editable data grid + columnar worker store                                                            | core, @tanstack/react-virtual, react                                         |
-| **video**        | `@bendyline/squisq-video`        | Browser-pure foundation: renderHtml generator + ffmpeg.wasm encoder + presets                                      | core, ffmpeg.wasm                                                            |
-| **video-react**  | `@bendyline/squisq-video-react`  | React UI for video, image and audio export (WebCodecs primary, ffmpeg.wasm fallback)                               | core, react, video, html2canvas, ffmpeg.wasm                                 |
-| **editor-react** | `@bendyline/squisq-editor-react` | Rich text + raw markdown editor + image editor + recorder + JsonEditor + theme/template pickers                    | core, calc, formats, grid-react, react, video-react, tiptap, monaco-editor   |
-| **cli**          | `@bendyline/squisq-cli`          | `squisq` bin command for convert, video, image, transform and doctor                                               | core, formats, video, commander, playwright-core                             |
-| **site**         | _(not published)_                | Dev/demo site and the documentation site build                                                                     | vite, react, most packages                                                   |
 
 ### Dependency Graph
 
@@ -112,26 +66,6 @@ this order (e.g. `core` importing from `react`, or `formats` importing from
 Check it against the package's `package.json` `exports`; counts are not repeated here because they
 rot.
 
-Notes that the old inlined tables got wrong (fixed here so a reviewer doesn't repeat them):
-
-- `@bendyline/squisq/generate` — exports `extractContent` / `stripMarkdown` / `mapElementToBlock`.
-  `generateSlideshow` was **removed** in v1.5; the slideshow path is now `markdownToDoc` + `applyTransform`.
-- `@bendyline/squisq-formats/pptx` — import is **implemented** (text/lists/tables + slide-level
-  embedded-image extraction via `pptxToContainer`), not a stub.
-- `@bendyline/squisq-formats/xlsx` — **implemented**: import (multi-sheet tables) + export
-  (tables-only, one worksheet per markdown table).
-- `@bendyline/squisq-formats/csv` and `/registry` are the two subpaths added since these tables
-  were written; `/registry` exposes the `convert()` pipeline + `FormatRegistry` + `ConversionError`.
-
-### Key Design Principles
-
-- **Templates are pure functions:** `(input: TemplateInput, context: TemplateContext) => Layer[]`
-- **SVG-based rendering:** Blocks render as SVG foreignObject for resolution independence
-- **Discriminated unions:** `DocBlock = Block | TemplateBlock`, with `isTemplateBlock()` type guard
-- **React, not Preact:** The react package targets standard React; consumers can alias via preact/compat
-- **ESM only:** No CommonJS. All packages output ESM with `.d.ts` declarations via tsup
-- **No app-specific code:** Everything must be generic and reusable
-
 ### Downstream Consumers
 
 Treat published exports and documented behavior as public contracts. Validate changes
@@ -146,8 +80,8 @@ When invoked, determine whether this is a **full review** or **focused review**.
 
 ### Full Review (Default)
 
-Examine all packages and cross-cutting concerns. Recommended quarterly or after
-major milestones.
+Examine all packages and cross-cutting concerns. Recommended quarterly, after
+major milestones, and after adding a package or subpath export.
 
 ### Focused Review
 
@@ -200,7 +134,8 @@ packages/core/src/schemas/Viewport.ts
 packages/core/src/schemas/LayoutStrategy.ts
 packages/core/src/schemas/ImageEditDoc.ts
 packages/core/src/doc/templates/index.ts
-packages/core/src/doc/getLayers.ts
+packages/core/src/doc/materializeBlockLayers.ts
+packages/core/src/doc/buildPreviewDoc.ts
 packages/core/src/doc/markdownToDoc.ts
 packages/core/src/doc/audioMapping.ts
 packages/core/src/spatial/index.ts
@@ -255,7 +190,6 @@ packages/editor-react/src/EditorContext.tsx
 packages/editor-react/src/RawEditor.tsx
 packages/editor-react/src/Toolbar.tsx
 packages/editor-react/src/PreviewPanel.tsx
-packages/editor-react/src/buildPreviewDoc.ts
 packages/editor-react/src/tiptapBridge.ts
 packages/editor-react/src/jsonEditor/index.ts
 packages/editor-react/src/imageEditor/useImageEditor.ts
@@ -319,15 +253,7 @@ what needs attention.
 
 **Known architecture decisions to respect:**
 
-- `core/` must have zero framework dependencies AND zero Node-specific dependencies —
-  it's consumed by React, Preact, and CLI environments. Browser + Node both.
-- `react/` targets standard React; consumers may alias through `preact/compat`
-- `editor-react/` depends on Tiptap and Monaco — heavy dependencies intentionally
-  isolated from the lighter `react/` package
-- `video/` is browser-pure (ffmpeg.wasm). `video-react/` adds the WebCodecs UI on top.
-- `cli/` renders video and images headlessly with playwright-core by passing generated HTML to
-  `page.setContent`. There is no dev server and nothing binds a port.
-- `site/` is dev-only, not published to npm
+- The "Code Style" and "Key Design Decisions" sections of the root `AGENTS.md`
 - Accepted `any` exceptions are enumerated in `AGENTS.md` → "Code Style" → "Accepted
   `any` exceptions". Any new `any` outside those sites should be flagged.
 
@@ -335,19 +261,19 @@ what needs attention.
 
 **Potential duplication hotspots:**
 
-| Concern                     | Likely Locations                                                                                                       | What to Check                                                                                                |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Animation utilities         | `core/src/doc/utils/`, `react/src/utils/`                                                                              | Re-export or duplication?                                                                                    |
-| Type re-exports             | Each package's `index.ts`                                                                                              | Are types properly re-exported?                                                                              |
-| Template input validation   | Individual template files                                                                                              | Repeated patterns?                                                                                           |
-| Viewport calculations       | `scaledFontSize`, layout logic                                                                                         | Centralized in core?                                                                                         |
-| Markdown node handling      | `core/markdown/convert.ts`, `editor-react/buildPreviewDoc.ts`, `react/LinearDocView.tsx`, `react/MarkdownRenderer.tsx` | Same traversal patterns?                                                                                     |
-| Caption cleaning            | `captionUtils.ts`                                                                                                      | Used everywhere it should be?                                                                                |
-| **Version operations**      | `core/versions/operations.ts` vs `core/imageEdit/versions.ts`                                                          | Known intentional mirror. Candidate for generic helper.                                                      |
-| **Version manager classes** | `core/versions/DocumentVersionManager.ts` vs `core/imageEdit/ImageEditVersionManager.ts`                               | Same shape, different payload — see above.                                                                   |
-| **JsonView / JsonEditor**   | `react/jsonView/` vs `editor-react/jsonEditor/`                                                                        | Intentional read-vs-edit split; both consume `chooseControl()` from core. Verify no drift in field handling. |
-| **File classification**     | `editor-react/hooks/useFileDrop.ts` vs `editor-react/fileKind.ts`                                                      | Both classify files by extension/MIME. Worth checking for overlap.                                           |
-| **HTML export paths**       | `formats/html/htmlTemplate.ts` (player-bundled) vs `formats/html/plainHtml.ts` (static)                                | Different purpose (interactive vs print). Verify image-path handling stays in sync.                          |
+| Concern                     | Likely Locations                                                                                                   | What to Check                                                                                                |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Animation utilities         | `core/src/doc/utils/`, `react/src/utils/`                                                                          | Re-export or duplication?                                                                                    |
+| Type re-exports             | Each package's `index.ts`                                                                                          | Are types properly re-exported?                                                                              |
+| Template input validation   | Individual template files                                                                                          | Repeated patterns?                                                                                           |
+| Viewport calculations       | `scaledFontSize`, layout logic                                                                                     | Centralized in core?                                                                                         |
+| Markdown node handling      | `core/markdown/convert.ts`, `core/doc/buildPreviewDoc.ts`, `react/LinearDocView.tsx`, `react/MarkdownRenderer.tsx` | Same traversal patterns?                                                                                     |
+| Caption cleaning            | `captionUtils.ts`                                                                                                  | Used everywhere it should be?                                                                                |
+| **Version operations**      | `core/versions/operations.ts` vs `core/imageEdit/versions.ts`                                                      | Known intentional mirror. Candidate for generic helper.                                                      |
+| **Version manager classes** | `core/versions/DocumentVersionManager.ts` vs `core/imageEdit/ImageEditVersionManager.ts`                           | Same shape, different payload — see above.                                                                   |
+| **JsonView / JsonEditor**   | `react/jsonView/` vs `editor-react/jsonEditor/`                                                                    | Intentional read-vs-edit split; both consume `chooseControl()` from core. Verify no drift in field handling. |
+| **File classification**     | `editor-react/hooks/useFileDrop.ts` vs `editor-react/fileKind.ts`                                                  | Both classify files by extension/MIME. Worth checking for overlap.                                           |
+| **HTML export paths**       | `formats/html/htmlTemplate.ts` (player-bundled) vs `formats/html/plainHtml.ts` (static)                            | Different purpose (interactive vs print). Verify image-path handling stays in sync.                          |
 
 **How to evaluate:**
 
@@ -362,7 +288,7 @@ what needs attention.
 
 - Are new types being added to `schemas/` or scattered in component files?
 - Is `any` creeping in? Where and why? (Target: zero `any` in published production code)
-- Are there implicit contracts (magic strings, untyped JSON shapes)?
+- Are there implicit contracts (magic strings, untyped JSON shapes, `JSON.parse` without validation)?
 - Do all packages import shared types from `@bendyline/squisq/schemas`?
 - Are there type assertions (`as X`) that mask real type mismatches vs. legitimate casts?
 - Is the `DocBlock` discriminated union (`Block | TemplateBlock`) used consistently?
@@ -415,7 +341,7 @@ what needs attention.
 
 **What to look for:**
 
-- Are public exports intentional and minimal? (Don't export internals)
+- Are public exports intentional and minimal? (Don't export internals; no redundant re-exports)
 - Are exported functions/types documented with JSDoc?
 - Are template input types self-documenting? (clear property names, good defaults)
 - Is the README accurate? Does it show working examples?
@@ -461,8 +387,7 @@ mechanical changes that agents are likely to be asked to perform:
 
 - **`add-template`** — Adding a new block template. Steps documented in
   `docs/agents/adding-a-template.md`. This is the highest-leverage missing skill
-  because it touches three coordinated files (`BlockTemplates.ts`, the template impl,
-  the registry) plus tests and `packages/core/AGENTS.md`.
+  because it takes nine steps and four extra registries.
 - **`add-subpath`** — Adding a new subpath export to any package. Steps documented in
   the "New Subpath Test" section below. Failing to update all three of (tsup config,
   package.json exports, the package's AGENTS.md) produces confusing failure modes that agents tend
@@ -475,7 +400,7 @@ mechanical changes that agents are likely to be asked to perform:
   today, but the human workflow around "did the right thing get published" isn't
   captured.
 - **`add-package`** — Adding a whole new package to the workspace. Less frequent than
-  the others (last additions: `cli`, `video`); skipped until it becomes recurrent.
+  the others (last addition: `graph`); skipped until it becomes recurrent.
 
 ---
 
@@ -530,7 +455,7 @@ its purpose, quality, test coverage, and any issues found.]
 
 ### @bendyline/squisq-formats
 
-[Component-by-component tables for docx, ooxml, pdf, pptx/xlsx stubs]
+[Component-by-component tables for docx, ooxml, pdf, html, epub, pptx, xlsx, csv, registry]
 
 ### @bendyline/squisq-editor-react
 
@@ -541,7 +466,7 @@ its purpose, quality, test coverage, and any issues found.]
 [3-5 things the codebase does right. Be specific. These are patterns to protect
 and replicate. Reference specific files.]
 
-## Critical Issues (Must Address)
+## Critical Issues (Must Address — or state that none exist)
 
 ### [Issue Title]
 
@@ -640,8 +565,8 @@ Study these principles when evaluating Squisq:
 
 - **Clean package boundaries.** Core has zero framework dependencies. React wraps core.
   Formats uses core's types. Editor wraps both core and React. No reverse dependencies.
-- **Types are canonical.** All shared types live in `core/src/schemas/`. Other packages
-  import from `@bendyline/squisq/schemas`, never redefine.
+- **Types are canonical.** Every shared type has one home in core (`schemas/`, or the module
+  that owns it, such as `versions/types.ts`). Other packages import it, never redefine it.
 - **Templates are pure.** Every template is `(input, context) => Layer[]`. No side effects,
   no DOM access, no global state. This makes them testable and portable.
 - **Subpath exports are intentional.** Consumers import `@bendyline/squisq/doc` not
@@ -684,12 +609,13 @@ unclear, out of date, or requires touching unexpected files, that's a process ga
 Imagine adding a new format (e.g., RTF export). Trace the path:
 
 1. Create directory `packages/formats/src/rtf/` with `export.ts` and `index.ts`
-2. Use `MarkdownDocument` as pivot format (from `@bendyline/squisq/markdown`) — this is non-negotiable; every format must round-trip through markdown
+2. Use `MarkdownDocument` as pivot format (from `@bendyline/squisq/markdown`) — this is non-negotiable; every converter reads or writes it
 3. Export from `formats/src/index.ts` (root re-export) and `formats/src/rtf/index.ts`
 4. Add a new entry to `formats/tsup.config.ts` `entry` map: `'rtf/index': 'src/rtf/index.ts'`
 5. Add a new entry to `formats/package.json` `exports`: `"./rtf": { types, import, default }`
-6. Add tests in `formats/src/__tests__/rtf.test.ts` (round-trip preferred — see `roundTrip.test.ts`)
-7. Update the exports and source map in `packages/formats/AGENTS.md`
+6. Register it: the id in `BUILTIN_FORMAT_IDS` (`formats/src/registry/types.ts`) and a definition in `formats/src/registry/defaultFormats.ts`. Without this, `convert()` and `squisq convert` do not know the format
+7. Add tests in `formats/src/__tests__/rtf.test.ts` (round-trip where the format also imports — see `roundTrip.test.ts`)
+8. Update the exports and source map in `packages/formats/AGENTS.md`
 
 ### The "New Subpath" Test (core)
 
@@ -711,71 +637,10 @@ the package's AGENTS.md). Forgetting any one of them produces a confusing failur
 
 ---
 
-## Focused Review: Quick Reference
-
-When the user asks for a specific type of review, use these checklists:
-
-### "Review code duplication"
-
-- [ ] Animation utilities across core and react
-- [ ] Markdown node traversal patterns
-- [ ] Template input validation patterns
-- [ ] Type definitions (schemas vs. local types)
-- [ ] Caption/text cleaning utilities
-- [ ] Error handling patterns across packages
-
-### "Review type safety"
-
-- [ ] Count `any` usage across all packages (exclude test files)
-- [ ] Check schema coverage (are new types in schemas/?)
-- [ ] Verify discriminated union usage (isTemplateBlock guard)
-- [ ] Check for untyped JSON parsing (JSON.parse without validation)
-- [ ] Look for `as unknown as X` chains (type assertion smell)
-- [ ] Verify catch blocks use `unknown` not `any`
-
-### "Review build system"
-
-- [ ] tsconfig alignment across packages (all extend base?)
-- [ ] tsup.config consistency
-- [ ] Subpath exports match actual entry points
-- [ ] Peer dependencies declared correctly
-- [ ] Bundle sizes reasonable
-- [ ] `npm run build` clean with zero errors
-
-### "Review API surface"
-
-- [ ] All public exports intentional (no internal leaks)
-- [ ] Naming conventions consistent across packages
-- [ ] JSDoc on all exported functions and types
-- [ ] Breaking changes since last review
-- [ ] Re-export hygiene (no redundant re-exports)
-
-### "Review repository skills"
-
-- [ ] Read every SKILL.md in `.claude/skills/`
-- [ ] Verify commands and file paths are current
-- [ ] Check that AGENTS.md reflects current architecture
-- [ ] Identify gaps in skill coverage
-- [ ] Propose AGENTS.md patches for any inaccuracies found
-- [ ] Ensure no downstream consumer-specific references remain in repository skills
-
----
-
 ## Session Output Requirements
-
-**Every architecture review MUST produce:**
-
-1. Written report at `reports/architecture-review-YYYYMMDD-HHMM.md`
-2. An honest executive summary (not generic praise)
-3. A graded scorecard across all dimensions
-4. A project component review (component-by-component assessment per package)
-5. At least one critical issue (or explicit statement that none exist)
-6. Specific, actionable recommendations with file paths and effort estimates
-7. A prioritized action plan (this week / this month / this quarter)
-8. Repository skills and AGENTS.md assessment with specific update recommendations
 
 **If implementing fixes:**
 
-9. Each fix committed separately with clear commit messages
-10. Build run after each fix to verify no regressions (`npm run build`)
-11. Updated AGENTS.md or SKILL.md files if documentation was stale
+1. Keep each fix self-contained, leave it uncommitted, and list the fixes for the user
+2. Build run after each fix to verify no regressions (`npm run build`)
+3. Updated AGENTS.md or SKILL.md files if documentation was stale

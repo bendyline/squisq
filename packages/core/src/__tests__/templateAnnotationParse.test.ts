@@ -23,10 +23,7 @@ describe('Template annotation in Heading parse path', () => {
 
   it('parseMarkdown extracts {[template]} from a heading', () => {
     const md = '## Getting Started {[comparisonBar]}';
-    const doc = parseMarkdown(md);
-    const heading = doc.children[0];
-    expect(heading.type).toBe('heading');
-    if (heading.type !== 'heading') return;
+    const heading = getHeading(md);
     expect(heading.templateAnnotation).toEqual({ template: 'comparisonBar' });
   });
 
@@ -44,17 +41,13 @@ describe('Template annotation in Heading parse path', () => {
 
   it('tolerates accidentally-doubled trailing `]}` (user typo)', () => {
     const md = '## Getting Started {[comparisonBar]}]}';
-    const doc = parseMarkdown(md);
-    const heading = doc.children[0];
-    if (heading.type !== 'heading') throw new Error('expected heading');
+    const heading = getHeading(md);
     expect(heading.templateAnnotation).toEqual({ template: 'comparisonBar' });
   });
 
   it('still rejects non-trailing annotations (regex stays anchored)', () => {
     const md = '## The {[chart]} section'; // word continues after — not an annotation
-    const doc = parseMarkdown(md);
-    const heading = doc.children[0];
-    if (heading.type !== 'heading') throw new Error('expected heading');
+    const heading = getHeading(md);
     expect(heading.templateAnnotation).toBeUndefined();
   });
 
@@ -206,4 +199,47 @@ describe('Round-trip of quoted template params', () => {
       '## X {[quote text="Beach at sunset" attribution=someone]}',
     );
   });
+});
+
+describe('Round-trip of what a tag cannot use', () => {
+  it.each([
+    'para {[card a="$$x$$"]}\n',
+    '## H {[card a="US$$ and CA$$"]}\n',
+    '## H {[card a="$$ x $$"]}\n',
+    '## H {[card a="US$ and CA$"]}\n',
+  ])('keeps the dollars of a parameter: %s', (md) => {
+    expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+  });
+
+  it('keeps words that have no `=`', () => {
+    const md = '## Img {[imageWithCaption imageSrc=a.jpg isTitle "two words"]}\n';
+    const heading = parseMarkdown(md).children[0];
+    expect(heading.type === 'heading' && heading.templateAnnotation).toEqual({
+      template: 'imageWithCaption',
+      params: { imageSrc: 'a.jpg' },
+      ignoredWords: ['isTitle', '"two words"'],
+    });
+    expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+  });
+
+  it.each(['see [docs](x) y', 'see:note[1] y', 'see:note{x} y', 'see [[Page]] y'])(
+    'keeps a value that looks like other Markdown: %s',
+    (value) => {
+      const saved = stringifyMarkdown({
+        type: 'document',
+        children: [
+          {
+            type: 'heading',
+            depth: 2,
+            children: [{ type: 'text', value: 'H' }],
+            templateAnnotation: { template: 'card', params: { a: value } },
+          },
+        ],
+      });
+      const heading = parseMarkdown(saved).children[0];
+      expect(heading.type === 'heading' && heading.templateAnnotation?.params).toEqual({
+        a: value,
+      });
+    },
+  );
 });

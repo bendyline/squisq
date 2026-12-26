@@ -64,12 +64,6 @@ describe('markdownDocToXlsx', () => {
     expect(paths).toContain('xl/styles.xml');
   });
 
-  it('names each sheet from the nearest preceding heading', async () => {
-    const md = parseMarkdown('# Sales\n\n| A |\n| - |\n| x |\n');
-    const { workbook } = await unzip(await markdownDocToXlsx(md));
-    expect(sheetNames(workbook)).toEqual(['Sales']);
-  });
-
   it('sanitizes invalid Excel characters and caps names at 31 chars', async () => {
     const { workbook } = await unzip(await markdownDocToXlsx(docWithHeading('a:b/c\\d[e]f?g*h')));
     expect(sheetNames(workbook)).toEqual(['abcdefgh']);
@@ -108,8 +102,7 @@ describe('markdownDocToXlsx', () => {
     expect(xml).toContain('>00123<');
     expect(xml).toContain('>1234567890123456<');
     expect(xml).toContain('>42<');
-    expect(xml).not.toContain('<v>00123</v>');
-    expect(xml).not.toContain('<v>1234567890123456</v>');
+    expect(xml).not.toContain('<v>');
   });
 
   it('conservatively infers numeric cells only when explicitly requested', async () => {
@@ -130,6 +123,30 @@ describe('markdownDocToXlsx', () => {
     const { sheets, workbook } = await unzip(await markdownDocToXlsx(md));
     expect(sheets.length).toBe(2);
     expect(sheetNames(workbook)).toEqual(['First', 'Second']);
+  });
+
+  it('exports tables inside quotes, lists and containers, named by the heading above', async () => {
+    const md = parseMarkdown(
+      [
+        '# Prices',
+        '',
+        '> | A | B |',
+        '> | - | - |',
+        '> | 1 | 2 |',
+        '',
+        '## Stock',
+        '',
+        '- item',
+        '',
+        '  | C |',
+        '  | - |',
+        '  | 3 |',
+      ].join('\n'),
+    );
+    const { workbook, sheets } = await unzip(await markdownDocToXlsx(md));
+    expect(sheetNames(workbook)).toEqual(['Prices', 'Stock']);
+    expect(sheets[0]).toContain('>B</t>');
+    expect(sheets[1]).toContain('>3</t>');
   });
 
   it('produces a valid empty file (single sheet) when there are no tables', async () => {
@@ -172,12 +189,20 @@ describe('markdownDocToXlsx', () => {
     }
   });
 
+  it('keeps the words of mentions, references and directives in a cell', async () => {
+    const md = parseMarkdown(
+      '| Who | Link | Key | Logo |\n| - | - | - | - |\n' +
+        '| @[Jane Doe](user:1) | [Report][r] | :kbd[Esc] | ![Mark][r] |\n\n[r]: https://x.test\n',
+    );
+    const [sheet] = (await unzip(await markdownDocToXlsx(md))).sheets;
+    const cells = [...sheet!.matchAll(/<t [^>]*>([^<]*)<\/t>/g)].map((match) => match[1]);
+    expect(cells.slice(4)).toEqual(['@Jane Doe', 'Report', 'Esc', 'Mark']);
+  });
+
   it('docToXlsx converts a Doc via the markdown table model', async () => {
     const doc = markdownToDoc(parseMarkdown('# Report\n\n| K | V |\n| - | - |\n| Users | 99 |\n'));
     const buffer = await docToXlsx(doc);
-    const { sheets, workbook } = await unzip(buffer);
-    expect(sheets.length).toBeGreaterThanOrEqual(1);
-    expect(sheetNames(workbook).length).toBeGreaterThanOrEqual(1);
+    expect(sheetNames((await unzip(buffer)).workbook)).toEqual(['Report']);
 
     const roundTrip = await xlsxToMarkdownDoc(buffer);
     const flat = JSON.stringify(roundTrip);
@@ -320,8 +345,12 @@ describe('markdownDocToXlsx — anchored placement', () => {
     expect((await unzip(await markdownDocToXlsx(anchored))).sheets[0]).toContain(
       '<c r="A2"><v>1200</v></c>',
     );
-    // A hand-authored table has no column schema, so its text stays text.
-    expect((await unzip(await markdownDocToXlsx(plain))).sheets[0]).toContain('t="inlineStr"');
+    // A hand-authored table has no column schema, so its text stays text,
+    // also beside an anchored one.
+    expect((await unzip(await markdownDocToXlsx(plain))).sheets[0]).not.toContain('<v>');
+    const both = { ...plain, children: [...anchored.children, ...plain.children] };
+    const { sheets } = await unzip(await markdownDocToXlsx(both));
+    expect(sheets.map((sheet) => sheet.includes('<v>'))).toEqual([true, false]);
   });
 
   it('keeps sheet groups distinct when their names sanitize alike', async () => {

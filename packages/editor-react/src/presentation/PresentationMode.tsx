@@ -24,6 +24,8 @@ import type { MarkdownDocument } from '@bendyline/squisq/markdown';
 import { useEditorContext } from '../EditorContext';
 import { Icon } from '../Icon';
 import { usePreviewSettings } from '../PreviewControls';
+import { useAnchoredPopover } from '../useAnchoredPopover';
+import { copyDocumentStyles } from './copyDocumentStyles';
 
 export type PresentationTarget = 'control' | 'window' | 'fullscreen';
 
@@ -102,28 +104,6 @@ function waitForFullscreenRelease(
     );
     ownerDocument.addEventListener('fullscreenchange', handleChange);
   });
-}
-
-function copyDocumentStyles(source: Document, target: Document): void {
-  for (const sheet of Array.from(source.styleSheets)) {
-    if (sheet.href) {
-      const link = target.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = sheet.href;
-      target.head.appendChild(link);
-      continue;
-    }
-    try {
-      const css = Array.from(sheet.cssRules)
-        .map((rule) => rule.cssText)
-        .join('\n');
-      const style = target.createElement('style');
-      style.textContent = css;
-      target.head.appendChild(style);
-    } catch {
-      // An inaccessible inline sheet cannot be reproduced in the popup.
-    }
-  }
 }
 
 function copyCustomProperties(source: HTMLElement, target: HTMLElement): void {
@@ -435,15 +415,16 @@ export function PresentationModeProvider({
 
   useEffect(() => {
     if (activeTarget !== 'control') return;
-    const ownerDocument = rootRef.current?.ownerDocument;
-    if (!ownerDocument) return;
+    const ownerWindow = rootRef.current?.ownerDocument.defaultView;
+    if (!ownerWindow) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       void stop();
     };
-    ownerDocument.addEventListener('keydown', handleKeyDown);
-    return () => ownerDocument.removeEventListener('keydown', handleKeyDown);
+    // On the window, so a menu that closes on Escape (on the document) goes first.
+    ownerWindow.addEventListener('keydown', handleKeyDown);
+    return () => ownerWindow.removeEventListener('keydown', handleKeyDown);
   }, [activeTarget, rootRef, stop]);
 
   useEffect(() => {
@@ -593,10 +574,6 @@ const PRESENTATION_OPTIONS: readonly {
   },
 ];
 
-const MENU_WIDTH = 340;
-const MENU_MARGIN = 8;
-const MENU_GAP = 4;
-
 /** Fixed Use-toolbar split button: launch on the left, destination on the right. */
 export function PresentationModeControl() {
   const {
@@ -612,39 +589,19 @@ export function PresentationModeControl() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
+  const menuStyle = useAnchoredPopover(open, triggerRef, menuRef);
   const options = PRESENTATION_OPTIONS.filter((option) => availableTargets.includes(option.target));
   const selected =
     options.find((option) => option.target === selectedTarget) ?? PRESENTATION_OPTIONS[0];
 
-  const updatePosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const width = Math.min(MENU_WIDTH, window.innerWidth - MENU_MARGIN * 2);
-    setAnchor({
-      top: rect.bottom + MENU_GAP,
-      left: Math.min(
-        Math.max(MENU_MARGIN, rect.right - width),
-        Math.max(MENU_MARGIN, window.innerWidth - width - MENU_MARGIN),
-      ),
-    });
-  }, []);
-
   const closeMenu = useCallback((restoreFocus = false) => {
     setOpen(false);
-    setAnchor(null);
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
 
-  const openMenu = useCallback(() => {
-    updatePosition();
-    setOpen(true);
-  }, [updatePosition]);
-
   useEffect(() => {
     if (!open) return;
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       closeMenu();
@@ -654,24 +611,23 @@ export function PresentationModeControl() {
       event.preventDefault();
       closeMenu(true);
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    // Capture phase, before the timeline stops a pointerdown it scrubs with.
+    document.addEventListener('pointerdown', handlePointerDown, true);
     document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown, true);
       document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [closeMenu, open, updatePosition]);
+  }, [closeMenu, open]);
 
+  // Once it is placed: a hidden menu cannot take the focus.
+  const menuPlaced = open && menuStyle.visibility === 'visible';
   useLayoutEffect(() => {
-    if (!open || !anchor) return;
+    if (!menuPlaced) return;
     const checked = menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
     const first = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
     (checked ?? first)?.focus();
-  }, [anchor, open]);
+  }, [menuPlaced]);
 
   return (
     <div className="squisq-presentation-control">
@@ -694,11 +650,11 @@ export function PresentationModeControl() {
           aria-haspopup="menu"
           aria-expanded={open}
           title={`Presentation destination: ${selected.label}`}
-          onClick={() => (open ? closeMenu() : openMenu())}
+          onClick={() => setOpen(!open)}
           onKeyDown={(event) => {
             if (event.key !== 'ArrowDown') return;
             event.preventDefault();
-            openMenu();
+            setOpen(true);
           }}
         >
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -706,7 +662,7 @@ export function PresentationModeControl() {
           </svg>
         </button>
       )}
-      {open && anchor
+      {open
         ? createPortal(
             <div
               ref={menuRef}
@@ -714,7 +670,7 @@ export function PresentationModeControl() {
               data-theme={colorScheme}
               role="menu"
               aria-label="Presentation options"
-              style={{ top: anchor.top, left: anchor.left }}
+              style={menuStyle}
               onKeyDown={(event) => {
                 if (event.key === 'Tab') {
                   event.preventDefault();

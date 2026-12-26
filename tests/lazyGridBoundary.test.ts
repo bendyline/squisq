@@ -3,6 +3,28 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 
+/** True when the declaration names only types, so nothing is loaded. */
+function isTypeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+  if (ts.isExportDeclaration(node)) {
+    const names = node.exportClause;
+    return (
+      node.isTypeOnly ||
+      (names !== undefined &&
+        ts.isNamedExports(names) &&
+        names.elements.every((element) => element.isTypeOnly))
+    );
+  }
+  const clause = node.importClause;
+  const bindings = clause?.namedBindings;
+  return Boolean(
+    clause?.isTypeOnly ||
+    (!clause?.name &&
+      bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.every((element) => element.isTypeOnly)),
+  );
+}
+
 it('keeps every editor grid import behind a dynamic boundary', () => {
   const eager: string[] = [];
   const visit = (directory: string) => {
@@ -20,21 +42,15 @@ it('keeps every editor grid import behind a dynamic boundary', () => {
       if (!source.includes('@bendyline/squisq-grid-react')) continue;
       const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
       for (const node of file.statements) {
+        if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) continue;
+        const specifier = node.moduleSpecifier;
         if (
-          !ts.isImportDeclaration(node) ||
-          !ts.isStringLiteral(node.moduleSpecifier) ||
-          node.moduleSpecifier.text !== '@bendyline/squisq-grid-react'
+          specifier &&
+          ts.isStringLiteral(specifier) &&
+          specifier.text === '@bendyline/squisq-grid-react' &&
+          !isTypeOnly(node)
         )
-          continue;
-        const clause = node.importClause;
-        const bindings = clause?.namedBindings;
-        const typeOnly =
-          clause?.isTypeOnly ||
-          (!clause?.name &&
-            bindings &&
-            ts.isNamedImports(bindings) &&
-            bindings.elements.every((element) => element.isTypeOnly));
-        if (!typeOnly) eager.push(path);
+          eager.push(path);
       }
     }
   };

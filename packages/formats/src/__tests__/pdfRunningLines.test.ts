@@ -57,6 +57,17 @@ describe('detectRunningHeaderFooter', () => {
     expect(detectRunningHeaderFooter(lines, 4)).toEqual({ body: lines });
   });
 
+  it('takes a document with more text items than a call takes arguments', () => {
+    const lines = Array.from({ length: 30 }, (_unused, index) =>
+      line(
+        Math.floor(index / 10),
+        700 - (index % 10) * 20,
+        ...Array.from({ length: 10_000 }, (_none, i): [string, number] => ['x', i]),
+      ),
+    );
+    expect(detectRunningHeaderFooter(lines, 3).body).toHaveLength(30);
+  });
+
   it('needs the line on most pages', () => {
     const lines = [
       ...document(6).filter((l) => l.y !== 30),
@@ -110,6 +121,29 @@ describe('PDF import of running headers and footers', () => {
   it('still recognizes one-based Page X of Y footers', async () => {
     const imported = await importFourPagePdf((index) => `Page ${index + 1} of 4`);
     expect(imported.frontmatter?.['squisq-footer']).toBe('Page {[page]} of {[pages]}');
+  });
+
+  it.each([
+    [0, 200],
+    [-300, -792],
+  ])('finds them on pages whose box starts at %i, %i', async (left, bottom) => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    for (let number = 1; number <= 4; number += 1) {
+      const page = pdf.addPage([WIDTH, HEIGHT]);
+      page.setMediaBox(left, bottom, WIDTH, HEIGHT);
+      const draw = (text: string, x: number, y: number) =>
+        page.drawText(text, { x: left + x, y: bottom + y, font, size: 12 });
+      draw('Acme Corp', 72, 760);
+      draw(`Body text for fixture page ${number}.`, 72, 400);
+      draw(`Page ${number} of 4`, 270, 30);
+    }
+    const imported = await pdfToMarkdownDoc(await pdf.save());
+    expect(imported.frontmatter).toEqual({
+      'squisq-header': 'Acme Corp |',
+      'squisq-footer': 'Page {[page]} of {[pages]}',
+    });
+    expect(imported.children).toHaveLength(4);
   });
 
   it('reads back the header and footer a squisq PDF draws', async () => {

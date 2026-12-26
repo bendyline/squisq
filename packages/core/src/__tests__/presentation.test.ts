@@ -9,6 +9,8 @@ import {
   DYNAMIC_PRESENTATION_STYLE,
   PRESENTATION_HINTS_KEY,
   presentationPassageKey,
+  presentationSlideKey as keyOf,
+  withSlideHint,
   type PresentationHints,
 } from '../transform/presentationHints.js';
 import { parseMarkdown, setFrontmatterValues } from '../markdown/index.js';
@@ -25,7 +27,10 @@ import {
 } from '../narration/advanceTiming.js';
 import { MemoryContentContainer } from '../storage/ContentContainer.js';
 import { applyTransform } from '../transform/applyTransform.js';
-import { createPresentationPlan } from '../transform/presentationPlanner.js';
+import {
+  createPresentationPlan,
+  presentationSlideCounts,
+} from '../transform/presentationPlanner.js';
 import { compilePresentationPlan } from '../transform/presentationCompiler.js';
 import {
   collectPresentationMedia,
@@ -137,6 +142,19 @@ describe('source-preserving presentations', () => {
       ).toEqual(projected.blocks.map((block) => [block.id, block.startTime, block.duration]));
     }
   });
+  it.each([
+    ['a soundtrack', '{[audio src=audio/music.mp3 anchor=document]}'],
+    [
+      'a free-running picture-in-picture video',
+      '<video src="video/tour.mp4" data-squisq-video-placement="picture-in-picture" data-squisq-video-lock-to-block="false"></video>',
+    ],
+  ])('paces a deck with %s by reading time', (_name, clip) => {
+    const doc = parse(source.replace('\n\n', `\n\n${clip}\n\n`));
+    expect(doc.documentMedia).toHaveLength(1);
+    const compiled = compilePresentationPlan(doc, createPresentationPlan(doc));
+    expect(compiled.blocks).toHaveLength(3);
+    expect(compiled.documentMedia).toEqual(doc.documentMedia);
+  });
   it('refuses stale source, stale takes, missing timings, pins, and invented assets', async () => {
     const { doc } = await narrated();
     const plan = createPresentationPlan(doc);
@@ -155,6 +173,12 @@ describe('source-preserving presentations', () => {
     expect(() =>
       compilePresentationPlan({ ...doc, presentationNarration: undefined }, plan),
     ).toThrow('timings are unavailable');
+    const camera =
+      '<video src="video/me.mp4" data-squisq-video-placement="overlay" data-squisq-video-lock-to-block="false"></video>';
+    const filmed = parse(source.replace('\n\n', `\n\n${camera}\n\n`));
+    expect(() => compilePresentationPlan(filmed, createPresentationPlan(filmed))).toThrow(
+      'timings are unavailable',
+    );
     const pinned = await narrated(
       source.replace('## Make it visual', '## Make it visual {[duration=3]}'),
     );
@@ -208,12 +232,16 @@ describe('source-preserving presentations', () => {
   });
   it('rejects unknown fields, gaps, overlaps, malformed shapes and oversized input', () => {
     const plan = createPresentationPlan(parse());
+    const padded = (length: number) => ({ ...plan, sourceText: plan.sourceText.padEnd(length) });
+    expect(parsePresentationPlan(padded(PRESENTATION_LIMITS.sourceCharacters))).not.toBeNull();
+    const intoTheNext = plan.beats[1]!.sourceStart + 10;
     for (const value of [
       { ...plan, seconds: 10 },
       { ...plan, version: 2 },
-      { ...plan, sourceText: 'x'.repeat(40001) },
+      padded(PRESENTATION_LIMITS.sourceCharacters + 1),
       { ...plan, beats: [] },
       { ...plan, beats: [{ ...plan.beats[0], sourceStart: 2 }, ...plan.beats.slice(1)] },
+      { ...plan, beats: [{ ...plan.beats[0], sourceEnd: intoTheNext }, ...plan.beats.slice(1)] },
       { ...plan, beats: [{ ...plan.beats[0], layout: 'script' }, ...plan.beats.slice(1)] },
       { ...plan, beats: [{ ...plan.beats[0], points: [null] }, ...plan.beats.slice(1)] },
     ])
@@ -458,7 +486,10 @@ describe('dynamic slide summarization', () => {
       },
     ])
       expect(parsePresentationHints({ ...defaultPresentationHints(), ...patch })).toBeNull();
-    expect(parsePresentationHints('x'.repeat(160001))).toBeNull();
+    const hints = serializePresentationHints(defaultPresentationHints());
+    const limit = PRESENTATION_LIMITS.serializedCharacters;
+    expect(parsePresentationHints(hints.padEnd(limit))).not.toBeNull();
+    expect(parsePresentationHints(hints.padEnd(limit + 1))).toBeNull();
   });
 });
 
@@ -608,6 +639,25 @@ describe('dynamic slides with embedded videos and diagrams', () => {
     expect(presentationMediaNode(item, 50)).toBeNull();
     expect(extractEmbeddedVideos([item.node])[0]!.clipStart).toBeUndefined();
 
+    // Cut seconds are not played, so the next slide goes on past them.
+    const edited = (attributes: string) =>
+      collectPresentationMedia(parse(demo.replace('data-squisq-video-clip-end="50"', attributes)), [
+        'demo',
+      ]).get('demo')![0]! as PresentationNodeMediaItem;
+    const resumed = (given: PresentationNodeMediaItem, seconds: number) =>
+      extractEmbeddedVideos([presentationMediaNode(given, seconds)!])[0];
+    const cut = edited('data-squisq-video-cuts="5-15" data-squisq-video-clip-end="24"');
+    expect(resumed(cut, 3)).toMatchObject({ clipStart: 3 });
+    expect(resumed(cut, 12)).toMatchObject({ clipStart: 22, clipEnd: 24 });
+    expect(presentationMediaNode(cut, 14)).toBeNull();
+
+    // A delay the first slide did not use up is still waited out.
+    const delayed = edited('data-squisq-video-start-at="25"');
+    expect(resumed(delayed, 14.4)).toMatchObject({ startAt: 10.6 });
+    expect(resumed(delayed, 14.4)!.clipStart).toBeUndefined();
+    expect(resumed(delayed, 30)).toMatchObject({ clipStart: 5 });
+    expect(resumed(delayed, 30)!.startAt).toBeUndefined();
+
     // A saved plan whose visual was removed must be made again.
     const plan = createPresentationPlan(doc, concise);
     const withoutVideo = (await narrated(demo.replace(/<video[^\n]*/u, ''), [0, 10, 70, 90])).doc;
@@ -736,6 +786,76 @@ describe('dynamic slides that feature a section’s tables and pictures', () => 
       '28.5',
     ])
       expect(shown).toContain(words);
+  });
+
+  it.each(['concise', 'balanced', 'detailed', 'keypoints'] as const)(
+    'shows a section’s pictures in source order at %s',
+    (density) => {
+      const prose = Array.from({ length: 5 }, (_, i) =>
+        [
+          `Bed ${i + 1} holds a different crop and gets its own care all year.`,
+          `The crew of row ${i + 1} waters it before the sun is high.`,
+          `Compost for plot ${i + 1} arrives by barrow every second week.`,
+          `Volunteers of group ${i + 1} weigh what they pick and write it down.`,
+        ].join(' '),
+      );
+      prose[0] += '\n\n![First](a.png)';
+      prose[2] += '\n\n![Second](b.png)';
+      const doc = parse(`# Notes\n\nA short welcome.\n\n## Garden\n\n${prose.join('\n\n')}`);
+      for (const inbetweens of [true, false]) {
+        const plan = createPresentationPlan(doc, {
+          ...defaultPresentationHints(),
+          density,
+          inbetweens,
+        });
+        const shown = plan.beats.flatMap((beat) => [
+          ...(beat.imageSrc ? [beat.imageSrc] : []),
+          ...(beat.media ?? []),
+        ]);
+        expect([
+          ['a.png', 'b.png'],
+          ['garden#image-0', 'garden#image-1'],
+        ]).toContainEqual(shown);
+      }
+    },
+  );
+
+  it('never titles a slide with a table row', () => {
+    const step = (verb: string) =>
+      `${verb} the whole length of the long wall slowly, stopping at every post to check that nothing has come loose since the last visit, and write down what you find there in the green book.`;
+    const doc = parse(
+      [
+        '## Watering',
+        '',
+        'Everything the crew needs is in the shed.',
+        '',
+        '| Tool | Place | Who |',
+        '| --- | --- | --- |',
+        '| Hose | On the long wall | Daniel and the crew |',
+        '',
+        ...['Walk', 'Water', 'Sweep', 'Inspect'].map((verb, i) => `${i + 1}. ${step(verb)}`),
+      ].join('\n'),
+    );
+    for (const density of ['concise', 'balanced', 'detailed'] as const) {
+      const plan = createPresentationPlan(doc, { ...defaultPresentationHints(), density });
+      expect(plan.beats.length).toBeGreaterThan(1);
+      expect(plan.beats.map((beat) => beat.headline).join('\n')).not.toContain('Daniel');
+    }
+  });
+
+  it('keeps the steps an author chose for a slide beside a table', () => {
+    const points = ['Open the tap', 'Water the beds', 'Coil the hose'];
+    const doc = parse(speeds);
+    const steps = withSlideHint(defaultPresentationHints(), 'speed', undefined, {
+      layout: 'steps',
+      points,
+    });
+    const plan = createPresentationPlan(doc, steps);
+    expect(plan.beats.find((beat) => beat.points[0] === points[0])).toMatchObject({
+      layout: 'steps',
+      points,
+      media: ['speed#table-0'],
+    });
   });
 
   it('carries a picture beside the words when no slide shows it full-bleed', () => {
@@ -894,6 +1014,29 @@ describe('authored sections and summary layouts', () => {
     expect(slide(doc, prefer('glance', 'divider'), 'glance').beat.layout).toBe('divider');
   });
 
+  it.each([
+    ['drawing', ['### Drawing {[drawing]}']],
+    ['layout', ['### Layout {[layout]}', '', '#### {[text x=1 y=1]}', '', 'Layout']],
+  ])('makes no slide for a %s nobody has touched', (_kind, placeholder) => {
+    const sections = [
+      ['# Survey', '', 'We asked 1,250 customers what they think.'],
+      ['## Next steps', '', 'We will run it again in the autumn.'],
+    ];
+    const titles = (doc: Doc) => {
+      const plan = createPresentationPlan(doc);
+      expect(parsePresentationPlan(serializePresentationPlan(plan))).toEqual(saved(plan));
+      return compilePresentationPlan(doc, plan).blocks.map((block) => block.title);
+    };
+    const text = (parts: string[][]) => parts.map((lines) => lines.join('\n')).join('\n\n');
+    const expected = titles(parse(text(sections)));
+    for (const at of [0, 1, 2]) {
+      const doc = parse(text([...sections.slice(0, at), placeholder, ...sections.slice(at)]));
+      expect(titles(doc)).toEqual(expected);
+      expect(presentationSlideCounts(doc).section).toBe(2);
+    }
+    expect(() => createPresentationPlan(parse(text([placeholder])))).toThrow(/Add some text/);
+  });
+
   // A slide beside a diagram kept two points, so the words left the diagram
   // room. On a drawn layout that removed parts of the picture: a three-step
   // process showed two steps, a four-date timeline ended at its second date.
@@ -1008,6 +1151,14 @@ describe('authored sections and summary layouts', () => {
       title: 'Terms',
       items: ['A ledger records every sale. It never loses an entry.'],
     });
+    // Text that already ends its sentence gets no second full stop.
+    const told = prefer('terms', 'definition');
+    told.blocks[0]!.slides = [
+      { points: ['It means “always on.”', '常に稼働する。', 'The rest was cut…', 'It runs'] },
+    ];
+    expect(slide(doc, told, 'terms').block).toMatchObject({
+      items: ['It means “always on.” 常に稼働する。 The rest was cut… It runs.'],
+    });
     expect(slide(doc, prefer('terms', 'divider'), 'terms').block).toMatchObject({
       template: 'sectionHeader',
       title: 'Terms',
@@ -1063,10 +1214,6 @@ describe('authored sections and summary layouts', () => {
 });
 
 describe('hidden slides', () => {
-  const keyOf = (plan: ReturnType<typeof createPresentationPlan>, index: number) =>
-    presentationPassageKey(
-      plan.sourceText.slice(plan.beats[index]!.sourceStart, plan.beats[index]!.sourceEnd),
-    );
   const hiding = (doc: Doc, entries: Array<[number, string[]]>): PresentationHints => ({
     ...defaultPresentationHints(),
     blocks: entries.map(([section, hidden]) => ({

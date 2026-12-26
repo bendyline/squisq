@@ -1,6 +1,10 @@
 .squisq-wiki-link button {
   font: inherit;
-  color: var(--squisq-accent);
+  color: color-mix(
+    in srgb,
+    var(--squisq-theme-primary, var(--squisq-accent)) 65%,
+    var(--squisq-theme-text, var(--squisq-accent))
+  );
   background: transparent;
   border: 0;
   padding: 0;
@@ -36,7 +40,8 @@
   border-radius: 6px;
   background: var(--squisq-surface);
   color: var(--squisq-text);
-  font-family: var(--squisq-ux-font);
+  font-family: var(--squisq-ux-font, system-ui, sans-serif);
+  font-size: 13px;
   box-shadow: var(--squisq-shadow-md);
 }
 .squisq-wiki-suggestions button {

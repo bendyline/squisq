@@ -77,7 +77,7 @@ const { data, duration } = await framesToMp4Wasm(
 // data: Uint8Array of MP4 bytes; duration: seconds (frames.length / fps)
 ```
 
-Encoding is H.264 (`libx264`, `yuv420p`) with optional AAC audio; frames are scaled/padded to the target dimensions preserving aspect ratio. ffmpeg.wasm needs `SharedArrayBuffer`, which normally means serving COOP/COEP headers. `framesToMp4Wasm` is browser-only; Node callers can use `framesToMp4Native` or `framesToMp4NativeBytes` from `@bendyline/squisq-cli/api`.
+Encoding is H.264 (`libx264`, `yuv420p`) with optional AAC audio; frames are scaled/padded to the target dimensions preserving aspect ratio. `@ffmpeg/core` is single-threaded; only a multithreaded core needs `SharedArrayBuffer`, which means serving COOP/COEP headers. `framesToMp4Wasm` is browser-only; Node callers can use `framesToMp4Native` or `framesToMp4NativeBytes` from `@bendyline/squisq-cli/api`.
 
 **Dimensions must be even.** `validateVideoExportOptions` (called by `resolveDimensions`, and therefore by every render path) rejects an odd `width`/`height` up front rather than rounding: H.264's `yuv420p` chroma subsampling cannot represent odd dimensions, and silently shipping a size the caller never asked for breaks aspect-ratio-sensitive pipelines. The rule is applied uniformly to MP4 and GIF so it does not depend on output format or runtime.
 

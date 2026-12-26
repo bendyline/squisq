@@ -363,8 +363,8 @@ interface StartTag {
   /** Text content of a raw-text or RCDATA element (`<title>`, `<script>`, …). */
   text?: { start: number; end: number };
   /**
-   * Inside `<template>` (shadow-tree or script-owned markup) or SVG/MathML,
-   * where a `<slot>`, `<title>`, or `<meta>` is not page structure.
+   * Inside `<template>` (shadow-tree or script-owned markup), `<noscript>` or
+   * SVG/MathML, where a `<slot>`, `<title>`, or `<meta>` is not page structure.
    */
   inert: boolean;
 }
@@ -389,7 +389,6 @@ const TEXT_ELEMENTS = new Set([
   'iframe',
   'noembed',
   'noframes',
-  'noscript',
 ]);
 
 /**
@@ -401,6 +400,8 @@ function scanHtml(html: string): Tag[] {
   const tags: Tag[] = [];
   let templateDepth = 0;
   let foreignDepth = 0;
+  let inNoscript = false;
+  const inert = (): boolean => inNoscript || templateDepth + foreignDepth > 0;
   let index = 0;
   while (index < html.length) {
     const open = html.indexOf('<', index);
@@ -419,13 +420,15 @@ function scanHtml(html: string): Tag[] {
       const end = close < 0 ? html.length : close + 1;
       if (name === 'template' && templateDepth > 0) templateDepth--;
       if ((name === 'svg' || name === 'math') && foreignDepth > 0) foreignDepth--;
-      tags.push({ kind: 'end', name, start: open, end, inert: templateDepth + foreignDepth > 0 });
+      if (name === 'noscript') inNoscript = false;
+      tags.push({ kind: 'end', name, start: open, end, inert: inert() });
       index = end;
     } else if (isAsciiLetter(next)) {
-      const tag = scanStartTag(html, open, templateDepth + foreignDepth > 0);
+      const tag = scanStartTag(html, open, inert());
       tags.push(tag);
       index = tag.end;
       if (tag.name === 'template') templateDepth++;
+      else if (tag.name === 'noscript') inNoscript = true;
       else if ((tag.name === 'svg' || tag.name === 'math') && !tag.selfClosing) foreignDepth++;
       else if (TEXT_ELEMENTS.has(tag.name) && foreignDepth === 0) {
         const closing = new RegExp(`</${tag.name}(?=[\\s/>])`, 'gi');
@@ -755,7 +758,7 @@ function rebaseUrl(raw: string, fromDir: string, toDir: string): string {
   const target = normalizePath(fromDir ? `${fromDir}/${path}` : path);
   if (target === null) return raw;
   const isDirectory = path.endsWith('/') || /(?:^|\/)\.\.?$/.test(path);
-  let relative = relativeTo(toDir, target);
+  let relative = relativeTo(toDir, target, isDirectory);
   if (isDirectory) relative = relative ? `${relative}/` : './';
   const leading = raw.slice(0, raw.length - raw.trimStart().length);
   const trailing = raw.slice(raw.trimEnd().length);
@@ -794,12 +797,16 @@ function rebaseSrcset(raw: string, fromDir: string, toDir: string): string {
   return out;
 }
 
-/** Relative path from directory `fromDir` to `target` (both normalized). */
-function relativeTo(fromDir: string, target: string): string {
+/**
+ * Relative path from directory `fromDir` to `target` (both normalized). A
+ * file's name is never a folder the two share, even when it reads the same.
+ */
+function relativeTo(fromDir: string, target: string, isDirectory: boolean): string {
   const from = fromDir ? fromDir.split('/') : [];
   const to = target ? target.split('/') : [];
+  const folders = Math.min(from.length, isDirectory ? to.length : to.length - 1);
   let shared = 0;
-  while (shared < from.length && shared < to.length && from[shared] === to[shared]) shared++;
+  while (shared < folders && from[shared] === to[shared]) shared++;
   return [...from.slice(shared).map(() => '..'), ...to.slice(shared)].join('/');
 }
 

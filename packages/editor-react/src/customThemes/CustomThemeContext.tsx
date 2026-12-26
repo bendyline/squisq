@@ -34,7 +34,7 @@ import {
   listLibraryThemes,
   saveLibraryTheme as saveLibraryThemeRaw,
   deleteLibraryTheme as deleteLibraryThemeRaw,
-  THEME_LIBRARY_STORAGE_KEY,
+  subscribeLibraryThemes,
 } from './customThemeLibrary';
 
 export interface CustomThemeContextValue {
@@ -55,7 +55,10 @@ export interface CustomThemeContextValue {
    * frontmatter ends up updated.
    */
   upsertDocTheme: (theme: Theme) => void;
-  /** Persist a theme into the user's library (replaces by id). */
+  /**
+   * Persist a theme into the user's library (replaces by id). Throws, with a
+   * message for the user, when the browser does not store it.
+   */
   upsertLibraryTheme: (theme: Theme) => void;
   /** Remove a doc-level theme by id. */
   removeDocTheme: (id: string) => void;
@@ -91,17 +94,12 @@ export function CustomThemeProvider({
 }: CustomThemeProviderProps) {
   const [libraryThemes, setLibraryThemes] = useState<Theme[]>(() => listLibraryThemes());
 
-  // Re-read the library when this provider mounts so cross-tab edits (or
-  // initial first-paint quirks) are picked up. We don't subscribe to
-  // localStorage events in v1 — opening the picker re-renders and re-reads,
-  // which is enough for the single-tab common case.
+  // The library is also written outside this provider: by the host, by another
+  // provider on the page, and in other tabs.
   useEffect(() => {
-    setLibraryThemes(listLibraryThemes());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === THEME_LIBRARY_STORAGE_KEY) setLibraryThemes(listLibraryThemes());
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    const read = () => setLibraryThemes(listLibraryThemes());
+    read();
+    return subscribeLibraryThemes(read);
   }, []);
 
   const upsertDocTheme = useCallback(
@@ -125,11 +123,11 @@ export function CustomThemeProvider({
   );
 
   const upsertLibraryTheme = useCallback((theme: Theme) => {
-    setLibraryThemes(saveLibraryThemeRaw(theme));
+    saveLibraryThemeRaw(theme);
   }, []);
 
   const removeLibraryTheme = useCallback((id: string) => {
-    setLibraryThemes(deleteLibraryThemeRaw(id));
+    deleteLibraryThemeRaw(id);
   }, []);
 
   const applyTheme = useCallback(

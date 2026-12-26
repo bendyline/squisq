@@ -39,6 +39,17 @@ describe('formatVersionTimestamp / parseVersionTimestamp', () => {
     expect(parseVersionTimestamp('2026-04-30T15:20:30Z')).toBeNull(); // wrong format
   });
 
+  it('returns null for a date that does not exist, and reads the first centuries', () => {
+    for (const stamp of ['20261399T996199Z', '20260230T000000Z', '20260101T240000Z']) {
+      expect(parseVersionTimestamp(stamp), stamp).toBeNull();
+    }
+    expect(parseVersionTimestamp('20240229T000000Z')?.toISOString()).toBe(
+      '2024-02-29T00:00:00.000Z',
+    );
+    expect(parseVersionTimestamp('00990101T000000Z')?.getUTCFullYear()).toBe(99);
+    expect(parseVersionTimestamp('00000229T000000Z')?.getUTCDate()).toBe(29);
+  });
+
   it('orders chronologically when sorted lexicographically', () => {
     const a = formatVersionTimestamp(new Date(Date.UTC(2026, 0, 1, 0, 0, 0)));
     const b = formatVersionTimestamp(new Date(Date.UTC(2026, 0, 1, 0, 0, 1)));
@@ -500,6 +511,19 @@ describe('pruneVersions', () => {
     expect(remaining.map((v) => v.timestamp.getUTCHours())).toEqual([14, 13, 12]);
   });
 
+  it('keeps the newest of several saves made in one second', async () => {
+    const now = new Date(Date.UTC(2026, 3, 30, 15, 20, 30));
+    for (let i = 0; i < 4; i++) {
+      await saveVersion(container, { content: `rev ${i}`, basename: 'index', now });
+      await pruneVersions(container, { type: 'keep-last-n', n: 2 });
+    }
+    const kept = await listVersions(container);
+    expect(await Promise.all(kept.map((version) => readVersion(container, version)))).toEqual([
+      'rev 3',
+      'rev 2',
+    ]);
+  });
+
   it('keep-last-n with n: 0 deletes everything', async () => {
     await seed(3);
     await pruneVersions(container, { type: 'keep-last-n', n: 0 });
@@ -714,5 +738,52 @@ describe('DocumentVersionManager', () => {
 
     const content = await manager.readVersion(list[0]!);
     expect(content).toBe('# hi');
+  });
+
+  it('saves and restores the document it is named for, not the primary one', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument('INDEX', 'index.md');
+    await container.writeDocument('notes v1', 'notes.md');
+    const manager = new DocumentVersionManager(container, { basename: 'notes' });
+    const first = await manager.saveVersion({ now: new Date(Date.UTC(2026, 3, 30, 10, 0, 0)) });
+    expect(await manager.readVersion(first.version!)).toBe('notes v1');
+    await container.writeDocument('notes v2', 'notes.md');
+
+    const result = await manager.revertToVersion(first.version!);
+
+    expect(result).toMatchObject({ reverted: true, documentPath: 'notes.md' });
+    expect(await readUtf8(container, 'notes.md')).toBe('notes v1');
+    expect(await readUtf8(container, 'index.md')).toBe('INDEX');
+    expect(await manager.readVersion(result.snapshotted!)).toBe('notes v2');
+  });
+
+  it('writes no file when the document it is named for is kept outside the container', async () => {
+    for (const attached of [undefined, 'README.md']) {
+      const container = new MemoryContentContainer();
+      if (attached) await container.writeDocument('attached text', attached);
+      const manager = new DocumentVersionManager(container, { basename: 'notes' });
+      const first = await manager.saveVersion({ content: 'notes v1' });
+      const before = (await container.listFiles()).map((file) => file.path);
+
+      const result = await manager.revertToVersion(first.version!, { snapshotCurrent: false });
+
+      expect(result).toEqual({ reverted: true, snapshotted: null });
+      expect((await container.listFiles()).map((file) => file.path)).toEqual(before);
+      if (attached) expect(await readUtf8(container, attached)).toBe('attached text');
+    }
+  });
+
+  it('restores the primary document when the basename only names its snapshots', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument('v1', 'index.md');
+    const manager = new DocumentVersionManager(container, { basename: 'custom' });
+    const first = await manager.saveVersion({ now: new Date(Date.UTC(2026, 3, 30, 10, 0, 0)) });
+    await container.writeDocument('v2', 'index.md');
+
+    expect(await manager.revertToVersion(first.version!)).toMatchObject({
+      reverted: true,
+      documentPath: 'index.md',
+    });
+    expect(await readUtf8(container, 'index.md')).toBe('v1');
   });
 });

@@ -38,9 +38,9 @@ folder-converter/
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@bendyline/squisq": "2.13.6",
-    "@bendyline/squisq-formats": "2.8.7",
-    "@bendyline/squisq-react": "2.12.18",
+    "@bendyline/squisq": "2.15.2",
+    "@bendyline/squisq-formats": "2.9.2",
+    "@bendyline/squisq-react": "2.13.2",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
@@ -255,17 +255,17 @@ npx tsx convert-folder.ts notes docx,pptx,pdf,html,epub
 
 ```text
 harbor-survey.md
-  ✓ harbor-survey.docx (13.8 KB)
-  ✓ harbor-survey.pptx (39.4 KB)
+  ✓ harbor-survey.docx (14.8 KB)
+  ✓ harbor-survey.pptx (39.3 KB)
   ✓ harbor-survey.pdf (5.0 KB)
-  ✓ harbor-survey.html (1999.2 KB)
+  ✓ harbor-survey.html (2242.1 KB)
   ✓ harbor-survey.epub (4.2 KB)
 launch-brief.md
-  ✓ launch-brief.docx (14.5 KB)
-  ✓ launch-brief.pptx (30.1 KB)
-  ✓ launch-brief.pdf (4.6 KB)
-  ✓ launch-brief.html (1996.5 KB)
-  ✓ launch-brief.epub (4.1 KB)
+  ✓ launch-brief.docx (15.4 KB)
+  ✓ launch-brief.pptx (32.7 KB)
+  ✓ launch-brief.pdf (4.7 KB)
+  ✓ launch-brief.html (2239.4 KB)
+  ✓ launch-brief.epub (4.2 KB)
 ```
 
 Sizes vary a little between releases. Leave off the format list to get `docx,pdf`.
@@ -278,10 +278,10 @@ npx tsx convert-folder.ts notes docx,odt
 
 ```text
 harbor-survey.md
-  ✓ harbor-survey.docx (13.8 KB)
+  ✓ harbor-survey.docx (14.8 KB)
   ✗ odt: unknown-format: Unknown target format "odt".
 launch-brief.md
-  ✓ launch-brief.docx (14.5 KB)
+  ✓ launch-brief.docx (15.4 KB)
   ✗ odt: unknown-format: Unknown target format "odt".
 
 2 conversion(s) failed.
@@ -338,7 +338,7 @@ Branch on `code`, not on the message. Warnings are not errors: a successful conv
 ## Ideas for extending it
 
 - **A theme.** Pass `themeId: 'documentary'` (or any [built-in theme](../../guide/themes.md)) in the options to style every output. Without it, each document uses the theme its frontmatter names.
-- **Slides from prose.** Pass `transformStyle: 'documentary'` to restructure each document into a slideshow before export. The [transform reference](../../API.md#subpath-transform) lists the six built-in styles.
+- **Slides from prose.** Pass `transformStyle: 'documentary'` to restructure each document into a slideshow before export. The [transform reference](../../API.md#subpath-transform) lists the built-in styles.
 - **Per-format options.** `formatOptions` carries settings for one format, such as `formatOptions: { pptx: { includeCoverSlide: false } }`.
 - **An output folder.** Write to `join(outDir, result.suggestedFilename)` instead of beside the source.
 - **Tables to spreadsheets.** Add `xlsx` or `csv` for documents whose content is mostly tables.

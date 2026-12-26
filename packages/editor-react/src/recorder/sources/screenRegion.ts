@@ -28,6 +28,37 @@ export function validateScreenCaptureRegion(
   }
 }
 
+const FRAME_MS = 1000 / 30;
+
+/**
+ * Tick for every frame. Browsers hold the timers of a hidden page back to about
+ * one a second, and people record a region while they work in another window, so
+ * the ticks come from a worker. The page's own timer fills in until the worker
+ * runs, or for good where the host's CSP forbids it.
+ */
+function startFrameClock(tick: () => void): () => void {
+  const timer = setInterval(tick, FRAME_MS);
+  let worker: Worker | undefined;
+  let url: string | undefined;
+  try {
+    url = URL.createObjectURL(
+      new Blob([`setInterval(() => postMessage(0), ${FRAME_MS})`], { type: 'text/javascript' }),
+    );
+    worker = new Worker(url);
+    worker.onmessage = () => {
+      clearInterval(timer);
+      tick();
+    };
+  } catch {
+    /* no worker here: the page's timer goes on */
+  }
+  return () => {
+    clearInterval(timer);
+    worker?.terminate();
+    if (url) URL.revokeObjectURL(url);
+  };
+}
+
 /** Crop the recorded pixels, preserving audio and ownership of the input stream. */
 export async function cropScreenStream(
   source: MediaStream,
@@ -45,13 +76,13 @@ export async function cropScreenStream(
     throw new Error('Recording a region is not supported in this browser.');
   canvas.width = region.width;
   canvas.height = region.height;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let stopClock: (() => void) | undefined;
   let output: MediaStream | undefined;
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    clearInterval(timer);
+    stopClock?.();
     sourceTrack.removeEventListener('ended', ended);
     video.pause();
     video.srcObject = null;
@@ -126,7 +157,7 @@ export async function cropScreenStream(
     output = canvas.captureStream(30);
     const stream = new MediaStream([...output.getVideoTracks(), ...source.getAudioTracks()]);
     sourceTrack.addEventListener('ended', ended, { once: true });
-    timer = setInterval(draw, 1000 / 30);
+    stopClock = startFrameClock(draw);
     return { stream, dispose };
   } catch (error) {
     dispose();

@@ -7,24 +7,14 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { detectAsciiDiagram } from '@bendyline/squisq/doc';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { HeadingWithTemplate } from '../../TemplateAnnotation';
 import { AsciiDiagramExtension, ASCII_DIAGRAM_KEY } from '../AsciiDiagramExtension';
 import { RepairableDiagramExtension, REPAIRABLE_KEY } from '../RepairableDiagramExtension';
 import { applyRepairCommand } from '../asciiDiagramCommands';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
-});
+import '../../__tests__/resizeObserverStub';
 
 // Broken box art: labels overflow + collide, so the columns desync row-to-row
 // and conservative detection declines it.
@@ -132,7 +122,7 @@ describe('RepairableDiagramExtension', () => {
     expect(ASCII_DIAGRAM_KEY.getState(editor.state)?.entries.length).toBe(1);
   });
 
-  it('does not repair while the editor is read-only (BUG B)', () => {
+  it('does not repair while the editor is read-only', () => {
     // The banner button may outlive the render that mounted it: a host can
     // flip the editor read-only between paint and click.
     const editor = makeEditor(fenced(BROKEN));

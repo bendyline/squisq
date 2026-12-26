@@ -10,12 +10,11 @@
 
 import { describe, expect, it } from 'vitest';
 import { stringifyMarkdown, parseMarkdown } from '@bendyline/squisq/markdown';
-import type { MarkdownTable } from '@bendyline/squisq/markdown';
 import { NS_R, NS_SML, REL_OFFICE_DOCUMENT } from '../ooxml/namespaces';
 import JSZip from 'jszip';
 import { createPackage } from '../ooxml/writer';
 import { xmlDeclaration } from '../ooxml/xmlUtils';
-import { xlsxToMarkdownDoc } from '../xlsx/import';
+import { xlsxToCellGrids, xlsxToMarkdownDoc } from '../xlsx/import';
 import { markdownDocToXlsx } from '../xlsx/export';
 
 const REL_WORKSHEET =
@@ -103,10 +102,8 @@ describe('XLSX import — vertical alignment', () => {
   it('leaves the cell text itself flattened for non-markdown consumers', async () => {
     // `richText` is additive: header sniffing, region detection and numeric
     // inference all still see the plain string.
-    const doc = await xlsxToMarkdownDoc(await buildRichTextXlsx(), { regions: false });
-    const table = doc.children.find((n): n is MarkdownTable => n.type === 'table')!;
-    const headerCell = table.children[0]!.children[0]!;
-    expect(headerCell.isHeader).toBe(true);
+    const { sheets } = await xlsxToCellGrids(await buildRichTextXlsx());
+    expect(sheets[0]!.cells[1]![0]).toMatchObject({ text: 'Fresh1', richText: expect.anything() });
   });
 });
 

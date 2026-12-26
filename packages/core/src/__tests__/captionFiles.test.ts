@@ -69,7 +69,7 @@ describe('doc chapters', () => {
   const blocks = [
     block('Opening', 2),
     block('The harbor', 22),
-    // The same section over a second slide, and one too short to be a chapter.
+    // The same section over a second slide, then one the next follows too soon.
     block('The harbor', 42),
     block('Aside', 62, 4),
     block('What changed', 66),

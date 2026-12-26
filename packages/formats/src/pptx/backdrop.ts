@@ -22,7 +22,7 @@
  * side of the text.
  */
 
-import type { Block, ImageLayer, Layer, ShapeLayer, ShapePattern } from '@bendyline/squisq/schemas';
+import type { Block, Layer, ShapeLayer, ShapePattern } from '@bendyline/squisq/schemas';
 import { TEMPLATE_METADATA } from '@bendyline/squisq/doc';
 import { isSvgImageSource } from '@bendyline/squisq/markdown';
 import {
@@ -35,9 +35,10 @@ import {
   type ParsedColor,
 } from './cssPaint.js';
 import { resolveLayerRect } from './geometry.js';
+import type { PhotoLayer } from './pictureLayers.js';
 
 /** Paint a layout, the master or a slide draws as its native background. */
-export type BackdropBase = ShapeLayer | ImageLayer;
+export type BackdropBase = ShapeLayer | PhotoLayer;
 
 export interface SlideBackdrop {
   /** The opaque full-bleed paint everything sits on, or null when there is none. */
@@ -75,7 +76,7 @@ function isPaintRect(layer: Layer): layer is ShapeLayer {
  * as backdrop so it is dropped rather than exported as a slide-sized
  * "[Image]" placeholder.
  */
-function isPhotoBackdrop(layer: Layer): layer is ImageLayer {
+function isPhotoBackdrop(layer: Layer): layer is PhotoLayer {
   return (
     layer.type === 'image' &&
     (!layer.content.src || layer.content.fit === 'cover' || layer.content.fit === 'fill') &&
@@ -90,7 +91,7 @@ function isOpaqueColor(color: string | undefined, opacity: number | undefined): 
 }
 
 /** Whether a backdrop layer hides everything beneath it. */
-function isOpaquePaint(layer: ShapeLayer | ImageLayer): boolean {
+function isOpaquePaint(layer: BackdropBase): boolean {
   if (layer.type === 'image') return !!layer.content.src;
   const { fill, fillOpacity, gradient, pattern, filter } = layer.content;
   if (pattern || filter) return false;

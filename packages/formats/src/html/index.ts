@@ -8,12 +8,12 @@
  * 1. **Single HTML** (`docToHtml`) — Everything embedded in one file:
  *    - SquisqPlayer IIFE bundle inlined in `<script>`
  *    - Images base64-encoded as data URIs
- *    - Timer-based playback (no audio — too large for inline)
+ *    - Audio, when passed, as data URIs; timer-based playback without it
  *
  * 2. **ZIP Archive** (`docToHtmlZip`) — Multi-file package:
  *    - `index.html` referencing external `squisq-player.js`
  *    - `squisq-player.js` — the IIFE bundle
- *    - `images/` — extracted image files
+ *    - image files, at the paths the document uses
  *    - `audio/` — optional audio segment files (enables full playback)
  *
  * @example
@@ -36,8 +36,7 @@ import {
   generateExternalHtml,
   type HtmlExportOptions,
 } from './htmlTemplate.js';
-import { extractFilename } from './imageUtils.js';
-import { exportImageBytes } from '../shared/svgIslands.js';
+import { extractFilename, shippedImageBytes } from './imageUtils.js';
 
 // ── Public Types ───────────────────────────────────────────────────
 
@@ -56,6 +55,20 @@ function sanitizeZipPath(path: string): string | null {
   if (!normalized) return null;
   if (normalized.split('/').some((seg) => seg === '..')) return null;
   return normalized;
+}
+
+/**
+ * The bare names under which `images` also holds a file in a folder, each with
+ * that file's path. The player looks a picture up by either, so the archive
+ * needs the bytes only once.
+ */
+function bareNameAliases(images: ReadonlyMap<string, ArrayBuffer>): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const [path, buffer] of images) {
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    if (name !== path && images.get(name) === buffer) aliases.set(name, path);
+  }
+  return aliases;
 }
 
 /**
@@ -91,8 +104,8 @@ export interface HtmlZipExportOptions extends HtmlExportOptions {
 /**
  * Export a Doc as a single, self-contained HTML file.
  *
- * The player JS is embedded inline, images are base64-encoded as data URIs,
- * and playback uses a timer (no audio) for compact file size.
+ * The player JS is embedded inline, images and audio are base64-encoded as
+ * data URIs, and playback uses a timer when no audio is passed.
  *
  * @param doc - The Doc to export
  * @param options - Export options (must include `playerScript`)
@@ -124,9 +137,7 @@ export function docToHtml(doc: Doc, options: HtmlExportOptions): string {
  * document.zip
  * ├── index.html           # HTML page referencing squisq-player.js
  * ├── squisq-player.js     # Standalone IIFE bundle
- * ├── images/              # Extracted image files
- * │   ├── hero.jpg
- * │   └── ...
+ * ├── photos/hero.jpg      # Image files, at the paths the document uses
  * └── audio/               # Optional audio segment files
  *     ├── intro.mp3
  *     └── ...
@@ -157,29 +168,27 @@ export async function docToHtmlZip(doc: Doc, options: HtmlZipExportOptions): Pro
     title,
     autoPlay,
     showCodeCopyButton,
+    captionStyle,
+    captionPosition,
+    basePath,
     themeId,
     themeRegistry,
   } = options;
 
   const zip = new JSZip();
 
-  // 1. Add player JS as a separate file
   zip.file('squisq-player.js', playerScript);
 
-  // 2. Add images preserving their original relative paths.
-  //
-  // We used to flatten everything into `images/<basename>`, but that
-  // requires the player to rewrite every `<img src>` at render time using
-  // the path map — and the static (non-slideshow) renderer doesn't do
-  // that, so its emitted `<img>` tags 404'd against the renamed assets.
-  // Keeping the original layout means direct `src="folder/file.png"`
-  // references just work, and the exported zip mirrors how the source
-  // folder is organized (e.g. pandoc-style `notes_files/` sidecars).
+  // Images keep their authored paths: the player writes a raw-HTML
+  // `<img src="folder/file.png">` as authored, without the path map, so a
+  // renamed file would 404. Data sidecars passed in this map rely on it too.
   const imagePathMap: Record<string, string> = {};
   if (images) {
+    const aliases = bareNameAliases(images);
     let imageIndex = 0;
     for (const [originalPath, buffer] of images.entries()) {
       if ((imageIndex++ & 63) === 0) options.signal?.throwIfAborted();
+      if (aliases.has(originalPath)) continue;
       const zipPath = sanitizeZipPath(originalPath);
       if (!zipPath) {
         // The doc still references this image, so dropping it silently
@@ -190,19 +199,22 @@ export async function docToHtmlZip(doc: Doc, options: HtmlZipExportOptions): Pro
         );
         continue;
       }
-      // An SVG ships as core's sanitized re-serialization, never as written.
-      const bytes = exportImageBytes(originalPath, buffer);
+      const bytes = shippedImageBytes(originalPath, buffer, 'docToHtmlZip');
       if (!bytes) continue;
       zip.file(zipPath, bytes);
       imagePathMap[originalPath] = zipPath;
     }
+    for (const [alias, path] of aliases) {
+      const zipPath = imagePathMap[path];
+      if (zipPath) imagePathMap[alias] = zipPath;
+    }
   }
 
-  // 3. Add audio to audio/ folder and build path mapping
   const audioPathMap: Record<string, string> = {};
   if (audio) {
     let audioIndex = 0;
     const usedAudioNames = new Set<string>();
+    const audioPaths = new Map<ArrayBuffer, string>();
     for (const [segmentKey, buffer] of audio.entries()) {
       if ((audioIndex++ & 63) === 0) options.signal?.throwIfAborted();
       // Container media keeps its authored path, including scheduled clips.
@@ -211,8 +223,12 @@ export async function docToHtmlZip(doc: Doc, options: HtmlZipExportOptions): Pro
         audioPathMap[segmentKey] = imagePathMap[segmentKey]!;
         continue;
       }
+      const written = audioPaths.get(buffer);
+      if (written) {
+        audioPathMap[segmentKey] = written;
+        continue;
+      }
       const filename = extractFilename(segmentKey);
-      // Ensure .mp3 extension
       const named = filename.includes('.') ? filename : `${filename}.mp3`;
       // Flattening to audio/<basename> can collide across source folders —
       // disambiguate rather than let the later segment win.
@@ -223,11 +239,11 @@ export async function docToHtmlZip(doc: Doc, options: HtmlZipExportOptions): Pro
       usedAudioNames.add(finalName);
       const zipPath = `audio/${finalName}`;
       zip.file(zipPath, buffer);
+      audioPaths.set(buffer, zipPath);
       audioPathMap[segmentKey] = zipPath;
     }
   }
 
-  // 4. Generate HTML that references external files
   const html = generateExternalHtml(doc, {
     playerScriptPath: 'squisq-player.js',
     imagePathMap: Object.keys(imagePathMap).length > 0 ? imagePathMap : undefined,
@@ -236,12 +252,14 @@ export async function docToHtmlZip(doc: Doc, options: HtmlZipExportOptions): Pro
     title,
     autoPlay,
     showCodeCopyButton,
+    captionStyle,
+    captionPosition,
+    basePath,
     themeId,
     themeRegistry,
   });
   zip.file('index.html', html);
 
-  // 5. Generate ZIP blob
   return zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',

@@ -8,6 +8,8 @@
  * and produces pure SVG layers.
  */
 
+import type { ChartBaseFields } from '../../../schemas/BlockTemplates.js';
+
 export type ChartKind = 'bar' | 'column' | 'pie' | 'donut' | 'line' | 'area' | 'scatter';
 
 /** One value column projected to numbers (null = unparseable cell → gap). */
@@ -43,23 +45,7 @@ export interface ChartTableData {
  * Structural input the engine reads off a chart template's typed input.
  * Every chart template input interface is assignable to this.
  */
-export interface ChartRenderInput {
-  title?: string;
-  headers?: string[];
-  rows?: string[][];
-  /** Category/label column — header name or 0-based index. Default: first column. */
-  labelColumn?: string;
-  /** Value columns — header names or 0-based indexes. Default: all numeric columns. */
-  valueColumns?: string[];
-  /** Render the source table beneath the chart. */
-  showTable?: boolean;
-  /** Show a series legend (default: on when it adds information). */
-  showLegend?: boolean;
-  /** Print numeric value labels on marks. */
-  showValues?: boolean;
+export interface ChartRenderInput extends ChartBaseFields {
   /** Stack series instead of grouping (bar/column only). */
   stacked?: boolean;
-  /** Unit suffix for tick/value labels (e.g. "km"). */
-  unit?: string;
-  colorScheme?: string;
 }

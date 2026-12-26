@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { markdownToDoc } from '@bendyline/squisq/doc';
@@ -8,9 +6,12 @@ import type {
   MediaEditRenderManager,
   MediaEditRenderStatus,
 } from '@bendyline/squisq-video-react/media-edit';
-import { EditorProvider, useEditorContext } from '../EditorContext';
+import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
+import { WysiwygEditor } from '../WysiwygEditor';
 import { MediaEditButton } from '../mediaEdit/MediaEditButton';
+import { MediaEditFrameSection } from '../mediaEdit/MediaEditFrameSection';
 import { MediaEditModal } from '../mediaEdit/MediaEditModal';
+import { draftFromEdits, type RecipeDraft } from '../mediaEdit/mediaEditDraft';
 import {
   findEditableMedia,
   groupCompanions,
@@ -238,6 +239,43 @@ describe('MediaEditModal', () => {
     }
   });
 
+  it('previews any part of a recording that reports no length at first', async () => {
+    class RecordedAudio extends EventTarget {
+      preload = '';
+      duration = Number.POSITIVE_INFINITY;
+      set src(_url: string) {
+        queueMicrotask(() => this.dispatchEvent(new Event('loadedmetadata')));
+      }
+      // The browser learns the length by seeking past the end.
+      set currentTime(_time: number) {
+        queueMicrotask(() => {
+          this.duration = 42;
+          this.dispatchEvent(new Event('durationchange'));
+        });
+      }
+      load() {}
+      removeAttribute() {}
+    }
+    vi.stubGlobal('Audio', RecordedAudio);
+    try {
+      const manager = fakeManager();
+      await openModal('{[audio src=audio/take.webm anchor=document]}\n\n# One\n', manager);
+      const from = await screen.findByRole('slider', { name: /Preview from/ });
+      expect(from).toHaveProperty('max', '41');
+      fireEvent.change(from, { target: { value: '30' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Clean up voice' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Create preview' }));
+      await waitFor(() =>
+        expect(manager.renderer.preview).toHaveBeenCalledWith(
+          expect.objectContaining({ startSec: 30, endSec: 40 }),
+          expect.anything(),
+        ),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows a failed render with a retry', async () => {
     const manager = fakeManager({
       status: () => ({ key: 'k', state: 'failed', error: 'no audio track' }),
@@ -306,6 +344,14 @@ describe('media edit targets', () => {
     const bySrc = findEditableMedia(doc, { src: 'video/a.webm', kind: 'video' });
     expect(bySrc?.sourceLine).toBe(5);
     expect(groupCompanions(doc, bySrc!).map((m) => m.src)).toEqual(['audio/take.webm']);
+  });
+
+  it('follows a clip whose line has moved to the nearest use of its file', () => {
+    const player = '<video src="video/a.webm"></video>';
+    const moved = markdownToDoc(parseMarkdown(`# One\n\n${player}\n\n\n\nText.\n\n${player}\n`));
+    expect(
+      findEditableMedia(moved, { src: 'video/a.webm', kind: 'video', sourceLine: 8 })?.sourceLine,
+    ).toBe(9);
   });
 
   it('does not offer a markdown link to a media file (it cannot carry a recipe)', () => {
@@ -458,6 +504,62 @@ describe('MediaEditModal — cuts', () => {
     await waitFor(() =>
       expect(source().split('\n')[0]).toBe('{[audio src=audio/take.webm anchor=document]}'),
     );
+  });
+
+  it('adds no undo step for an edit that changes nothing', async () => {
+    await openModal(
+      '{[audio src=audio/take.webm anchor=document cuts="0-2"]}\n\n# One\n',
+      fakeManager(),
+    );
+    await openCutsTab();
+    const start = screen.getByRole('slider', { name: 'Cut 1 start' });
+    fireEvent(start, new MouseEvent('pointerdown', { bubbles: true }));
+    fireEvent(window, new MouseEvent('pointerup'));
+    // The edge is at the start of the clip already.
+    fireEvent.keyDown(start, { key: 'ArrowLeft' });
+    const undo = screen.getByRole<HTMLButtonElement>('button', { name: 'Undo' });
+    expect(undo.disabled).toBe(true);
+    fireEvent.keyDown(start, { key: 'ArrowRight' });
+    expect(undo.disabled).toBe(false);
+  });
+
+  it('drags a cut edge with one pointer, until that is released or cancelled', async () => {
+    await openModal(
+      '{[audio src=audio/take.webm anchor=document cuts="2-3"]}\n\n# One\n',
+      fakeManager(),
+    );
+    await openCutsTab();
+    const track = document.querySelector('.squisq-media-edit-timeline__track')!;
+    track.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
+    const end = screen.getByRole('slider', { name: 'Cut 1 end' });
+    const send = (type: string, x: number, id: number, on: Element | Window = window) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x });
+      Object.defineProperty(event, 'pointerId', { value: id });
+      fireEvent(on, event);
+    };
+    send('pointerdown', 30, 1, end);
+    send('pointermove', 60, 1);
+    const dragged = end.getAttribute('aria-valuenow');
+    expect(dragged).not.toBe('3');
+    send('pointermove', 90, 2);
+    send('pointerup', 90, 2);
+    expect(end.getAttribute('aria-valuenow')).toBe(dragged);
+    send('pointercancel', 0, 1);
+    send('pointermove', 90, 1);
+    expect(end.getAttribute('aria-valuenow')).toBe(dragged);
+  });
+
+  it('leaves Space to the restore button on the timeline', async () => {
+    await openModal(
+      '{[audio src=audio/take.webm anchor=document cuts="2-3"]}\n\n# One\n',
+      fakeManager(),
+    );
+    await openCutsTab();
+    const play = vi.spyOn(document.querySelector('audio')!, 'play');
+    const restore = screen.getByRole('button', { name: 'Restore cut 1 on the timeline' });
+    // False when a handler cancelled the key, and with it the button's click.
+    expect(fireEvent.keyDown(restore, { key: ' ' })).toBe(true);
+    expect(play).not.toHaveBeenCalled();
   });
 
   it('plays the result, skipping cuts, and previews one cut in context', async () => {
@@ -778,6 +880,118 @@ describe('MediaEditModal — frame', () => {
     );
   });
 
+  describe('dragging a corner', () => {
+    const CROP = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+
+    function frame(crop: RecipeDraft['crop'], aspect?: string) {
+      const [item] = listEditableMedia(
+        markdownToDoc(parseMarkdown('# One\n\n<video src="video/a.webm"></video>\n')),
+      );
+      let draft: RecipeDraft = { ...draftFromEdits(undefined), crop };
+      const section = () => (
+        <EditorProvider>
+          <MediaEditFrameSection
+            item={item}
+            draft={draft}
+            onChange={(next) => {
+              draft = next;
+            }}
+          />
+        </EditorProvider>
+      );
+      const { container, rerender } = render(section());
+      const stage = container.querySelector<HTMLElement>('.squisq-media-edit-crop')!;
+      stage.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+      const video = container.querySelector('video');
+      if (aspect && video) {
+        Object.defineProperties(video, {
+          videoWidth: { value: 1920 },
+          videoHeight: { value: 1080 },
+        });
+        fireEvent.loadedMetadata(video);
+        fireEvent.click(screen.getByRole('button', { name: aspect }));
+        rerender(section());
+      }
+      const send = (type: string, x: number, y: number, on: Element | Window, id = 1) => {
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperty(event, 'pointerId', { value: id });
+        fireEvent(on, event);
+      };
+      return {
+        crop: () => draft.crop,
+        grab: (corner: string, x: number, y: number) =>
+          send('pointerdown', x, y, stage.querySelector(`[class*="handle--${corner}"]`)!),
+        move: (x: number, y: number, id?: number) => send('pointermove', x, y, window, id),
+        end: (type: 'pointerup' | 'pointercancel', id?: number) => send(type, 0, 0, window, id),
+      };
+    }
+
+    it.each([
+      ['out of the frame', 'se', [70, 70], [130, 130], { x: 0.2, y: 0.2, w: 0.8, h: 0.8 }],
+      [
+        'past the opposite corner',
+        'nw',
+        [20, 20],
+        [95, 95],
+        { x: 0.65, y: 0.65, w: 0.05, h: 0.05 },
+      ],
+      ['out at the top left', 'nw', [20, 20], [-30, -30], { x: 0, y: 0, w: 0.7, h: 0.7 }],
+    ] as const)('%s keeps the other side where it is', (_name, corner, from, to, expected) => {
+      const { crop, grab, move } = frame(CROP);
+      grab(corner, from[0], from[1]);
+      move(to[0], to[1]);
+      for (const side of ['x', 'y', 'w', 'h'] as const) {
+        expect(crop()![side]).toBeCloseTo(expected[side]);
+      }
+    });
+
+    it('keeps the chosen aspect at the edge of the frame', async () => {
+      const { crop, grab, move } = frame(CROP, '1:1');
+      grab('se', 78, 100);
+      move(140, 140);
+      expect((crop()!.w * 1920) / (crop()!.h * 1080)).toBeCloseTo(1, 2);
+    });
+
+    it('follows only its own pointer, until that is released or cancelled', () => {
+      const { crop, grab, move, end } = frame(CROP);
+      grab('se', 70, 70);
+      move(80, 80);
+      move(30, 30, 2);
+      end('pointerup', 2);
+      move(90, 90);
+      expect(crop()!.w).toBeCloseTo(0.7);
+      end('pointercancel');
+      move(50, 50);
+      expect(crop()!.w).toBeCloseTo(0.7);
+    });
+  });
+
+  it('keeps cuts that arrive while the crop is being dragged', () => {
+    const [item] = listEditableMedia(
+      markdownToDoc(parseMarkdown('# One\n\n<video src="video/a.webm"></video>\n')),
+    );
+    let draft: RecipeDraft = draftFromEdits(undefined);
+    const onChange = vi.fn((next: RecipeDraft) => {
+      draft = next;
+    });
+    const section = () => <MediaEditFrameSection item={item} draft={draft} onChange={onChange} />;
+    const { container, rerender } = render(<EditorProvider>{section()}</EditorProvider>);
+    const stage = container.querySelector<HTMLElement>('.squisq-media-edit-crop')!;
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    // jsdom's own pointer events carry no coordinates.
+    fireEvent(
+      stage.querySelector('.squisq-media-edit-crop__handle--se')!,
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100 }),
+    );
+
+    draft = { ...draft, cuts: [{ start: 1, end: 2 }] };
+    rerender(<EditorProvider>{section()}</EditorProvider>);
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 80, clientY: 90 }));
+
+    expect(draft.cuts).toEqual([{ start: 1, end: 2 }]);
+    expect(draft.crop).toEqual({ x: 0, y: 0, w: 0.8, h: 0.9 });
+  });
+
   it('offers no frame tab or controls for audio', async () => {
     await openModal('{[audio src=audio/take.webm anchor=document]}\n\n# One\n', fakeManager());
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
@@ -786,6 +1000,129 @@ describe('MediaEditModal — frame', () => {
       'Volume & fades',
     ]);
     expect(screen.queryByRole('slider', { name: 'Crop area', hidden: true })).toBeNull();
+  });
+});
+
+describe('MediaEditModal — a clip whose markdown cannot hold a recipe', () => {
+  it.each([
+    ['a tag among other text', 'Here is <video src="video/a.webm"></video> inline'],
+    ['a tag inside another element', '<div>\n<video src="video/a.webm"></video>\n</div>'],
+  ])('says so and does not offer to apply edits to %s', async (_shape, tag) => {
+    const markdown = `# One\n\n${tag}\n`;
+    const { onClose, source } = await openModal(markdown, fakeManager(), 'video/a.webm');
+    expect(screen.getByRole('alert').textContent).toContain('on a line of its own');
+    fireEvent.click(screen.getByRole('tab', { name: 'Volume & fades' }));
+    fireEvent.change(screen.getByLabelText('Volume'), { target: { value: '-3' } });
+    const apply = screen.getByRole<HTMLButtonElement>('button', { name: 'Apply' });
+    expect(apply.disabled).toBe(true);
+    fireEvent.click(apply);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(source()).toBe(markdown);
+  });
+});
+
+describe('MediaEditModal — backdrop', () => {
+  it('closes on a press on the backdrop, not on a drag that ends there', async () => {
+    const { onClose } = await openModal(
+      '{[audio src=audio/take.webm anchor=document]}\n\n# One\n',
+      fakeManager(),
+    );
+    const backdrop = screen.getByTestId('media-edit-modal');
+    fireEvent.mouseDown(screen.getByRole('dialog'));
+    fireEvent.mouseUp(backdrop);
+    // A press inside released outside clicks their common ancestor.
+    fireEvent.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Edit clip on a file used more than once', () => {
+  /** The Write view with the dialog a host opens over it. */
+  function renderWriteView(markdown: string) {
+    const live: { ctx: EditorContextValue | null } = { ctx: null };
+    function Host() {
+      const ctx = useEditorContext();
+      live.ctx = ctx;
+      return (
+        <>
+          <pre data-testid="source">{ctx.markdownSource}</pre>
+          {ctx.mediaEditTarget && (
+            <MediaEditModal target={ctx.mediaEditTarget} onClose={ctx.closeMediaEdit} />
+          )}
+        </>
+      );
+    }
+    render(
+      <EditorProvider
+        initialMarkdown={markdown}
+        initialView="wysiwyg"
+        mediaEditRenders={fakeManager()}
+      >
+        <WysiwygEditor />
+        <Host />
+      </EditorProvider>,
+    );
+    return {
+      ctx: () => live.ctx!,
+      lines: () => (screen.getByTestId('source').textContent ?? '').split('\n'),
+    };
+  }
+
+  async function setVolume(expected: string, next: string) {
+    fireEvent.click(await screen.findByRole('tab', { name: /^Volume & fades/ }));
+    const volume = screen.getByLabelText<HTMLInputElement>('Volume');
+    await waitFor(() => expect(volume.value).toBe(expected));
+    fireEvent.change(volume, { target: { value: next } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  }
+
+  const player = (gain: number) =>
+    `<video src="video/a.webm" controls data-squisq-video-gain="${gain}"></video>`;
+
+  it('edits the player that was clicked', async () => {
+    const { lines } = renderWriteView(
+      `# One\n\nIntro.\n\n${player(-2)}\n\nMore.\n\n${player(-4)}\n`,
+    );
+    const buttons = await screen.findAllByRole('button', { name: 'Edit clip' });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[1]);
+    await setVolume('-4', '-6');
+    await waitFor(() => expect(lines()[8]).toBe(player(-6)));
+    expect(lines()[4]).toBe(player(-2));
+  });
+
+  it('edits the attachment opened in the document tray, or the player in the body', async () => {
+    const { lines } = renderWriteView(
+      `${player(-1)}\n\n${player(-2)}\n\n# One\n\nIntro.\n\n${player(-4)}\n`,
+    );
+    const pills = await screen.findAllByRole('button', { name: 'Video: a.webm' });
+    fireEvent.click(pills[1]);
+    const buttons = screen.getAllByRole('button', { name: 'Edit clip' });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    await setVolume('-2', '-7');
+    await waitFor(() => expect(lines()[2]).toBe(player(-7)));
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit clip' })[1]);
+    await setVolume('-4', '-8');
+    await waitFor(() => expect(lines()[8]).toBe(player(-8)));
+    expect(lines()[0]).toBe(player(-1));
+  });
+
+  it('edits the player on the block being shown', async () => {
+    const { ctx, lines } = renderWriteView(
+      `# One\n\nIntro.\n\n${player(-2)}\n\n# Two\n\nMore.\n\n${player(-4)}\n`,
+    );
+    act(() => ctx().setLayoutMode('block'));
+    act(() => ctx().goToBlock(1));
+    await waitFor(() => expect(ctx().activeBlockTitle).toBe('Two'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit clip' }));
+    await setVolume('-4', '-6');
+    await waitFor(() => expect(lines()[10]).toBe(player(-6)));
+    expect(lines()[4]).toBe(player(-2));
   });
 });
 
@@ -894,12 +1231,21 @@ describe('MediaEditButton', () => {
 
   function renderButton(manager: MediaEditRenderManager, fx: string | null = 'loudness:-16') {
     render(
-      <EditorProvider initialMarkdown="# One\n" mediaEditRenders={manager}>
+      <EditorProvider initialMarkdown={'# One\n'} mediaEditRenders={manager}>
         <MediaEditButton src="video/a.webm" kind="video" fx={fx} />
       </EditorProvider>,
     );
     return screen.getByRole('button', { name: /^Edit clip/ });
   }
+
+  it('is not offered in a read-only document', () => {
+    render(
+      <EditorProvider initialMarkdown={'# One\n'} mediaEditRenders={fakeManager()} readOnly>
+        <MediaEditButton src="video/a.webm" kind="video" />
+      </EditorProvider>,
+    );
+    expect(screen.queryByRole('button', { name: /^Edit clip/ })).toBeNull();
+  });
 
   it('shows a spinner and the progress while the recipe renders', () => {
     const { manager, setStatus } = liveManager({ key: 'k', state: 'rendering', progress: 0.39 });

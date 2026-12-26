@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 interface PackageManifest {
+  name: string;
   private?: boolean;
   files?: string[];
   dependencies?: Record<string, string>;
@@ -18,8 +19,9 @@ describe('third-party notices stay in sync', () => {
   const packagesDir = resolve(repoRoot, 'packages');
   const notice = readFileSync(resolve(repoRoot, 'NOTICE.md'), 'utf8');
 
-  it('mentions every external direct or peer dependency used by a workspace package', () => {
+  it('mentions every external dependency of a workspace package, published ones with their pinned version', () => {
     const externalDependencies = new Set<string>();
+    const pinned = new Map<string, string>();
     for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const manifestPath = resolve(packagesDir, entry.name, 'package.json');
@@ -38,12 +40,26 @@ describe('third-party notices stay in sync', () => {
           if (!name.startsWith('@bendyline/')) externalDependencies.add(name);
         }
       }
+      if (manifest.private) continue;
+      for (const [name, version] of Object.entries(manifest.dependencies ?? {})) {
+        if (!name.startsWith('@bendyline/')) pinned.set(name, version);
+      }
     }
 
     const missing = [...externalDependencies]
       .filter((name) => !new RegExp(`\\|\\s*${escapeRegExp(name)}(?:\\s|_)`).test(notice))
       .sort();
     expect(missing, 'Add every external workspace dependency to NOTICE.md').toEqual([]);
+
+    const outdated = [...pinned]
+      .filter(
+        ([name, version]) =>
+          !new RegExp(
+            `\\|\\s*${escapeRegExp(name)}\\s*\\|\\s*${escapeRegExp(version)}\\s*\\|`,
+          ).test(notice),
+      )
+      .map(([name, version]) => `${name} ${version}`);
+    expect(outdated, 'NOTICE.md must name the pinned version').toEqual([]);
   });
 
   it('records the ffmpeg core license and upstream dependency neutrally', () => {
@@ -55,7 +71,7 @@ describe('third-party notices stay in sync', () => {
   });
 
   it('records Mermaid and its verified license', () => {
-    expect(notice).toMatch(/\|\s*mermaid\s*\|\s*11\.17\.2\s*\|\s*MIT\s*\|/);
+    expect(notice).toMatch(/\|\s*mermaid\s*\|[^|]*\|\s*MIT\s*\|/);
     expect(notice).toContain('Copyright (c) 2014-2022 Knut Sveidqvist');
   });
 

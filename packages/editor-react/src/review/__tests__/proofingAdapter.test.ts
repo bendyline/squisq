@@ -41,9 +41,7 @@ async function collect(events: AsyncIterable<ReviewEvent>): Promise<ReviewEvent[
 }
 
 describe('createProofingReviewProvider', () => {
-  it('lints the blocks joined, so a finding spanning a paragraph break survives', async () => {
-    // A per-block call would lose every cross-block grammar finding, which is
-    // the reason the adapter joins rather than looping.
+  it('lints the blocks joined, in one engine call', async () => {
     const seen: string[] = [];
     const provider = createProofingReviewProvider(
       fakeProofingProvider((text) => {

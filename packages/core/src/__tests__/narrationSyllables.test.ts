@@ -58,8 +58,4 @@ describe('estimateSyllables', () => {
       expect(estimateSyllables(t)).toBeGreaterThanOrEqual(1);
     }
   });
-
-  it('is deterministic', () => {
-    expect(estimateSyllables('deterministic')).toBe(estimateSyllables('deterministic'));
-  });
 });

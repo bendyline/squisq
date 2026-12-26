@@ -4,23 +4,26 @@
  * Exercises the full convert pipeline: input → all formats → output validation.
  */
 
-import { describe, it, before, after, beforeEach, afterEach } from 'mocha';
+import { describe, it, before, after } from 'mocha';
 import { expect } from 'chai';
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { readFile, mkdir, rm, stat, writeFile as fsWriteFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import JSZip from 'jszip';
 import { containerToZip } from '@bendyline/squisq-formats/container';
 import { markdownDocToPptx } from '@bendyline/squisq-formats/pptx';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { zipToContainer } from '@bendyline/squisq-formats/container';
 
-const exec = promisify(execFile);
+import { conversionSource } from '../commands/convert.js';
+import { readInput } from '../util/readInput.js';
+import { CLI_PATH, FIXTURE_MD, runCliAllowError, useTempDir } from './helpers.js';
 
-const CLI_PATH = join(import.meta.dirname, '..', '..', 'dist', 'index.js');
-const FIXTURE_MD = join(import.meta.dirname, 'fixtures', 'test.md');
+const exec = promisify(execFile);
 
 /**
  * Run the CLI with the given args and return stdout/stderr.
@@ -29,53 +32,65 @@ async function runCli(...args: string[]): Promise<{ stdout: string; stderr: stri
   return exec('node', [CLI_PATH, ...args], { timeout: 30_000 });
 }
 
-/** Run the CLI; resolve (not throw) on non-zero exit so we can assert on it. */
-async function runCliAllowError(
-  ...args: string[]
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  try {
-    const { stdout, stderr } = await exec('node', [CLI_PATH, ...args], { timeout: 30_000 });
-    return { stdout, stderr, exitCode: 0 };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
-    return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode: e.code ?? 1 };
-  }
-}
-
 describe('convert command', () => {
   let tempDir: string;
 
-  beforeEach(async () => {
-    tempDir = join(tmpdir(), `squisq-convert-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    await mkdir(tempDir, { recursive: true });
-  });
+  useTempDir('squisq-convert-', (path) => (tempDir = path));
 
-  afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  it('gives rendered formats the narration and data tables beside the document', async () => {
+    await fsWriteFile(
+      join(tempDir, 'story.md'),
+      '# Story\n\n## Intro {[audio=intro.mp3]}\n\nHello.\n\n## Fees {[dataTable src=story_files/data/fees.csv]}\n',
+    );
+    await fsWriteFile(join(tempDir, 'intro.mp3'), new Uint8Array([1]));
+    await mkdir(join(tempDir, 'story_files', 'data'), { recursive: true });
+    await fsWriteFile(join(tempDir, 'story_files', 'data', 'fees.csv'), 'Berth,Fee\nA1,40\n');
+    const input = await readInput(tempDir);
 
-  it('converts a .md file to the default formats', async () => {
-    const { stderr } = await runCli('convert', FIXTURE_MD, '-d', tempDir);
-
-    expect(stderr).to.include('Done.');
-
-    // Verify representative default outputs exist and are non-empty.
-    for (const ext of ['docx', 'pdf', 'html', 'dbk']) {
-      const outPath = join(tempDir, `test.${ext}`);
-      const info = await stat(outPath);
-      expect(info.size).to.be.greaterThan(0);
+    for (const format of ['mp4', 'gif', 'png']) {
+      for (const autoTemplates of [true, false]) {
+        const source = await conversionSource(format, input, { autoTemplates }, 'story');
+        if (source.kind !== 'doc') throw new Error(`${format} was given ${source.kind}`);
+        expect(source.doc.audio.segments.map((segment) => segment.src)).to.deep.equal([
+          'intro.mp3',
+        ]);
+        expect(JSON.stringify(source.doc.blocks)).to.contain('"rows":[["A1","40"]]');
+      }
     }
+    expect((await conversionSource('docx', input, {}, 'story')).kind).to.equal('markdown');
+  });
+
+  it('titles an export with the document title and falls back to the file name', async () => {
+    const titled = join(tempDir, 'survey-2024.md');
+    await fsWriteFile(titled, '---\ntitle: Harbor Survey\n---\n\n# Tides\n\nHigh water.\n');
+    await fsWriteFile(join(tempDir, 'plain.md'), '# Tides\n\nHigh water.\n');
+    await runCli('convert', titled, '-f', 'epub,docx,html');
+    await runCli('convert', join(tempDir, 'plain.md'), '-f', 'docx');
+
+    const part = async (file: string, path: string) =>
+      (await JSZip.loadAsync(await readFile(join(tempDir, file)))).file(path)!.async('string');
+    const own = '<dc:title>Harbor Survey</dc:title>';
+    expect(await part('survey-2024.epub', 'OEBPS/content.opf')).to.contain(own);
+    expect(await part('survey-2024.docx', 'docProps/core.xml')).to.contain(own);
+    expect(await readFile(join(tempDir, 'survey-2024.html'), 'utf8')).to.contain(
+      '<title>Harbor Survey</title>',
+    );
+    expect(await part('plain.docx', 'docProps/core.xml')).to.contain('<dc:title>plain</dc:title>');
+  });
+
+  it('names the output after a folder with a dot, and warns about a missing picture', async () => {
+    const folder = join(tempDir, 'release-1.2');
+    await mkdir(folder);
+    await fsWriteFile(join(folder, 'index.md'), '# Notes\n\n![Chart](images/chrat.png)\n');
+    const { stderr } = await runCli('convert', folder, '-f', 'docx');
+    expect(existsSync(join(tempDir, 'release-1.2.docx'))).to.equal(true);
+    expect(stderr).to.contain('images/chrat.png');
   });
 
   it('does not produce rendered media for a bare default convert', async () => {
     await runCli('convert', FIXTURE_MD, '-d', tempDir);
     for (const ext of ['mp4', 'gif', 'png']) {
-      try {
-        await stat(join(tempDir, `test.${ext}`));
-        expect.fail(`test.${ext} should not be produced by the default format set`);
-      } catch (err: unknown) {
-        expect((err as NodeJS.ErrnoException).code).to.equal('ENOENT');
-      }
+      expect(existsSync(join(tempDir, `test.${ext}`)), ext).to.equal(false);
     }
   });
 
@@ -90,12 +105,7 @@ describe('convert command', () => {
 
     // These should NOT exist
     for (const ext of ['html', 'dbk']) {
-      try {
-        await stat(join(tempDir, `test.${ext}`));
-        expect.fail(`test.${ext} should not exist`);
-      } catch (err: unknown) {
-        expect((err as NodeJS.ErrnoException).code).to.equal('ENOENT');
-      }
+      expect(existsSync(join(tempDir, `test.${ext}`)), ext).to.equal(false);
     }
   });
 
@@ -176,12 +186,7 @@ describe('convert command', () => {
     );
     expect(result.exitCode).to.equal(1);
     expect(result.stderr).to.include('Duplicate format: "pdf"');
-    try {
-      await stat(join(tempDir, 'test.pdf'));
-      expect.fail('duplicate formats must not leave a partial output');
-    } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).to.equal('ENOENT');
-    }
+    expect(existsSync(join(tempDir, 'test.pdf'))).to.equal(false);
   });
 
   it('rejects --output with --output-dir instead of silently ignoring the directory', async () => {
@@ -203,14 +208,6 @@ describe('convert command', () => {
     expect(result.stderr).to.include("unknown option '--format'");
   });
 
-  // An unknown format id is now a hard error rather than a skipped warning —
-  // see formatValidation.test.ts. This case is the all-unknown variant.
-  it('errors when --formats contains no valid formats', async () => {
-    const result = await runCliAllowError('convert', FIXTURE_MD, '--formats', 'bogus');
-    expect(result.exitCode).to.equal(1);
-    expect(result.stderr).to.include('Unknown format');
-  });
-
   it('dispatches .pptx input to a text export format', async () => {
     // Build a small PPTX to use as input, then convert it back to markdown.
     const buf = await markdownDocToPptx(parseMarkdown('# Deck Title\n\nSlide body.'));
@@ -221,7 +218,8 @@ describe('convert command', () => {
     const { stderr } = await runCli('convert', deckPath, '-o', outFile);
     expect(stderr).to.include('Done.');
     const md = await readFile(outFile, 'utf-8');
-    expect(md).to.be.a('string').with.length.greaterThan(0);
+    expect(md).to.include('Deck Title');
+    expect(md).to.include('Slide body.');
   });
 
   describe('output validation', () => {

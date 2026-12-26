@@ -4,8 +4,8 @@
  *
  * Shared by DOCX/PPTX/XLSX theme inference: all three formats carry the same
  * theme part shape, differing only in where the part hangs (document/master/
- * workbook relationships). This module never fails hard — unreadable slots
- * degrade to fallbacks or absence, with a warning per degradation.
+ * workbook relationships). An unreadable slot degrades to a fallback or to
+ * absence, most with a warning; a part that is not well-formed XML throws.
  */
 
 import type { OoxmlPackage } from './types.js';

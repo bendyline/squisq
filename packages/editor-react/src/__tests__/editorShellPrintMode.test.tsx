@@ -1,6 +1,4 @@
-/** @vitest-environment jsdom */
-
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('../RawEditor', () => ({
@@ -14,16 +12,7 @@ vi.mock('../PreviewPanel', () => ({
 }));
 
 import { EditorShell } from '../EditorShell';
-
-beforeEach(() => {
-  class ResizeObserverStub {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-    ResizeObserverStub;
-});
+import './resizeObserverStub';
 
 describe('<EditorShell> print mode', () => {
   it('honors presentation and print capabilities supplied by an embedded host', () => {

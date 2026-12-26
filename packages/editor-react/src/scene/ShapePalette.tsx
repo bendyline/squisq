@@ -95,13 +95,17 @@ export function ShapePalette({
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      // The topmost surface is the one that closes, not a maximized canvas too.
+      e.stopPropagation();
+      onClose();
     };
-    document.addEventListener('pointerdown', onDocPointer);
-    document.addEventListener('keydown', onKey);
+    // Capture phase: a canvas inside the document keeps these events to itself.
+    document.addEventListener('pointerdown', onDocPointer, true);
+    document.addEventListener('keydown', onKey, true);
     return () => {
-      document.removeEventListener('pointerdown', onDocPointer);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDocPointer, true);
+      document.removeEventListener('keydown', onKey, true);
     };
   }, [onClose, ignoreOutsideSelector]);
 

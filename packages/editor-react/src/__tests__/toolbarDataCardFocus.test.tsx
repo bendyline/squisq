@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Focus inside a data-card grid suppresses the formatting toolbar: the grid
  * owns the user's selection, but toolbar commands would still apply to the
  * editor's remembered caret (H1 retargeting the sheet's owning heading).

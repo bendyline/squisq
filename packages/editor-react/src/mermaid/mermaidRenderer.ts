@@ -11,7 +11,8 @@ import type {
   MermaidEditableNode,
   MermaidFlowchartDirection,
 } from './mermaidModel';
-import { normalizeMermaidFlowchartShape } from './mermaidShapes';
+import { decodeMermaidLabel } from './mermaidEntities';
+import { findMermaidFlowchartShape } from './mermaidShapes';
 import { inspectMermaidSourceAdapter } from './mermaidSourceAdapters';
 
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
@@ -67,7 +68,7 @@ interface FlowDbLike {
 }
 
 export interface MermaidRenderResult extends Pick<RenderResult, 'svg' | 'diagramType'> {
-  /** Present for flowchart/graph sources that Mermaid exposes as editable nodes and edges. */
+  /** Present for flowcharts and for every grammar {@link inspectMermaidSourceAdapter} reads. */
   model?: MermaidEditableModel;
 }
 
@@ -139,7 +140,7 @@ export function validateMermaidSource(source: string): Promise<MermaidValidation
   });
 }
 
-/** Inspect the subset Mermaid exposes as structured flowchart nodes/edges. */
+/** The editable nodes, edges and texts of a source, or null when its grammar is edited as text. */
 export function inspectMermaidSource(source: string): Promise<MermaidEditableModel | null> {
   return enqueueMermaidWork(async () => {
     const mermaid = await loadMermaid();
@@ -170,16 +171,18 @@ async function inspectMermaidSourceWith(
     for (const [fallbackId, vertex] of db.getVertices()) {
       const nodeId = typeof vertex.id === 'string' ? vertex.id : fallbackId;
       if (!nodeId) continue;
+      const type = typeof vertex.type === 'string' ? vertex.type : 'rect';
+      const shape = findMermaidFlowchartShape(type);
       nodes.push({
         id: nodeId,
         domId: typeof vertex.domId === 'string' ? vertex.domId : nodeId,
-        label: typeof vertex.text === 'string' ? vertex.text : nodeId,
-        shape: normalizeMermaidFlowchartShape(
-          typeof vertex.type === 'string' ? vertex.type : undefined,
-        ),
+        label: typeof vertex.text === 'string' ? decodeMermaidLabel(vertex.text) : nodeId,
+        shape: shape ?? 'rect',
         classes: Array.isArray(vertex.classes)
           ? vertex.classes.filter((value): value is string => typeof value === 'string')
           : [],
+        // A shape newer than the catalog is written back under its own name.
+        ...(shape ? {} : { origin: { authoredShape: type } }),
       });
     }
 
@@ -189,7 +192,7 @@ async function inspectMermaidSourceWith(
         id: typeof edge.id === 'string' ? edge.id : `edge-${index}`,
         source: typeof edge.start === 'string' ? edge.start : '',
         target: typeof edge.end === 'string' ? edge.end : '',
-        label: typeof edge.text === 'string' ? edge.text : '',
+        label: typeof edge.text === 'string' ? decodeMermaidLabel(edge.text) : '',
         ...(typeof edge.type === 'string' ? { type: edge.type } : {}),
         ...(typeof edge.stroke === 'string' ? { stroke: edge.stroke } : {}),
         ...(typeof edge.isUserDefinedId === 'boolean'

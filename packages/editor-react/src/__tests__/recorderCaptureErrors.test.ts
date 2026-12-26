@@ -8,10 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { describeCaptureError, markDisplayCaptureError } from '../recorder/captureErrors';
-
-function device(deviceId: string, kind: MediaDeviceKind, label = ''): MediaDeviceInfo {
-  return { deviceId, kind, label, groupId: 'g', toJSON: () => ({}) } as MediaDeviceInfo;
-}
+import { fakeDevice } from './fakeMediaRecorder';
 
 function domError(name: string, message: string, extra: Record<string, unknown> = {}): Error {
   return Object.assign(new Error(message), { name }, extra);
@@ -21,13 +18,13 @@ const NOT_FOUND = domError('NotFoundError', 'Requested device not found');
 
 /** A desktop with two microphones and no webcam. */
 const MICS_ONLY = [
-  device('default', 'audioinput', 'Default - Mic A'),
-  device('mic-a', 'audioinput', 'Mic A'),
-  device('mic-b', 'audioinput', 'Mic B'),
-  device('speakers', 'audiooutput', 'Speakers'),
+  fakeDevice('default', 'audioinput', 'Default - Mic A'),
+  fakeDevice('mic-a', 'audioinput', 'Mic A'),
+  fakeDevice('mic-b', 'audioinput', 'Mic B'),
+  fakeDevice('speakers', 'audiooutput', 'Speakers'),
 ];
 
-const MIC_AND_CAMERA = [...MICS_ONLY, device('cam-1', 'videoinput', 'Webcam')];
+const MIC_AND_CAMERA = [...MICS_ONLY, fakeDevice('cam-1', 'videoinput', 'Webcam')];
 
 describe('describeCaptureError', () => {
   it('names the missing camera and offers audio-only when the mic is also requested', () => {
@@ -54,7 +51,7 @@ describe('describeCaptureError', () => {
     const text = describeCaptureError(NOT_FOUND, {
       camera: true,
       microphone: true,
-      devices: [device('cam-1', 'videoinput'), device('speakers', 'audiooutput')],
+      devices: [fakeDevice('cam-1', 'videoinput'), fakeDevice('speakers', 'audiooutput')],
     });
     expect(text).toMatch(/^No microphone was found\./);
   });
@@ -63,7 +60,7 @@ describe('describeCaptureError', () => {
     const text = describeCaptureError(NOT_FOUND, {
       camera: true,
       microphone: true,
-      devices: [device('speakers', 'audiooutput')],
+      devices: [fakeDevice('speakers', 'audiooutput')],
     });
     expect(text).toMatch(/^No camera or microphone was found\./);
   });
@@ -72,7 +69,7 @@ describe('describeCaptureError', () => {
     const text = describeCaptureError(NOT_FOUND, {
       camera: true,
       microphone: true,
-      devices: [device('', 'audioinput'), device('', 'videoinput')],
+      devices: [fakeDevice('', 'audioinput'), fakeDevice('', 'videoinput')],
     });
     expect(text).not.toMatch(/^No /);
   });

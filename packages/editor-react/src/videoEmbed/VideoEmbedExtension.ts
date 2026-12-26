@@ -52,9 +52,11 @@ export function findVideoEmbedBlockPos(state: EditorState, blockId: string): num
 
 /**
  * Rewrite a raw `<iframe>` embed paragraph as the plain-link form, in one
- * undoable transaction. False when the block is gone or no longer HTML.
+ * undoable transaction. False when the block is gone or no longer HTML, or the
+ * document is read-only: the button outlives a switch to read-only.
  */
 export function convertVideoEmbedToLink(view: EditorView, blockId: string): boolean {
+  if (!view.editable) return false;
   const pos = findVideoEmbedBlockPos(view.state, blockId);
   const node = pos === null ? null : view.state.doc.nodeAt(pos);
   const found = node ? videoEmbedOfParagraph(node) : null;
@@ -206,5 +208,3 @@ export const VideoEmbedExtension = Extension.create<VideoEmbedExtensionOptions>(
     ];
   },
 });
-
-export default VideoEmbedExtension;

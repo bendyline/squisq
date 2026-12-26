@@ -47,7 +47,6 @@ export interface LayerMetric {
 
 export interface SwatchMetrics {
   layerCount: number;
-  textLayerCount: number;
   minFontPx: number | null;
   /** Text visible in the frame, in layer order. */
   renderedText: string;
@@ -57,7 +56,7 @@ export interface SwatchMetrics {
   layers: LayerMetric[];
 }
 
-const CONTENT_KINDS = new Set(['text', 'table', 'tree', 'map', 'mermaid', 'image', 'video']);
+const CONTENT_KINDS = new Set(['text', 'table', 'tree', 'map', 'mermaid', 'svg', 'image', 'video']);
 const TEXTUAL_KINDS = new Set(['text', 'table', 'tree']);
 const EDGE_TOLERANCE_PX = 4;
 const OVERLAP_MIN_SIDE_PX = 6;
@@ -182,7 +181,6 @@ export function measureFrame(
           const range = document.createRange();
           range.selectNodeContents(contentRoot);
           const rangeRect = range.getBoundingClientRect();
-          range.detach();
           text = isEmptyRect(toVp(rangeRect))
             ? toVp(contentRoot.getBoundingClientRect())
             : toVp(rangeRect);
@@ -336,7 +334,6 @@ export function measureFrame(
 
   return {
     layerCount: layers.length,
-    textLayerCount: layers.filter((l) => l.kind === 'text').length,
     minFontPx,
     renderedText,
     bodyCoverage,

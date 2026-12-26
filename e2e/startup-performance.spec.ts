@@ -47,26 +47,17 @@ test('startup keeps optional encoders and diagrams out of the initial script pay
     path: reportPath,
     contentType: 'application/json',
   });
-  // The first split left 7.32 MB eager. Native import boundaries and deferred
-  // capture/ZIP tools bring it below 4 MB, including post-mount startup scripts.
-  // 4.05 MB since 2026-11-24: the slide projection draws blocks rolled up onto
-  // another slide, and the Flashcards view reads study cards kept with a
-  // section — both run at startup. Writing and making cards stays lazy
-  // (`@bendyline/squisq/study`).
-  // 4.10 MB since 2026-11-30: markdownToDoc resolves table references
-  // (`{[barChart data=#id]}`) and summarizes their rows (groupBy/aggregate/
-  // bucket) while it parses, synchronously, so `table/summarize.ts` and
-  // `doc/tableReferences.ts` (~9 KB minified) load with the parser.
-  // 4.11 MB since 2026-12-18: slides draw annotations over their pictures
-  // (`doc/annotations.ts`, `AnnotationOverlay.tsx`, ~10 KB minified). They load
-  // with the block renderer, since a frame captured before they arrived would
-  // be missing them.
-  // 4.18 MB since 2026-12-21: six templates that draw a whole section (compare,
-  // groups, pairs, insight, keyPoint, callout), the body reading that picks
-  // them, and alerts (~64 KB minified in core, ~14 KB in the editor). Templates
-  // and alerts are drawn synchronously with the first document; the exporters'
-  // alert code stays lazy.
-  expect(total).toBeLessThan(4_180_000);
+  // Eager by design: slide projection and reading study cards run at startup;
+  // markdownToDoc resolves and summarizes table references while it parses;
+  // templates and alerts draw with the first document; annotations load with the
+  // block renderer, because a frame captured before they arrived would miss them.
+  // Lazy: writing and making study cards (`@bendyline/squisq/study`), the
+  // exporters' alert code, and the capture and ZIP tools.
+  // 4.3 MB since 2026-12-25, up from 4.18: the checks that keep edits, saves and
+  // imports from losing content (~70 KB) run as a document is parsed, edited and
+  // written back, and small fixes all over the editor and core add ~50 KB. No
+  // library joined.
+  expect(total).toBeLessThan(4_300_000);
   expect(
     payload.filter((script) =>
       /\/(?:rnnoise|mermaid|html2canvas|captureVideoCodecs|pdf|jszip)[.-]/.test(script.name),

@@ -1,15 +1,13 @@
 /**
- * Information family. The IS* functions are the one family that must
- * NEVER propagate an error — observing an error is their purpose.
+ * Information family. The IS* functions never propagate an error, because
+ * observing one is their purpose. ISEVEN and ISODD are arithmetic and do.
  */
 
-import { NA, VALUE_ERROR, isCalcError } from '../errors.js';
+import { NA, isCalcError } from '../errors.js';
 import type { CalcFunctionDef } from '../evaluate.js';
 import { argNumber, argScalar } from './helpers.js';
 
-type Def = CalcFunctionDef;
-
-export const infoFunctions: Record<string, Def> = {
+export const infoFunctions: Record<string, CalcFunctionDef> = {
   ISBLANK: {
     minArgs: 1,
     maxArgs: 1,
@@ -61,7 +59,7 @@ export const infoFunctions: Record<string, Def> = {
     maxArgs: 1,
     fn: (args, ctx) => {
       const value = argNumber(args[0]!, ctx);
-      if (isCalcError(value)) return VALUE_ERROR;
+      if (isCalcError(value)) return value;
       return Math.trunc(value) % 2 === 0;
     },
   },
@@ -70,7 +68,7 @@ export const infoFunctions: Record<string, Def> = {
     maxArgs: 1,
     fn: (args, ctx) => {
       const value = argNumber(args[0]!, ctx);
-      if (isCalcError(value)) return VALUE_ERROR;
+      if (isCalcError(value)) return value;
       return Math.abs(Math.trunc(value)) % 2 === 1;
     },
   },

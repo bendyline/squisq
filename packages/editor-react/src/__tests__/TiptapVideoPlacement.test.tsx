@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
@@ -70,6 +68,22 @@ describe('TiptapVideo placement toolbar', () => {
     expect(editor.getHTML()).toContain('data-squisq-video-start-at="3"');
     expect(editor.getHTML()).toContain('data-squisq-video-clip-start="1"');
     expect(editor.getHTML()).toContain('data-squisq-video-clip-end="7"');
+    editor.destroy();
+  });
+
+  it('keeps a trimmed video trimmed as its placement and lock change', () => {
+    const editor = new Editor({
+      extensions: [StarterKit, TiptapVideo],
+      content:
+        '<video src="cam.webm" controls data-squisq-video-start-at="2" data-squisq-video-clip-start="5" data-squisq-video-clip-end="9"></video>',
+    });
+    render(<EditorContent editor={editor} />);
+
+    for (const name of ['PIP', 'Lock to block', 'Lock to block', 'Overlay', 'In layout']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(editor.getHTML(), name).toContain('data-squisq-video-clip-start="5"');
+      expect(editor.getHTML(), name).toContain('data-squisq-video-clip-end="9"');
+    }
     editor.destroy();
   });
 

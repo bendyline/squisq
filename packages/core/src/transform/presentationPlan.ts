@@ -1,6 +1,7 @@
 /** A bounded presentation is a visual overlay on the canonical spoken script.
- * It lives in frontmatter so undo, copy, DBK, and ordinary Markdown saves carry
- * it atomically. Layout choices never replace the source prose or store seconds.
+ * It is made when it is needed and not saved; documents from older apps can
+ * still hold one in frontmatter. Layout choices never replace the source prose
+ * or store seconds.
  */
 import { matchNumberHighlight, type NumberHighlightMatch } from '../recommend/numberHighlight.js';
 import {
@@ -161,6 +162,8 @@ export function presentationLayoutNeeds(
       return `at least 2 ${points}`;
     case 'comparison':
       return `exactly 2 ${points}`;
+    case 'definition':
+      return `one or more ${points}, defining the headline`;
     case 'stat':
       return 'a prominent figure, such as 40% or $3 million';
     case 'emphasis':
@@ -181,7 +184,10 @@ export interface PresentationBeat {
   headline: string;
   points: string[];
   imageSrc?: string;
-  /** The section's videos and diagrams shown beside this slide's text (`presentationMedia`). */
+  /**
+   * The section's features shown beside this slide's text (`presentationMedia`):
+   * tables, pictures, videos, diagrams and whole blocks.
+   */
   media?: string[];
   /** Left out of the deck; the slide shown before it stays on screen instead. */
   hidden?: true;
@@ -244,10 +250,9 @@ export const PRESENTATION_LIMITS = {
   sourceCharacters: 40_000,
   /**
    * The most slides a deck holds. Ordinary prose at the source limit makes
-   * 200–260 sentence-by-sentence slides, so every length fits a document the source limit
-   * allows. (At 80, a 3,500-word document already failed at `balanced`.) A deck
-   * of very short sentences or sections can still pass it; the planner then
-   * names a density that fits.
+   * 200–260 sentence-by-sentence slides, so every length fits a document the
+   * source limit allows. A deck of very short sentences or sections can still
+   * pass it; the planner then names a density that fits.
    */
   beats: 300,
   /** The source text plus 1,500 characters for each slide. */
@@ -432,7 +437,6 @@ export function serializePresentationPlan(plan: PresentationPlan): string {
   if (!parsed) throw new Error('The presentation plan is invalid.');
   // Sections are context for wording a plan just made; a saved plan leaves them out.
   const { sections: _sections, ...saved } = parsed;
-  void _sections;
   const result = JSON.stringify(saved);
   if (result.length > PRESENTATION_LIMITS.serializedCharacters)
     throw new Error('The presentation plan is too large.');

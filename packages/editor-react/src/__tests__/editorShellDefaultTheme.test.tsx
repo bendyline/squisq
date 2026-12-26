@@ -1,12 +1,10 @@
 /**
- * @vitest-environment jsdom
- *
  * `<EditorShell defaultThemeId>` must reach the ONE theme resolution point
  * (`PreviewSettingsProvider`) so the Write surface (whose `themeInheritance`
  * mirroring reads `activeTheme`) and the Use/Play surface agree. The heavy
  * surfaces are stubbed with probes that read the preview settings they get.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { usePreviewSettings, usePreviewSettingsOptional } from '../PreviewControls';
 
@@ -27,33 +25,7 @@ vi.mock('../PreviewPanel', () => ({
 }));
 
 import { EditorShell } from '../EditorShell';
-
-beforeEach(() => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: (query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(() => false),
-      }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
-});
+import './resizeObserverStub';
 
 describe('<EditorShell defaultThemeId>', () => {
   it('renders the Write surface with the host default when the document has no theme', async () => {

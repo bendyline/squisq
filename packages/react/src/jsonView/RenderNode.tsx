@@ -4,6 +4,7 @@
  * read-only viewer.
  */
 
+import { createContext, useContext } from 'react';
 import {
   chooseControl,
   resolveFlag,
@@ -17,8 +18,6 @@ export interface RenderNodeProps {
   schema: SquisqAnnotatedSchema;
   rootSchema: SquisqAnnotatedSchema;
   rootData: unknown;
-  pointer: string;
-  density: 'comfortable' | 'compact';
   /**
    * When a parent group already wrote its own card chrome (e.g. a
    * card-stack item), suppress the nested group's outer title so the
@@ -27,25 +26,36 @@ export interface RenderNodeProps {
   suppressTopGroupTitle?: boolean;
 }
 
+/** The schemas the current node is inside of. */
+const OpenSchemas = createContext<readonly SquisqAnnotatedSchema[]>([]);
+
 export function RenderNode(props: RenderNodeProps): React.ReactElement | null {
+  const openSchemas = useContext(OpenSchemas);
   const resolved = resolveRef(props.schema, props.rootSchema) ?? props.schema;
 
   if (resolveFlag(resolved.squisq?.hidden, props.rootData)) return null;
 
-  const kind = chooseControl(resolved);
+  // A schema that refers to itself ends where the data does.
+  if ((props.value === undefined || props.value === null) && openSchemas.includes(resolved)) {
+    return <span className="squisq-jv-empty">—</span>;
+  }
+
+  const kind = chooseControl(resolved, props.rootSchema);
   const Viewer = VIEWERS[kind];
   const viewerProps: ViewerProps = {
     value: props.value,
     schema: resolved,
     rootSchema: props.rootSchema,
     rootData: props.rootData,
-    pointer: props.pointer,
-    density: props.density,
   };
   if (kind === 'group' || kind === 'card') {
     // GroupViewer accepts an extra prop that RenderNode forwards.
     const Group = Viewer as React.ComponentType<ViewerProps & { suppressTitle?: boolean }>;
-    return <Group {...viewerProps} suppressTitle={props.suppressTopGroupTitle} />;
+    return (
+      <OpenSchemas.Provider value={[...openSchemas, resolved]}>
+        <Group {...viewerProps} suppressTitle={props.suppressTopGroupTitle} />
+      </OpenSchemas.Provider>
+    );
   }
   return <Viewer {...viewerProps} />;
 }

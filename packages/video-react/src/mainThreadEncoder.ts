@@ -8,7 +8,7 @@
  * encoding (~1ms per frame with hardware-accelerated WebCodecs) —
  * worker offloading provides minimal benefit.
  *
- * Requirements: Chrome 94+ / Edge 94+ (WebCodecs support).
+ * Requirements: WebCodecs with H.264 (Chrome or Edge 94+, or current Safari).
  */
 
 import { bitrateForQuality, validateVideoExportOptions } from '@bendyline/squisq-video';
@@ -28,17 +28,12 @@ export interface EncoderConfig {
   height: number;
   fps: number;
   quality: 'draft' | 'normal' | 'high';
-  /**
-   * Total frames the caller intends to submit, when known. Unused by the
-   * main-thread encoder (the caller owns the progress bar) but forwarded by
-   * {@link createWorkerEncoder} so the worker can report real progress instead
-   * of guessing from the frames it happens to have seen.
-   */
+  /** @deprecated Has no effect. */
   totalFrames?: number;
   /**
    * When present, the underlying muxer is configured with an AAC audio track
    * and {@link MainThreadEncoder.addAudioChunk} becomes usable. Absent → the
-   * encoder produces a video-only MP4 exactly as before.
+   * encoder produces a video-only MP4.
    */
   audio?: {
     numberOfChannels: number;
@@ -261,7 +256,7 @@ export async function probeWebCodecsH264(
   for (const profile of ['high', 'baseline'] as const) {
     const candidate: EncoderConfig = { ...config, h264Profile: profile };
     if (!(await supportsWebCodecsH264(candidate))) continue;
-    // An inconclusive probe keeps the profile, as before this probe existed.
+    // An inconclusive probe keeps the profile.
     if ((await probeH264Drain(candidate, flushTimeoutMs)) !== 'stalled') return { profile };
   }
   return null;
@@ -300,7 +295,7 @@ export function createEncoder(config: EncoderConfig): MainThreadEncoder {
   if (!supportsWebCodecs()) {
     throw new Error(
       'WebCodecs is not available in this browser. ' +
-        'Video export requires Chrome 94+, Edge 94+, or another Chromium-based browser.',
+        'Video export requires Chrome 94+, Edge 94+, or a current version of Safari.',
     );
   }
 
@@ -321,11 +316,9 @@ export function createEncoder(config: EncoderConfig): MainThreadEncoder {
    * or thrown by one of its methods.
    *
    * `VideoEncoder` surfaces failures out-of-band, so this must be latched and
-   * re-thrown from the next caller-facing operation. Previously it was only
-   * logged: a failed encode either resurfaced later as an opaque
-   * `InvalidStateError` from `encode()`/`flush()`, or — when the encoder dropped
-   * frames without entering a closed state — never surfaced at all, and the
-   * export reported "Export complete" over a truncated MP4.
+   * re-thrown from the next caller-facing operation. An encoder can also drop
+   * frames without closing: unlatched, that export would report "Export
+   * complete" over a truncated MP4.
    *
    * {@link MainThreadEncoder.restartCodec} clears it: the caller has decided
    * the codec was interrupted, and a replacement continues the same MP4.

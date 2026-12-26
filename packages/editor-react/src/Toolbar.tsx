@@ -4,7 +4,6 @@
  * Formatting toolbar that provides common markdown editing actions.
  * In WYSIWYG mode, uses Tiptap's chain commands to toggle marks / set nodes.
  * In Raw mode, appends markdown syntax at the cursor (or end of source).
- * Hidden in Preview mode.
  */
 
 import { EditorInsertMenuItems } from './InsertMenuItems';
@@ -18,9 +17,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { IRange, editor as MonacoEditor } from 'monaco-editor';
-import type { Editor as TiptapEditor } from '@tiptap/core';
-import type { Block } from '@bendyline/squisq/schemas';
+import { flushSync } from 'react-dom';
+import type { Content, Editor as TiptapEditor } from '@tiptap/core';
+import type { Block, CustomTemplateDefinition } from '@bendyline/squisq/schemas';
 import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
 import { DEFAULT_THEME, flattenBlocks, isAccessoryBlockType } from '@bendyline/squisq/doc';
 import { useEditorContext } from './EditorContext';
@@ -51,22 +50,21 @@ import {
   setHeadingLineTemplate,
 } from './headingTemplateLine';
 import {
+  blockAtHeadingIndex,
   findBlockSliceAtLineInDoc,
   findBlockSliceByHeadingIndexInDoc,
+  headingIndexAt,
   recommendTemplatesForSlice,
 } from './blockSlice';
 import { LinkDialog } from './LinkDialog';
-import {
-  selectedWikiLink,
-  wikiLinkAtElement,
-  wikiEditSource,
-  type WikiLinkEdit,
-} from './wikiLinkEditing';
+import { selectedWikiLink, wikiLinkAtElement, wikiEditSource } from './wikiLinkEditing';
 import { WikiLinkMenuItems } from './WikiLinkMenuItems';
 import { useEditorContextMenuAvailable } from './EditorContextMenu';
 import { DocumentSettingsDialog } from './DocumentSettingsDialog';
 import { EmojiPicker, EMOJI_PICKER_WIDTH, EMOJI_PICKER_MAX_HEIGHT } from './EmojiPicker';
+import { readDocCustomTemplates, writeDocCustomTemplates } from './customDefinitionsFrontmatter';
 import { CustomLayoutManager } from './customTemplates/CustomLayoutManager';
+import { useDocCustomTemplates } from './customTemplates/useDocCustomTemplates';
 import { Icon } from './Icon';
 import type { PickerEntry } from './emojiData';
 import { createPortal } from 'react-dom';
@@ -84,6 +82,7 @@ import {
   selectionToTaskListMarkdown,
 } from './selectionConversions';
 import { isMarkdownFencedCodeLine, markdownFencedCodeLineMask } from './markdownCodeFence';
+import { minimalReplaceEdit } from './sourceEdits';
 import {
   CODE_SNIPPET_LANGUAGES,
   codeSnippetMarkdown,
@@ -167,9 +166,9 @@ export interface ToolbarProps {
    */
   hostMode?: EditorHostMode;
   /**
-   * The document cannot be edited: Find offers no Replace, and Document
-   * settings, Header and footer, Custom layouts and the Source transforms,
-   * which all rewrite it, are left out.
+   * The document cannot be edited: Find offers no Replace, Version history no
+   * Revert, and everything that rewrites it is left out: formatting, Insert,
+   * Document settings, Header and footer, Custom layouts, Source transforms.
    */
   readOnly?: boolean;
   /** Bind Ctrl/Cmd+F and Ctrl+H / Cmd+Option+F while focus is inside this editor. */
@@ -196,6 +195,10 @@ import {
   appendedSourceMarkdown,
   applySourceAction,
   insertSourceAlert,
+  insertSourceBlock,
+  positionAfter,
+  sourceLinkMarkdown,
+  type SourceLinkRequest,
 } from './toolbar/sourceActions';
 import { AlertMenu } from './toolbar/AlertMenu';
 import { activeAlertKind, applyAlert } from './alerts/alertCommands';
@@ -280,12 +283,16 @@ export function Toolbar({
   showPlayTab = true,
   showViewTabs = true,
   viewMenuNavigation,
-  showFormattingControls = true,
-  showInsertControls = true,
+  showFormattingControls: formattingControls = true,
+  showInsertControls: insertControls = true,
   hostMode = 'document',
   readOnly = false,
   findShortcut = false,
 }: ToolbarProps) {
+  // Tiptap runs commands on a read-only editor too, so the buttons that issue
+  // them are left out with the other editing commands.
+  const showFormattingControls = readOnly ? false : formattingControls;
+  const showInsertControls = !readOnly && insertControls;
   // A one-line field (a header, a footer) shows only what it can hold.
   const inlineFormattingOnly = showFormattingControls === 'inline';
   const {
@@ -360,27 +367,19 @@ export function Toolbar({
   const contextMenuAvailable = useEditorContextMenuAvailable();
 
   // Link dialog — shared by WYSIWYG and Raw views.
-  const [linkDialog, setLinkDialog] = useState<{
-    mode: 'insert' | 'update';
-    target: 'wysiwyg' | 'raw';
-    wiki?: WikiLinkEdit;
-    wikiEditor?: TiptapEditor;
-    wikiSource?: string;
-    wikiModel?: MonacoEditor.ITextModel;
-    initialText: string;
-    initialUrl: string;
-    /** For target='raw': the range to replace when editing an existing
-     *  [text](url) under the cursor. Null means use the current Monaco
-     *  selection (insert at cursor / wrap selection). */
-    rawRange: IRange | null;
-  } | null>(null);
+  const [linkDialog, setLinkDialog] = useState<
+    | (SourceLinkRequest & {
+        target: 'wysiwyg' | 'raw';
+        /** For target='wysiwyg': the document or canvas textbox it was opened from. */
+        editor?: TiptapEditor;
+      })
+    | null
+  >(null);
 
   const { open: openVideoEmbedDialog, element: videoEmbedDialog } = useVideoEmbedDialog();
   const { open: openHeaderFooter, element: headerFooterDialog } = useHeaderFooterDialog();
-  // Emoji picker — toolbar-anchored popover. We track the trigger
-  // button's screen rect so the picker can position itself just below
-  // it via createPortal (the toolbar's overflow:hidden actions row
-  // would otherwise clip the popover).
+  // Emoji picker — portaled, so it is placed just below its trigger from the
+  // button's screen rect.
   const emojiButtonRef = useRef<HTMLButtonElement | null>(null);
   const [emojiPickerAnchor, setEmojiPickerAnchor] = useState<{
     top: number;
@@ -789,7 +788,7 @@ export function Toolbar({
               mode: 'update',
               target: 'wysiwyg',
               wiki,
-              wikiEditor: tiptapEditor,
+              editor: tiptapEditor,
               initialText: wiki.label ?? '',
               initialUrl: wiki.target,
               rawRange: null,
@@ -815,6 +814,7 @@ export function Toolbar({
           setLinkDialog({
             mode: isActive ? 'update' : 'insert',
             target: 'wysiwyg',
+            editor: tiptapEditor,
             initialText,
             initialUrl,
             rawRange: null,
@@ -887,9 +887,9 @@ export function Toolbar({
 
   const handleCodeSnippetInsert = useCallback(
     (language: CodeSnippetLanguage) => {
-      if (activeView === 'wysiwyg' && tiptapEditor) {
-        insertFenceBlock(tiptapEditor, language.starter, language.fenceLanguage, {
-          focusInsertedCodeSnippet: true,
+      if (formattingEditor && (activeSceneText || activeView === 'wysiwyg')) {
+        insertFenceBlock(formattingEditor, language.starter, language.fenceLanguage, {
+          focusInsertedCodeSnippet: !activeSceneText,
         });
         closeInsertMenu();
         return;
@@ -905,8 +905,9 @@ export function Toolbar({
         monacoEditor.executeEdits('toolbar-code-snippet', [{ range: selection, text: markdown }]);
         if (selectedText.length === 0) {
           const sourceOffset = 5 + language.fenceLanguage.length + source.length;
-          const sourcePosition = model.getPositionAt(
-            model.getOffsetAt(selection.getStartPosition()) + sourceOffset,
+          const sourcePosition = positionAfter(
+            selection.getStartPosition(),
+            markdown.slice(0, sourceOffset),
           );
           monacoEditor.setPosition(sourcePosition);
           monacoEditor.revealPositionInCenterIfOutsideViewport(sourcePosition);
@@ -921,7 +922,15 @@ export function Toolbar({
       );
       closeInsertMenu();
     },
-    [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
+    [
+      activeSceneText,
+      activeView,
+      closeInsertMenu,
+      formattingEditor,
+      markdownSource,
+      monacoEditor,
+      setMarkdownSource,
+    ],
   );
 
   const handleChartTypeInsert = useCallback(
@@ -937,22 +946,8 @@ export function Toolbar({
       }
 
       const markdown = chartStarterMarkdown(entry);
-      if (monacoEditor) {
-        const selection = monacoEditor.getSelection();
-        const model = monacoEditor.getModel();
-        if (!selection || !model) return;
-        monacoEditor.executeEdits('toolbar-chart', [{ range: selection, text: markdown }]);
-        const endPosition = model.getPositionAt(
-          model.getOffsetAt(selection.getStartPosition()) + markdown.length,
-        );
-        monacoEditor.setPosition(endPosition);
-        monacoEditor.revealPositionInCenterIfOutsideViewport(endPosition);
-        monacoEditor.focus();
-        closeInsertMenu();
-        return;
-      }
-
-      setMarkdownSource(markdownSource + markdown);
+      if (monacoEditor) insertSourceBlock(monacoEditor, markdown);
+      else setMarkdownSource(markdownSource + markdown);
       closeInsertMenu();
     },
     [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
@@ -969,7 +964,6 @@ export function Toolbar({
     [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
   );
 
-  // ── Selected-text conversion handlers ─────────────────
   const handleMermaidDiagramInsert = useCallback(
     (diagramType: MermaidDiagramType) => {
       if (activeView === 'wysiwyg' && tiptapEditor) {
@@ -979,29 +973,14 @@ export function Toolbar({
       }
 
       const markdown = mermaidDiagramMarkdown(diagramType.starter);
-      if (monacoEditor) {
-        const selection = monacoEditor.getSelection();
-        const model = monacoEditor.getModel();
-        if (!selection || !model) return;
-        monacoEditor.executeEdits('toolbar-mermaid-diagram', [
-          { range: selection, text: markdown },
-        ]);
-        const endPosition = model.getPositionAt(
-          model.getOffsetAt(selection.getStartPosition()) + markdown.length,
-        );
-        monacoEditor.setPosition(endPosition);
-        monacoEditor.revealPositionInCenterIfOutsideViewport(endPosition);
-        monacoEditor.focus();
-        closeInsertMenu();
-        return;
-      }
-
-      setMarkdownSource(markdownSource + markdown);
+      if (monacoEditor) insertSourceBlock(monacoEditor, markdown);
+      else setMarkdownSource(markdownSource + markdown);
       closeInsertMenu();
     },
     [activeView, closeInsertMenu, markdownSource, monacoEditor, setMarkdownSource, tiptapEditor],
   );
 
+  // ── Selected-text conversion handlers ─────────────────
   const readSelectedText = useCallback((): string => {
     // Canvas text overlays intentionally have a smaller schema without tables
     // or task lists. Ignore their selection instead of surfacing actions that
@@ -1030,7 +1009,7 @@ export function Toolbar({
       if (activeView === 'wysiwyg' && tiptapEditor) {
         const content =
           target === 'table'
-            ? tableContent(selectionToTable(selectedText).rows)
+            ? tableContent(selectionToTable(selectedText))
             : taskListContent(selectionToTaskItems(selectedText));
         tiptapEditor
           .chain()
@@ -1137,19 +1116,16 @@ export function Toolbar({
   // node so the editor renders them inline immediately.
   const handleEmojiSelect = useCallback(
     (entry: PickerEntry) => {
-      if (activeView === 'wysiwyg' && tiptapEditor) {
-        if (entry.kind === 'emoji') {
-          tiptapEditor.chain().focus().insertContent(entry.char).run();
-        } else {
-          tiptapEditor
-            .chain()
-            .focus()
-            .insertContent({
-              type: 'inlineIcon',
-              attrs: { token: entry.token, family: entry.family, name: entry.name },
-            })
-            .run();
-        }
+      if (formattingEditor && (activeSceneText || activeView === 'wysiwyg')) {
+        let content: Content;
+        if (entry.kind === 'emoji') content = entry.char;
+        else if (formattingEditor.schema.nodes.inlineIcon) {
+          content = {
+            type: 'inlineIcon',
+            attrs: { token: entry.token, family: entry.family, name: entry.name },
+          };
+        } else content = `{[${entry.token}]}`;
+        formattingEditor.chain().focus().insertContent(content).run();
       } else if (activeView === 'raw' && monacoEditor) {
         const insertion = entry.kind === 'emoji' ? entry.char : `{[${entry.token}]}`;
         const position = monacoEditor.getPosition();
@@ -1171,7 +1147,15 @@ export function Toolbar({
       }
       closeEmojiPicker();
     },
-    [activeView, tiptapEditor, monacoEditor, markdownSource, setMarkdownSource, closeEmojiPicker],
+    [
+      activeView,
+      activeSceneText,
+      formattingEditor,
+      monacoEditor,
+      markdownSource,
+      setMarkdownSource,
+      closeEmojiPicker,
+    ],
   );
 
   // ── Ctrl+K / Cmd+K → open the link dialog ────────────
@@ -1190,7 +1174,14 @@ export function Toolbar({
       const inEditor = !!target.closest(
         '.squisq-wysiwyg-editor, .ProseMirror, .squisq-raw-editor-container, .monaco-editor',
       );
-      if (!inEditor) return;
+      if (!inEditor || readOnly) return;
+      // Every editor on the page hears this key; only the focused one's
+      // toolbar answers.
+      const shell = toolbarRootRef.current?.closest('.squisq-editor-shell') ?? null;
+      if (target.closest('.squisq-editor-shell') !== shell) return;
+      const surface = target.closest('.ProseMirror');
+      if (surface && surface !== formattingEditor?.view.dom && surface !== tiptapEditor?.view.dom)
+        return;
       e.preventDefault();
       e.stopPropagation();
       if (formattingEditor) {
@@ -1201,7 +1192,7 @@ export function Toolbar({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleAction, formattingEditor]);
+  }, [handleAction, formattingEditor, readOnly, tiptapEditor]);
 
   // ── Link dialog confirm ──────────────────────────────
   const handleLinkConfirm = useCallback(
@@ -1215,7 +1206,7 @@ export function Toolbar({
         const source = trimmedUrl ? wikiEditSource(trimmedUrl, trimmedText, wiki.inTable) : null;
         if (trimmedUrl && !source) return;
         if (linkDialog.target === 'wysiwyg') {
-          const editor = linkDialog.wikiEditor;
+          const editor = linkDialog.editor;
           if (editor && !editor.isDestroyed && editor === formattingEditor && editor.isEditable) {
             const node =
               wiki.to <= editor.state.doc.content.size ? editor.state.doc.nodeAt(wiki.from) : null;
@@ -1264,10 +1255,14 @@ export function Toolbar({
         return;
       }
 
-      // Target the focused canvas textbox editor when one is active, else
-      // the document editor (the dialog was opened from the same target).
-      const wysiwygTarget = formattingEditor;
-      if (linkDialog.target === 'wysiwyg' && wysiwygTarget) {
+      // Always the editor the dialog was opened from: when a canvas textbox has
+      // closed behind the dialog, its link must not land in the document.
+      if (linkDialog.target === 'wysiwyg') {
+        const wysiwygTarget = linkDialog.editor;
+        if (!wysiwygTarget || wysiwygTarget.isDestroyed) {
+          setLinkDialog(null);
+          return;
+        }
         if (!trimmedUrl) {
           // Empty URL on update = unlink. On insert with no URL, do nothing.
           if (linkDialog.mode === 'update') {
@@ -1311,8 +1306,11 @@ export function Toolbar({
           setLinkDialog(null);
           return;
         }
-        const visibleText = trimmedText || trimmedUrl;
-        const replacement = `[${visibleText}](${trimmedUrl})`;
+        const replacement = sourceLinkMarkdown(
+          trimmedText || trimmedUrl,
+          trimmedUrl,
+          linkDialog.title,
+        );
         const range = linkDialog.rawRange ?? monacoEditor.getSelection();
         if (!range) {
           setLinkDialog(null);
@@ -1382,6 +1380,8 @@ export function Toolbar({
     if (dataCardFocused) return false;
     if (inlineFormattingOnly && !INLINE_BUTTONS.has(id)) return false;
     if (!sceneTextLevel) return true;
+    // A canvas textbox may know fewer marks than the document does.
+    if (/^su(?:per|b)script$/.test(id) && !formattingEditor?.schema.marks[id]) return false;
     if (sceneTextLevel === 'rich') return true;
     if (sceneTextLevel === 'block') return BLOCK_SCENE_BUTTONS.has(id);
     return INLINE_BUTTONS.has(id);
@@ -1392,7 +1392,7 @@ export function Toolbar({
     CONVERT_BUTTONS.some((button) => buttonAllowed(button.id));
 
   // ── Progressive heading disclosure ───────────────────
-  // H1\u2013H3 are always visible. H4 appears once the document already
+  // H1–H3 are always visible. H4 appears once the document already
   // contains an H3, H5 once it contains an H4, and H6 once it contains
   // an H5. This keeps the toolbar compact for typical short documents
   // while letting deeply nested documents reach every level.
@@ -1442,6 +1442,8 @@ export function Toolbar({
 
   // Detect whether cursor is inside a table (WYSIWYG mode only)
   const isInTable = isWysiwyg ? tiptapEditor.isActive('table') : false;
+  // In a grid or a canvas textbox the author is not in that table.
+  const tableLocked = dataCardFocused || activeSceneText !== null;
 
   // List-level controls for the list item at the caret — in the document or a
   // focused layout textbox, whichever the formatting buttons drive. The
@@ -1520,18 +1522,8 @@ export function Toolbar({
         setWysiwygHeadingIndex(null);
         return;
       }
-      const cursor = tiptapEditor.state.selection.from;
-      let index = -1;
-      let count = 0;
-      tiptapEditor.state.doc.descendants((node, pos) => {
-        if (node.type.name !== 'heading') return;
-        if (pos <= cursor && pos + node.nodeSize > cursor) {
-          index = count;
-          return false;
-        }
-        count++;
-      });
-      setWysiwygHeadingIndex(index >= 0 ? index : null);
+      const { doc: content, selection } = tiptapEditor.state;
+      setWysiwygHeadingIndex(headingIndexAt(content, selection.from));
     };
     recompute();
     tiptapEditor.on('selectionUpdate', recompute);
@@ -1558,11 +1550,23 @@ export function Toolbar({
     let slice = null;
     if (isRawView && rawHeadingLine !== null) {
       slice = findBlockSliceAtLineInDoc(markdownDoc, rawHeadingLine);
+    } else if (isWysiwyg && layoutMode !== 'document' && activeBlockStartLine !== null) {
+      // The Write view holds this one block, so an index into it says nothing.
+      slice = findBlockSliceAtLineInDoc(markdownDoc, activeBlockStartLine);
     } else if (isWysiwyg && wysiwygHeadingIndex !== null) {
       slice = findBlockSliceByHeadingIndexInDoc(markdownDoc, wysiwygHeadingIndex);
     }
     return slice === null ? undefined : recommendTemplatesForSlice(slice, TEMPLATE_NAMES);
-  }, [currentTemplate, isRawView, isWysiwyg, rawHeadingLine, wysiwygHeadingIndex, markdownDoc]);
+  }, [
+    activeBlockStartLine,
+    currentTemplate,
+    isRawView,
+    isWysiwyg,
+    layoutMode,
+    rawHeadingLine,
+    wysiwygHeadingIndex,
+    markdownDoc,
+  ]);
 
   const templatePreviewBlock = useMemo(() => {
     if (!doc || currentTemplate === null) return null;
@@ -1577,9 +1581,7 @@ export function Toolbar({
       if (layoutMode !== 'document' && activeBlockStartLine !== null) {
         return findBlockBySourceLine(flat, activeBlockStartLine);
       }
-      if (wysiwygHeadingIndex !== null) {
-        return flat[wysiwygHeadingIndex] ?? null;
-      }
+      return blockAtHeadingIndex(doc.blocks, wysiwygHeadingIndex);
     }
 
     return null;
@@ -1615,7 +1617,12 @@ export function Toolbar({
     ],
   );
 
-  const handleTemplatePick = (value: string) => {
+  const { docTemplates, onDocTemplatesChange } = useDocCustomTemplates();
+  const handleTemplatePick = (value: string, custom?: CustomTemplateDefinition) => {
+    // The document must hold every layout it uses, so one picked from the
+    // library is copied in.
+    const withCopy = (held: CustomTemplateDefinition[]) =>
+      custom && !held.some((template) => template.name === custom.name) ? [...held, custom] : null;
     // Raw (Monaco) — rewrite the heading line's annotation suffix in place.
     if (isRawView && monacoEditor) {
       const model = monacoEditor.getModel();
@@ -1626,7 +1633,7 @@ export function Toolbar({
       const lineText = model.getLineContent(lineNumber);
       if (readHeadingLineTemplate(lineText) === null) return;
       const newLine = setHeadingLineTemplate(lineText, value);
-      monacoEditor.executeEdits('toolbar-template-pick', [
+      const edits = [
         {
           range: {
             startLineNumber: lineNumber,
@@ -1636,35 +1643,55 @@ export function Toolbar({
           },
           text: newLine,
         },
-      ]);
+      ];
+      const source = model.getValue();
+      const copied = custom ? withCopy(readDocCustomTemplates(source)) : null;
+      const copy = copied && minimalReplaceEdit(source, writeDocCustomTemplates(source, copied));
+      if (copy) {
+        const start = model.getPositionAt(copy.start);
+        const end = model.getPositionAt(copy.end);
+        edits.push({
+          range: {
+            startLineNumber: start.lineNumber,
+            startColumn: start.column,
+            endLineNumber: end.lineNumber,
+            endColumn: end.column,
+          },
+          text: copy.text,
+        });
+      }
+      monacoEditor.executeEdits('toolbar-template-pick', edits);
       monacoEditor.focus();
       return;
     }
     // WYSIWYG — update the heading node attributes.
     if (!tiptapEditor) return;
+    const copied = withCopy(docTemplates);
+    // A single block's editor writes only its own slice. Write the copy first,
+    // so the slice is spliced into the source that has it.
+    if (copied && layoutMode !== 'document') flushSync(() => onDocTemplatesChange(copied));
     const attrs = tiptapEditor.getAttributes('heading') as {
       dataTemplateParams?: string | null;
     };
     const dataTemplateParams = keepBlockMetaParamString(attrs.dataTemplateParams);
-    if (value === '') {
-      tiptapEditor
-        .chain()
-        .focus()
-        .updateAttributes('heading', { dataTemplate: null, dataTemplateParams })
-        .run();
-    } else {
-      tiptapEditor
-        .chain()
-        .focus()
-        .updateAttributes('heading', { dataTemplate: value, dataTemplateParams })
-        .run();
-    }
+    tiptapEditor
+      .chain()
+      .focus()
+      .updateAttributes('heading', { dataTemplate: value || null, dataTemplateParams })
+      .command(({ tr }) => {
+        if (copied && layoutMode === 'document') {
+          const frontmatter = String(tr.doc.attrs.sourceFrontmatter ?? '');
+          tr.setDocAttribute('sourceFrontmatter', writeDocCustomTemplates(frontmatter, copied));
+        }
+        return true;
+      })
+      .run();
   };
 
   // ── Current block transition ──────────────────────────
   // Non-null exactly when a block (heading) is active — same condition as
-  // the template picker. Read from the Pandoc `{…}` block (canonical), with
-  // the `{[…]}` params as a fallback for hand-typed transitions.
+  // the template picker. Written to the `{[…]}` annotation; on read, the legacy
+  // Pandoc `{…}` block wins when both name a transition.
   // A summary has no transition, so it reads as no block.
   let currentTransition: TransitionFields | null = null;
   if (currentTemplate !== null && isWysiwyg && wysiwygTemplate !== null) {
@@ -1678,7 +1705,7 @@ export function Toolbar({
   }
 
   const handleTransitionPick = (next: TransitionFields) => {
-    // Raw (Monaco) — rewrite the heading line, writing into the `{…}` block.
+    // Raw (Monaco) — rewrite the heading line's `{[…]}` annotation.
     if (isRawView && monacoEditor) {
       const model = monacoEditor.getModel();
       const pos = monacoEditor.getPosition();
@@ -1731,7 +1758,9 @@ export function Toolbar({
   const showTransitionInOverflow =
     showFormattingControls && currentTransition !== null && clippedContextual.has('transition');
   const showBlockSectionInOverflow = showTemplateInOverflow || showTransitionInOverflow;
-  const overflowBlockLabel = currentTemplate ? templateLabel(currentTemplate) : 'Heading';
+  const overflowBlockLabel = currentTemplate
+    ? templateLabel(currentTemplate, doc?.customTemplates)
+    : 'Heading';
   const showToolbarOverflow =
     actionsLaneShown &&
     (collapsedFormatButtons.length > 0 ||
@@ -1891,7 +1920,7 @@ export function Toolbar({
               In WYSIWYG, reads from the heading node's `dataTemplate`; in
               Markdown view, parses the `{[...]}` suffix on the cursor's line.
               The `squisq-toolbar-contextual` class + data-contextual id opt
-              this group (and the two below) into the clipping measurement:
+              this group (and those below) into the clipping measurement:
               when it doesn't fit it hides here and moves into the ··· menu. */}
           {showFormattingControls && currentTemplate !== null && (
             <div
@@ -1910,8 +1939,8 @@ export function Toolbar({
           )}
 
           {/* Transition picker — visible alongside the template picker when a
-              block (heading) is active. Writes `transition=` into the block's
-              Pandoc `{…}` attribute block (the canonical home for transitions). */}
+              block (heading) is active. Writes `transition=` into the heading's
+              `{[…]}` annotation. */}
           {showFormattingControls && currentTransition !== null && (
             <div
               className={`squisq-toolbar-group squisq-toolbar-contextual squisq-transition-picker-group${clippedContextual.has('transition') ? ' squisq-toolbar-contextual--clipped' : ''}`}
@@ -1939,6 +1968,7 @@ export function Toolbar({
                 className="squisq-toolbar-button"
                 data-tooltip="Add column before"
                 onClick={() => tiptapEditor!.chain().focus().addColumnBefore().run()}
+                disabled={tableLocked}
                 aria-label="Add column before"
               >
                 <svg
@@ -1960,6 +1990,7 @@ export function Toolbar({
                 className="squisq-toolbar-button"
                 data-tooltip="Add column after"
                 onClick={() => tiptapEditor!.chain().focus().addColumnAfter().run()}
+                disabled={tableLocked}
                 aria-label="Add column after"
               >
                 <svg
@@ -1981,6 +2012,7 @@ export function Toolbar({
                 className="squisq-toolbar-button"
                 data-tooltip="Delete column"
                 onClick={() => tiptapEditor!.chain().focus().deleteColumn().run()}
+                disabled={tableLocked}
                 aria-label="Delete column"
               >
                 <svg
@@ -2001,6 +2033,7 @@ export function Toolbar({
                 className="squisq-toolbar-button"
                 data-tooltip="Add row above"
                 onClick={() => tiptapEditor!.chain().focus().addRowBefore().run()}
+                disabled={tableLocked}
                 aria-label="Add row above"
               >
                 <svg
@@ -2022,6 +2055,7 @@ export function Toolbar({
                 className="squisq-toolbar-button"
                 data-tooltip="Add row below"
                 onClick={() => tiptapEditor!.chain().focus().addRowAfter().run()}
+                disabled={tableLocked}
                 aria-label="Add row below"
               >
                 <svg
@@ -2043,6 +2077,7 @@ export function Toolbar({
                 className="squisq-toolbar-button"
                 data-tooltip="Delete row"
                 onClick={() => tiptapEditor!.chain().focus().deleteRow().run()}
+                disabled={tableLocked}
                 aria-label="Delete row"
               >
                 <svg
@@ -2063,6 +2098,7 @@ export function Toolbar({
                 className="squisq-toolbar-button squisq-toolbar-button--danger"
                 data-tooltip="Delete table"
                 onClick={() => tiptapEditor!.chain().focus().deleteTable().run()}
+                disabled={tableLocked}
                 aria-label="Delete table"
               >
                 <svg
@@ -2227,8 +2263,8 @@ export function Toolbar({
                   <div className="squisq-toolbar-overflow-item squisq-toolbar-overflow-template">
                     <TemplatePicker
                       value={currentTemplate!}
-                      onChange={(v) => {
-                        handleTemplatePick(v);
+                      onChange={(v, custom) => {
+                        handleTemplatePick(v, custom);
                         setShowOverflow(false);
                       }}
                       colorScheme={colorScheme}
@@ -2252,7 +2288,6 @@ export function Toolbar({
                   </div>
                 )}
 
-                {/* Contextual: table controls in overflow */}
                 {showFormattingControls && isInTable && clippedContextual.has('table') && (
                   <>
                     <div
@@ -2292,6 +2327,7 @@ export function Toolbar({
                       <button
                         key={item.label}
                         className={`squisq-toolbar-overflow-item${item.label.startsWith('Delete') ? ' squisq-toolbar-overflow-item--danger' : ''}`}
+                        disabled={tableLocked}
                         onClick={() => {
                           item.action();
                           setShowOverflow(false);
@@ -2303,7 +2339,6 @@ export function Toolbar({
                   </>
                 )}
 
-                {/* Contextual: list level controls in overflow */}
                 {showFormattingControls && listLevel && clippedContextual.has('list') && (
                   <ListLevelOverflowItems
                     editor={formattingEditor!}
@@ -2331,11 +2366,10 @@ export function Toolbar({
           the portaled modal retains its open state. */}
       {allowRecording && !isCodeMode && mediaProvider && (
         <>
-          <RecorderEntry open={recorderOpen} onOpenChange={setRecorderOpen} showTrigger={false} />
+          <RecorderEntry open={recorderOpen} onOpenChange={setRecorderOpen} />
           <RecorderEntry
             open={docNarrationOpen}
             onOpenChange={setDocNarrationOpen}
-            showTrigger={false}
             mode="document-narration"
           />
         </>
@@ -2405,14 +2439,12 @@ export function Toolbar({
           {/* Version history — renders only when the host enabled versioning
               and a container is wired up. The component owns its own button
               and popover. */}
-          {versioning && !isCodeMode && <VersionHistoryPanel />}
+          {versioning && !isCodeMode && <VersionHistoryPanel readOnly={readOnly} />}
           {slotDocumentActions}
         </DocumentActionsGroup>
       )}
-      {/* Right slot — rightmost end of toolbar */}
       {slotRight}
 
-      {/* Document settings (frontmatter) dialog */}
       {showDocumentChrome &&
         showDocSettings &&
         portalDialog(
@@ -2591,6 +2623,7 @@ export function Toolbar({
                   if (codeSnippetMenuAnchor) setCodeSnippetMenuAnchor(null);
                   else openCodeSnippetMenu(event.currentTarget);
                 }}
+                disabled={!buttonAllowed('codeblock')}
                 role="menuitem"
                 aria-label="Insert Code Snippet"
                 aria-haspopup="menu"
@@ -2766,24 +2799,23 @@ export function Toolbar({
           document.body,
         )}
 
-      {/* Emoji picker — portaled to the document body so the toolbar's
-          overflow:hidden actions row doesn't clip the popover. Position
-          is computed from the trigger button's screen rect at open. */}
+      {/* Emoji picker — portaled to the document body. Its position is
+          computed from the trigger button's screen rect at open. */}
       {emojiPickerAnchor &&
-        createPortal(
+        portalDialog(
           <EmojiPicker
             open
             onSelect={handleEmojiSelect}
             onClose={closeEmojiPicker}
             anchorRef={emojiButtonRef as React.RefObject<HTMLElement>}
             theme={colorScheme === 'dark' ? 'dark' : 'light'}
+            emojiOnly={sceneTextLevel === 'inline'}
             style={{
               position: 'fixed',
               top: emojiPickerAnchor.top,
               left: emojiPickerAnchor.left,
             }}
           />,
-          document.body,
         )}
     </div>
   );

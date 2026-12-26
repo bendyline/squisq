@@ -61,11 +61,12 @@ describe('alerts in the Write view bridge', () => {
     for (const markdown of [
       '> [!NOTE]\n>\n> Set off by a bare line.',
       '> [!NOTE]\n> 3. Third\n> 4. Fourth',
+      '> [!NOTE]\n> 2024. That was the year.\n> More text.',
+      '> [!NOTE]\n>\n> 3. Third\n> 4. Fourth',
       '> [!IMPORTANT]\n> First\n>\n> Second',
     ]) {
-      const before = read(markdown);
       const once = roundTrip(markdown);
-      expect(read(once)?.kind, markdown).toBe(before?.kind);
+      expect(read(once), markdown).toEqual(read(markdown));
       expect(roundTrip(once), 'saving again changes nothing').toBe(once);
     }
   });

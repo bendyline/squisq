@@ -43,7 +43,6 @@ export function DropZoneOverlay({
             label="Media"
             description={hasMediaProvider ? 'Add to file bin' : 'No file storage configured'}
             disabled={!hasMediaProvider}
-            variant="media"
           />
         )}
         {showText && (
@@ -54,7 +53,6 @@ export function DropZoneOverlay({
               icon="📋"
               label="Insert"
               description="Insert content at cursor"
-              variant="insert"
             />
             <DropZone
               target="replace"
@@ -62,7 +60,6 @@ export function DropZoneOverlay({
               icon="🔄"
               label="Replace"
               description="Replace all editor content"
-              variant="replace"
             />
           </>
         )}
@@ -71,8 +68,6 @@ export function DropZoneOverlay({
   );
 }
 
-// ─── Individual drop zone ────────────────────────────────
-
 interface DropZoneProps {
   target: DropTarget;
   zoneProps: UseFileDropResult['zoneProps'];
@@ -80,27 +75,19 @@ interface DropZoneProps {
   label: string;
   description: string;
   disabled?: boolean;
-  variant: 'media' | 'insert' | 'replace';
 }
 
-function DropZone({
-  target,
-  zoneProps,
-  icon,
-  label,
-  description,
-  disabled,
-  variant,
-}: DropZoneProps) {
-  const [isHovering, setIsHovering] = useState(false);
+function DropZone({ target, zoneProps, icon, label, description, disabled }: DropZoneProps) {
+  // The icon and the labels fire their own enter and leave.
+  const [depth, setDepth] = useState(0);
   const props = zoneProps(target);
 
   return (
     <div
       className={[
         'squisq-drop-zone',
-        `squisq-drop-zone--${variant}`,
-        isHovering && !disabled ? 'squisq-drop-zone--active' : '',
+        `squisq-drop-zone--${target}`,
+        depth > 0 && !disabled ? 'squisq-drop-zone--active' : '',
         disabled ? 'squisq-drop-zone--disabled' : '',
       ]
         .filter(Boolean)
@@ -114,14 +101,14 @@ function DropZone({
       }}
       onDragEnter={(e) => {
         e.preventDefault();
-        if (!disabled) setIsHovering(true);
+        setDepth((depth) => depth + 1);
       }}
       onDragLeave={(e) => {
         e.preventDefault();
-        setIsHovering(false);
+        setDepth((depth) => Math.max(0, depth - 1));
       }}
       onDrop={(e) => {
-        setIsHovering(false);
+        setDepth(0);
         if (disabled) {
           e.preventDefault();
           return;

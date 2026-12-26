@@ -56,7 +56,9 @@ export function scanFootnoteSyntax(doc: ProseMirrorNode): FootnoteSyntaxScan {
     const content = pos + 1;
     let skipUntil = -1;
     if (node.type.name === 'paragraph') {
-      const definition = DEFINITION.exec(node.textContent);
+      // The label is the paragraph's first run of plain text, or it is no label.
+      const first = node.firstChild;
+      const definition = first?.text && !isCodeText(first) ? DEFINITION.exec(first.text) : null;
       if (definition) {
         const label = definition[1]!;
         definitions.push({ from: pos, to: pos + node.nodeSize });

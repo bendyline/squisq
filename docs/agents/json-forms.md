@@ -6,9 +6,9 @@ Squisq ships a friendly editor + viewer for arbitrary JSON values bound to a JSO
 
 **Architecture:**
 
-- `core/src/jsonForm/` — types, `chooseControl()`, `evaluateWhen()`, `inferSchema()` (via `genson-js`), JSON Pointer helpers. Zero React deps. Subpath: `@bendyline/squisq/jsonForm`.
+- `core/src/jsonForm/` — types, `chooseControl()`, `fieldWidth()`, `evaluateWhen()`, `inferSchema()` (via `genson-js`), JSON Pointer helpers. Zero React deps. Subpath: `@bendyline/squisq/jsonForm`.
 - `react/src/jsonView/` — `<JsonView>` read-only viewer; presents data like a polished settings summary.
-- `editor-react/src/jsonEditor/` — `<JsonEditor>` editable form; embeds `WysiwygEditor` for `richtext` controls.
+- `editor-react/src/jsonEditor/` — `<JsonEditor>` editable form. `richtext` controls use `EmbeddedRichTextField`, a small Tiptap field on the Write view's Markdown bridge; it must model links and images itself, and `preserveSource` keeps the blocks it cannot show.
 
 **Hint vocabulary** (squisq-native, deliberately not tied to JSON Forms / RJSF):
 
@@ -23,15 +23,19 @@ Squisq ships a friendly editor + viewer for arbitrary JSON values bound to a JSO
 
 **Auto-default mapping** (no hints supplied):
 
-- array of object → `card-stack`; array of primitive → `chip-bin`
+- array of object → `card-stack`; array of primitive → `chip-bin` (pass the root schema as the second argument, so an `items` that is a `$ref` is followed)
 - string + `format: color|date|time|date-time|markdown|textarea` → matching control
 - string + `enum` ≤4 → `segmented`; >4 → `combobox`
 - string with `maxLength > 200` → `multiline`; otherwise `text`
 - number/integer with both `minimum` and `maximum` → `slider`; otherwise `stepper`
 - boolean → `toggle`; object → `group`; oneOf/anyOf → `tabs`
 
+**What both sides also agree on:** a field with no `label` or `title` is named after its property, and words beside a `$ref` win over those of the schema it points to. A `oneOf`/`anyOf` value opens on the branch it fits best: constants first, then the fields it has. In the form an edit never changes the open branch, a schema that refers to itself draws one level and an add button for the next, and a `number` without a `step` moves by 0.1 or less on a slider.
+
+**Width and required:** `width` (`half`, `third`) puts the fields of a group side by side in both components, from `fieldWidth()`; a group whose fields ask for nothing keeps its stacked layout, and a container under 480px stacks every group. `required` is marked in the form only: a star that CSS draws, so a label's text stays as it is, and `aria-required` on the controls whose role allows it. Without the hint a field is required when the group's `required` array names it.
+
 **Theming:** Both components accept `theme?: Theme` + `surface?: SurfaceScheme | 'auto'` and inject scoped `--squisq-json-*` (viewer) / `--squisq-jsonform-*` (editor) CSS custom properties on their root, mirroring the `LinearDocView` pattern. All built-in renderers consume only those tokens — never hard-code colors.
 
-**Validation:** Opt-in via the `validate?: (value, schema) => ValidationError[]` prop on `<JsonEditor>`. No bundled validator — consumers wire their own (recommended: `ajv` + `ajv-formats`).
+**Validation:** Opt-in via the `validate?: (value, schema) => ValidationError[]` prop on `<JsonEditor>`. No bundled validator — consumers wire their own (recommended: `ajv` + `ajv-formats`). `onValidate` reports the first errors, then only errors that differ.
 
 **Schema inference:** `inferSchema(sample, { additionalSamples? })` from `@bendyline/squisq/jsonForm` produces a JSON Schema from one or more example values via `genson-js`.

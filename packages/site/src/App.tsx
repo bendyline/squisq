@@ -14,7 +14,6 @@ import type {
   ThemeInheritance,
 } from '@bendyline/squisq-editor-react';
 import '@bendyline/squisq-editor-react/styles';
-import { MediaContext } from '@bendyline/squisq-react';
 import {
   createMediaProviderFromContainer,
   MemoryContentContainer,
@@ -80,6 +79,7 @@ const SAMPLE_OPTION_GROUPS = (() => {
   return groups;
 })();
 
+type DemoView = 'json' | 'image' | 'code';
 type DemoColorMode = 'auto' | EditorColorScheme;
 // The demo only exercises the numeric Write-canvas levers; the optional
 // headerFont / bodyFont overrides are left to hosts (e.g. DocBlocks).
@@ -120,10 +120,6 @@ function resolveSystemColorScheme(): EditorColorScheme {
 
 function getInitialColorMode(): DemoColorMode {
   if (typeof window === 'undefined') return 'auto';
-
-  const params = new URLSearchParams(window.location.search);
-  const requestedMode = params.get('colorMode') ?? params.get('colorScheme');
-  if (isDemoColorMode(requestedMode)) return requestedMode;
 
   try {
     const storedMode = window.localStorage.getItem(COLOR_MODE_STORAGE_KEY);
@@ -201,8 +197,13 @@ function getInitialSharedMarkdown(): string | null {
 
 /** Load a previously-saved custom theme from localStorage. Returns null on miss / parse failure. */
 function loadStoredCustomTheme(): Theme | null {
-  if (typeof localStorage === 'undefined') return null;
-  const json = localStorage.getItem(CUSTOM_THEME_STORAGE_KEY);
+  let json: string | null;
+  try {
+    json = window.localStorage.getItem(CUSTOM_THEME_STORAGE_KEY);
+  } catch {
+    // Ignore unavailable storage; the document's own theme applies.
+    return null;
+  }
   if (!json) return null;
   try {
     return parseTheme(json);
@@ -223,9 +224,9 @@ export function App() {
   const [showDebug, setShowDebug] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [calcEngine, setCalcEngine] = useState<CalcEngineChoice>(() => loadCalcEngineChoice());
-  const [showJsonDemo, setShowJsonDemo] = useState(false);
-  const [showImageEditorDemo, setShowImageEditorDemo] = useState(false);
-  const [showCodeContextDemo, setShowCodeContextDemo] = useState(false);
+  /** The demo shown in place of the editor. */
+  const [openDemo, setOpenDemo] = useState<DemoView | null>(null);
+  const toggleDemo = (demo: DemoView) => setOpenDemo((open) => (open === demo ? null : demo));
   const [findMode, setFindMode] = useState(false);
   const [currentSource, setCurrentSource] = useState(sharedMarkdown ?? SAMPLES[initialSampleKey]);
   const [colorMode, setColorMode] = useState<DemoColorMode>(() => getInitialColorMode());
@@ -281,24 +282,24 @@ export function App() {
       delete document.documentElement.dataset.squisqDemoColorScheme;
     };
   }, [colorScheme]);
-  const handleCustomThemeChange = useCallback((next: Theme) => {
-    setCustomThemeState(next);
-  }, []);
   const handleCustomThemeSave = useCallback((next: Theme, json: string) => {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(CUSTOM_THEME_STORAGE_KEY, json);
+    try {
+      window.localStorage.setItem(CUSTOM_THEME_STORAGE_KEY, json);
+    } catch {
+      // Ignore unavailable storage; the theme still applies until the page closes.
     }
     setCustomThemeState(next);
   }, []);
   const handleCustomThemeReset = useCallback(() => {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(CUSTOM_THEME_STORAGE_KEY);
+    try {
+      window.localStorage.removeItem(CUSTOM_THEME_STORAGE_KEY);
+    } catch {
+      // Ignore unavailable storage; there is nothing to forget.
     }
     setCustomThemeState(null);
   }, []);
   // Key to force EditorShell remount on upload
   const [editorKey, setEditorKey] = useState(0);
-  // Storage slot state
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
 
   // The workspace is ALWAYS a ContentContainer, and the MediaProvider is
@@ -315,6 +316,7 @@ export function App() {
   const [mediaProvider, setMediaProvider] = useState<MediaProvider | null>(() =>
     createMediaProviderFromContainer(workspaceContainer),
   );
+  const workspaceContainerRef = useRef(workspaceContainer);
   const mediaProviderRef = useRef<MediaProvider | null>(mediaProvider);
   // Which `activeSlot` the live workspace was built for. A caller that
   // installs its own workspace (a zip sample, a zip upload) records the slot
@@ -322,7 +324,6 @@ export function App() {
   // from "someone already handled this slot change" and leave the loaded
   // container alone instead of clobbering it with an empty one.
   const workspaceSlotRef = useRef<number | null>(null);
-  // Loading state for content zip samples
   const [loadingContent, setLoadingContent] = useState(false);
 
   /**
@@ -335,6 +336,7 @@ export function App() {
       mediaProviderRef.current.dispose();
     }
     const provider = createMediaProviderFromContainer(container);
+    workspaceContainerRef.current = container;
     mediaProviderRef.current = provider;
     workspaceSlotRef.current = slot;
     setWorkspaceContainer(container);
@@ -354,15 +356,16 @@ export function App() {
   // Release blob URLs on unmount only. Disposal must NOT ride the slot effect's
   // cleanup: that runs on every `activeSlot` change, including the ones the
   // effect then skips, which would tear down the provider a caller just built.
-  useEffect(
-    () => () => {
-      if (mediaProviderRef.current) {
-        mediaProviderRef.current.dispose();
-        mediaProviderRef.current = null;
-      }
-    },
-    [],
-  );
+  useEffect(() => {
+    // StrictMode disposes once while the app stays on screen, so make the provider again.
+    if (!mediaProviderRef.current) {
+      replaceWorkspace(workspaceContainerRef.current, workspaceSlotRef.current);
+    }
+    return () => {
+      mediaProviderRef.current?.dispose();
+      mediaProviderRef.current = null;
+    };
+  }, [replaceWorkspace]);
 
   const isDark = colorScheme === 'dark';
 
@@ -432,10 +435,6 @@ export function App() {
     },
     [replaceWorkspace],
   );
-
-  const handleChange = useCallback((source: string) => {
-    setCurrentSource(source);
-  }, []);
 
   const handleLinkClick = useCallback((href: string) => openExternalLink(href), []);
 
@@ -640,6 +639,7 @@ export function App() {
           type="button"
           data-testid="toggle-find-mode"
           aria-pressed={findMode}
+          disabled={openDemo !== null}
           onClick={() => setFindMode((active) => !active)}
           style={{
             fontSize: 13,
@@ -650,58 +650,59 @@ export function App() {
             color: findMode ? '#fff' : '#4a3c1f',
             border: `1px solid ${findMode ? '#7a5c10' : '#c9b98a'}`,
             borderRadius: 0,
+            opacity: openDemo === null ? 1 : 0.6,
           }}
         >
           Find
         </button>
 
         <button
-          onClick={() => setShowJsonDemo((prev) => !prev)}
+          onClick={() => toggleDemo('json')}
           style={{
             fontSize: 13,
             fontFamily: 'system-ui, -apple-system, sans-serif',
             padding: '4px 12px',
             cursor: 'pointer',
-            background: showJsonDemo ? '#8B6914' : '#E8DFC6',
-            color: showJsonDemo ? '#fff' : '#4a3c1f',
-            border: `1px solid ${showJsonDemo ? '#7a5c10' : '#c9b98a'}`,
+            background: openDemo === 'json' ? '#8B6914' : '#E8DFC6',
+            color: openDemo === 'json' ? '#fff' : '#4a3c1f',
+            border: `1px solid ${openDemo === 'json' ? '#7a5c10' : '#c9b98a'}`,
             borderRadius: 0,
           }}
         >
-          {showJsonDemo ? 'Close JSON Editor' : 'JSON Editor'}
+          {openDemo === 'json' ? 'Close JSON Editor' : 'JSON Editor'}
         </button>
 
         <button
-          onClick={() => setShowImageEditorDemo((prev) => !prev)}
+          onClick={() => toggleDemo('image')}
           style={{
             fontSize: 13,
             fontFamily: 'system-ui, -apple-system, sans-serif',
             padding: '4px 12px',
             cursor: 'pointer',
-            background: showImageEditorDemo ? '#8B6914' : '#E8DFC6',
-            color: showImageEditorDemo ? '#fff' : '#4a3c1f',
-            border: `1px solid ${showImageEditorDemo ? '#7a5c10' : '#c9b98a'}`,
+            background: openDemo === 'image' ? '#8B6914' : '#E8DFC6',
+            color: openDemo === 'image' ? '#fff' : '#4a3c1f',
+            border: `1px solid ${openDemo === 'image' ? '#7a5c10' : '#c9b98a'}`,
             borderRadius: 0,
           }}
         >
-          {showImageEditorDemo ? 'Close Image Editor' : 'Image Editor'}
+          {openDemo === 'image' ? 'Close Image Editor' : 'Image Editor'}
         </button>
 
         <button
-          onClick={() => setShowCodeContextDemo((prev) => !prev)}
+          onClick={() => toggleDemo('code')}
           data-testid="toggle-code-context"
           style={{
             fontSize: 13,
             fontFamily: 'system-ui, -apple-system, sans-serif',
             padding: '4px 12px',
             cursor: 'pointer',
-            background: showCodeContextDemo ? '#8B6914' : '#E8DFC6',
-            color: showCodeContextDemo ? '#fff' : '#4a3c1f',
-            border: `1px solid ${showCodeContextDemo ? '#7a5c10' : '#c9b98a'}`,
+            background: openDemo === 'code' ? '#8B6914' : '#E8DFC6',
+            color: openDemo === 'code' ? '#fff' : '#4a3c1f',
+            border: `1px solid ${openDemo === 'code' ? '#7a5c10' : '#c9b98a'}`,
             borderRadius: 0,
           }}
         >
-          {showCodeContextDemo ? 'Close Code Context' : 'Code Context'}
+          {openDemo === 'code' ? 'Close Code Context' : 'Code Context'}
         </button>
 
         <div
@@ -846,14 +847,13 @@ export function App() {
         >
           <ThemeCustomizerPanel
             value={customTheme}
-            onChange={handleCustomThemeChange}
+            onChange={setCustomThemeState}
             onSave={handleCustomThemeSave}
             onReset={handleCustomThemeReset}
             triggerLabel="Theme..."
           />
         </div>
 
-        {/* Spacer */}
         <div style={{ flex: 1 }} />
 
         <FileToolbar
@@ -869,7 +869,6 @@ export function App() {
         <StorageToolbar
           currentSource={currentSource}
           onLoad={handleImport}
-          isDark={isDark}
           activeSlot={activeSlot}
           onSlotChange={setActiveSlot}
         />
@@ -905,65 +904,58 @@ export function App() {
       </div>
 
       {/* Main area */}
-      {showCodeContextDemo ? (
+      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         <div style={{ flex: 1, overflow: 'hidden' }}>
-          <CodeContextDemo />
+          {openDemo === 'code' ? (
+            <CodeContextDemo />
+          ) : openDemo === 'image' ? (
+            <ImageEditorDemo colorScheme={colorScheme} />
+          ) : openDemo === 'json' ? (
+            <JsonEditorDemo colorScheme={colorScheme} />
+          ) : (
+            <EditorShell
+              key={`${selectedSample}-${editorKey}`}
+              initialMarkdown={currentSource}
+              articleId={selectedSample || 'uploaded'}
+              onChange={setCurrentSource}
+              onLinkClick={handleLinkClick}
+              colorScheme={colorScheme}
+              height="100%"
+              mediaProvider={mediaProvider}
+              workspaceContainer={workspaceContainer}
+              calcEngineFactory={calcEngineFactory}
+              themeOverride={customTheme}
+              writeCanvasSettings={writeCanvasSettings}
+              themeInheritance={writeThemeInheritance}
+              findMode={findMode}
+              onFindModeChange={setFindMode}
+              proofing={siteProofingProvider}
+              proofingIgnoreStore={siteProofingIgnoreStore}
+            />
+          )}
         </div>
-      ) : showImageEditorDemo ? (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <ImageEditorDemo colorScheme={colorScheme} />
-        </div>
-      ) : showJsonDemo ? (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <JsonEditorDemo colorScheme={colorScheme} />
-        </div>
-      ) : (
-        <MediaContext.Provider value={mediaProvider}>
-          <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-            <div style={{ flex: 1, overflow: 'hidden' }}>
-              <EditorShell
-                key={`${selectedSample}-${editorKey}`}
-                initialMarkdown={currentSource}
-                articleId={selectedSample || 'uploaded'}
-                onChange={handleChange}
-                onLinkClick={handleLinkClick}
-                colorScheme={colorScheme}
-                height="100%"
-                mediaProvider={mediaProvider}
-                workspaceContainer={workspaceContainer}
-                calcEngineFactory={calcEngineFactory}
-                themeOverride={customTheme}
-                writeCanvasSettings={writeCanvasSettings}
-                themeInheritance={writeThemeInheritance}
-                findMode={findMode}
-                onFindModeChange={setFindMode}
-                proofing={siteProofingProvider}
-                proofingIgnoreStore={siteProofingIgnoreStore}
-              />
-            </div>
 
-            {showAdvanced && (
-              <AdvancedOptionsDialog
-                isDark={isDark}
-                calcEngine={calcEngine}
-                onCalcEngineChange={handleCalcEngineChange}
-                onClose={() => setShowAdvanced(false)}
-              />
-            )}
-            {showDebug && (
-              <div
-                style={{
-                  width: 420,
-                  borderLeft: `1px solid ${isDark ? '#374151' : '#e5e7eb'}`,
-                  overflow: 'auto',
-                  flexShrink: 0,
-                }}
-              >
-                <DebugPanel source={currentSource} theme={colorScheme} />
-              </div>
-            )}
+        {showDebug && (
+          <div
+            style={{
+              width: 420,
+              borderLeft: `1px solid ${isDark ? '#374151' : '#e5e7eb'}`,
+              overflow: 'auto',
+              flexShrink: 0,
+            }}
+          >
+            <DebugPanel source={currentSource} theme={colorScheme} />
           </div>
-        </MediaContext.Provider>
+        )}
+      </div>
+
+      {showAdvanced && (
+        <AdvancedOptionsDialog
+          isDark={isDark}
+          calcEngine={calcEngine}
+          onCalcEngineChange={handleCalcEngineChange}
+          onClose={() => setShowAdvanced(false)}
+        />
       )}
     </div>
   );

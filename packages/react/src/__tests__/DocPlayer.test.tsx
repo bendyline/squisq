@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode, useCallback, useState } from 'react';
 import { DocPlayer } from '../DocPlayer';
+import type { DocPlayerProps } from '../DocPlayerProps';
 import type { Doc } from '@bendyline/squisq/schemas';
 import { pipStyleVars, resolveTheme } from '@bendyline/squisq/schemas';
 import { markdownToDoc } from '@bendyline/squisq/doc';
@@ -218,11 +220,6 @@ describe('DocPlayer smoke test', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders without crashing in video mode (default)', () => {
-    const { container } = render(<DocPlayer doc={minimalDoc()} basePath="/test" />);
-    expect(container.firstChild).toBeTruthy();
-  });
-
   it('lets block videos carry audio in live playback and honors muted/render mode', () => {
     const doc = docWithBlockVideo();
     const audioController = controller();
@@ -388,6 +385,35 @@ describe('DocPlayer smoke test', () => {
     expect(audioController.restart).not.toHaveBeenCalled();
   });
 
+  it('calls an inline onEnded once per ending, however often the host re-renders', () => {
+    const onEnded = vi.fn();
+    const audioController = controller({ currentTime: 5, isEnded: true });
+    const player = (state: AudioController) => (
+      <DocPlayer doc={minimalDoc()} audioController={state} onEnded={() => onEnded()} />
+    );
+    const { rerender } = render(player(audioController));
+    rerender(player(audioController));
+    rerender(player(audioController));
+    expect(onEnded).toHaveBeenCalledOnce();
+
+    rerender(player({ ...audioController, isEnded: false }));
+    rerender(player(audioController));
+    expect(onEnded).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an autoplayed document paused after the host refreshed its doc object', async () => {
+    const doc = docWithSyntheticTemplateSlides();
+    const { container, rerender } = render(<DocPlayer doc={doc} audioMode="synthetic" autoPlay />);
+    const playbackState = () =>
+      container.querySelector<HTMLElement>('.doc-player')!.dataset.playbackState;
+    expect(playbackState()).toBe('playing');
+
+    rerender(<DocPlayer doc={{ ...doc, themeId: 'tech-dark' }} audioMode="synthetic" autoPlay />);
+    expect(playbackState()).toBe('playing');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause' })));
+    expect(playbackState()).toBe('paused');
+  });
+
   // Without an audio asset there is nothing to measure the timeline against,
   // so the internal clock has to take its length from the document itself.
   // It used to read the (empty) segment list, leaving the scrubber at 0:00 and
@@ -401,13 +427,6 @@ describe('DocPlayer smoke test', () => {
     render(<DocPlayer doc={doc} audioMode="synthetic" showScrubber showControls />);
 
     expect(screen.getByRole('slider').getAttribute('aria-valuemax')).toBe(String(doc.duration));
-  });
-
-  it('renders without crashing in slideshow mode', () => {
-    const { container } = render(
-      <DocPlayer doc={minimalDoc()} basePath="/test" displayMode="slideshow" />,
-    );
-    expect(container.firstChild).toBeTruthy();
   });
 
   it('enables shared text fitting only in slideshow mode', () => {
@@ -536,6 +555,35 @@ describe('DocPlayer smoke test', () => {
     expect(audioController.seekTo).not.toHaveBeenCalled();
   });
 
+  it('leaves Space to the focused button, inside the player and out', () => {
+    const audioController = controller({ currentTime: 5, totalDuration: 15 });
+    const player = (props: Partial<DocPlayerProps>) => (
+      <>
+        <button type="button">Host button</button>
+        <DocPlayer doc={docWithThreeSlides()} audioController={audioController} {...props} />
+      </>
+    );
+    // `fireEvent` returns false when a handler prevented the key's default,
+    // which is what stops the browser from clicking the button.
+    const pressSpace = (target: HTMLElement) => fireEvent.keyDown(target, { key: ' ' });
+
+    const { rerender } = render(player({ globalKeyboardShortcuts: true }));
+    expect(pressSpace(screen.getByRole('button', { name: 'Host button' }))).toBe(true);
+    expect(pressSpace(screen.getByRole('button', { name: 'Restart from beginning' }))).toBe(true);
+    expect(audioController.toggle).not.toHaveBeenCalled();
+
+    for (const globalKeyboardShortcuts of [true, false]) {
+      rerender(player({ globalKeyboardShortcuts, displayMode: 'slideshow' }));
+      expect(pressSpace(screen.getByTestId('slide-prev'))).toBe(true);
+      expect(pressSpace(screen.getByTestId('slide-counter'))).toBe(true);
+    }
+    expect(audioController.seekTo).not.toHaveBeenCalled();
+
+    // Arrows still step slides from the toolbar.
+    fireEvent.keyDown(screen.getByTestId('slide-prev'), { key: 'ArrowRight' });
+    expect(audioController.seekTo).toHaveBeenCalledWith(10);
+  });
+
   // The tap-to-toggle feedback schedules a 600ms `setTapFeedback(null)`. Left
   // pending across unmount it fires into a dead component — the cover-grace
   // timer next to it has always had this cleanup.
@@ -654,6 +702,46 @@ describe('DocPlayer smoke test', () => {
     });
   });
 
+  it('reports a caption change once per click under StrictMode', () => {
+    const onCaptionsToggle = vi.fn();
+    const doc: Doc = {
+      ...minimalDoc(),
+      captions: {
+        version: 1,
+        phrases: [{ text: 'A caption.', startTime: 0, endTime: 4, audioSegment: 0 }],
+      },
+    };
+    render(
+      <StrictMode>
+        <DocPlayer
+          doc={doc}
+          audioController={controller()}
+          captionStyle="standard"
+          onCaptionsToggle={onCaptionsToggle}
+        />
+      </StrictMode>,
+    );
+    const button = screen.getByRole('button', { name: 'Cycle caption style' });
+    // Standard, social, off, standard.
+    for (let click = 0; click < 3; click++) fireEvent.click(button);
+    expect(onCaptionsToggle.mock.calls).toEqual([[true], [false], [true]]);
+  });
+
+  it('tells the host when the document no longer has any block markers', () => {
+    const onBlockMarkers = vi.fn();
+    const player = (doc: Doc) => (
+      <DocPlayer doc={doc} audioController={controller()} onBlockMarkers={onBlockMarkers} />
+    );
+    const { rerender } = render(player({ ...minimalDoc(), blocks: [] }));
+    expect(onBlockMarkers).not.toHaveBeenCalled();
+
+    rerender(player(minimalDoc()));
+    expect(onBlockMarkers).toHaveBeenLastCalledWith([expect.objectContaining({})]);
+
+    rerender(player({ ...minimalDoc(), blocks: [] }));
+    expect(onBlockMarkers).toHaveBeenLastCalledWith([]);
+  });
+
   it('shows the managed cover as the first slideshow entry by default', async () => {
     const { container } = render(
       <DocPlayer doc={docWithCover()} basePath="/test" displayMode="slideshow" />,
@@ -701,9 +789,10 @@ describe('DocPlayer smoke test', () => {
     const doc = markdownToDoc(
       parseMarkdown('# Video review\n\nOpening.\n\n- A point\n\n## Second section\n\nBody.\n'),
     );
-    render(<DocPlayer doc={doc} basePath="/test" displayMode="slideshow" />);
+    const { container } = render(<DocPlayer doc={doc} basePath="/test" displayMode="slideshow" />);
 
     await waitFor(() => expect(screen.getByTestId('slide-counter').textContent).toBe('Cover'));
+    expect(container.querySelector('.doc-player__block--cover')).not.toBeNull();
   });
 
   it('can suppress the managed cover slide', () => {
@@ -820,17 +909,7 @@ describe('DocPlayer smoke test', () => {
     );
     const player = container.querySelector<HTMLElement>('.doc-player');
     expect(player).not.toBeNull();
-    vi.spyOn(player!, 'getBoundingClientRect').mockReturnValue({
-      width: 1000,
-      height: 600,
-      x: 0,
-      y: 0,
-      top: 0,
-      right: 1000,
-      bottom: 600,
-      left: 0,
-      toJSON: () => ({}),
-    });
+    vi.spyOn(player!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 600));
 
     fireEvent(player!, pointerEvent('pointerdown', 800));
     expect(player!.classList.contains('doc-player--grabbing')).toBe(true);
@@ -885,6 +964,52 @@ describe('DocPlayer smoke test', () => {
         '.doc-player__block--active [data-block-id="third"].transition-fade-enter',
       ),
     ).toBeTruthy();
+  });
+
+  it('holds each slide for its own recording under the synthetic render clock', async () => {
+    // Reading time gives these slides 3 s each. Stacked, they would run out at
+    // 6 s and the first one would come back under the second one's voice.
+    const slide = (id: string, audioSegment: number) => ({
+      template: 'bigText',
+      id,
+      text: id,
+      audioSegment,
+      duration: 3,
+    });
+    const doc: Doc = {
+      articleId: 'recorded',
+      duration: 20,
+      audio: {
+        segments: [
+          { name: 'one', src: 'one.mp3', startTime: 0, duration: 10 },
+          { name: 'two', src: 'two.mp3', startTime: 10, duration: 10 },
+        ],
+      },
+      blocks: [slide('first', 0), slide('second', 1)] as unknown as Doc['blocks'],
+    };
+    const onRenderAPIReady = vi.fn();
+    const { container } = render(
+      <DocPlayer
+        doc={doc}
+        audioMode="synthetic"
+        renderMode
+        animationsEnabled={false}
+        showControls={false}
+        onRenderAPIReady={onRenderAPIReady}
+      />,
+    );
+    const api = onRenderAPIReady.mock.calls[0][0] as SquisqRenderAPI;
+    for (const [time, id] of [
+      [5, 'first'],
+      [12, 'second'],
+      [19, 'second'],
+    ] as const) {
+      await act(async () => api.seekTo(time));
+      expect(
+        container.querySelector(`.doc-player__block--active [data-block-id="${id}"]`),
+        `${time} s`,
+      ).toBeTruthy();
+    }
   });
 
   it('times narrated blocks by their audio segments under the synthetic render clock', async () => {
@@ -1069,13 +1194,6 @@ describe('DocPlayer smoke test', () => {
     expect(screen.getByTestId('slide-counter').textContent).toBe('Cover');
   });
 
-  it('renders without crashing in linear mode', () => {
-    const { container } = render(
-      <DocPlayer doc={minimalDoc()} basePath="/test" displayMode="linear" />,
-    );
-    expect(container.firstChild).toBeTruthy();
-  });
-
   it('renders the original nested document through flashcards mode', () => {
     const flashcardDoc = markdownToDoc(
       parseMarkdown('## What is HTTP 418?\n\n### Answer\n\nI am a teapot.\n'),
@@ -1090,20 +1208,41 @@ describe('DocPlayer smoke test', () => {
   });
 
   it('exposes playback controls via onControlsReady', () => {
+    const audio = controller();
     let controls: { play: () => void; pause: () => void } | null = null;
     render(
       <DocPlayer
         doc={minimalDoc()}
         basePath="/test"
+        audioController={audio}
         showControls={false}
         onControlsReady={(c) => {
           controls = c;
         }}
       />,
     );
-    expect(controls).not.toBeNull();
-    expect(typeof controls!.play).toBe('function');
-    expect(typeof controls!.pause).toBe('function');
+    controls!.play();
+    expect(audio.play).toHaveBeenCalledOnce();
+    expect(audio.pause).not.toHaveBeenCalled();
+    controls!.pause();
+    expect(audio.pause).toHaveBeenCalledOnce();
+  });
+
+  it('hands out controls only when they change, so a host may keep them in state', async () => {
+    const doc = minimalDoc();
+    const limit = 20;
+    let calls = 0;
+    function Host() {
+      const [, setControls] = useState<object | null>(null);
+      const handleControls = useCallback((next: object) => {
+        // Bounded, so that a loop fails this test instead of hanging it.
+        if (++calls < limit) setControls(next);
+      }, []);
+      return <DocPlayer doc={doc} onControlsReady={handleControls} />;
+    }
+    render(<Host />);
+    await act(async () => {});
+    expect(calls).toBeLessThan(limit);
   });
 
   it('handles keyboard shortcuts only in the focused player instance', () => {
@@ -1150,6 +1289,7 @@ describe('DocPlayer smoke test', () => {
     const secondAPI = secondEvents[secondEvents.length - 1];
     expect(firstEvents[firstEvents.length - 1]).not.toBeNull();
     expect(secondAPI).not.toBeNull();
+    expect(secondAPI?.getDuration()).toBeGreaterThan(0);
 
     one.unmount();
 
@@ -1158,24 +1298,6 @@ describe('DocPlayer smoke test', () => {
     expect(typeof secondAPI?.seekTo).toBe('function');
     expect('seekTo' in window).toBe(false);
     expect('getDuration' in window).toBe(false);
-    expect('squisqActivePlayerId' in window).toBe(false);
-    expect('squisqPlayers' in window).toBe(false);
-  });
-
-  it('delivers and cleans up an instance render API through the callback', () => {
-    const observed: Array<SquisqRenderAPI | null> = [];
-    const { unmount } = render(
-      <DocPlayer
-        doc={minimalDoc()}
-        renderMode
-        audioController={controller()}
-        onRenderAPIReady={(api) => observed.push(api)}
-      />,
-    );
-
-    expect(observed[observed.length - 1]?.getDuration()).toBeGreaterThan(0);
-    unmount();
-    expect(observed[observed.length - 1]).toBeNull();
   });
 
   it('does not let a synthetic preview clock compact authored slides', () => {
@@ -1193,6 +1315,18 @@ describe('DocPlayer smoke test', () => {
       { id: 'ship-review', template: 'content', startTime: 0, duration: 3 },
       { id: 'checklist', template: 'content', startTime: 3, duration: 3 },
     ]);
+  });
+
+  it('shows every short slide when only the preview clock is there to play', async () => {
+    // An exported HTML slideshow hands its placeholder track to the media clock.
+    render(
+      <DocPlayer
+        doc={docWithSyntheticTemplateSlides()}
+        audioController={controller({ totalDuration: 6 })}
+        displayMode="slideshow"
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('slide-counter').textContent).toBe('1 / 2'));
   });
 
   it('keeps the render API identity stable while dispatching to the latest controller', async () => {
@@ -1424,6 +1558,21 @@ describe('DocPlayer front door (doc / markdown resolution)', () => {
     expect(container.textContent).toContain('Hello From Markdown');
   });
 
+  it.each(['slideshow', 'video'] as const)(
+    'shows the text under an untagged heading in %s mode',
+    (displayMode) => {
+      const { container } = render(
+        <DocPlayer
+          markdown={'## The problem\n\nField teams lose an hour a day.\n'}
+          displayMode={displayMode}
+          showCoverSlide={false}
+        />,
+      );
+      expect(container.textContent).toContain('The problem');
+      expect(container.textContent).toContain('Field teams lose an hour a day.');
+    },
+  );
+
   it('doc wins over markdown when both are provided', () => {
     const { container } = render(
       <DocPlayer doc={minimalDoc()} markdown="# Markdown Loses" displayMode="linear" />,
@@ -1437,11 +1586,6 @@ describe('DocPlayer front door (doc / markdown resolution)', () => {
     const empty = container.querySelector('.doc-player--empty');
     expect(empty).toBeTruthy();
     expect(empty!.classList.contains('doc-player')).toBe(true);
-  });
-
-  it('defaults basePath when omitted', () => {
-    const { container } = render(<DocPlayer doc={minimalDoc()} />);
-    expect(container.querySelector('.doc-player')).toBeTruthy();
   });
 });
 
@@ -1495,7 +1639,7 @@ describe('DocPlayer caption sizing', () => {
           audioController={controller({ currentTime: 1 })}
         />,
       );
-      // 8.2% of a 212px-wide frame hits the 22px floor; the 1080px design width gave 89px.
+      // 6.8% of a 212px-wide frame hits the 22px floor; the 1080px design width gives 73px.
       expect(
         container.querySelector<HTMLElement>('.social-caption-overlay__chunk')?.style.fontSize,
       ).toBe('22px');

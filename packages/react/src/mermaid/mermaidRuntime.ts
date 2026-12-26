@@ -86,7 +86,6 @@ export async function withMermaidLabelWrapping<T>(run: () => Promise<T>): Promis
 export function renderMermaidSvg(
   id: string,
   source: string,
-  container?: Element,
   theme: Theme = DEFAULT_THEME,
 ): Promise<Pick<RenderResult, 'svg' | 'diagramType'>> {
   return enqueue(async () => {
@@ -97,9 +96,7 @@ export function renderMermaidSvg(
       themeVariables: buildMermaidThemeVariables(theme),
       themeCSS: buildMermaidThemeCss(theme),
     });
-    const { svg, diagramType } = await withMermaidLabelWrapping(() =>
-      mermaid.render(id, source, container),
-    );
+    const { svg, diagramType } = await withMermaidLabelWrapping(() => mermaid.render(id, source));
     return { svg, diagramType };
   });
 }

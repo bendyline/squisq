@@ -3,12 +3,14 @@
  * INSIDE the contextual toolbar (next to the tool / create buttons), rather
  * than in a separate floating panel.
  *
- * It's intentionally generic: the host (SceneBlockWidget / DiagramWidget)
+ * It's intentionally generic: the host (SceneBlockWidget)
  * decides what the current selection exposes — color swatches (Fill / Stroke
  * / text Color) and/or dropdowns (a connector's markers, line style, routing)
  * — and passes them as plain `colors` / `selects` descriptors. Renders
  * nothing when the selection has no styleable props.
  */
+
+import { colorInputValue } from '../utils/colorInputValue';
 
 interface ScenePropColor {
   label: string;
@@ -42,7 +44,7 @@ export function ScenePropsBar({ colors = [], selects = [] }: ScenePropsBarProps)
             type="color"
             className="squisq-scene-prop-color"
             aria-label={`${c.label} color`}
-            value={toHexInput(c.value)}
+            value={colorInputValue(c.value)}
             onChange={(e) => c.onChange(e.target.value)}
           />
           {c.allowNone && (
@@ -75,11 +77,3 @@ export function ScenePropsBar({ colors = [], selects = [] }: ScenePropsBarProps)
     </div>
   );
 }
-
-/** Coerce an arbitrary color (or `none`/undefined) to a `#rrggbb` the native
- * color input can display. Non-hex values fall back to black. */
-function toHexInput(value: string | undefined): string {
-  return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#000000';
-}
-
-export default ScenePropsBar;

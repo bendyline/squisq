@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Exercises the zone manager against a fake Monaco editor with a recording
  * changeViewZones accessor — batch semantics, delegate mutation on move and
  * height changes, model-change rebuild, and dispose cleanup.

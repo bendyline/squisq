@@ -589,6 +589,34 @@ describe('useAudioSync play after ended', () => {
   });
 });
 
+describe('useAudioSync synthetic replay', () => {
+  it('plays from the start again after the clock has run to its end or was moved there', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {});
+    const { result } = renderHook(() =>
+      useAudioSync({ current: null }, emptyTrack, '', true, 'synthetic', 3),
+    );
+    const runFor = (ms: number) => act(() => frames[frames.length - 1](performance.now() + ms));
+
+    await act(() => result.current.play());
+    runFor(5000);
+    expect(result.current).toMatchObject({ isEnded: true, isPlaying: false, currentTime: 3 });
+
+    await act(() => result.current.play());
+    runFor(1000);
+    expect(result.current).toMatchObject({ isEnded: false, isPlaying: true });
+    expect(result.current.currentTime).toBeLessThan(2);
+
+    await act(() => result.current.pause());
+    await act(() => result.current.seekTo(3));
+    await act(() => result.current.play());
+    runFor(1000);
+    expect(result.current).toMatchObject({ isEnded: false, isPlaying: true });
+    expect(result.current.currentTime).toBeLessThan(2);
+  });
+});
+
 /** Runs every retry wait (1 + 3 + 8 s) and lets the downloads between them settle. */
 async function exhaustLoadRetries(): Promise<void> {
   await act(async () => {
@@ -912,6 +940,55 @@ describe('useAudioSync play before the segment is ready', () => {
     await waitFor(() => expect(audio.src).toBe('blob:b.mp3'));
 
     expect(result.current.isPlaying).toBe(false);
+  });
+});
+
+describe('useAudioSync moves while a segment is loading', () => {
+  it('keeps a pending play through a second jump', async () => {
+    const audio = createAudioElement();
+    const downloads = holdSegmentFetches();
+    const plays = emulatePlaySettling(audio);
+    const { result } = renderHook(() => useAudioSync({ current: audio }, threeSegments));
+    await act(() => downloads.release('a.mp3'));
+    await waitFor(() => expect(audio.src).toBe('blob:a.mp3'));
+    act(() => audio.dispatchEvent(new Event('canplay')));
+
+    act(() => void result.current.seekTo(3));
+    await waitFor(() => expect(downloads.requested()).toContain('b.mp3'));
+    act(() => void result.current.play());
+    act(() => void result.current.seekTo(6));
+    await waitFor(() => expect(downloads.requested()).toContain('c.mp3'));
+    await act(() => downloads.release('c.mp3'));
+    await waitFor(() => expect(audio.src).toBe('blob:c.mp3'));
+    await act(async () => {
+      audio.dispatchEvent(new Event('canplay'));
+    });
+
+    expect(plays).toEqual(['blob:c.mp3']);
+    expect(result.current).toMatchObject({ isPlaying: true, currentSegment: 2 });
+  });
+});
+
+describe('useAudioSync skipToSegment', () => {
+  it('moves the synthetic clock to the start of the segment', async () => {
+    const { result } = renderHook(() =>
+      useAudioSync({ current: null }, twoSegmentTrack, '', true, 'synthetic'),
+    );
+    await act(() => result.current.skipToSegment(1));
+    expect(result.current).toMatchObject({ currentSegment: 1, currentTime: 2 });
+  });
+
+  it('shows the time of the segment as soon as it is ready', async () => {
+    const audio = createAudioElement();
+    mockSegmentFetches();
+    const { result } = renderHook(() => useAudioSync({ current: audio }, twoSegmentTrack));
+    await waitFor(() => expect(audio.src).toBe('blob:a.mp3'));
+    act(() => audio.dispatchEvent(new Event('canplay')));
+
+    await act(() => result.current.skipToSegment(1));
+    await waitFor(() => expect(audio.src).toBe('blob:b.mp3'));
+    act(() => audio.dispatchEvent(new Event('canplay')));
+    expect(result.current).toMatchObject({ currentSegment: 1, currentTime: 2 });
   });
 });
 

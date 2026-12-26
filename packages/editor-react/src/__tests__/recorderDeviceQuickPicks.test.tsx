@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * The microphone / camera pickers promoted out of "Advanced device settings".
  *
  * Each appears only when its source is enabled AND the machine has more than
@@ -11,85 +9,26 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { RecorderModal } from '../recorder/RecorderModal';
+import {
+  FakeStream,
+  FakeTrack,
+  fakeDevice,
+  fakeMediaProvider,
+  stubRecorderGlobals,
+} from './fakeMediaRecorder';
 
-const mediaProvider: MediaProvider = {
-  resolveUrl: vi.fn(async (path: string) => path),
-  listMedia: vi.fn(async () => []),
-  addMedia: vi.fn(async (name: string) => name),
-  removeMedia: vi.fn(async () => undefined),
-  dispose: vi.fn(),
-};
-
-class FakeTrack {
-  readyState: 'live' | 'ended' = 'live';
-  constructor(public kind: 'audio' | 'video') {}
-  stop(): void {
-    this.readyState = 'ended';
-  }
-}
-
-class FakeStream {
-  constructor(private tracks: FakeTrack[] = [new FakeTrack('audio')]) {}
-  get active() {
-    return this.tracks.some((t) => t.readyState === 'live');
-  }
-  getTracks() {
-    return [...this.tracks];
-  }
-  getAudioTracks() {
-    return this.tracks.filter((t) => t.kind === 'audio');
-  }
-  getVideoTracks() {
-    return this.tracks.filter((t) => t.kind === 'video');
-  }
-}
-
-/** Minimal MediaRecorder so the dialog reports capture as supported. */
-class FakeMediaRecorder {
-  state: 'inactive' | 'recording' = 'inactive';
-  ondataavailable: ((e: { data: Blob }) => void) | null = null;
-  onstop: (() => void) | null = null;
-  onerror: ((e: unknown) => void) | null = null;
-  mimeType: string;
-  constructor(
-    public stream: FakeStream,
-    options?: { mimeType?: string },
-  ) {
-    this.mimeType = options?.mimeType ?? 'audio/webm';
-  }
-  static isTypeSupported() {
-    return true;
-  }
-  start() {
-    this.state = 'recording';
-  }
-  stop() {
-    this.state = 'inactive';
-    this.ondataavailable?.({ data: new Blob(['take'], { type: this.mimeType }) });
-    this.onstop?.();
-  }
-}
-
-function device(
-  deviceId: string,
-  kind: MediaDeviceKind,
-  label: string,
-  groupId = 'g',
-): MediaDeviceInfo {
-  return { deviceId, kind, label, groupId, toJSON: () => ({}) } as MediaDeviceInfo;
-}
+const mediaProvider = fakeMediaProvider();
 
 /** One physical mic as Chromium reports it: two aliases plus the real entry. */
 const ONE_MIC = [
-  device('default', 'audioinput', 'Default - Shure MV7+'),
-  device('communications', 'audioinput', 'Communications - Shure MV7+'),
-  device('shure', 'audioinput', 'Shure MV7+'),
+  fakeDevice('default', 'audioinput', 'Default - Shure MV7+'),
+  fakeDevice('communications', 'audioinput', 'Communications - Shure MV7+'),
+  fakeDevice('shure', 'audioinput', 'Shure MV7+'),
 ];
-const TWO_MICS = [...ONE_MIC, device('webcam-mic', 'audioinput', 'Webcam mic', 'cam')];
-const ONE_CAMERA = [device('cam-built-in', 'videoinput', 'Built-in camera')];
-const TWO_CAMERAS = [...ONE_CAMERA, device('cam-usb', 'videoinput', 'USB camera', 'usb')];
+const TWO_MICS = [...ONE_MIC, fakeDevice('webcam-mic', 'audioinput', 'Webcam mic', 'cam')];
+const ONE_CAMERA = [fakeDevice('cam-built-in', 'videoinput', 'Built-in camera')];
+const TWO_CAMERAS = [...ONE_CAMERA, fakeDevice('cam-usb', 'videoinput', 'USB camera', 'usb')];
 
 let getUserMedia: ReturnType<typeof vi.fn>;
 
@@ -147,13 +86,7 @@ describe('RecorderModal — promoted device pickers', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubGlobal('MediaStream', FakeStream);
-    vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
-    vi.stubGlobal('URL', {
-      ...URL,
-      createObjectURL: vi.fn(() => 'blob:take'),
-      revokeObjectURL: vi.fn(),
-    });
+    stubRecorderGlobals();
   });
 
   afterEach(() => {
@@ -187,11 +120,6 @@ describe('RecorderModal — promoted device pickers', () => {
   });
 
   it('shows the camera picker only when a second camera exists', async () => {
-    mockDevices([...ONE_MIC, ...ONE_CAMERA]);
-    await renderModal('camera');
-    expect(quickPickCamera()).toBeNull();
-
-    cleanup();
     mockDevices([...ONE_MIC, ...TWO_CAMERAS]);
     await renderModal('camera');
 

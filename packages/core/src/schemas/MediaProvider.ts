@@ -6,8 +6,7 @@
  *
  * This decouples the rendering layer from the storage backend:
  * - In the dev site, a SlotStorage-backed provider serves blob URLs from IndexedDB
- * - In production, a simple basePath provider constructs CDN URLs
- * - In tests, a memory-backed provider returns data URIs
+ * - `createMediaProviderFromContainer` serves blob URLs from any `ContentContainer`
  */
 
 /**
@@ -25,7 +24,7 @@ export interface MediaEntry {
 /**
  * Interface for resolving and managing media assets.
  *
- * All methods are async to support IndexedDB and other async storage backends.
+ * All methods but `dispose` are async, for IndexedDB and other async storage backends.
  * The `resolveUrl` method is the primary integration point for rendering
  * components — it converts a relative media path into a displayable URL.
  */

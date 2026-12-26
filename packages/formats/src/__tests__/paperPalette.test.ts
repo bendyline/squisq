@@ -8,7 +8,6 @@ describe('paperPalette', () => {
       { background: '#1F1A17', text: '#F3EDE0', primary: '#B0724C' },
       { paintPage: true },
     );
-    expect(palette.turned).toBe(true);
     expect(palette.page).toBeUndefined();
     expect(palette.text).toBe('#1F1A17');
     // The accent is 4.0:1 on white, short of legible; the ink stands in.
@@ -20,7 +19,6 @@ describe('paperPalette', () => {
       { background: '#FBF7EF', text: '#2B2A26', primary: '#7A3E12' },
       { paintPage: true },
     );
-    expect(palette.turned).toBe(false);
     expect(palette.page).toBe('#FBF7EF');
     expect(palette.text).toBe('#2B2A26');
     expect(palette.heading).toBe('#7A3E12');

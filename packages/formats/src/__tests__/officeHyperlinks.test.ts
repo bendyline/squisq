@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import JSZip from 'jszip';
 import type { MarkdownDocument } from '@bendyline/squisq/markdown';
 import { markdownDocToDocx } from '../docx/export';
 import { markdownDocToPptx } from '../pptx/export';
 import { sanitizeOfficeHyperlink } from '../shared/officeHyperlinks';
+import { zipText } from './zipFixtures';
 
 function linkDoc(url: string): MarkdownDocument {
   return {
@@ -68,11 +68,6 @@ describe('Office hyperlink safety', () => {
     ['PPTX', async (doc: MarkdownDocument) => markdownDocToPptx(doc)],
   ])('%s does not write an unsafe external relationship', async (_name, exportFile) => {
     const bytes = await exportFile(linkDoc('file:///C:/secret.txt'));
-    const zip = await JSZip.loadAsync(bytes);
-    const relationshipFiles = Object.keys(zip.files).filter((path) => path.endsWith('.rels'));
-    const relationships = await Promise.all(
-      relationshipFiles.map((path) => zip.file(path)!.async('text')),
-    );
-    expect(relationships.join('\n')).not.toContain('file:///C:/secret.txt');
+    expect(await zipText(bytes, /\.rels$/)).not.toContain('file:///C:/secret.txt');
   });
 });
