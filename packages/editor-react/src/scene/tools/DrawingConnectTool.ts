@@ -16,12 +16,11 @@
 import { createElement, type JSX } from 'react';
 import type { SceneTool, SceneToolContext } from './SceneTool';
 import { shapeIdFromLayerId, isPrimaryShapeLayer } from '../layers/shapeLayers';
-import {
-  edgeEndpoints,
-  snapPointToward,
-  straightPath,
-  type EdgeNodeBox,
-} from '../layers/edgeGeometry';
+import { connectorPath, type ConnectorPort, type ConnectorRouting } from '@bendyline/squisq/doc';
+import { edgeEndpoints, snapPointToward, type EdgeNodeBox } from '../layers/edgeGeometry';
+
+/** An end of the preview line; `port` is known where it is attached to a shape. */
+type PreviewPoint = { x: number; y: number; port?: ConnectorPort };
 
 /** A grab on the selected connector's endpoint handle. */
 export interface EndpointHit {
@@ -30,6 +29,8 @@ export interface EndpointHit {
   end: 'from' | 'to';
   /** The shape id of the *other* (fixed) endpoint — anchors the drag. */
   fixedShapeId: string;
+  /** The connector's route; straight without it. */
+  routing?: ConnectorRouting;
 }
 
 export interface DrawingConnectOptions {
@@ -44,8 +45,8 @@ type DragState =
       mode: 'new';
       sourceId: string;
       sourceBox: EdgeNodeBox;
-      start: { x: number; y: number };
-      end: { x: number; y: number };
+      start: PreviewPoint;
+      end: PreviewPoint;
       hovered: string | null;
     }
   | {
@@ -54,8 +55,9 @@ type DragState =
       end: 'from' | 'to';
       fixedShapeId: string;
       fixedBox: EdgeNodeBox;
-      start: { x: number; y: number };
-      endPoint: { x: number; y: number };
+      routing?: ConnectorRouting;
+      start: PreviewPoint;
+      endPoint: PreviewPoint;
       hovered: string | null;
     };
 
@@ -89,7 +91,7 @@ export function createDrawingConnectTool(options: DrawingConnectOptions = {}): S
     sourceBox: EdgeNodeBox,
     current: { x: number; y: number },
     targetBox: EdgeNodeBox | null,
-  ): { start: { x: number; y: number }; end: { x: number; y: number } } {
+  ): { start: PreviewPoint; end: PreviewPoint } {
     if (targetBox) {
       return (
         edgeEndpoints([sourceBox, targetBox], sourceBox.id, targetBox.id) ?? {
@@ -109,7 +111,7 @@ export function createDrawingConnectTool(options: DrawingConnectOptions = {}): S
     movedEnd: 'from' | 'to',
     current: { x: number; y: number },
     targetBox: EdgeNodeBox | null,
-  ): { start: { x: number; y: number }; end: { x: number; y: number } } {
+  ): { start: PreviewPoint; end: PreviewPoint } {
     if (targetBox) {
       const source = movedEnd === 'from' ? targetBox : fixedBox;
       const target = movedEnd === 'from' ? fixedBox : targetBox;
@@ -147,6 +149,7 @@ export function createDrawingConnectTool(options: DrawingConnectOptions = {}): S
           end: ep.end,
           fixedShapeId: ep.fixedShapeId,
           fixedBox,
+          routing: ep.routing,
           start: preview.start,
           endPoint: preview.end,
           hovered: null,
@@ -221,11 +224,13 @@ export function createDrawingConnectTool(options: DrawingConnectOptions = {}): S
       if (!drag) return null;
       const a = drag.start;
       const b = drag.mode === 'new' ? drag.end : drag.endPoint;
+      // A new connector is straight until its author picks another route.
+      const routing = (drag.mode === 'retarget' && drag.routing) || 'straight';
       return createElement(
         'g',
         { key: 'drawing-connect-preview' },
         createElement('path', {
-          d: straightPath(a, b),
+          d: connectorPath(routing, a, b),
           className: 'squisq-scene-connect-preview',
           fill: 'none',
         }),

@@ -14,9 +14,18 @@ import type { SceneTool, SceneToolContext } from './SceneTool';
 import { connectorPath, type ConnectorPort } from '@bendyline/squisq/doc';
 import { nodeIdFromCardLayerId } from '../layers/nodeCard';
 import { edgeEndpoints, snapPointToward, type EdgeNodeBox } from '../layers/edgeGeometry';
+import type { SceneEdge } from '../commands/SceneCommand';
 
 /** An end of the preview line; `port` is known where it is attached to a card. */
 type PreviewPoint = { x: number; y: number; port?: ConnectorPort };
+
+/** Where on two nodes a connection between them is attached. */
+export type ConnectionAnchors = Pick<SceneEdge, 'sourceAnchor' | 'targetAnchor'>;
+
+export interface ConnectToolOptions {
+  /** Where the host will attach a new connection; the nearest ports without it. */
+  anchorsFor?: (source: string, target: string) => ConnectionAnchors | undefined;
+}
 
 interface ConnectState {
   sourceNodeId: string;
@@ -122,13 +131,20 @@ function updatePreview(
   sourceBox: EdgeNodeBox,
   current: { x: number; y: number },
   targetBox: EdgeNodeBox | null,
+  anchorsFor?: ConnectToolOptions['anchorsFor'],
 ): { start: PreviewPoint; end: PreviewPoint } {
   if (targetBox) {
+    const { id: source } = sourceBox;
+    const { id: target } = targetBox;
+    const anchors = anchorsFor?.(source, target);
     return (
-      edgeEndpoints([sourceBox, targetBox], sourceBox.id, targetBox.id) ?? {
-        start: current,
-        end: current,
-      }
+      edgeEndpoints(
+        [sourceBox, targetBox],
+        source,
+        target,
+        anchors?.sourceAnchor,
+        anchors?.targetAnchor,
+      ) ?? { start: current, end: current }
     );
   }
   return {
@@ -137,7 +153,7 @@ function updatePreview(
   };
 }
 
-export const ConnectTool: SceneTool = {
+export const createConnectTool = ({ anchorsFor }: ConnectToolOptions = {}): SceneTool => ({
   id: 'connect',
   label: 'Connect',
   cursor: 'crosshair',
@@ -170,7 +186,7 @@ export const ConnectTool: SceneTool = {
     const v = ctx.screenToViewport(sx, sy);
     const hit = nodeAt(ctx, v);
     const targetBox = hit?.id !== state.sourceNodeId ? hit : null;
-    const preview = updatePreview(state.sourceBox, v, targetBox);
+    const preview = updatePreview(state.sourceBox, v, targetBox, anchorsFor);
     state.start = preview.start;
     state.end = preview.end;
     state.hoveredTargetId = targetBox?.id ?? null;
@@ -234,4 +250,6 @@ export const ConnectTool: SceneTool = {
       }),
     );
   },
-};
+});
+
+export const ConnectTool: SceneTool = createConnectTool();

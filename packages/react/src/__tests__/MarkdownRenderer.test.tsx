@@ -514,6 +514,25 @@ describe('MarkdownRenderer', () => {
     expect(container.textContent).not.toContain('alert(1)');
   });
 
+  it('puts the Markdown between two HTML tags inside the element', () => {
+    const source =
+      '<details>\n<summary>More</summary>\n\nSome **bold** text.\n\n> quoted\n\nhttps://youtu.be/dQw4w9WgXcQ\n\n</details>\n\nAfter.';
+    const { container } = render(<MarkdownRenderer nodes={parseNodes(source)} />);
+    const details = container.querySelector('details')!;
+    expect(details.querySelector('strong')?.textContent).toBe('bold');
+    expect(details.querySelector('blockquote')?.textContent).toBe('quoted');
+    expect(details.querySelector('iframe')).not.toBeNull();
+    expect(details.textContent).not.toContain('After.');
+    expect(container.textContent).not.toContain('\uFFFC');
+
+    const quoted = source.replace(/^/gm, '> ');
+    const inQuote = render(<MarkdownRenderer nodes={parseNodes(quoted)} />);
+    expect(inQuote.container.querySelector('details strong')).not.toBeNull();
+
+    const stripped = render(<MarkdownRenderer nodes={parseNodes(source)} htmlPolicy="strip" />);
+    expect(stripped.container.querySelector('strong')?.textContent).toBe('bold');
+  });
+
   it('strips raw HTML when requested', () => {
     const { container } = render(
       <MarkdownRenderer nodes={parseNodes('<div><span>hidden</span></div>')} htmlPolicy="strip" />,

@@ -584,74 +584,40 @@ function bareCloseTag(rawHtml: string): string | null {
 /**
  * Fold balanced runs of bare paired inline-HTML tags into container nodes.
  *
- * Uses an explicit stack so nesting works (`<sup>a<sub>b</sub></sup>`), and
- * commits a fold only when the matching close tag is found in the SAME sibling
- * list. An unmatched tag — `<sup>` with no close, a close with no open, a pair
- * split across a `**bold**` boundary — is left exactly as it was, so malformed
- * or deliberately-literal markup still round-trips as raw `htmlInline`.
+ * Nesting works (`<sup>a<sub>b</sub></sup>`), and a pair is folded only when
+ * both its tags are in the SAME sibling list. An unmatched tag — `<sup>` with
+ * no close, a close with no open, a pair split across a `**bold**` boundary —
+ * is left exactly as it was, so malformed or deliberately-literal markup still
+ * round-trips as raw `htmlInline`.
  */
 function foldPairedInlineHtml(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
   // Cheap bail-out: the overwhelming majority of inline runs have no HTML.
   if (!nodes.some((n) => n.type === 'htmlInline')) return nodes;
 
-  interface Frame {
-    tag: string;
-    type: 'superscript' | 'subscript';
-    open: MarkdownInlineNode;
-    children: MarkdownInlineNode[];
-  }
-  const root: MarkdownInlineNode[] = [];
-  const stack: Frame[] = [];
-  const top = (): MarkdownInlineNode[] => stack[stack.length - 1]?.children ?? root;
-
+  const out: MarkdownInlineNode[] = [];
+  /** Where the tags that are still open stand in `out`, by name. */
+  const opened = new Map([...PAIRED_INLINE_HTML.keys()].map((tag) => [tag, [] as number[]]));
   for (const node of nodes) {
-    if (node.type !== 'htmlInline') {
-      top().push(node);
+    const rawHtml = node.type === 'htmlInline' ? node.rawHtml : '';
+    const closing = bareCloseTag(rawHtml) ?? '';
+    const start = opened.get(closing)?.pop();
+    if (start === undefined) {
+      opened.get(bareOpenTag(rawHtml) ?? '')?.push(out.length);
+      out.push(node);
       continue;
     }
-
-    const open = bareOpenTag(node.rawHtml);
-    const foldType = open ? PAIRED_INLINE_HTML.get(open) : undefined;
-    if (open && foldType) {
-      stack.push({ tag: open, type: foldType, open: node, children: [] });
-      continue;
+    // Tags opened inside this pair never closed. They stay where they are, as written.
+    for (const places of opened.values()) {
+      while (places.length > 0 && places[places.length - 1]! > start) places.pop();
     }
-
-    const close = bareCloseTag(node.rawHtml);
-    let closeIndex = -1;
-    if (close) {
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.tag === close) {
-          closeIndex = i;
-          break;
-        }
-      }
-    }
-    if (close && closeIndex >= 0) {
-      // Unwind any frames opened inside this one — they never closed, so they
-      // revert to raw tags rather than silently swallowing the close.
-      while (stack.length - 1 > closeIndex) {
-        const orphan = stack.pop()!;
-        top().push(orphan.open, ...orphan.children);
-      }
-      const frame = stack.pop()!;
-      top().push({
-        type: frame.type,
-        children: frame.children,
-        ...spanPosition(frame.open, node),
-      });
-      continue;
-    }
-
-    top().push(node);
+    const [open, ...children] = out.splice(start);
+    out.push({
+      type: PAIRED_INLINE_HTML.get(closing)!,
+      children,
+      ...spanPosition(open!, node),
+    });
   }
-
-  // Anything still open never closed: restore it verbatim, outermost first.
-  while (stack.length > 0) {
-    const orphan = stack.pop()!;
-    top().push(orphan.open, ...orphan.children);
-  }
-  return root;
+  return out;
 }
 
 /** Source span covering both ends of a folded tag pair, when both are known. */

@@ -11,7 +11,7 @@
 
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { flattenBlocks } from '@bendyline/squisq/doc';
-import { extractPlainText, parseMarkdown } from '@bendyline/squisq/markdown';
+import { extractPlainText } from '@bendyline/squisq/markdown';
 import type {
   MarkdownBlockNode,
   MarkdownDocument,
@@ -19,26 +19,46 @@ import type {
 } from '@bendyline/squisq/markdown';
 import type { Block } from '@bendyline/squisq/schemas';
 import { profileBlockContents, recommendTemplatesForBlock } from '@bendyline/squisq/recommend';
+import { headingKey, pairHeadings, parsedHeadingKey } from './headingPairs';
 
-/**
- * Which top-level heading of the Write view holds `pos`. Null outside one, and
- * for a heading inside a quote or list, which starts no block.
- */
-export function headingIndexAt(doc: ProseMirrorNode, pos: number): number | null {
-  let count = 0;
-  let index: number | null = null;
-  doc.forEach((node, offset) => {
-    if (node.type.name !== 'heading') return;
-    if (offset <= pos && pos < offset + node.nodeSize) index = count;
-    count++;
-  });
-  return index;
+/** A top-level heading of the Write view: its place among them all. */
+export interface ViewHeading {
+  index: number;
+  keys: readonly string[];
 }
 
-/** The block of the document's n-th heading. Blocks without a heading do not count. */
-export function blockAtHeadingIndex(blocks: Block[], index: number | null): Block | null {
-  if (index === null) return null;
-  return flattenBlocks(blocks).filter((block) => block.sourceHeading)[index] ?? null;
+/**
+ * The top-level heading of the Write view that holds `pos`. Null outside one,
+ * and for a heading inside a quote or list, which starts no block.
+ */
+export function viewHeadingAt(doc: ProseMirrorNode, pos: number): ViewHeading | null {
+  const keys: string[] = [];
+  let index = -1;
+  doc.forEach((node, offset) => {
+    if (node.type.name !== 'heading') return;
+    if (offset <= pos && pos < offset + node.nodeSize) index = keys.length;
+    keys.push(headingKey(node.attrs.level as number, node.textContent));
+  });
+  return index < 0 ? null : { index, keys };
+}
+
+function findHeading<T>(
+  { index, keys }: ViewHeading,
+  parsed: readonly T[],
+  headingOf: (item: T) => MarkdownHeading,
+): T | null {
+  const places = pairHeadings(
+    keys,
+    parsed.map((item) => parsedHeadingKey(headingOf(item))),
+  );
+  return parsed[places[index]!] ?? null;
+}
+
+/** The block that a heading of the Write view starts, if it starts one. */
+export function blockOfHeading(blocks: Block[], heading: ViewHeading | null): Block | null {
+  if (heading === null) return null;
+  const withHeading = flattenBlocks(blocks).filter((block) => block.sourceHeading);
+  return findHeading(heading, withHeading, (block) => block.sourceHeading!);
 }
 
 /** A heading's words and the body directly under it. */
@@ -93,30 +113,9 @@ export function findBlockSliceAtLineInDoc(
   return null;
 }
 
-/**
- * Parse `source` and return the section of the Nth top-level heading
- * (0-indexed). Used by the WYSIWYG path, which knows the heading's
- * index in the Tiptap doc but not its source line.
- */
-export function findBlockSliceByHeadingIndex(
-  source: string,
-  headingIndex: number,
-): BlockSlice | null {
-  return findBlockSliceByHeadingIndexInDoc(parseMarkdown(source), headingIndex);
-}
-
-/** {@link findBlockSliceByHeadingIndex} over an already-parsed document. */
-export function findBlockSliceByHeadingIndexInDoc(
-  doc: MarkdownDocument,
-  headingIndex: number,
-): BlockSlice | null {
-  let seen = 0;
-  for (const node of doc.children) {
-    if (node.type !== 'heading') continue;
-    if (seen === headingIndex) {
-      return slicePastHeading(doc, node);
-    }
-    seen++;
-  }
-  return null;
+/** The section under a heading of the Write view, if the document has it. */
+export function sliceOfHeading(doc: MarkdownDocument, heading: ViewHeading): BlockSlice | null {
+  const headings = doc.children.filter((node) => node.type === 'heading');
+  const found = findHeading(heading, headings, (node) => node);
+  return found && slicePastHeading(doc, found);
 }

@@ -52,7 +52,7 @@ test('startup keeps optional encoders and diagrams out of the initial script pay
   // templates and alerts draw with the first document; annotations load with the
   // block renderer, because a frame captured before they arrived would miss them.
   // Lazy: writing and making study cards (`@bendyline/squisq/study`), the
-  // exporters' alert code, and the capture and ZIP tools.
+  // exporters' alert code, the theme designer, and the capture and ZIP tools.
   // 4.3 MB since 2026-12-25, up from 4.18: the checks that keep edits, saves and
   // imports from losing content (~70 KB) run as a document is parsed, edited and
   // written back, and small fixes all over the editor and core add ~50 KB. No

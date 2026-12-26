@@ -162,6 +162,7 @@ export function useAudioSync(
 
   // Pending seek time (used when switching segments)
   const pendingSeekTime = useRef<number | null>(null);
+  const pendingSeekSegment = useRef(0);
   const pendingSeekCompletion = useRef<(() => void) | null>(null);
   // The promise a cross-segment `seekTo` returns, so a seek that retargets it
   // while the segment is still loading can wait for the same load.
@@ -456,11 +457,7 @@ export function useAudioSync(
       // This load stays armed until the next render's cleanup, so a seek may
       // already have moved on to another segment. Its time and resume belong
       // to that segment's load, which is on its way.
-      if (
-        pendingSeekTime.current !== null &&
-        findSegmentAtTime(pendingSeekTime.current, audioTrack.segments, segmentStarts.current)
-          .segmentIndex !== currentSegment
-      ) {
+      if (pendingSeekTime.current !== null && pendingSeekSegment.current !== currentSegment) {
         return;
       }
 
@@ -601,8 +598,9 @@ export function useAudioSync(
     resourcePolicy,
   ]);
 
-  const seekTo = useCallback(
-    async (time: number): Promise<void> => {
+  // A segment of length 0 holds no time, so it can only be asked for by its index.
+  const seekIn = useCallback(
+    async (time: number, segment?: number): Promise<void> => {
       const audio = audioRef.current;
       if (!audioTrack?.segments) return;
 
@@ -620,11 +618,11 @@ export function useAudioSync(
         segmentStarts.current.length === audioTrack.segments.length
           ? segmentStarts.current
           : calculateSegmentTiming(audioTrack.segments).segmentStarts;
-      const { segmentIndex, segmentStart } = findSegmentAtTime(
-        clampedTime,
-        audioTrack.segments,
-        starts,
-      );
+      const { segmentIndex, segmentStart } =
+        segment === undefined
+          ? findSegmentAtTime(clampedTime, audioTrack.segments, starts)
+          : { segmentIndex: segment, segmentStart: starts[segment] };
+      pendingSeekSegment.current = segmentIndex;
 
       // A play() still waiting for its segment counts as playing.
       const wasPlaying =
@@ -689,6 +687,7 @@ export function useAudioSync(
     },
     [audioRef, audioTrack, enabled, isPlaying, mode, totalDuration],
   );
+  const seekTo = useCallback((time: number) => seekIn(time), [seekIn]);
 
   // Declared after `seekTo` because replaying an ended track must route through
   // it (see below), and the dependency array is evaluated during render.
@@ -777,9 +776,9 @@ export function useAudioSync(
         return;
       }
       // Not awaited: a play() that follows waits for the segment itself.
-      void seekTo(calculateSegmentTiming(audioTrack.segments).segmentStarts[index]);
+      void seekIn(calculateSegmentTiming(audioTrack.segments).segmentStarts[index], index);
     },
-    [audioTrack, seekTo],
+    [audioTrack, seekIn],
   );
 
   const restart = useCallback(async () => {

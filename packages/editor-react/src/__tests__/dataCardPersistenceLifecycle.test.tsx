@@ -54,23 +54,30 @@ async function setup() {
     removeMedia: async () => {},
     dispose() {},
   };
-  const editor = dataCardEditor(
-    markdownToTiptap(`## Sales {[dataTable src=${path} sheet=Sales anchor=A1]}\n\n[book](${path})`),
-  );
-  const blockId = DATA_CARD_KEY.getState(editor.state)!.entries[0]!.id;
+  const block = `## Sales {[dataTable src=${path} sheet=Sales anchor=A1]}\n\n[book](${path})`;
+  const editor = dataCardEditor(markdownToTiptap(`${block}\n\n${block}`));
   const onSaved = vi.fn();
   const revision = { current: 0 };
-  const element = (
+  const [element, twin] = DATA_CARD_KEY.getState(editor.state)!.entries.map(({ id }) => (
     <DataCardWidget
+      key={id}
       editor={editor}
-      blockId={blockId}
+      blockId={id}
       getMediaProvider={() => provider}
       getMediaRevision={() => revision.current}
       getCalcEngineFactory={() => engineFactory}
       onMediaSaved={onSaved}
     />
-  );
-  return { editor, element, bytes: () => bytes, onSaved, provider, revision };
+  ));
+  return {
+    editor,
+    element: element!,
+    twin: twin!,
+    bytes: () => bytes,
+    onSaved,
+    provider,
+    revision,
+  };
 }
 
 function valueCell(host: HTMLElement, row: number): HTMLElement | null {
@@ -205,5 +212,84 @@ describe('data card save and remount sequences', () => {
       expect(valueCell(ui.container, 0)?.textContent).toBe('150');
       expect(valueCell(ui.container, 1)?.textContent).toBe('300');
     });
+  });
+});
+
+describe('two cards over the same cells', () => {
+  async function openBoth() {
+    const card = await setup();
+    const first = render(card.element).container;
+    const second = render(card.twin).container;
+    for (const host of [first, second]) {
+      await waitFor(() => expect(valueCell(host, 1)?.textContent).toBe('200'));
+    }
+    return { card, first, second };
+  }
+  const bar = (host: HTMLElement) => host.querySelector('.squisq-grid-dirtybar');
+  const button = (host: HTMLElement, name: string) =>
+    [...host.querySelectorAll('button')].find(({ textContent }) => textContent === name)!;
+  const press = (host: HTMLElement, name: string) => fireEvent.click(button(host, name));
+
+  it('shows, counts and undoes in both what is changed in one', async () => {
+    const { first, second } = await openBoth();
+    await editValue(first, 0, '150');
+    await waitFor(() => {
+      expect(valueCell(second, 0)?.textContent).toBe('150');
+      expect(valueCell(second, 1)?.textContent).toBe('300');
+    });
+    await editValue(second, 1, '=B2*3');
+    await waitFor(() => expect(valueCell(first, 1)?.textContent).toBe('450'));
+    for (const host of [first, second]) {
+      await waitFor(() => expect(bar(host)?.textContent).toContain('2 unsaved edits'));
+    }
+    press(first, 'Discard');
+    for (const host of [first, second]) {
+      await waitFor(() => {
+        expect(valueCell(host, 0)?.textContent).toBe('100');
+        expect(valueCell(host, 1)?.textContent).toBe('200');
+        expect(bar(host)).toBeNull();
+      });
+    }
+  });
+
+  it('saves the formula of one with the value of the other', async () => {
+    const { card, first, second } = await openBoth();
+    await editValue(first, 1, '=B2*3');
+    await waitFor(() => expect(valueCell(first, 1)?.textContent).toBe('300'));
+    await editValue(second, 0, '10');
+    for (const host of [first, second]) {
+      await waitFor(() => expect(valueCell(host, 1)?.textContent).toBe('30'));
+    }
+    press(second, 'Save');
+    await waitFor(() => expect(card.onSaved).toHaveBeenCalledOnce());
+    for (const host of [first, second]) await waitFor(() => expect(bar(host)).toBeNull());
+    const saved = await xlsxToCellGrids(card.bytes());
+    expect(saved.sheets[0]!.cells[1]![1]).toMatchObject({ value: 10 });
+    expect(saved.sheets[0]!.cells[2]![1]).toMatchObject({ formula: 'B2*3', value: 30 });
+
+    // Neither card has read the file again yet.
+    await editValue(first, 1, '7');
+    press(first, 'Save');
+    await waitFor(() => expect(card.onSaved).toHaveBeenCalledTimes(2));
+    const again = await xlsxToCellGrids(card.bytes());
+    expect(again.sheets[0]!.cells[2]![1]).toMatchObject({ value: 7 });
+    expect(again.sheets[0]!.cells[2]![1]!.formula).toBeUndefined();
+    for (const host of [first, second]) {
+      await waitFor(() => expect(valueCell(host, 1)?.textContent).toBe('7'));
+      expect(bar(host)).toBeNull();
+    }
+  });
+
+  it('writes an edit once when both cards are told to save', async () => {
+    const { card, first, second } = await openBoth();
+    await editValue(first, 0, '150');
+    await waitFor(() => expect(bar(second)).not.toBeNull());
+    const saves = [button(first, 'Save'), button(second, 'Save')];
+    for (const save of saves) fireEvent.click(save);
+    await waitFor(() => expect(card.onSaved).toHaveBeenCalled());
+    for (const host of [first, second]) await waitFor(() => expect(bar(host)).toBeNull());
+    expect(card.onSaved).toHaveBeenCalledOnce();
+    const saved = await xlsxToCellGrids(card.bytes());
+    expect(saved.sheets[0]!.cells[1]![1]).toMatchObject({ value: 150 });
   });
 });

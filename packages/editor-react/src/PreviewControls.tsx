@@ -12,6 +12,8 @@
 
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useState,
@@ -71,12 +73,7 @@ import { addDocCustomTemplates, writeDocCustomThemes } from './customDefinitions
 import { useEditorContext } from './EditorContext';
 import { useAnchoredPopover } from './useAnchoredPopover';
 import { useEscapeDismissal } from './useEscapeDismissal';
-import {
-  useCustomThemes,
-  CustomThemeDialog,
-  type ThemeSaveTarget,
-  type ThemeSaveExtras,
-} from './customThemes';
+import { useCustomThemes, type ThemeSaveTarget, type ThemeSaveExtras } from './customThemes';
 import { Icon } from './Icon';
 import { ActiveSlideProvider } from './slideshow/ActiveSlide';
 import { SlideBlockTypeControl } from './slideshow/SlideBlockTypeControl';
@@ -88,6 +85,13 @@ import {
   omitFrontmatterDefault,
   themeFrontmatterValue,
 } from './frontmatterSettings';
+
+// Loaded the first time the designer opens: most visits never design a theme.
+const CustomThemeDialog = lazy(() =>
+  import('./customThemes/CustomThemeDialog').then((module) => ({
+    default: module.CustomThemeDialog,
+  })),
+);
 
 // ── Context ──────────────────────────────────────────────────────
 
@@ -1205,12 +1209,14 @@ export function ThemeDesignerDock() {
           {themeSaveError}
         </div>
       )}
-      <CustomThemeDialog
-        value={themeDesigner.value}
-        onChange={themeDesigner.onChange}
-        onSave={themeDesigner.onSave}
-        onClose={themeDesigner.onClose}
-      />
+      <Suspense fallback={null}>
+        <CustomThemeDialog
+          value={themeDesigner.value}
+          onChange={themeDesigner.onChange}
+          onSave={themeDesigner.onSave}
+          onClose={themeDesigner.onClose}
+        />
+      </Suspense>
     </>
   );
 }

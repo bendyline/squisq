@@ -16,7 +16,7 @@ export type { SceneCommand } from './commands/SceneCommand';
 export type { SceneTool } from './tools/SceneTool';
 
 export { SelectTool } from './tools/SelectTool';
-export { ConnectTool } from './tools/ConnectTool';
+export { ConnectTool, createConnectTool, type ConnectionAnchors } from './tools/ConnectTool';
 export { createPlaceTool } from './tools/PlaceTool';
 export { createTokenTool, buildTokenLayer, type TokenKind } from './tools/TokenTool';
 

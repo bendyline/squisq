@@ -300,7 +300,8 @@ The registry and every built-in converter run in both. Differences to plan for:
 - **PDF import** uses pdfjs. In the browser, register its worker once with `configurePdfWorker(url)`
   from `@bendyline/squisq-formats/pdf` before the first import (see
   [Installation](../installation.md#self-hosted-webassembly-and-workers)). In Node it runs without
-  setup, though pdfjs may log warnings about optional canvas support. `pdfToContainer` extracts a
+  setup, though pdfjs may log warnings about optional canvas support; a server bundle that leaves
+  out the worker file of pdfjs-dist gets a `ConversionError` with the code `missing-dependency`. `pdfToContainer` extracts a
   PDF's embedded images in both.
 - **Parquet** data files need the optional peer `hyparquet`; without it, a Parquet reference
   becomes a diagnostic instead of a table.

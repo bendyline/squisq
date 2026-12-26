@@ -28,11 +28,17 @@ import type {
 } from '../schemas/Doc.js';
 import { resolveMediaSchedule } from '../schemas/Media.js';
 import type { ContentContainer } from '../storage/ContentContainer.js';
+import { estimateNarrationDuration } from '../timing/narrationTiming.js';
 import { mediaKindForUrl } from '../markdown/mediaReference.js';
 import { extractPlainText } from '../markdown/utils.js';
 import { applyNarrationTiming } from './applyNarrationTiming.js';
 import { flattenContentBlocks, isAccessoryBlock, realChildren } from './accessoryBlocks.js';
-import { flattenBlocks, flattenRenderableBlocks, withBlockDurations } from './markdownToDoc.js';
+import {
+  flattenBlocks,
+  flattenRenderableBlocks,
+  getBlockBodyText,
+  withBlockDurations,
+} from './markdownToDoc.js';
 import { narrationOfSections, sectionsByRecording, timeByRecordings } from './recordingClock.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -326,48 +332,85 @@ function measuredSeconds({ timing }: NarrationMatch['audio']): number | undefine
     : undefined;
 }
 
-/**
- * Whether the recordings can be the clock every section plays to: each section
- * without one sits after a recording long enough to have read it aloud too.
- * `matches` are in document order. A heading that holds the first recorded
- * section is announced within it. A recording of unknown length stays the
- * clock, which plays it to its end, whatever its real length.
- */
-function recordingsCoverEverySection(blocks: Block[], matches: NarrationMatch[]): boolean {
-  const lengths = new Map(matches.map(({ block, audio }) => [block.id, measuredSeconds(audio)]));
-  if ([...lengths.values()].includes(undefined)) return true;
-  const firstId = matches[0].block.id;
-  let left = 0;
-  let started = false;
-  let shared = false;
-  for (const block of flattenRenderableBlocks(blocks)) {
-    const length = lengths.get(block.id);
-    if (length === undefined) {
-      const holdsFirst = () => flattenBlocks(block.children ?? []).some(({ id }) => id === firstId);
-      if (!started && !holdsFirst()) return false;
-      left -= block.duration;
-      shared = true;
-    } else {
-      if (started) {
-        left = 0;
-        shared = false;
-      }
-      left += length - block.duration;
-      started = true;
-    }
-    if (started && shared && left < 0) return false;
-  }
-  return true;
+/** A very fast voice, in words per second (240 a minute). */
+const FASTEST_VOICE = 4;
+
+/** A recording and the sections up to the next one. */
+interface Reading {
+  match: NarrationMatch;
+  /** Its section, then the sub-sections it is long enough to have read. */
+  own: Block[];
+  /** The ones it may have read too. */
+  others: Block[];
 }
 
-/** Each recording as a timed clip of its own section, which lasts as long as it does. */
-function playRecordingsAsClips(doc: Doc, matches: NarrationMatch[]): Doc {
+/** What each recording reads. `matches` are in document order. */
+function readingsOf(
+  blocks: Block[],
+  matches: NarrationMatch[],
+): { before: Block[]; readings: Reading[] } {
+  const readings = matches.map((match): Reading => ({ match, own: [], others: [] }));
+  const before: Block[] = [];
+  let current: Reading | undefined;
+  let inside = new Set<Block>();
+  for (const section of flattenRenderableBlocks(blocks)) {
+    const reading = readings.find(({ match }) => match.block === section);
+    if (reading) {
+      current = reading;
+      inside = new Set([section, ...flattenBlocks(section.children ?? [])]);
+    }
+    if (current) (inside.has(section) ? current.own : current.others).push(section);
+    else before.push(section);
+  }
+  for (const { match, own, others } of readings) {
+    const fastest = own.reduce(
+      (sum, block) => sum + estimateNarrationDuration(getBlockBodyText(block), FASTEST_VOICE),
+      0,
+    );
+    if (fastest > (measuredSeconds(match.audio) ?? Infinity)) others.unshift(...own.splice(1));
+  }
+  return { before, readings };
+}
+
+const readingTime = (blocks: Block[]) => blocks.reduce((sum, { duration }) => sum + duration, 0);
+
+/**
+ * Whether the recordings can be the clock every section plays to: each section
+ * without one is part of a recorded section, or follows a recording long enough
+ * to have read it aloud too. A heading that holds the first recorded section is
+ * announced within it. A recording of unknown length stays the clock, which
+ * plays it to its end, whatever its real length.
+ */
+function recordingsCoverEverySection({ before, readings }: ReturnType<typeof readingsOf>): boolean {
+  if (readings.some(({ match }) => measuredSeconds(match.audio) === undefined)) return true;
+  const first = readings[0].match.block;
+  if (!before.every((block) => flattenBlocks(block.children ?? []).includes(first))) return false;
+  return readings.every(({ match, own, others }, index) => {
+    const shared = index === 0 ? [...before, ...others] : others;
+    if (own.length === 0 || shared.length === 0) return true;
+    return readingTime([...own, ...shared]) <= measuredSeconds(match.audio)!;
+  });
+}
+
+/**
+ * Each recording as a timed clip of its own section, which lasts as long as it
+ * does. Sub-sections it reads share that length.
+ */
+function playRecordingsAsClips(doc: Doc, readings: Reading[]): Doc {
   const lengths = new Map<Block, number>();
-  const recordings = new Map<string, { src: string; duration: number }>();
-  for (const { block, audio } of matches) {
-    const duration = measuredSeconds(audio) ?? UNKNOWN_RECORDING_SECONDS;
-    lengths.set(block, duration);
-    recordings.set(block.id, { src: audio.path, duration });
+  const recordings = new Map<string, { src: string; duration: number; playsOn: boolean }>();
+  for (const { match, own } of readings) {
+    const duration = measuredSeconds(match.audio) ?? UNKNOWN_RECORDING_SECONDS;
+    const reading = readingTime(own);
+    for (const section of own) {
+      const share = reading > 0 ? section.duration / reading : 1 / own.length;
+      lengths.set(section, share * duration);
+    }
+    recordings.set(match.block.id, {
+      src: match.audio.path,
+      duration,
+      playsOn: own.length > 1,
+    });
   }
   const addClips = (blocks: Block[]): Block[] =>
     blocks.map((block) => {
@@ -385,6 +428,7 @@ function playRecordingsAsClips(doc: Doc, matches: NarrationMatch[]): Doc {
                   startAt: 0,
                   clipEnd: recording.duration,
                   anchor: 'block' as const,
+                  ...(recording.playsOn ? { spillover: true } : {}),
                 },
               ],
             }
@@ -514,8 +558,9 @@ export async function resolveAudioMapping(doc: Doc, container: ContentContainer)
   const blockOrder = new Map(flattenContentBlocks(doc.blocks).map((b, i) => [b.id, i]));
   matches.sort((a, b) => (blockOrder.get(a.block.id) ?? 0) - (blockOrder.get(b.block.id) ?? 0));
 
-  if (!narration.applied && !recordingsCoverEverySection(doc.blocks, matches)) {
-    return playRecordingsAsClips(doc, matches);
+  const reading = readingsOf(doc.blocks, matches);
+  if (!narration.applied && !recordingsCoverEverySection(reading)) {
+    return playRecordingsAsClips(doc, reading.readings);
   }
 
   const segments: AudioSegment[] = [];

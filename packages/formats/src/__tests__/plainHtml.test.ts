@@ -3,7 +3,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseMarkdown } from '@bendyline/squisq/markdown';
+import {
+  parseMarkdown,
+  type MarkdownDocument,
+  type MarkdownParagraph,
+} from '@bendyline/squisq/markdown';
 import {
   compileTheme,
   createThemeRegistry,
@@ -278,6 +282,76 @@ describe('markdownDocToPlainHtml', () => {
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('onerror');
     expect(html).not.toContain('onclick');
+  });
+
+  it.each(['', ' {[leftFeature]}'])('keeps the shape of a picture wider than the page%s', (tag) => {
+    const shape = 'style="aspect-ratio: 1200 / 600; height: auto"';
+    for (const img of [
+      '<img src="a.png" width="1200" height="600">',
+      'Text <img src="a.png" width="1200" height="600"> text.',
+      '<div align="center"><img src="a.png" width="1200" height="600"></div>',
+    ]) {
+      expect(render(`# Hi${tag}\n\n${img}`)).toContain(shape);
+    }
+    expect(render('<div><img src="a.png" width="50%" height="600"></div>')).not.toContain('style=');
+  });
+
+  it('writes thousands of tags without a partner in no time to speak of', () => {
+    const tags = parseMarkdown('<b></i>x ').children[0] as MarkdownParagraph;
+    const children = Array.from({ length: 30_000 }, () => tags.children).flat();
+    const doc: MarkdownDocument = {
+      type: 'document',
+      children: [{ type: 'paragraph', children }],
+    };
+    expect(markdownDocToPlainHtml(doc).split('<b>')).toHaveLength(30_001);
+  });
+
+  describe('Markdown between two HTML tags', () => {
+    it('stays inside the element', () => {
+      const html = render(
+        '<details>\n<summary>More</summary>\n\nSome **bold** text.\n\n- one\n\n</details>\n\nAfter.',
+      );
+      expect(html).toMatch(
+        /<details>\s*<summary>More<\/summary>\s*<p>Some <strong>bold<\/strong> text\.<\/p>\s*<ul>[\s\S]*one[\s\S]*<\/ul>\s*<\/details>\s*<p>After\.<\/p>/,
+      );
+    });
+
+    it('stays inside it in a quote and in a list too', () => {
+      for (const start of ['> ', '- ']) {
+        const inner = start === '> ' ? '> ' : '  ';
+        const lines = ['<div class="c">', '', 'Text.', '', '</div>'];
+        const html = render(lines.map((line, i) => (i ? inner : start) + line).join('\n'));
+        expect(html).toMatch(/<div class="c">\s*<p>Text\.<\/p>\s*<\/div>/);
+      }
+    });
+
+    it('is drawn like the rest of the page: players, sections and pictures of features', () => {
+      const html = render(
+        '<div>\n\nhttps://youtu.be/dQw4w9WgXcQ\n\n## F {[leftFeature]}\n\n![P](p.png)\n\nWords.\n\n</div>',
+      );
+      expect(html).toContain('<iframe');
+      expect(html).toMatch(/<div class="squisq-feature__media"><img src="p\.png"/);
+      const feature = render(
+        '# F {[leftFeature]}\n\n<div>\n\n![P](p.png)\n\nWords.\n\n</div>\n\n<div>\n<img class="x" src="q.png">\n\nMore.\n\n</div>',
+      );
+      expect(feature).toMatch(/<div class="squisq-feature__media"><img src="p\.png"/);
+      expect(feature.match(/p\.png/g)).toHaveLength(1);
+      expect(feature).toMatch(/<div>\s*<p>Words\.<\/p>\s*<\/div>/);
+    });
+
+    it('keeps the words when a feature takes its picture out of such an element', () => {
+      const html = render(
+        '# F {[leftFeature]}\n\n<div>\n<img class="x" src="q.png">\n<i>Caption</i>\n\nMore.\n\n</div>',
+      );
+      expect(html.match(/q\.png/g)).toHaveLength(1);
+      expect(html).toContain('Caption');
+      expect(html).toContain('<p>More.</p>');
+    });
+
+    it('stays when HTML is left out', () => {
+      const html = render('<div>\n\nText.\n\n</div>', { htmlPolicy: 'strip' });
+      expect(html).toContain('<p>Text.</p>');
+    });
   });
 
   it('strips raw HTML when requested', () => {
@@ -574,7 +648,7 @@ describe('markdownDocToPlainHtml', () => {
   describe('image sizing', () => {
     it('writes an image resized in the editor at the size it was given', () => {
       const html = render('Before <img alt="Shot" src="shot.png" width="246" height="280"> after.');
-      expect(html).toMatch(/<img src="shot\.png" alt="Shot" width="246" height="280" \/>/);
+      expect(html).toContain('<img src="shot.png" alt="Shot" width="246" height="280" ');
     });
 
     it('lets explicit width/height attributes survive without CSS overriding them', () => {

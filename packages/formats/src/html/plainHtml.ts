@@ -15,9 +15,11 @@
  */
 
 import {
+  enclosedMarkdown,
   findBlockVideoEmbed,
   isSvgIslandLang,
   mediaKindForUrl,
+  nestHtmlBlocks,
   parseSvgIsland,
   parseTimeSeconds,
   sanitizeHtmlNodes,
@@ -32,6 +34,7 @@ import {
   type HtmlElement,
   type HtmlNode,
   type MarkdownBlockNode,
+  type MarkdownHtmlBlock,
   type MarkdownInlineHtml,
   type MarkdownImage,
   type MarkdownTable,
@@ -487,7 +490,8 @@ function docUsesSvgIslands(doc: MarkdownDocument): boolean {
  * with a media column and a text column — the plain-HTML analogue of
  * the SVG layer layout produced by `materializeBlockLayers` for the same templates.
  */
-function renderTopLevel(children: MarkdownNode[], ctx: RenderCtx | undefined): string {
+function renderTopLevel(nodes: MarkdownNode[], ctx: RenderCtx | undefined): string {
+  const children = withNestedHtml(nodes, ctx);
   const out: string[] = [];
   for (let i = 0; i < children.length; i++) {
     const node = children[i] as { type?: string };
@@ -496,7 +500,12 @@ function renderTopLevel(children: MarkdownNode[], ctx: RenderCtx | undefined): s
       const tpl = heading.templateAnnotation?.template;
       if (tpl === 'leftFeature' || tpl === 'rightFeature') {
         const end = findSectionEnd(children, i);
-        const sectionBody = children.slice(i + 1, end);
+        // The section's picture may stand between two HTML tags, so the
+        // blocks go in as they are written.
+        const sectionBody = nodes.slice(
+          nodes.indexOf(children[i]) + 1,
+          end < children.length ? nodes.indexOf(children[end]) : undefined,
+        );
         out.push(renderFeatureSection(heading, sectionBody, tpl, ctx));
         i = end - 1;
         continue;
@@ -515,6 +524,7 @@ function renderTopLevel(children: MarkdownNode[], ctx: RenderCtx | undefined): s
  * stay text. Null when the block renders as nothing.
  */
 function topLevelBlockToHtml(node: MarkdownNode, ctx: RenderCtx | undefined): string | null {
+  if (node?.type === 'htmlBlock') return htmlNodeToHtml(node, ctx, renderTopLevel);
   if (node?.type !== 'paragraph') return nodeToHtml(node, ctx);
   const video = findBlockVideoEmbed(node as MarkdownBlockNode);
   if (video) return videoEmbedToHtml(video.embed, video.title, ctx);
@@ -565,6 +575,8 @@ function renderFootnotesSection(footnotes: FootnoteIndex, ctx: RenderCtx): strin
   return lines.join('\n');
 }
 
+type DrawNodes = (nodes: MarkdownNode[], ctx: RenderCtx | undefined) => string;
+
 interface MarkdownHeadingLike {
   type: 'heading';
   depth: number;
@@ -607,7 +619,8 @@ function renderFeatureSection(
     ? renderFeatureImage(featured.image)
     : '<div class="squisq-feature__media squisq-feature__media--empty"></div>';
 
-  const textHtml = [headingHtml, ...featured.remaining.map((n) => topLevelBlockToHtml(n, ctx))]
+  const rest = withNestedHtml(featured.remaining, ctx);
+  const textHtml = [headingHtml, ...rest.map((n) => topLevelBlockToHtml(n, ctx))]
     .filter((s): s is string => !!s)
     .join('\n');
 
@@ -638,10 +651,8 @@ function renderFeatureImage(img: FeaturedImage): string {
   // stretching the image to fill the column.
   if (typeof img.width === 'number') attrs.push(`width="${img.width}"`);
   if (typeof img.height === 'number') attrs.push(`height="${img.height}"`);
-  // A column narrower than the image caps its width; the height then follows.
-  if (typeof img.width === 'number' && typeof img.height === 'number') {
-    attrs.push(`style="aspect-ratio: ${img.width} / ${img.height}; height: auto"`);
-  }
+  const shape = keepShape(img.width, img.height);
+  if (shape) attrs.push(`style="${shape}"`);
   const sizedClass =
     typeof img.width === 'number' || typeof img.height === 'number'
       ? ' squisq-feature__media--sized'
@@ -734,7 +745,7 @@ function extractFirstImageFromBlock(
       return {
         image: hit.image,
         replacement: htmlChildren.some(htmlNodeShows)
-          ? ({ ...(b as object), htmlChildren } as MarkdownNode)
+          ? ({ ...(b as object), rawHtml: '', htmlChildren } as MarkdownNode)
           : null,
       };
     }
@@ -801,6 +812,11 @@ function holdsHtmlElement(node: HtmlElement, target: HtmlElement): boolean {
 function htmlNodeShows(node: HtmlNode): boolean {
   if (node.type === 'htmlText') return node.value.trim() !== '';
   return node.type === 'htmlElement' && !['br', 'source'].includes(node.tagName.toLowerCase());
+}
+
+/** A column narrower than an image caps its width; with this style its height follows. */
+function keepShape(width: number | undefined, height: number | undefined): string | undefined {
+  return width && height ? `aspect-ratio: ${width} / ${height}; height: auto` : undefined;
 }
 
 function parseHtmlDim(raw: string | undefined): number | undefined {
@@ -877,9 +893,11 @@ const DEFAULT_CSS = `  :root { color-scheme: light; }
      force aspect-ratio height when the author didn't set explicit
      dimensions on the <img> tag. The WYSIWYG editor writes width/height
      attributes after a resize — overriding them here would silently
-     ignore the user's sizing. */
+     ignore the user's sizing. An image with both has a style of its own
+     that keeps its shape when the column caps it. */
   img { max-width: 100%; }
   img:not([width]):not([height]) { height: auto; }
+  img[height]:not([width]) { object-fit: contain; }
   a { color: #3b82f6; }
   table { border-collapse: collapse; width: 100%; margin: 1em 0; }
   th, td { border: 1px solid #d1d5db; padding: 6px 10px; text-align: left; }
@@ -955,6 +973,7 @@ function renderThemedCss(theme: Theme): string {
      didn't set explicit width/height attributes. */
   img { max-width: 100%; }
   img:not([width]):not([height]) { height: auto; }
+  img[height]:not([width]) { object-fit: contain; }
   /* Blend the theme primary toward the body text color so links stay
      theme-flavored but read clearly on every theme's background — some
      themes (e.g. Gezellig) pick a mid-tone primary that's almost
@@ -1103,7 +1122,9 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
       }
       const safeSrc = imageSrc(original, ctx);
       if (!safeSrc) return escapeHtml(node.alt ?? '');
-      return `<img src="${escapeAttr(safeSrc)}" alt="${escapeAttr(node.alt ?? '')}"${imageSizeAttributes(node)} />`;
+      const shape = keepShape(node.width, node.height);
+      const style = shape ? ` style="${shape}"` : '';
+      return `<img src="${escapeAttr(safeSrc)}" alt="${escapeAttr(node.alt ?? '')}"${imageSizeAttributes(node)}${style} />`;
     }
     case 'thematicBreak':
       return '<hr />';
@@ -1133,16 +1154,8 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
       return `<i class="fa-${family} fa-${name}" data-icon="${token}" aria-hidden="true"></i>`;
     }
     case 'htmlBlock':
-    case 'htmlInline': {
-      if (resolveHtmlPolicy(ctx) === 'strip') return '';
-      // Pasted provider embed code renders as the same player a link
-      // paragraph gets, not the snippet's fixed-size iframe and wrappers.
-      const video = node.type === 'htmlBlock' ? findBlockVideoEmbed(node) : null;
-      if (video) return videoEmbedToHtml(video.embed, video.title, ctx);
-      // Rewriting an authored `<img src>` through the image map keeps the
-      // preview consistent with the markdown-image path.
-      return htmlChildrenToHtml(resolveHtmlNodes(node.htmlChildren, ctx), ctx);
-    }
+    case 'htmlInline':
+      return htmlNodeToHtml(node, ctx);
     default: {
       // Unknown / unhandled node — recurse into children if any so we
       // don't drop content (e.g. directives).
@@ -1158,6 +1171,29 @@ function nodeToHtml(node: MarkdownNode | undefined | null, ctx?: RenderCtx): str
   }
 }
 
+/** Raw HTML as the policy lets it through; `drawEnclosed` draws the Markdown inside it. */
+function htmlNodeToHtml(
+  node: MarkdownHtmlBlock | MarkdownInlineHtml,
+  ctx: RenderCtx | undefined,
+  drawEnclosed?: DrawNodes,
+): string {
+  if (resolveHtmlPolicy(ctx) === 'strip') return '';
+  // Pasted provider embed code renders as the same player a link
+  // paragraph gets, not the snippet's fixed-size iframe and wrappers.
+  const video = node.type === 'htmlBlock' ? findBlockVideoEmbed(node) : null;
+  if (video) return videoEmbedToHtml(video.embed, video.title, ctx);
+  // Rewriting an authored `<img src>` through the image map keeps the
+  // preview consistent with the markdown-image path.
+  return htmlChildrenToHtml(resolveHtmlNodes(node.htmlChildren, ctx), ctx, false, drawEnclosed);
+}
+
+/** The blocks with the Markdown between two HTML tags inside their element. */
+function withNestedHtml(nodes: MarkdownNode[], ctx: RenderCtx | undefined): MarkdownNode[] {
+  return resolveHtmlPolicy(ctx) === 'strip' || !nodes.some((node) => node?.type === 'htmlBlock')
+    ? nodes
+    : nestHtmlBlocks(nodes as MarkdownBlockNode[]);
+}
+
 function childrenToHtml(
   node: { children?: MarkdownNode[]; value?: string },
   ctx?: RenderCtx,
@@ -1166,8 +1202,13 @@ function childrenToHtml(
   if (resolveHtmlPolicy(ctx) !== 'strip' && node.children.some((n) => n?.type === 'htmlInline')) {
     return pairedInlineToHtml(node.children, ctx);
   }
-  return node.children.map((child) => nodeToHtml(child, ctx)).join('');
+  return blocksToHtml(node.children, ctx);
 }
+
+const blocksToHtml: DrawNodes = (nodes, ctx) =>
+  withNestedHtml(nodes, ctx)
+    .map((child) => nodeToHtml(child, ctx))
+    .join('');
 
 /**
  * Markdown gives each inline HTML tag a node of its own, so `<a href>text</a>`
@@ -1176,6 +1217,11 @@ function childrenToHtml(
  */
 function pairedInlineToHtml(nodes: MarkdownNode[], ctx: RenderCtx | undefined): string {
   const stack: Array<{ node: MarkdownNode; element: HtmlElement; raw: boolean; html: string }> = [];
+  /** How many elements of each name are open, so that a stray closing tag costs no search. */
+  const openCount = new Map<string, number>();
+  const countOpen = (tagName: string, change: number) =>
+    openCount.set(tagName, (openCount.get(tagName) ?? 0) + change);
+  const lastClosing = new Map(nodes.map((node, index) => [closingTagName(node), index]));
   let html = '';
   const add = (part: string): void => {
     const top = stack[stack.length - 1];
@@ -1184,6 +1230,7 @@ function pairedInlineToHtml(nodes: MarkdownNode[], ctx: RenderCtx | undefined): 
   };
   const dropOpenTag = (): void => {
     const orphan = stack.pop()!;
+    countOpen(orphan.element.tagName, -1);
     add(nodeToHtml(orphan.node, ctx) + orphan.html);
   };
   for (const [index, node] of nodes.entries()) {
@@ -1193,19 +1240,20 @@ function pairedInlineToHtml(nodes: MarkdownNode[], ctx: RenderCtx | undefined): 
       const raw =
         resolveHtmlPolicy(ctx) === 'trusted' &&
         isRawTextElement(tagName) &&
-        nodes.slice(index + 1).some((later) => closingTagName(later) === tagName);
+        (lastClosing.get(tagName) ?? 0) > index;
       stack.push({ node, element, raw, html: '' });
+      countOpen(tagName, 1);
       continue;
     }
     const closing = closingTagName(node);
-    const openAt = closing ? stack.map((open) => open.element.tagName).lastIndexOf(closing) : -1;
-    if (openAt < 0) {
+    if (!closing || !openCount.get(closing)) {
       const inRaw = stack[stack.length - 1]?.raw && 'value' in node;
       add(inRaw ? (node.value ?? '') : nodeToHtml(node, ctx));
       continue;
     }
-    while (stack.length - 1 > openAt) dropOpenTag();
+    while (stack[stack.length - 1]!.element.tagName !== closing) dropOpenTag();
     const pair = stack.pop()!;
+    countOpen(closing, -1);
     const [safe] = resolveHtmlNodes([pair.element], ctx);
     add(safe?.type === 'htmlElement' ? htmlElementToHtml(safe, ctx, pair.html) : pair.html);
   }
@@ -1287,25 +1335,34 @@ function htmlChildrenToHtml(
   nodes: HtmlNode[] | undefined,
   ctx?: RenderCtx,
   rawText = false,
+  drawEnclosed: DrawNodes = blocksToHtml,
 ): string {
   if (!nodes || nodes.length === 0) return '';
   const trusted = resolveHtmlPolicy(ctx) === 'trusted';
   return nodes
     .map((node) => {
       switch (node.type) {
-        case 'htmlText':
+        case 'htmlText': {
+          const blocks = enclosedMarkdown(node);
+          if (blocks) return drawEnclosed(blocks, ctx);
           return rawText ? node.value : escapeHtml(node.value);
+        }
         case 'htmlComment':
           return trusted ? `<!--${node.value}-->` : '';
         case 'htmlElement':
-          return htmlElementToHtml(node, ctx);
+          return htmlElementToHtml(node, ctx, undefined, drawEnclosed);
       }
     })
     .join('');
 }
 
 /** An element the policy has let through; `inner` is its content when already drawn. */
-function htmlElementToHtml(node: HtmlElement, ctx: RenderCtx | undefined, inner?: string): string {
+function htmlElementToHtml(
+  node: HtmlElement,
+  ctx: RenderCtx | undefined,
+  inner?: string,
+  drawEnclosed?: DrawNodes,
+): string {
   const trusted = resolveHtmlPolicy(ctx) === 'trusted';
   const tag = node.tagName.toLowerCase();
   if (tag === 'iframe') {
@@ -1351,11 +1408,18 @@ function htmlElementToHtml(node: HtmlElement, ctx: RenderCtx | undefined, inner?
       else attrs.href = safeHref;
     }
   }
+  if (tag === 'img' && attrs.style === undefined) {
+    // A size in percent already follows the column.
+    const pixels = (size?: string) => (size?.includes('%') ? undefined : parseHtmlDim(size));
+    const shape = keepShape(pixels(attrs.width), pixels(attrs.height));
+    if (shape) attrs.style = shape;
+  }
   const attrStr = Object.entries(attrs)
     .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
     .join('');
   if (node.selfClosing) return `<${tag}${attrStr} />`;
-  const content = inner ?? htmlChildrenToHtml(node.children, ctx, trusted && isRawTextElement(tag));
+  const content =
+    inner ?? htmlChildrenToHtml(node.children, ctx, trusted && isRawTextElement(tag), drawEnclosed);
   return `<${tag}${attrStr}>${content}</${tag}>`;
 }
 

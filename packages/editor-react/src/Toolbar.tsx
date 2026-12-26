@@ -50,11 +50,12 @@ import {
   setHeadingLineTemplate,
 } from './headingTemplateLine';
 import {
-  blockAtHeadingIndex,
+  blockOfHeading,
   findBlockSliceAtLineInDoc,
-  findBlockSliceByHeadingIndexInDoc,
-  headingIndexAt,
   recommendTemplatesForSlice,
+  sliceOfHeading,
+  viewHeadingAt,
+  type ViewHeading,
 } from './blockSlice';
 import { LinkDialog } from './LinkDialog';
 import { selectedWikiLink, wikiLinkAtElement, wikiEditSource } from './wikiLinkEditing';
@@ -1508,22 +1509,26 @@ export function Toolbar({
     };
   }, [isRawView, monacoEditor]);
 
-  // Track the index of the heading the WYSIWYG cursor is in among all
-  // top-level headings. Used to locate the same heading in the markdown
-  // source for content-based template recommendations.
-  const [wysiwygHeadingIndex, setWysiwygHeadingIndex] = useState<number | null>(null);
+  // Track the heading the WYSIWYG cursor is in. Used to locate the same
+  // heading in the markdown source for content-based template recommendations.
+  const [wysiwygHeading, setWysiwygHeading] = useState<ViewHeading | null>(null);
   useEffect(() => {
     if (!isWysiwyg || !tiptapEditor) {
-      setWysiwygHeadingIndex(null);
+      setWysiwygHeading(null);
       return;
     }
     const recompute = () => {
       if (!tiptapEditor.isActive('heading')) {
-        setWysiwygHeadingIndex(null);
+        setWysiwygHeading(null);
         return;
       }
       const { doc: content, selection } = tiptapEditor.state;
-      setWysiwygHeadingIndex(headingIndexAt(content, selection.from));
+      const next = viewHeadingAt(content, selection.from);
+      setWysiwygHeading((prev) =>
+        prev && next && prev.index === next.index && prev.keys.join() === next.keys.join()
+          ? prev
+          : next,
+      );
     };
     recompute();
     tiptapEditor.on('selectionUpdate', recompute);
@@ -1544,7 +1549,7 @@ export function Toolbar({
   // `markdownSource`: this memo re-runs on every keystroke while the caret is
   // in a heading, and a full parse there cost ~110 ms per key on a
   // 12,000-word document. Raw view supplies the cursor line, WYSIWYG the
-  // heading index.
+  // heading.
   const recommendedTemplates = useMemo(() => {
     if (currentTemplate === null || !markdownDoc) return undefined;
     let slice = null;
@@ -1553,8 +1558,8 @@ export function Toolbar({
     } else if (isWysiwyg && layoutMode !== 'document' && activeBlockStartLine !== null) {
       // The Write view holds this one block, so an index into it says nothing.
       slice = findBlockSliceAtLineInDoc(markdownDoc, activeBlockStartLine);
-    } else if (isWysiwyg && wysiwygHeadingIndex !== null) {
-      slice = findBlockSliceByHeadingIndexInDoc(markdownDoc, wysiwygHeadingIndex);
+    } else if (isWysiwyg && wysiwygHeading !== null) {
+      slice = sliceOfHeading(markdownDoc, wysiwygHeading);
     }
     return slice === null ? undefined : recommendTemplatesForSlice(slice, TEMPLATE_NAMES);
   }, [
@@ -1564,7 +1569,7 @@ export function Toolbar({
     isWysiwyg,
     layoutMode,
     rawHeadingLine,
-    wysiwygHeadingIndex,
+    wysiwygHeading,
     markdownDoc,
   ]);
 
@@ -1581,7 +1586,7 @@ export function Toolbar({
       if (layoutMode !== 'document' && activeBlockStartLine !== null) {
         return findBlockBySourceLine(flat, activeBlockStartLine);
       }
-      return blockAtHeadingIndex(doc.blocks, wysiwygHeadingIndex);
+      return blockOfHeading(doc.blocks, wysiwygHeading);
     }
 
     return null;
@@ -1593,7 +1598,7 @@ export function Toolbar({
     isWysiwyg,
     layoutMode,
     rawHeadingLine,
-    wysiwygHeadingIndex,
+    wysiwygHeading,
   ]);
 
   const templatePreviewSource = useMemo(

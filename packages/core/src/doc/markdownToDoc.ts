@@ -68,6 +68,7 @@ import type { MediaClip } from '../schemas/Media.js';
 import { blockVideoLength, type VideoDurationLookup } from './videoTiming.js';
 import { ACCESSORY_BLOCK_OWNER_PARAM, isAccessoryBlockType } from './accessoryBlockTypes.js';
 import { flattenContentBlocks, isAccessoryBlock, realChildren } from './accessoryBlocks.js';
+import { uniqueId } from './uniqueId.js';
 import { withoutAccessorySections } from '../markdown/accessorySections.js';
 
 // ============================================
@@ -164,7 +165,8 @@ function slugify(text: string): string {
  * Creates a generator of unique slugified IDs from heading (or standalone
  * annotation) text. Appends -2, -3, etc. until the ID is free. `reserve()`
  * registers an ID that is taken some other way: an author-pinned `{#id}`, the
- * preamble's, one from a custom `generateId`.
+ * preamble's, one from a custom `generateId`. `another()` is the next free ID
+ * after a pinned one that a second heading repeats.
  */
 function createIdGenerator() {
   const used = new Set<string>();
@@ -186,6 +188,8 @@ function createIdGenerator() {
   generate.reserve = (id: string): void => {
     used.add(id);
   };
+
+  generate.another = (id: string): string => uniqueId(id, used);
 
   return generate;
 }
@@ -376,14 +380,23 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   const articleId = options?.articleId ?? 'markdown-doc';
   const defaultTemplate = options?.defaultTemplate ?? 'sectionHeader';
   const defaultDuration = options?.defaultDuration ?? 5;
-  const uniqueId = createIdGenerator();
+  const newId = createIdGenerator();
   for (const node of withoutAccessorySections(markdownDoc).children) {
-    if (node.type === 'heading' && node.attributes?.id) uniqueId.reserve(node.attributes.id);
+    if (node.type === 'heading' && node.attributes?.id) newId.reserve(node.attributes.id);
   }
   const headingId = (heading: MarkdownHeading): string => {
-    if (!options?.generateId) return uniqueId(extractPlainText(heading));
+    if (!options?.generateId) return newId(extractPlainText(heading));
     const id = options.generateId(heading, headingIndex++);
-    uniqueId.reserve(id);
+    newId.reserve(id);
+    return id;
+  };
+  // A second heading with the same `{#id}` gets an ID of its own, or whatever
+  // is kept by ID (times, slides) would go to the wrong one of the two.
+  const pinnedIds = new Set<string>();
+  const repeatedIds = new Map<Block, string>();
+  const pinnedId = (id: string): string => {
+    if (pinnedIds.has(id)) return newId.another(id);
+    pinnedIds.add(id);
     return id;
   };
 
@@ -450,6 +463,7 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
     // are reserved up front, so no other heading takes one). Accessory blocks
     // take ids from their own namespace instead (a `{#id}` on one round-trips
     // but is not its id), so they never shift a real block's id or index.
+    const pinned = heading?.attributes?.id;
     let id: string;
     if (accessory?.within !== undefined) {
       const count = (nestedAccessoryCounts.get(accessory.within) ?? 0) + 1;
@@ -458,7 +472,7 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
     } else if (accessory) {
       id = nextAccessoryId(`${accessory.of ?? ''}~${accessory.type}`);
     } else {
-      id = heading ? heading.attributes?.id || headingId(heading) : uniqueId('preamble');
+      id = pinned ? pinnedId(pinned) : heading ? headingId(heading) : newId('preamble');
     }
 
     // Use template from annotation if present, otherwise fall back to default.
@@ -488,6 +502,7 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
       ...(accessory ? { accessoryBlock: accessory } : {}),
     };
     if (!heading) preamble = block;
+    if (pinned && !accessory && pinned !== id) repeatedIds.set(block, pinned);
 
     // {[…]} template params → templateOverrides (template-specific overrides).
     // Known block-meta keys (duration, startTime, x, y, connectsTo) are *also*
@@ -607,7 +622,7 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   // {@link expandStandaloneAnnotations} for why that is a leading child of a
   // block with sub-headings and a sibling otherwise.
   const makeStandaloneId = (parsed: ParsedAnnotation): string =>
-    uniqueId(parsed.params.title ?? parsed.template ?? 'block');
+    newId(parsed.params.title ?? parsed.template ?? 'block');
   rootBlocks = expandStandaloneAnnotations(rootBlocks, makeStandaloneId, defaultDuration);
   // A leading preamble whose entire body was consumed, into standalone blocks
   // or by document media (a narration), is now empty — drop it so it doesn't
@@ -679,11 +694,12 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   // slugs are already deduped; this catches author-pinned `{#id}` clashes.
   const seenIds = new Map<string, Block>();
   for (const block of allBlocks) {
-    if (seenIds.has(block.id)) {
+    const repeated = repeatedIds.get(block) ?? (seenIds.has(block.id) ? block.id : undefined);
+    if (repeated !== undefined) {
       diagnostics.push({
         severity: 'error',
         code: 'duplicate-id',
-        message: `Duplicate block id "${block.id}" — later connections and links are ambiguous`,
+        message: `Duplicate block id "${repeated}" — later connections and links are ambiguous`,
         blockId: block.id,
         ...lineOf(block),
       });

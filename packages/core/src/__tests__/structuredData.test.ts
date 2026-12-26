@@ -257,7 +257,21 @@ describe('conversion diagnostics', () => {
   it('flags duplicate pinned ids', () => {
     const doc = toDoc('## A {#dup}\n\n## B {#dup}');
     expect(doc.diagnostics).toBeDefined();
-    expect(doc.diagnostics![0]).toMatchObject({ severity: 'error', code: 'duplicate-id' });
+    expect(doc.diagnostics![0]).toMatchObject({
+      severity: 'error',
+      code: 'duplicate-id',
+      message: expect.stringContaining('"dup"') as string,
+    });
+  });
+
+  it('gives a section with a taken pinned id one of its own', () => {
+    const source = '## A {#dup}\n\n## B {#dup}\n\n## Dup 2\n\n## C {#dup}';
+    const doc = toDoc(source);
+    const ids = doc.blocks.map((block) => block.id);
+    expect(ids[0]).toBe('dup');
+    expect(new Set(ids).size).toBe(4);
+    expect(doc.diagnostics).toHaveLength(2);
+    expect(stringifyMarkdown(docToMarkdown(doc)).trim()).toBe(source);
   });
 
   it('a pinned id reserves the slug so a later heading does not collide', () => {

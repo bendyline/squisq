@@ -314,6 +314,49 @@ describe('recordings of some sections', () => {
     ]);
   });
 
+  describe('a recording on a heading with sub-headings, read a little faster than estimated', () => {
+    const words = (word: string) => `${word} `.repeat(40).trim();
+    const chapter = `# Chapter {[audio=ch.mp3]}\n\n## A\n\n${words('one')}.\n\n## B\n\n${words('two')}.`;
+    const resolve = async (source: string, seconds: number) =>
+      resolveAudioMapping(
+        markdownToDoc(parseMarkdown(source)),
+        await recordings({ 'audio/ch.mp3': seconds }),
+      );
+    const times = (doc: Doc) =>
+      flattenBlocks(doc.blocks).map((block) => [block.id, block.startTime, block.duration]);
+
+    it('plays over all of them', async () => {
+      const reading = markdownToDoc(parseMarkdown(chapter)).duration;
+      const doc = await resolve(chapter, reading * 0.85);
+      expect(doc.audio.segments).toMatchObject([{ src: 'audio/ch.mp3' }]);
+      expect(doc.duration).toBeCloseTo(reading * 0.85);
+    });
+
+    it.each(['', ...getTransformStyleSummaries().map(({ id }) => id)])(
+      'plays over all of them in a document with a silent section too %s',
+      async (style) => {
+        const reading = markdownToDoc(parseMarkdown(chapter)).duration;
+        const doc = await resolve(`${chapter}\n\n# After\n\n${words('three')}.`, reading * 0.85);
+        const [, a, b, after] = times(doc);
+        expect(after).toMatchObject(['after', expect.closeTo(reading * 0.85), expect.any(Number)]);
+        expect(b[1]).toBeCloseTo(Number(a[1]) + Number(a[2]));
+        const phrase = doc.captions!.phrases.find(({ text }) => text.startsWith('two'))!;
+        expect(phrase.startTime).toBeCloseTo(Number(b[1]));
+
+        const slides = buildPreviewDoc(style ? applyTransform(doc, style).doc : doc);
+        expect(resolveMediaSchedule(slides)).toMatchObject([
+          { absoluteStart: 0, absoluteEnd: expect.closeTo(reading * 0.85) },
+        ]);
+      },
+    );
+
+    it('plays over the heading alone when it is far too short for the rest', async () => {
+      const doc = await resolve(chapter, 4);
+      expect(times(doc)[0]).toEqual(['chapter', 0, 4]);
+      expect(resolveMediaSchedule(doc)).toMatchObject([{ absoluteStart: 0, absoluteEnd: 4 }]);
+    });
+  });
+
   it.each(['aac', 'flac', 'oga', 'opus'])('maps a .%s recording', async (extension) => {
     const doc = await resolveAudioMapping(
       markdownToDoc(parseMarkdown('# Narration\n\nWords.')),

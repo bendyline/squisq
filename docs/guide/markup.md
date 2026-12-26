@@ -37,6 +37,9 @@ Squiggly Square reads CommonMark plus GitHub's extensions.
 > Subscript and superscript are written with `<sub>` and `<sup>`. A single tilde (`H~2~O`) is
 > strikethrough in GitHub-flavored Markdown, not subscript.
 
+Markdown works between HTML tags such as `<details>` and `</details>` when a blank line follows the
+opening tags and another one comes before the closing tag.
+
 A dollar sign followed by a number stays a dollar sign, so `$5 and $10` is prose, not math.
 HTML that could run code or load other pages — scripts, styles, forms, and frames other than
 recognized video players — is removed when the document is shown.

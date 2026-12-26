@@ -160,10 +160,11 @@ export function useDrawingAdapter(editor: Editor, headingPos: number): DrawingAd
     const ep = edgeEndpoints(liveBoxes, edge.source, edge.target);
     if (!ep) return null;
     const reach = ENDPOINT_HIT_RADIUS / scale;
+    const { id: connectorId, routing } = edge;
     if (within(ep.start, point, reach))
-      return { connectorId: edge.id, end: 'from' as const, fixedShapeId: edge.target };
+      return { connectorId, end: 'from' as const, fixedShapeId: edge.target, routing };
     if (within(ep.end, point, reach))
-      return { connectorId: edge.id, end: 'to' as const, fixedShapeId: edge.source };
+      return { connectorId, end: 'to' as const, fixedShapeId: edge.source, routing };
     return null;
   }, []);
 

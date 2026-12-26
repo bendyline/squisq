@@ -24,6 +24,12 @@
  * unedited document therefore round-trips byte for byte, and an edit only
  * normalizes the lines around it.
  *
+ * Regions are as fine as the text allows: a table goes row by row and a list
+ * item by item. But an item belongs to its list by its marker and indentation:
+ * an edited item gets the bullet of its list back, and where the editor indents
+ * differently (two spaces for four) the list is one region, because items of
+ * both kinds would not be one list.
+ *
  * Splicing original and normalized text is only safe while both agree on
  * where code fences (and other literal blocks) open and close: an original
  * `~~~` closer after a normalized ```` ``` ```` opener would swallow the rest
@@ -40,6 +46,17 @@ interface Region {
   readonly sEnd: number;
   readonly nStart: number;
   readonly nEnd: number;
+  /** The list it is in. */
+  readonly list?: List;
+}
+
+/** A list's bullets in the original, by their indentation. */
+type Bullets = ReadonlyMap<string, string>;
+
+interface List {
+  readonly bullets: Bullets;
+  /** The editor indents or numbers its items differently. */
+  readonly moved: boolean;
 }
 
 export interface SourceBaseline {
@@ -53,6 +70,8 @@ export interface SourceBaseline {
   readonly regions: readonly Region[];
   /** Literal-block role of each original line (see `literalRoles`). */
   readonly originalRoles: readonly LiteralRole[];
+  /** The original lines that are rows of a table. */
+  readonly tableRows: ReadonlySet<number>;
   /** Line ending to give normalized lines spliced into a CRLF document. */
   readonly lineEnding: '\n' | '\r\n';
 }
@@ -64,7 +83,7 @@ export interface SourceBaseline {
  * with no confident partner stay unpaired. Returns `aToB[i]` = the paired
  * index in `b`, or -1.
  */
-function pairLines(a: readonly string[], b: readonly string[]): Int32Array {
+export function pairLines(a: readonly string[], b: readonly string[]): Int32Array {
   const aToB = new Int32Array(a.length).fill(-1);
   // Explicit work stack: recursion depth is unbounded on long documents.
   const work: Array<[number, number, number, number]> = [[0, a.length, 0, b.length]];
@@ -171,6 +190,148 @@ function blocksIn(
   return blocks;
 }
 
+/** Up to where a list item's text starts: quote marks, indentation, marker, space. */
+const ITEM_LEAD = /^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const DELIMITER_ROW = /^[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+/** The part of a line that places it: that of a list item, or its indentation. */
+function lead(line: string): string {
+  const item = RULE.test(line) ? null : ITEM_LEAD.exec(line);
+  return (item ?? /^[ \t>]*/.exec(line)!)[0];
+}
+
+function isItem(line: string): boolean {
+  return ITEM_LEAD.test(line) && !RULE.test(line);
+}
+
+/** `line` with the bullet its list has, where the editor wrote `-`. */
+function withBullet(line: string, bullets: Bullets | undefined): string {
+  if (!bullets || !isItem(line)) return line;
+  return line.replace(
+    /^([ \t]*)-/,
+    (dash, indent: string) => indent + (bullets.get(indent) ?? '-'),
+  );
+}
+
+function isTable(lines: readonly string[]): boolean {
+  return (
+    lines.length > 1 && DELIMITER_ROW.test(lines[1]!) && lines.every((line) => line.includes('|'))
+  );
+}
+
+/** The rows of a table block or the items of a list block that both sides place alike. */
+function unitsOf(
+  sLines: readonly string[],
+  nLines: readonly string[],
+  s: [number, number],
+  n: [number, number],
+): Array<[[number, number], [number, number]]> | null {
+  const table = isTable(sLines.slice(...s)) && isTable(nLines.slice(...n));
+  const split = (lines: readonly string[], [start, end]: [number, number]) => {
+    const starts = [start];
+    for (let i = start + 1; i < end; i++) if (table || isItem(lines[i]!)) starts.push(i);
+    return starts.map((from, k): [number, number] => [from, starts[k + 1] ?? end]);
+  };
+  const sUnits = split(sLines, s);
+  const nUnits = split(nLines, n);
+  if (sUnits.length < 2 || sUnits.length !== nUnits.length) return null;
+  const alike = sUnits.every(
+    (unit, k) =>
+      // Bullets outside a quote are looked at with their whole list, in `settleLists`.
+      lead(sLines[unit[0]]!).replace(/^([ \t]*)[*+]/, '$1-') === lead(nLines[nUnits[k]![0]]!) &&
+      blockText(sLines, unit) === blockText(nLines, nUnits[k]!),
+  );
+  return alike ? sUnits.map((unit, k) => [unit, nUnits[k]!]) : null;
+}
+
+/** Top-level lists, from their first line to their last. */
+function listsIn(lines: readonly string[], roles: readonly LiteralRole[]): Array<[number, number]> {
+  const lists: Array<[number, number]> = [];
+  let start = -1;
+  let end = -1;
+  lines.forEach((line, i) => {
+    if (line.trim() === '') return;
+    if (roles[i] === 'in' || roles[i] === 'close') {
+      if (start >= 0) end = i + 1;
+      return;
+    }
+    const item = roles[i] === 'out' && /^ {0,3}[^ \t>]/.test(line) && isItem(line);
+    const belongs =
+      start >= 0 &&
+      (item ||
+        /^[ \t]/.test(line) ||
+        // A line straight under an item's text goes on with it.
+        (end === i &&
+          roles[i] === 'out' &&
+          !/^(?:#{1,6}(?:[ \t]|$)|>|\|)/.test(line) &&
+          !RULE.test(line)));
+    if (!belongs) {
+      if (start >= 0) lists.push([start, end]);
+      start = item ? i : -1;
+    }
+    end = i + 1;
+  });
+  if (start >= 0) lists.push([start, end]);
+  return lists;
+}
+
+/**
+ * Notes each list on its regions, and makes one region of a list whose numbers
+ * or indentation the editor writes differently.
+ */
+function settleLists(
+  regions: readonly Region[],
+  s: { lines: readonly string[]; roles: readonly LiteralRole[] },
+  n: { lines: readonly string[] },
+): Region[] {
+  const leads = (lines: readonly string[], start: number, end: number, bullets?: Bullets) => {
+    const text = lines.slice(start, end).filter((line) => line.trim() !== '');
+    return text
+      .filter((line, k) => k === 0 || isItem(line))
+      .map((line) => lead(withBullet(line, bullets)))
+      .join('\n');
+  };
+  const joined: Region[] = [];
+  let next = 0;
+  for (const [start, end] of listsIn(s.lines, s.roles)) {
+    while (next < regions.length && regions[next]!.sEnd <= start) joined.push(regions[next++]!);
+    const first = next;
+    while (next < regions.length && regions[next]!.sStart < end) next++;
+    const parts = regions.slice(first, next);
+    const bullets = new Map<string, string>();
+    for (const line of s.lines.slice(start, end)) {
+      const [, indent, bullet] = (isItem(line) && /^([ \t]*)([-*+])/.exec(line)) || [];
+      if (bullet && !bullets.has(indent!)) bullets.set(indent!, bullet);
+    }
+    // Two bullets at one indentation are two lists, and compare as moved here.
+    const moved = parts.some(
+      (r) => leads(s.lines, r.sStart, r.sEnd) !== leads(n.lines, r.nStart, r.nEnd, bullets),
+    );
+    const list = { bullets, moved };
+    if (moved) {
+      const last = parts[parts.length - 1]!;
+      const { sStart, nStart } = parts[0]!;
+      joined.push({ sStart, sEnd: last.sEnd, nStart, nEnd: last.nEnd, list });
+    } else joined.push(...parts.map((region) => ({ ...region, list })));
+  }
+  return joined.concat(regions.slice(next));
+}
+
+/** `row` with its cells as wide, and on the same side, as those of `model`. */
+function alignRow(row: string, model: string): string {
+  const cells = row.split(/(?<!\\)\|/);
+  const wide = model.split(/(?<!\\)\|/);
+  if (cells.length !== wide.length) return row;
+  return cells
+    .map((cell, i) => {
+      const old = wide[i]!;
+      const toRight = /^[ ]{2,}\S.*$/.test(old) && !/[ ]{2}$/.test(old);
+      return toRight ? cell.padStart(old.length) : cell.padEnd(old.length);
+    })
+    .join('|');
+}
+
 /** A block's letters and digits: what normalization (markup, padding, escapes) leaves alone. */
 function blockText(lines: readonly string[], [start, end]: [number, number]): string {
   return lines
@@ -222,14 +383,14 @@ function refineGap(
     sAt = sTo;
     nAt = nTo;
   };
-  const pairs: Array<[[number, number], [number, number]]> = [];
-  for (let k = 0; k < head; k++) pairs.push([sBlocks[k]!, nBlocks[k]!]);
+  const pushBlock = (sBlock: [number, number], nBlock: [number, number]): void => {
+    push(sBlock[0], nBlock[0]); // separator before the block
+    const units = unitsOf(s.lines, n.lines, sBlock, nBlock) ?? [[sBlock, nBlock]];
+    for (const [sUnit, nUnit] of units) push(sUnit[1], nUnit[1]);
+  };
   const middleS = head < sBlocks.length - tail ? sBlocks[head]![0] : null;
   const middleN = head < nBlocks.length - tail ? nBlocks[head]![0] : null;
-  for (const [sBlock, nBlock] of pairs) {
-    push(sBlock[0], nBlock[0]); // separator before the block
-    push(sBlock[1], nBlock[1]); // the block
-  }
+  for (let k = 0; k < head; k++) pushBlock(sBlocks[k]!, nBlocks[k]!);
   if (middleS !== null || middleN !== null) {
     // Unpaired middle blocks (and the separators around them) stay together.
     const sTo = tail > 0 ? sBlocks[sBlocks.length - tail]![0] : sEnd;
@@ -237,10 +398,7 @@ function refineGap(
     push(sTo, nTo);
   }
   for (let k = tail; k > 0; k--) {
-    const sBlock = sBlocks[sBlocks.length - k]!;
-    const nBlock = nBlocks[nBlocks.length - k]!;
-    push(sBlock[0], nBlock[0]);
-    push(sBlock[1], nBlock[1]);
+    pushBlock(sBlocks[sBlocks.length - k]!, nBlocks[nBlocks.length - k]!);
   }
   push(sEnd, nEnd);
 }
@@ -254,10 +412,10 @@ export function createSourceBaseline(original: string, normalized: string): Sour
   const normalizedLines = normalized.split('\n');
   const originalRoles = literalRoles(originalLines);
   const sides = {
-    s: { lines: originalLines, roles: originalRoles },
-    n: { lines: normalizedLines, roles: literalRoles(normalizedLines) },
+    s: { lines: lineKeys(originalLines), roles: originalRoles },
+    n: { lines: lineKeys(normalizedLines), roles: literalRoles(normalizedLines) },
   };
-  const sToN = pairLines(lineKeys(originalLines), lineKeys(normalizedLines));
+  const sToN = pairLines(sides.s.lines, sides.n.lines);
 
   const regions: Region[] = [];
   let s = 0;
@@ -280,8 +438,13 @@ export function createSourceBaseline(original: string, normalized: string): Sour
     normalized,
     originalLines,
     normalizedLines,
-    regions,
+    regions: settleLists(regions, sides.s, sides.n),
     originalRoles,
+    tableRows: new Set(
+      blocksIn(sides.s.lines, originalRoles, 0, originalLines.length)
+        .filter((block) => isTable(sides.s.lines.slice(...block)))
+        .flatMap(([start, end]) => Array.from({ length: end - start }, (_, k) => start + k)),
+    ),
     lineEnding: detectLineEnding(original),
   };
 }
@@ -359,6 +522,11 @@ function literalRoles(lines: readonly string[]): LiteralRole[] {
  * preserved safely.
  */
 export function preserveSource(baseline: SourceBaseline, edited: string): string {
+  return splice(baseline, edited, new Set());
+}
+
+/** `preserveSource`, with the lists of `plain` as the editor writes them. */
+function splice(baseline: SourceBaseline, edited: string, plain: ReadonlySet<List>): string {
   // Nothing normalizes away, so there is nothing to preserve.
   if (baseline.original === baseline.normalized) return edited;
   // No edit relative to the load: the original, byte for byte.
@@ -379,7 +547,7 @@ export function preserveSource(baseline: SourceBaseline, edited: string): string
       clean[r] = false; // decided below, from its neighbours
       continue;
     }
-    let ok = true;
+    let ok = !region.list || !plain.has(region.list);
     const first = nToM[region.nStart]!;
     for (let k = region.nStart; k < region.nEnd && ok; k++) {
       ok = nToM[k] === first + (k - region.nStart) && first >= 0;
@@ -435,26 +603,62 @@ export function preserveSource(baseline: SourceBaseline, edited: string): string
   const lastOriginal = baseline.originalLines.length - 1;
   const editedRoles = literalRoles(editedLines);
   let cursor = 0;
-  const emitEdited = (end: number): void => {
-    for (; cursor < end; cursor++) {
-      out.push(editedLines[cursor]!);
+  /** For each edited line to come, the original row it changes, if it is one. */
+  let rows: Array<string | null> = [];
+  /** The lists that the edited lines to come can be in. */
+  let lists = new Set<List>();
+  const addList = ({ list }: Region): void => {
+    if (list && !plain.has(list)) lists.add(list);
+  };
+  /** Returns false when those lines go on with a list, and would not look like the rest of it. */
+  const emitEdited = (end: number): boolean => {
+    // Lines that were added or removed leave no telling which row is which.
+    const models = rows.length === end - cursor ? rows : [];
+    rows = [];
+    const bullets = new Map([...lists].flatMap((list) => [...list.bullets]));
+    const isAlike = [...lists].every(
+      (list) =>
+        !list.moved &&
+        [...list.bullets].every(([indent, bullet]) => bullets.get(indent) === bullet),
+    );
+    const isInList = (line: string) => isItem(line) || /^[ \t]+\S/.test(line);
+    if (!isAlike && editedLines.slice(cursor, end).some(isInList)) return false;
+    for (let k = 0; cursor < end; cursor++, k++) {
+      const line = editedLines[cursor]!;
+      const model = models[k];
+      if (typeof model === 'string') out.push(alignRow(line, model));
+      else out.push(editedRoles[cursor] === 'out' ? withBullet(line, bullets) : line);
       needsLineEnding.push(true);
       sourceRole.push(editedRoles[cursor]!);
     }
+    return true;
   };
+  const withoutLists = () => splice(baseline, edited, new Set([...plain, ...lists]));
   for (let r = 0; r < regions.length; r++) {
-    if (!clean[r]) continue;
     const region = regions[r]!;
+    const isText = !isBlank(baseline.originalLines, region.sStart, region.sEnd);
+    // A moved list that was edited is one region, so all of it is in the edited lines.
+    if (isText && (clean[r] || !region.list?.moved)) addList(region);
+    if (!clean[r]) {
+      const isRow = region.sEnd - region.sStart === 1 && baseline.tableRows.has(region.sStart);
+      const model = isRow ? baseline.originalLines[region.sStart]!.replace(/\r$/, '') : null;
+      for (let k = region.nStart; k < region.nEnd; k++) rows.push(model);
+      continue;
+    }
     if (mStart[r]! < cursor) return edited; // out of order: never splice
-    emitEdited(mStart[r]!);
+    if (!emitEdited(mStart[r]!)) return withoutLists();
     for (let k = region.sStart; k < region.sEnd; k++) {
       out.push(baseline.originalLines[k]!);
       needsLineEnding.push(k === lastOriginal);
       sourceRole.push(baseline.originalRoles[k]!);
     }
     cursor = mEnd[r]!;
+    if (isText) {
+      lists = new Set();
+      addList(region);
+    }
   }
-  emitEdited(editedLines.length);
+  if (!emitEdited(editedLines.length)) return withoutLists();
 
   // Every line must keep the literal-block role it had in the text it came
   // from; a spliced opener/closer mismatch would swallow or expose code.

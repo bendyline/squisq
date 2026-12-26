@@ -61,6 +61,30 @@ async function containerWith(sidecar: NarrationTimingJsonV3, path = 'audio/take.
 }
 
 describe('applyNarrationTiming', () => {
+  it('times two sections with the same {#id} by their own words', async () => {
+    const doc = makeDoc(
+      MD.replace('# Intro', '# Intro {#part}').replace('# Middle', '# Middle {#part}'),
+    );
+    const sidecar = makeSidecar(doc);
+    // Also from a take recorded when both sections had the same id.
+    const older = {
+      ...sidecar,
+      blocks: sidecar.blocks.map((b, i) => (i === 1 ? { ...b, blockId: 'part' } : b)),
+    };
+    for (const timing of [sidecar, older]) {
+      const result = await applyNarrationTiming(doc, await containerWith(timing));
+      const times = flattenRenderableBlocks(result.doc.blocks).map((b) => [
+        b.startTime,
+        b.duration,
+      ]);
+      expect(times).toEqual([
+        [0, 10],
+        [10, 12],
+        [22, 8],
+      ]);
+    }
+  });
+
   it('re-times blocks from v3 sidecar ranges and owns doc.duration', async () => {
     const doc = makeDoc();
     const container = await containerWith(makeSidecar(doc));

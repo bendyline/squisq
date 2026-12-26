@@ -40,7 +40,12 @@ import type {
   Transition,
   TreeLayerItem,
 } from '@bendyline/squisq/schemas';
-import { ALERT_COLORS_LIGHT, alertAccents, VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
+import {
+  ALERT_COLORS_LIGHT,
+  alertAccents,
+  contrastRatio,
+  VIEWPORT_PRESETS,
+} from '@bendyline/squisq/schemas';
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import {
   buildPreviewDoc,
@@ -121,6 +126,7 @@ import {
   officeTypeface,
   parseCssColor,
   solidColorXml,
+  textLinkXml,
   type LinkTarget,
 } from './drawingXml.js';
 import { planDeckBackdrops, type SlidePlan } from './backdrop.js';
@@ -133,6 +139,7 @@ import {
 } from './pathGeometry.js';
 import { buildLayerTextShape } from './layerText.js';
 import { bodyBlocksXml, hasBodyBlocks } from './bodyBlocks.js';
+import { bodyTextHeight, bodyTextScale, spaceBefore } from './bodyFit.js';
 import { tableLayerXml } from './tables.js';
 import {
   buildDeckLayoutXml,
@@ -335,7 +342,13 @@ export async function markdownDocToPptx(
       definitions,
     ),
   );
-  return buildPptxPackage(slideXmls, slideContexts, options, undefined, slideNotes);
+  return buildPptxPackage(
+    slideXmls,
+    slideContexts,
+    options,
+    semanticDeckStructure(style),
+    slideNotes,
+  );
 }
 
 /**
@@ -616,6 +629,8 @@ interface SlideStyle {
   text: string;
   titleColor: string;
   mutedColor: string;
+  /** Links in the body, legible on `background`. */
+  linkColor: string;
   titleFont: string;
   bodyFont: string;
   /** Body text size in hundredths of a point. */
@@ -638,6 +653,7 @@ function resolveSlideStyle(
       text: '333333',
       titleColor: '333333',
       mutedColor: '666666',
+      linkColor: HYPERLINK_COLOR,
       titleFont: options.defaultFont ?? DEFAULT_TITLE_FONT,
       bodyFont: options.defaultFont ?? DEFAULT_FONT,
       bodySize: bodySizeOf(options),
@@ -674,6 +690,9 @@ function resolveExportTheme(
     : theme;
 }
 
+/** The contrast with its background that text needs to be read. */
+const LEGIBLE_CONTRAST = 4.5;
+
 function slideStyleFromTheme(theme: Theme, options: PptxExportOptions): SlideStyle {
   const c = theme.colors;
 
@@ -682,9 +701,16 @@ function slideStyleFromTheme(theme: Theme, options: PptxExportOptions): SlideSty
   // and a programmatic Doc's `customThemes` skip validation entirely — so
   // an arbitrary string can reach here. Unparseable colors fall back to the
   // same neutral defaults the unthemed branch above uses.
+  const background = toOoxmlHex(c.background, 'FFFFFF');
+  const text = toOoxmlHex(c.text, '333333');
+  // The usual blue, unless the slide is too dark for it.
+  const linkColor = [HYPERLINK_COLOR, c.highlight, c.primary]
+    .map((color) => toOoxmlHex(color, text))
+    .find((color) => contrastRatio(`#${color}`, `#${background}`) >= LEGIBLE_CONTRAST);
   return {
-    background: toOoxmlHex(c.background, 'FFFFFF'),
-    text: toOoxmlHex(c.text, '333333'),
+    background,
+    text,
+    linkColor: linkColor ?? text,
     titleColor: toOoxmlHex(c.highlight || c.secondary || c.text, '333333'),
     mutedColor: toOoxmlHex(c.textMuted || c.text, '666666'),
     titleFont: officeTypeface(theme.typography?.titleFont, DEFAULT_TITLE_FONT),
@@ -911,9 +937,20 @@ function buildSlideXml(slide: SlideData, ctx: SlideContext): string {
   // Convert body blocks and collect any image-only paragraphs
   const bodyParas = convertBodyBlocks(slide.bodyNodes, ctx);
   const pictures = ctx.embeddedImages;
-  // Text over pictures: the text in the top half of the body, the pictures below.
+  // Text over pictures: the text in the top half of the body, the pictures
+  // below. Long text takes some of their room.
+  const bodyFont = { typeface: ctx.style.bodyFont, size: ctx.style.bodySize };
   const textHeight =
-    pictures.length === 0 ? BODY_HEIGHT : bodyParas ? Math.round(BODY_HEIGHT * 0.45) : 0;
+    pictures.length === 0
+      ? BODY_HEIGHT
+      : bodyParas
+        ? Math.round(
+            Math.min(
+              Math.max(bodyTextHeight(bodyParas, BODY_WIDTH, bodyFont), BODY_HEIGHT * 0.45),
+              BODY_HEIGHT * 0.65,
+            ),
+          )
+        : 0;
   if (textHeight > 0) {
     shapes.push(
       buildBodyShapeCustom(
@@ -1474,7 +1511,7 @@ function titleRunHandlers(ctx: SlideContext, linkId?: string): InlineRunHandlers
 
 /** The click hyperlink of a run, the last of the `a:rPr` children written here. */
 function linkClickXml(linkId: string | undefined): string {
-  return linkId ? `<a:hlinkClick r:id="${linkId}"/>` : '';
+  return textLinkXml(linkId ? { relId: linkId } : undefined);
 }
 
 function makeTitleRun(
@@ -1516,14 +1553,28 @@ function makeTitleIconRun(
 }
 
 function buildBodyShapeCustom(bodyContent: string, height: number, style: SlideStyle): string {
+  const scale = bodyTextScale(
+    bodyContent,
+    { width: BODY_WIDTH, height },
+    { typeface: style.bodyFont, size: style.bodySize },
+  );
   // The body's own text style, for each list level.
   const fill = style.hasTheme ? `<a:solidFill><a:srgbClr val="${style.text}"/></a:solidFill>` : '';
   const defRPr =
     `<a:defRPr sz="${style.bodySize}">${fill}` +
     `<a:latin typeface="${escapeXml(style.bodyFont)}"/></a:defRPr>`;
+  // PowerPoint shrinks the type of a text box, but not the space between its paragraphs.
+  const spacing = (level: number) =>
+    scale < 1
+      ? `<a:spcBef><a:spcPts val="${Math.round(spaceBefore(level) * scale)}"/></a:spcBef>`
+      : '';
   const levels = [1, 2, 3, 4, 5, 6, 7, 8, 9]
-    .map((level) => `<a:lvl${level}pPr>${defRPr}</a:lvl${level}pPr>`)
+    .map((level) => `<a:lvl${level}pPr>${spacing(level)}${defRPr}</a:lvl${level}pPr>`)
     .join('');
+  const bodyPr =
+    scale < 1
+      ? `<a:bodyPr><a:normAutofit fontScale="${Math.round(scale * 100_000)}"/></a:bodyPr>`
+      : '<a:bodyPr/>';
 
   return (
     `<p:sp>` +
@@ -1537,7 +1588,7 @@ function buildBodyShapeCustom(bodyContent: string, height: number, style: SlideS
     `<a:ext cx="${BODY_WIDTH}" cy="${height}"/></a:xfrm>` +
     `</p:spPr>` +
     `<p:txBody>` +
-    `<a:bodyPr/>` +
+    bodyPr +
     `<a:lstStyle>${levels}</a:lstStyle>` +
     bodyContent +
     `</p:txBody>` +
@@ -1852,7 +1903,7 @@ function makeRun(
   // group must precede `a:latin`; PowerPoint is lenient, strict validators are
   // not.
   const fill = linkId
-    ? HYPERLINK_COLOR
+    ? style.linkColor
     : format.code
       ? style.codeColor
       : (format.color ?? (style.hasTheme ? style.text : undefined));
@@ -1884,7 +1935,9 @@ function makeIconRun(
   ctx.iconFamilies.add(node.family);
   const attrs = [`lang="en-US"`, `dirty="0"`];
   if (format.strike) attrs.push(`strike="sngStrike"`);
-  const color = format.color ?? (ctx.style.hasTheme ? ctx.style.text : undefined);
+  const color = linkId
+    ? ctx.style.linkColor
+    : (format.color ?? (ctx.style.hasTheme ? ctx.style.text : undefined));
   const fill = color ? `<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>` : '';
   return (
     `<a:r><a:rPr ${attrs.join(' ')}>` +
@@ -1935,17 +1988,17 @@ interface DeckStructure {
 }
 
 /** The semantic path's structure: one Title and Content layout, Office's theme. */
-const SEMANTIC_DECK_STRUCTURE: DeckStructure = {
+const semanticDeckStructure = ({ linkColor }: SlideStyle): DeckStructure => ({
   layoutXmls: [buildSlideLayoutXml()],
   masterXml: ([layoutRelId]) => buildSlideMasterXml(layoutRelId!),
-  themeXml: buildThemeXml(),
-};
+  themeXml: buildThemeXml(linkColor),
+});
 
 async function buildPptxPackage(
   slideXmls: string[],
   slideContexts: SlideContext[],
   options: PptxExportOptions,
-  structure: DeckStructure = SEMANTIC_DECK_STRUCTURE,
+  structure: DeckStructure,
   /** Speaker-note lines per slide, by index; a deck with none writes no notes parts. */
   slideNotes: ReadonlyArray<readonly string[] | undefined> = [],
 ): Promise<ArrayBuffer> {

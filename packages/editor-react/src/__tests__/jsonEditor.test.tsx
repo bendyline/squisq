@@ -245,6 +245,32 @@ describe('JsonEditor', () => {
     expect(onChange).toHaveBeenLastCalledWith({ at: '2024-05-01T10:05:00Z' });
   });
 
+  it.each<[string, SquisqAnnotatedSchema, unknown]>([
+    [
+      'several kinds of object',
+      {
+        oneOf: [
+          { type: 'object', properties: { kind: { const: 'note' }, text: { type: 'string' } } },
+          { type: 'object', properties: { kind: { const: 'link' }, url: { type: 'string' } } },
+        ],
+      },
+      { kind: 'note', text: '' },
+    ],
+    ['choices without a type', { enum: ['small', 'large'] }, 'small'],
+    ['fields without a type', { properties: { name: { type: 'string' } } }, { name: '' }],
+    ['anything', {}, ''],
+  ])('card-stack: + Add gives a list of %s a first value', (_name, items, expected) => {
+    const onChange = vi.fn();
+    const schema: SquisqAnnotatedSchema = {
+      type: 'array',
+      items,
+      squisq: { control: 'card-stack' },
+    };
+    render(<Controlled schema={schema} initial={[] as unknown[]} onValueChange={onChange} />);
+    fireEvent.click(screen.getByText('+ Add'));
+    expect(onChange).toHaveBeenLastCalledWith([expected]);
+  });
+
   it('card-stack: a $ref item gets its defaults and its title', () => {
     const schema: SquisqAnnotatedSchema = {
       type: 'object',

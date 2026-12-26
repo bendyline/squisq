@@ -61,6 +61,26 @@ describe('setBlockDurationInSource', () => {
     expect(durationOf(next, 0)).toBe(9);
   });
 
+  it.each([
+    ['a title', 'Title\n=====\n\nBody.\n', 'Title {[duration=9]}\n=====\n\nBody.\n'],
+    ['a section', 'Part {#p}\n---\n\nBody.\n', 'Part {#p} {[duration=9]}\n---\n\nBody.\n'],
+    [
+      'Windows lines',
+      ' A\r\n long title\r\n===\r\n',
+      ' A\r\n long title {[duration=9]}\r\n===\r\n',
+    ],
+  ])('writes and clears the duration of an underlined heading: %s', (_name, source, expected) => {
+    const next = setBlockDurationInSource(source, 1, 9)!;
+    expect(next).toBe(expected);
+    expect(durationOf(next, 0)).toBe(9);
+    expect(setBlockDurationInSource(next, 1, null)).toBe(source);
+  });
+
+  it('keeps an underlined heading whole when its tag had a line of its own', () => {
+    const source = 'Title\n{[duration=5]}\n===\n\nBody.\n';
+    expect(setBlockDurationInSource(source, 1, null)).toBe('Title\n===\n\nBody.\n');
+  });
+
   it('clears explicit duration to restore automatic timing', () => {
     const src = '# Intro {#intro duration=5} {[title duration=9 color=blue]}\n\nBody.\n';
     const next = setBlockDurationInSource(src, 1, null)!;
@@ -120,6 +140,13 @@ describe('other block properties in timeline source', () => {
     });
     expect(next).toBe('# Intro {[transition=fade transitionDuration=0.7]}\n');
   });
+});
+
+it('sets the start time and the transition of an underlined heading', () => {
+  expect(setBlockStartTimeInSource('Title\n===\n', 1, 4)).toBe('Title {[startTime=4]}\n===\n');
+  expect(
+    setBlockTransitionInSource('Title\n===\n', 1, { type: 'fade', direction: '', duration: '' }),
+  ).toBe('Title {[transition=fade]}\n===\n');
 });
 
 describe('setMediaClipInSource', () => {

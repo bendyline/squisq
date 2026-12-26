@@ -16,7 +16,9 @@ grid-react/             # @bendyline/squisq-grid-react
                         #   ends at the first row not loaded and never writes blanks for it, AND
                         #   block paste — anchored at selection, one undo step, locked/
                         #   uncoercible cells skipped), inline cell editor with kind
-                        #   coercion, per-cell locks, dirty/save bar, staleView refresh
+                        #   coercion, per-cell locks, dirty/save bar, staleView refresh;
+                        #   `onOutsideEdits` shows edits made by another grid over the
+                        #   same cells and journal
     store/              # In-house columnar store: columns.ts (typed arrays + dictionary-
                         #   encoded strings), kernel.ts (zero-import worker kernel shipped
                         #   via Function.prototype.toString → Blob URL; NEVER enable tsup

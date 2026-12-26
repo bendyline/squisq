@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { markdownToDoc, resolveTemplateName } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
-import {
-  findBlockSliceAtLineInDoc,
-  findBlockSliceByHeadingIndex,
-  recommendTemplatesForSlice,
-} from '../blockSlice';
+import { findBlockSliceAtLineInDoc, recommendTemplatesForSlice } from '../blockSlice';
 import { TEMPLATE_NAMES } from '../TemplatePicker';
 
 const DOC = `# Guide
@@ -31,7 +27,6 @@ describe('block slices', () => {
     const slice = findBlockSliceAtLineInDoc(doc, 5);
     expect(slice?.heading).toBe('The water cycle');
     expect(slice?.contents.map((node) => node.type)).toEqual(['list']);
-    expect(findBlockSliceByHeadingIndex(DOC, 1)).toEqual(slice);
     expect(findBlockSliceAtLineInDoc(doc, 3)).toBeNull();
   });
 
@@ -40,9 +35,12 @@ describe('block slices', () => {
   it('suggest what core picks for the same section', () => {
     const picked = markdownToDoc(parseMarkdown(DOC)).blocks[0]?.children?.[0];
     expect(resolveTemplateName(picked?.template ?? '')).toBe('cycle');
-    const suggest = (index: number) =>
-      recommendTemplatesForSlice(findBlockSliceByHeadingIndex(DOC, index)!, TEMPLATE_NAMES);
-    expect(suggest(1)).toContain('cycle');
-    expect(suggest(2)).not.toContain('cycle');
+    const suggest = (line: number) =>
+      recommendTemplatesForSlice(
+        findBlockSliceAtLineInDoc(parseMarkdown(DOC), line)!,
+        TEMPLATE_NAMES,
+      );
+    expect(suggest(5)).toContain('cycle');
+    expect(suggest(11)).not.toContain('cycle');
   });
 });

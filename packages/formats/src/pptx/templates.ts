@@ -148,9 +148,9 @@ export function buildSlideLayoutXml(): string {
 }
 
 /**
- * Build a minimal DrawingML theme (theme1.xml).
+ * Build a minimal DrawingML theme (theme1.xml), whose links are in `linkColor`.
  */
-export function buildThemeXml(): string {
+export function buildThemeXml(linkColor: string): string {
   return (
     xmlDeclaration() +
     `<a:theme xmlns:a="${NS_DRAWINGML}" name="Office Theme">` +
@@ -167,7 +167,7 @@ export function buildThemeXml(): string {
     `<a:accent4><a:srgbClr val="FFC000"/></a:accent4>` +
     `<a:accent5><a:srgbClr val="5B9BD5"/></a:accent5>` +
     `<a:accent6><a:srgbClr val="70AD47"/></a:accent6>` +
-    `<a:hlink><a:srgbClr val="0563C1"/></a:hlink>` +
+    `<a:hlink><a:srgbClr val="${linkColor}"/></a:hlink>` +
     `<a:folHlink><a:srgbClr val="954F72"/></a:folHlink>` +
     `</a:clrScheme>` +
     // Font scheme

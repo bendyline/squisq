@@ -25,7 +25,9 @@ import type { FenceRendererMap } from '@bendyline/squisq/fence';
 import { mayBeAnimatedImage } from '@bendyline/squisq/imageEdit';
 import {
   DEFAULT_MARKDOWN_SAFETY_LIMITS,
+  enclosedMarkdown,
   findBlockVideoEmbed,
+  nestHtmlBlocks,
   parseHtmlToNodes,
   sanitizeHtmlNodes,
   mediaKindForUrl,
@@ -860,7 +862,9 @@ function renderBlocks(
   keyPrefix: string,
   ctx: RenderCtx,
 ): React.ReactNode[] {
-  return nodes.map((node, i) => renderBlock(node, `${keyPrefix}b${i}`, ctx));
+  // Without its HTML elements, the Markdown inside them stands on its own.
+  const blocks = ctx.htmlPolicy === 'strip' ? nodes : nestHtmlBlocks(nodes);
+  return blocks.map((node, i) => renderBlock(node, `${keyPrefix}b${i}`, ctx));
 }
 
 // ── Image with MediaProvider resolution ───────────────────────────
@@ -1171,8 +1175,12 @@ function renderHtmlNodes(nodes: HtmlNode[], keyPrefix: string, ctx: RenderCtx): 
     switch (node.type) {
       case 'htmlElement':
         return renderHtmlElement(node, key, ctx);
-      case 'htmlText':
-        return <Fragment key={key}>{node.value}</Fragment>;
+      case 'htmlText': {
+        const blocks = enclosedMarkdown(node);
+        return (
+          <Fragment key={key}>{blocks ? renderBlocks(blocks, key, ctx) : node.value}</Fragment>
+        );
+      }
       case 'htmlComment':
         // Comments don't render in React; ignore.
         return null;

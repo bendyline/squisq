@@ -20,13 +20,16 @@ import {
   labelLayerIdForCard,
   diagramLayerFollows,
   DiagramEdges,
+  SelectTool,
+  createConnectTool,
+  type ConnectionAnchors,
   type SceneCommand,
 } from '../scene';
 import type { SceneTextEditConfig } from '../scene/text/sceneTextConfig';
 import type { SceneTextChannel } from '../scene/text/sceneTextChannel';
 import { markdownToTiptap } from '../tiptapBridge';
 import type { DiagramNode, DiagramEdge } from './types';
-import { DIAGRAM_VIEWPORT, DIAGRAM_TOOLS } from './diagramConstants';
+import { DIAGRAM_VIEWPORT } from './diagramConstants';
 
 export type DiagramCommand =
   | { kind: 'moveNode'; nodeId: string; x: number; y: number }
@@ -71,6 +74,11 @@ interface DiagramCanvasProps {
   selectionEpoch?: number;
   /** Per-editor toolbar bridge for detached scene roots. */
   textChannel?: SceneTextChannel;
+  /**
+   * Where a new connection between two nodes will be attached, so that the line
+   * shown while drawing it is the one the edit leaves. The nearest ports without it.
+   */
+  connectionAnchors?: (source: string, target: string) => ConnectionAnchors | undefined;
 }
 
 /** The diagram edit a scene command asks for, or null when it asks for none. */
@@ -148,6 +156,7 @@ export function DiagramCanvas({
   onSelectionChange,
   selectionEpoch,
   textChannel,
+  connectionAnchors,
 }: DiagramCanvasProps) {
   const scene = useMemo(
     () => buildDiagramScene(incomingNodes, incomingEdges),
@@ -159,6 +168,16 @@ export function DiagramCanvas({
   const [internalToolId, setInternalToolId] = useState<string>('select');
   const activeToolId = controlledToolId ?? internalToolId;
   const setActiveToolId = onActiveToolIdChange ?? setInternalToolId;
+
+  const connectionAnchorsRef = useRef(connectionAnchors);
+  connectionAnchorsRef.current = connectionAnchors;
+  const tools = useMemo(
+    () => [
+      SelectTool,
+      createConnectTool({ anchorsFor: (...ends) => connectionAnchorsRef.current?.(...ends) }),
+    ],
+    [],
+  );
 
   // Translate generic SceneCommand → diagram-specific DiagramCommand,
   // then hand off to the host, which writes it into the fence.
@@ -227,7 +246,7 @@ export function DiagramCanvas({
       <Scene
         viewport={DIAGRAM_VIEWPORT}
         layers={scene.layers}
-        tools={DIAGRAM_TOOLS}
+        tools={tools}
         activeToolId={activeToolId}
         onActiveToolIdChange={setActiveToolId}
         onSelectionChange={onSelectionChange}

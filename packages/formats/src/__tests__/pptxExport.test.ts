@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import type { MarkdownBlockNode, MarkdownDocument } from '@bendyline/squisq/markdown';
 import type { Doc, Layer, Transition } from '@bendyline/squisq/schemas';
-import { THEMES, TRANSITION_TYPES, VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
+import {
+  contrastRatio,
+  THEMES,
+  TRANSITION_TYPES,
+  VIEWPORT_PRESETS,
+} from '@bendyline/squisq/schemas';
 import { extractPlainText, parseMarkdown } from '@bendyline/squisq/markdown';
 import {
   buildPreviewDoc,
@@ -232,6 +237,28 @@ describe('markdownDocToPptx slides', () => {
         expect(apart, `${one.name} overlaps ${other.name}`).toBe(true);
       }
     });
+  });
+
+  it('gives long text more room above a picture, and shrinks what still does not fit', async () => {
+    const images = new Map([['p.png', pngOfSize(1600, 900).buffer]]);
+    const deck = (body: string) => slideXml(`# A\n\n${body}\n\n![p](p.png)`, { images });
+    const sentence = 'Every quarter the team writes down what it learned and what comes next. ';
+    const scaleOf = (xml: string) => Number(/fontScale="(\d+)"/.exec(xml)?.[1] ?? 100000);
+
+    const short = await deck(sentence);
+    const long = await deck(sentence.repeat(10));
+    const longer = await deck(sentence.repeat(30));
+    const heights = [short, long, longer].map((xml) => boxes(xml)[1]!.height);
+    expect(heights[1]).toBeGreaterThan(heights[0]!);
+    expect(heights[2]).toBeGreaterThanOrEqual(heights[1]!);
+    expect(scaleOf(short)).toBe(100000);
+    expect(scaleOf(long)).toBe(100000);
+    expect(scaleOf(longer)).toBeLessThan(80000);
+    for (const xml of [short, long, longer]) {
+      const [, text, picture] = boxes(xml);
+      expect(text!.y + text!.height).toBeLessThan(picture!.y);
+      expect(picture!.height).toBeGreaterThan(SLIDE_WIDTH / 12);
+    }
   });
 
   it('raises and lowers letters in a title as in the body', async () => {
@@ -464,6 +491,38 @@ describe('markdownDocToPptx lists and links', () => {
     const picture = slide.getElementsByTagNameNS(NS_PML, 'pic')[0]!;
     expect(linkOf(picture)).toBe('https://example.com/picture');
   });
+
+  it.each([undefined, ...Object.keys(THEMES)])(
+    'gives links a legible color (theme %s)',
+    async (themeId) => {
+      const pkg = await openPackage(
+        await markdownDocToPptx(
+          parseMarkdown('# A [title](https://a.test)\n\nA [link](https://b.test)'),
+          {
+            themeId,
+          },
+        ),
+      );
+      const slide = (await getPartXml(pkg, 'ppt/slides/slide1.xml'))!;
+      const colorIn = (element: Element | undefined) =>
+        element?.getElementsByTagNameNS(NS_DRAWINGML, 'srgbClr')[0]?.getAttribute('val');
+      const background = colorIn(slide.getElementsByTagNameNS(NS_PML, 'bg')[0]) ?? 'FFFFFF';
+      const clicks = [...slide.getElementsByTagNameNS(NS_DRAWINGML, 'hlinkClick')];
+      expect(clicks).toHaveLength(2);
+      // PowerPoint would paint every link in the theme's own link color without this.
+      for (const click of clicks) {
+        expect(click.getElementsByTagNameNS('*', 'hlinkClr')[0]?.getAttribute('val')).toBe('tx');
+      }
+      const theme = (await getPartXml(pkg, 'ppt/theme/theme1.xml'))!;
+      const linkColors = [
+        colorIn(clicks[1]!.parentNode as Element),
+        colorIn(theme.getElementsByTagNameNS(NS_DRAWINGML, 'hlink')[0]),
+      ];
+      for (const color of linkColors) {
+        expect(contrastRatio(`#${color}`, `#${background}`)).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
 
   it('gives a reference-style link its target', async () => {
     const markdown = 'See [the guide][g].\n\n[g]: https://example.com/guide';

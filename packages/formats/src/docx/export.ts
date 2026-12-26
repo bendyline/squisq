@@ -759,8 +759,12 @@ const SPACER =
   `<w:p><w:pPr><w:spacing w:after="0" w:line="${PARAGRAPH_SPACING_AFTER_TWIPS}" ` +
   `w:lineRule="exact"/></w:pPr></w:p>`;
 
+/** The deepest level a Word numbering definition has; items below it keep their own indent. */
+const DEEPEST_LIST_LEVEL = 8;
+
 function convertList(node: MarkdownList, ctx: ExportContext, depth: number): string {
-  const numId = ctx.allocNumbering(node.ordered ?? false, node.start ?? 1, depth);
+  const level = Math.min(depth, DEEPEST_LIST_LEVEL);
+  const numId = ctx.allocNumbering(node.ordered ?? false, node.start ?? 1, level);
   const parts: string[] = [];
   for (const item of node.children) {
     parts.push(convertListItem(item, ctx, numId, depth));
@@ -779,6 +783,7 @@ function convertListItem(
   // off for its paragraph, the list's indent kept, a ballot box leading.
   const task = typeof item.checked === 'boolean';
   const left = 720 * (depth + 1);
+  const hanging = `<w:ind w:left="${left}" w:hanging="360"/>`;
   let first = true;
   for (const child of item.children) {
     if (child.type === 'paragraph') {
@@ -787,9 +792,10 @@ function convertListItem(
       const numbering = !first
         ? `<w:ind w:left="${left}"/>`
         : task
-          ? `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>` +
-            `<w:ind w:left="${left}" w:hanging="360"/>`
-          : `<w:numPr><w:ilvl w:val="${depth}"/><w:numId w:val="${numId}"/></w:numPr>`;
+          ? `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>` + hanging
+          : `<w:numPr><w:ilvl w:val="${Math.min(depth, DEEPEST_LIST_LEVEL)}"/>` +
+            `<w:numId w:val="${numId}"/></w:numPr>` +
+            (depth > DEEPEST_LIST_LEVEL ? hanging : '');
       const box =
         task && first
           ? `<w:r><w:rPr><w:rFonts w:ascii="Segoe UI Symbol" w:hAnsi="Segoe UI Symbol" ` +
@@ -1702,7 +1708,7 @@ function buildNumberingXml(ctx: ExportContext): string {
     const startOf = (lvl: number) => (lvl === def.level ? def.start : 1);
     const levels: string[] = [];
 
-    for (let lvl = 0; lvl < 9; lvl++) {
+    for (let lvl = 0; lvl <= DEEPEST_LIST_LEVEL; lvl++) {
       if (def.ordered) {
         levels.push(
           `<w:lvl w:ilvl="${lvl}">` +

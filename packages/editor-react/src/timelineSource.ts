@@ -32,7 +32,7 @@ import {
   serializeMediaEdits,
 } from '@bendyline/squisq/mediaEdit';
 import { mediaElementSrc, standaloneMediaLink } from './embeddedMedia';
-import { splitHeadingLine } from './headingTemplateLine';
+import { editSourceHeading, splitHeadingLine } from './headingTemplateLine';
 import { setHeadingLineTransition, type TransitionFields } from './headingTransition';
 
 /** Format a seconds value compactly: integers bare, else up to 2 decimals. */
@@ -82,8 +82,8 @@ function setParamToken(tokens: readonly string[], key: string, value: string | n
  * folded into an existing `{[template …]}` annotation. Preserves any `{#id}`,
  * classes, and other Pandoc params, and migrates a legacy Pandoc
  * `{duration=…}` to the squiggly form (dropping the stale Pandoc key so the
- * two can't disagree). Returns the new full source, or null when the line
- * isn't an ATX heading.
+ * two can't disagree). Returns the new full source, or null when no heading
+ * starts on that line.
  */
 export function setBlockDurationInSource(
   source: string,
@@ -109,7 +109,7 @@ function setBlockTimeInSource(
   seconds: number | null,
 ): string | null {
   const value = seconds == null ? null : formatSeconds(seconds);
-  return editLine(source, line, (text) => setHeadingLineParam(text, key, value));
+  return editSourceHeading(source, line, (heading) => setHeadingLineParam(heading, key, value));
 }
 
 const EMPTY_HEADING_RE = /^ {0,3}#{1,6}[ \t]*$/;
@@ -158,8 +158,8 @@ export function setBlockTransitionInSource(
   line: number,
   transition: TransitionFields,
 ): string | null {
-  return editLine(source, line, (text) =>
-    splitHeadingLine(text) ? setHeadingLineTransition(text, transition) : null,
+  return editSourceHeading(source, line, (heading) =>
+    splitHeadingLine(heading) ? setHeadingLineTransition(heading, transition) : null,
   );
 }
 

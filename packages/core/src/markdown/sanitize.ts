@@ -143,7 +143,9 @@ const SAFE_TRACK_KINDS = new Set(['subtitles', 'captions', 'descriptions', 'chap
  * Sanitize a URL for a rendered link or media attribute.
  *
  * Relative URLs are allowed. Absolute URLs are restricted to schemes that
- * cannot execute script in a document context. Media URLs additionally allow
+ * cannot execute script in a document context, and the network path of a
+ * Windows share (`\\server\share`) is refused: opening one can send the
+ * reader's Windows sign-in to that server. Media URLs additionally allow
  * `blob:` and image/audio/video `data:` URLs because Squisq uses both for
  * browser-local media previews and self-contained exports.
  */
@@ -158,6 +160,7 @@ export function sanitizeUrl(
   if (!trimmed) return null;
 
   const compact = stripUrlSchemeNoise(trimmed);
+  if (/^(?:\\[\\/]|\/\\)/.test(compact)) return null;
   const colon = compact.indexOf(':');
   const firstPathChar = firstIndexOfAny(compact, ['/', '?', '#']);
   const hasScheme = colon >= 0 && (firstPathChar < 0 || colon < firstPathChar);

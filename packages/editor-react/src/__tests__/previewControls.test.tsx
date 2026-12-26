@@ -20,6 +20,7 @@ import {
   PreviewModeSwitch,
   PreviewSettingsProvider,
   PreviewToolbarControls,
+  ThemeDesignerDock,
   usePreviewSettings,
 } from '../PreviewControls';
 import { Toolbar } from '../Toolbar';
@@ -1347,6 +1348,25 @@ describe('custom-theme writes merge onto the live source', () => {
       </EditorProvider>
     );
   }
+
+  it('opens the designer in its dock and closes it again', async () => {
+    const theme = compileTheme({ id: 'mine', name: 'Mine', seedColors: { primary: '#445566' } });
+    render(
+      <EditorProvider initialMarkdown="# Hello">
+        <CustomThemeProvider docThemes={[]} onDocThemesChange={() => {}}>
+          <PreviewSettingsProvider doc={null}>
+            <SaveProbe theme={theme} />
+            <ThemeDesignerDock />
+          </PreviewSettingsProvider>
+        </CustomThemeProvider>
+      </EditorProvider>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open designer' }));
+    const designer = await screen.findByRole('dialog', { name: 'Design custom theme' });
+    fireEvent.click(within(designer).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 
   it('preserves other custom themes and templates when the parsed doc is null/stale', async () => {
     const fresh = compileTheme({ id: 'fresh', name: 'Fresh', seedColors: { primary: '#445566' } });

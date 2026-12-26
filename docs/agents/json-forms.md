@@ -23,6 +23,7 @@ Squisq ships a friendly editor + viewer for arbitrary JSON values bound to a JSO
 
 **Auto-default mapping** (no hints supplied):
 
+- what **Add** inserts (`defaultForSchema`): the schema's `default` or `const`, else an empty value of its type, else what the control shows first (the first `enum` value or `oneOf`/`anyOf` branch)
 - array of object → `card-stack`; array of primitive → `chip-bin` (pass the root schema as the second argument, so an `items` that is a `$ref` is followed)
 - string + `format: color|date|time|date-time|markdown|textarea` → matching control
 - string + `enum` ≤4 → `segmented`; >4 → `combobox`

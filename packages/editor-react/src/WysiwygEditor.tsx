@@ -87,10 +87,11 @@ import { useDocCustomTemplates } from './customTemplates/useDocCustomTemplates';
 import { writeDocCustomTemplates } from './customDefinitionsFrontmatter';
 import type { CustomTemplateDefinition, MediaProvider } from '@bendyline/squisq/schemas';
 import {
-  blockAtHeadingIndex,
-  findBlockSliceByHeadingIndex,
-  headingIndexAt,
+  blockOfHeading,
   recommendTemplatesForSlice,
+  sliceOfHeading,
+  viewHeadingAt,
+  type ViewHeading,
 } from './blockSlice';
 import { frontmatterEndOffset, stripFrontmatter } from './frontmatter';
 import { lineToOffset } from './blockRange';
@@ -881,7 +882,7 @@ export function WysiwygEditor({
     rect: DOMRect;
     template: string;
     headingPos: number;
-    headingIndex: number | null;
+    heading: ViewHeading | null;
   } | null>(null);
   const [propsMenu, setPropsMenu] = useState<{
     rect: DOMRect;
@@ -963,14 +964,13 @@ export function WysiwygEditor({
         return;
       }
 
-      // Template badge → open the template gallery. The heading's index finds
-      // the same heading in the parsed source.
+      // Template badge → open the template gallery.
       setPropsMenu(null);
       setBadgeMenu({
         rect: badge.getBoundingClientRect(),
         template: (node.attrs.dataTemplate as string | null) ?? '',
         headingPos,
-        headingIndex: headingIndexAt(editor.state.doc, headingPos),
+        heading: viewHeadingAt(editor.state.doc, headingPos),
       });
     };
     // Preserve the selection for pointer users. Activation goes through click
@@ -1152,7 +1152,7 @@ export function WysiwygEditor({
     if (!badgeMenu) return undefined;
     try {
       const previewDoc = markdownToDoc(parseMarkdown(editorSource), { autoTemplates: false });
-      const block = blockAtHeadingIndex(previewDoc.blocks, badgeMenu.headingIndex);
+      const block = blockOfHeading(previewDoc.blocks, badgeMenu.heading);
       if (!block) return undefined;
       return {
         block,
@@ -1274,14 +1274,10 @@ export function WysiwygEditor({
             value={badgeMenu.template}
             colorScheme={colorScheme}
             recommended={(() => {
-              // `headingIndex` is counted within the mounted Tiptap doc, which
-              // reflects `editorSource` — the active block's slice in block
-              // mode, the full document otherwise.
-              const { headingIndex } = badgeMenu;
-              const slice =
-                headingIndex === null
-                  ? null
-                  : findBlockSliceByHeadingIndex(editorSource, headingIndex);
+              // The mounted Tiptap doc reflects `editorSource` — the active
+              // block's slice in block mode, the full document otherwise.
+              const { heading } = badgeMenu;
+              const slice = heading && sliceOfHeading(parseMarkdown(editorSource), heading);
               return slice ? recommendTemplatesForSlice(slice, TEMPLATE_NAMES) : undefined;
             })()}
             previewSource={badgePreviewSource}

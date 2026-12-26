@@ -45,6 +45,7 @@ import type {
   TableCellValue,
   TableDistinctResult,
   TableColumnKind,
+  TableEditResult,
   TableQueryProvider,
   TableSchema,
   TableViewState,
@@ -101,6 +102,14 @@ export interface DataGridProps {
    * makes formula cells recalc live when a plain value changes.
    */
   onCellEdited?: (edit: TableCellEdit) => void | TableCellEdit[] | Promise<void | TableCellEdit[]>;
+  /**
+   * Subscribe to edits that reach the provider without this grid, for example
+   * from a second grid over the same cells and journal; the grid then shows
+   * them. Returns the unsubscribe function. Keep its identity stable.
+   */
+  onOutsideEdits?: (
+    listener: (edits: readonly TableCellEdit[], result: TableEditResult) => void,
+  ) => () => void;
   /** Unsaved formula edits (kept outside the value journal) for the save bar. */
   extraDirtyCount?: number;
   /**
@@ -274,6 +283,7 @@ export function DataGrid({
   lockedReason,
   formulaSupport,
   onCellEdited,
+  onOutsideEdits,
   extraDirtyCount = 0,
   onDiscardExtra,
   className,
@@ -592,6 +602,16 @@ export function DataGrid({
     }
     setFetchTick((t) => t + 1);
   }, []);
+
+  useEffect(
+    () =>
+      onOutsideEdits?.((edits, result) => {
+        if (result.staleView) setStaleView(true);
+        applyCacheUpdates(edits);
+        setDirtyTick((t) => t + 1);
+      }),
+    [applyCacheUpdates, onOutsideEdits],
+  );
 
   const commitEdit = useCallback(async (): Promise<boolean> => {
     if (!editable) return false;

@@ -43,7 +43,7 @@ export type CalcEngineFactory = (config: CalcEngineConfig) => Promise<CalcEngine
 
 export interface FormulaSessionOptions {
   engineFactory?: CalcEngineFactory;
-  /** Caller-owned edits survive view remounts; scoped to the same journal. */
+  /** Caller-owned edits, which can outlive the session. */
   edits?: Map<string, FormulaEditRecord>;
 }
 
@@ -62,6 +62,10 @@ export interface FormulaEditRecord {
   value?: TableCellValue;
   /** Engine result, when scalar — persisted as the cached `<v>`. */
   cachedValue?: number | boolean | string;
+}
+
+function isSameEdit(a: FormulaEditRecord | undefined, b: FormulaEditRecord): boolean {
+  return a?.formula === b.formula && a.value === b.value && a.cachedValue === b.cachedValue;
 }
 
 export interface XlsxFormulaSession {
@@ -373,7 +377,7 @@ export async function createXlsxFormulaSession(
       if (baseline) meta = baseline;
       for (const [key, record] of snapshot) {
         const live = formulas.get(key);
-        if (edits.get(key) === record) edits.delete(key);
+        if (isSameEdit(edits.get(key), record)) edits.delete(key);
         else if (!edits.has(key)) {
           // Undone during the save: the cell matches the file from before it.
           if (live !== undefined) edits.set(key, { ...inFile.get(key), formula: live });

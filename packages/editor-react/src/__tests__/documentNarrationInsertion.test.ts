@@ -162,6 +162,16 @@ describe('insertDocumentNarration', () => {
     );
   });
 
+  it('replaces a take that an older version wrote under the first # heading of an underlined document', () => {
+    const older = documentNarrationVideoTag('video/narration-20260101-101500.webm', 9);
+    const source = `Title\n=====\n\nIntro.\n\n## Section\n\n${older}\n\nBody.\n`;
+    expect(insertDocumentNarration(source, [tag])).toBe(
+      `Title\n=====\n\n${tag}\n\nIntro.\n\n## Section\n\nBody.\n`,
+    );
+    const music = source.replace(older, '{[audio src=audio/music.webm anchor=document]}');
+    expect(insertDocumentNarration(music, [tag])).toContain('audio/music.webm');
+  });
+
   it('replaces a previous dual pair with a single solo take', () => {
     const pair = buildDocumentNarrationTags(dualResult());
     const once = insertDocumentNarration('# Title\n\nIntro.\n', pair);

@@ -114,13 +114,20 @@ function frontmatterEndLine(lines: string[]): number {
   return lines.findIndex((line, i) => i > 0 && line.trim() === '---') + 1;
 }
 
+/** The date and time that the recorder puts in a file's name. */
+const RECORDER_FILE_NAME = /-\d{8}-\d{6}\b/;
+
 /** Drop the run of narration lines at `at`, leaving one blank line before what follows it. */
-function removeNarrationRun(lines: string[], at: number): void {
+function removeNarrationRun(
+  lines: string[],
+  at: number,
+  isNarration = isDocumentNarrationLine,
+): void {
   let scan = at;
   let removeEnd = at;
   for (;;) {
     while (scan < lines.length && lines[scan].trim() === '') scan++;
-    if (scan >= lines.length || !isDocumentNarrationLine(lines[scan])) break;
+    if (scan >= lines.length || !isNarration(lines[scan])) break;
     scan++;
     removeEnd = scan;
   }
@@ -140,8 +147,20 @@ export function insertDocumentNarration(source: string, tags: string[]): string 
   if (tags.length === 0) return source;
   const lines = source.split('\n');
   const insertAt = firstBlockBodyLine(lines);
+  const headings = parseMarkdown(source).children.filter((node) => node.type === 'heading');
+  const [heading] = headings;
+  // Older versions did not see an underlined title, and wrote the take under
+  // the first `#` heading. A sound of the author's can be there too, so only a
+  // recording goes.
+  const marked = headings.find(({ position }) => /^#/.test(lines[position!.start.line - 1]!));
+  if (marked && marked !== heading) {
+    removeNarrationRun(
+      lines,
+      marked.position!.end.line,
+      (line) => isDocumentNarrationLine(line) && RECORDER_FILE_NAME.test(line),
+    );
+  }
   // The previous take still follows the first heading when text was added above it.
-  const heading = parseMarkdown(source).children.find((node) => node.type === 'heading');
   if (heading) removeNarrationRun(lines, heading.position!.end.line);
   removeNarrationRun(lines, insertAt);
 

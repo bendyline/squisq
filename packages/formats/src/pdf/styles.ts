@@ -167,6 +167,7 @@ export const IMPORT_COLUMN_TOLERANCE = 8;
 export const IMPORT_TABLE_MIN_ROWS = 2;
 
 /**
- * URL pattern for detecting links in extracted text.
+ * URL pattern for detecting links in extracted text. The punctuation of the
+ * sentence can follow the URL in a match.
  */
-export const IMPORT_URL_PATTERN = /https?:\/\/[^\s)>\]]+/g;
+export const IMPORT_URL_PATTERN = /https?:\/\/[^\s>\]]+/g;

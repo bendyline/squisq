@@ -1010,6 +1010,34 @@ describe('list numbering', () => {
       ['1', '3', '1'],
     ]);
   });
+
+  it('gives every item its marker and its indent, deeper than the nine levels Word has', async () => {
+    const depths = Array.from({ length: 12 }, (_, depth) => depth);
+    const source = depths.map((depth) => `${'  '.repeat(depth)}- level ${depth}\n`).join('');
+    const bytes = await markdownDocToDocx(parseMarkdown(`${source}\n  Back at level 0.\n`));
+    const xml = await getDocumentXml(await JSZip.loadAsync(bytes));
+    const items = Array.from(xml.getElementsByTagName('w:p')).slice(0, depths.length);
+    const levels = items.map((p) => p.getElementsByTagName('w:ilvl')[0]?.getAttribute('w:val'));
+    expect(levels).toEqual(depths.map((depth) => String(Math.min(depth, 8))));
+    const lefts = items.map((p) => p.getElementsByTagName('w:ind')[0]?.getAttribute('w:left'));
+    expect(lefts.slice(9)).toEqual(['7200', '7920', '8640']);
+
+    const back = stringifyMarkdown(await docxToMarkdownDoc(bytes));
+    for (const depth of depths)
+      expect(back).toMatch(new RegExp(`^ {${depth * 2}}- level ${depth}$`, 'm'));
+  });
+
+  it('starts an ordered list deeper than nine levels at its own number', async () => {
+    const outer = Array.from({ length: 9 }, (_, depth) => `${'  '.repeat(depth)}- a\n`).join('');
+    const zip = await exportAndParse(parseMarkdown(`${outer}\n${'  '.repeat(9)}4. four\n`));
+    const xml = new DOMParser().parseFromString(
+      await zip.file('word/numbering.xml')!.async('text'),
+      'application/xml',
+    );
+    const last = Array.from(xml.getElementsByTagName('w:abstractNum')).slice(-1)[0]!;
+    const starts = Array.from(last.getElementsByTagName('w:start'));
+    expect(starts.slice(-1)[0]!.getAttribute('w:val')).toBe('4');
+  });
 });
 
 describe('reference-style links and images', () => {

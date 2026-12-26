@@ -610,7 +610,11 @@ export function CardStackEditor(props: EditorProps) {
   const addLabel = schema.squisq?.addLabel ?? '+ Add';
 
   const updateItems = (next: unknown[]) => setAtPath(pointer, next);
-  const addItem = () => updateItems([...items, defaultForSchema(itemSchema, rootSchema)]);
+  const addItem = () => {
+    const item = defaultForSchema(itemSchema, rootSchema);
+    // A schema that says nothing is shown as a text field.
+    updateItems([...items, item === undefined ? '' : item]);
+  };
   const removeItem = (i: number) => {
     const next = items.slice();
     next.splice(i, 1);
@@ -719,7 +723,14 @@ export function defaultForSchema(
   const refs = ref ? [...openRefs, ref] : openRefs;
   const schema = resolveRef(schemaOrRef, rootSchema) ?? schemaOrRef;
   if (schema.default !== undefined) return schema.default;
-  const t = Array.isArray(schema.type) ? schema.type.find((x) => x !== 'null') : schema.type;
+  if (schema.const !== undefined) return schema.const;
+  const t = primaryType(schema) ?? (schema.properties && 'object');
+  if (t === undefined) {
+    // What its control shows first: the first choice, or the first tab.
+    if (schema.enum?.length) return schema.enum[0];
+    const [branch] = schema.oneOf ?? schema.anyOf ?? [];
+    return branch && defaultForSchema(branch, rootSchema, refs);
+  }
   switch (t) {
     case 'object': {
       const out: Record<string, unknown> = {};

@@ -277,6 +277,30 @@ describe('pdfToMarkdownDoc', () => {
     expect(md.children.some(hasLink)).toBe(true);
   });
 
+  it('leaves the punctuation around a URL out of its link', async () => {
+    const lines = [
+      ['See https://a.test/page. Then go on.', 'https://a.test/page'],
+      ['It is at https://a.test/x, or elsewhere.', 'https://a.test/x'],
+      ['Is it https://a.test/why?', 'https://a.test/why'],
+      ['An article (https://a.test/Squid_(food)) on it.', 'https://a.test/Squid_(food)'],
+      ['An article (https://a.test/Squid).', 'https://a.test/Squid'],
+      ['A search: https://a.test/?q=1.5&r=a.b;', 'https://a.test/?q=1.5&r=a.b'],
+      ['He said "https://a.test/quoted".', 'https://a.test/quoted'],
+      ['Kept whole: https://a.test/a/ here', 'https://a.test/a/'],
+    ];
+    for (const [text, url] of lines) {
+      const md = await pdfToMarkdownDoc(
+        await buildSimplePdf([{ text: text!, x: 72, y: 700, fontSize: 11 }]),
+      );
+      const { children } = md.children[0] as MarkdownParagraph;
+      expect(flatText(md.children[0]!)).toBe(text);
+      expect(children.find((node) => node.type === 'link')).toMatchObject({
+        url,
+        children: [{ value: url }],
+      });
+    }
+  });
+
   it('leaves URLs as text when asked to, in paragraphs and in lists', async () => {
     const buffer = await buildSimplePdf([
       { text: 'Visit https://example.com for more.', x: 72, y: 700, fontSize: 11 },

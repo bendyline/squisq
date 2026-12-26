@@ -970,6 +970,33 @@ describe('useAudioSync moves while a segment is loading', () => {
 });
 
 describe('useAudioSync skipToSegment', () => {
+  // A host may not know how long a recording is: it has no time of its own on the track.
+  const unmeasured: AudioTrack = {
+    segments: [
+      { src: 'a.mp3', name: 'a', duration: 2, startTime: 0 },
+      { src: 'b.mp3', name: 'b', duration: 0, startTime: 2 },
+      { src: 'c.mp3', name: 'c', duration: 2, startTime: 2 },
+    ],
+  };
+
+  it.each(['media', 'synthetic'] as const)('reaches a segment of length 0 (%s)', async (mode) => {
+    const audio = createAudioElement();
+    mockSegmentFetches();
+    const { result } = renderHook(() =>
+      useAudioSync({ current: mode === 'media' ? audio : null }, unmeasured, '', true, mode),
+    );
+    if (mode === 'media') {
+      await waitFor(() => expect(audio.src).toBe('blob:a.mp3'));
+      act(() => audio.dispatchEvent(new Event('canplay')));
+    }
+    await act(() => result.current.skipToSegment(1));
+    if (mode === 'media') {
+      await waitFor(() => expect(audio.src).toBe('blob:b.mp3'));
+      act(() => audio.dispatchEvent(new Event('canplay')));
+    }
+    expect(result.current).toMatchObject({ currentSegment: 1, currentTime: 2 });
+  });
+
   it('moves the synthetic clock to the start of the segment', async () => {
     const { result } = renderHook(() =>
       useAudioSync({ current: null }, twoSegmentTrack, '', true, 'synthetic'),

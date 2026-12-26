@@ -126,7 +126,8 @@ interface Annotation {
  * Read a PDF, and return the files attached to it.
  *
  * @throws ConversionError when nothing in it can be read: `unsupported-input`
- *   for a password, `invalid-input` otherwise. Nothing is added to the result then.
+ *   for a password, `missing-dependency` without the worker of pdf.js,
+ *   `invalid-input` otherwise. Nothing is added to the result then.
  */
 export async function readPdf(file: FileToRead, reading: Reading): Promise<FileToRead[]> {
   const { limits, result } = reading;
@@ -204,6 +205,14 @@ async function openPdf(
           cause,
         },
       );
+    }
+    // What is wrong with a file comes from the worker, as one of pdf.js's own errors.
+    if (cause instanceof Error && cause.name === 'Error') {
+      throw new ConversionError('missing-dependency', 'pdf.js could not load its worker file.', {
+        format: 'pdf',
+        hint: 'Pass the address of pdf.worker.mjs to configurePdfWorker().',
+        cause,
+      });
     }
     throw new ConversionError('invalid-input', 'This PDF file is damaged, or is not a PDF file.', {
       format: 'pdf',

@@ -127,12 +127,27 @@ function marked(
   });
 }
 
+/**
+ * A URL as it stands in running text, less the punctuation of the sentence
+ * around it. A closing parenthesis is part of the URL when the opening one is.
+ */
+function withoutSentenceEnd(url: string): string {
+  let open = 0;
+  let end = 0;
+  for (; end < url.length; end++) {
+    if (url[end] === '(') open++;
+    else if (url[end] === ')' && --open < 0) break;
+  }
+  while ('?!.,:;*_~\'"\u2019\u201d'.includes(url[end - 1]!)) end--;
+  return url.slice(0, end);
+}
+
 /** A string as text nodes, and link nodes wherever URL patterns are found. */
 function textWithLinks(text: string): MarkdownInlineNode[] {
   const nodes: MarkdownInlineNode[] = [];
   let end = 0;
   for (const match of text.matchAll(IMPORT_URL_PATTERN)) {
-    const [url] = match;
+    const url = withoutSentenceEnd(match[0]);
     if (match.index > end) nodes.push({ type: 'text', value: text.slice(end, match.index) });
     nodes.push({ type: 'link', url, children: [{ type: 'text', value: url }] } as MarkdownLink);
     end = match.index + url.length;

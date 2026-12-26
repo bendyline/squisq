@@ -25,6 +25,7 @@ import type { RefObject } from 'react';
 import type { Block } from '@bendyline/squisq/schemas';
 import { flattenBlocks, hasTemplate } from '@bendyline/squisq/doc';
 import { useEditorContext } from './EditorContext';
+import { headingKey, pairHeadings, parsedHeadingKey } from './headingPairs';
 
 export interface HeadingLayoutEntry {
   /** The block this entry represents, including a heading-less introduction. */
@@ -245,15 +246,21 @@ export function useHeadingLayout(refInsideWrapper: RefObject<HTMLElement | null>
 
 // ── Helpers ────────────────────────────────────────────────────────
 
-/** Pair headings only with heading blocks, so a preamble cannot shift them. */
+/** Where each block starts in the Write view; null for one it does not show as a heading. */
 export function blockAnchors(blocks: Block[], container: HTMLElement): (HTMLElement | null)[] {
   const surface = container.querySelector<HTMLElement>('.squisq-wysiwyg-editor');
   const headings = (surface ?? container).querySelectorAll<HTMLElement>(
     ':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6',
   );
-  let headingIndex = 0;
+  // Only heading blocks are paired, so a preamble cannot shift them.
+  const withHeading = blocks.filter((block) => block.sourceHeading);
+  const places = pairHeadings(
+    withHeading.map((block) => parsedHeadingKey(block.sourceHeading!)),
+    Array.from(headings, (h) => headingKey(Number(h.tagName[1]), h.textContent ?? '')),
+  );
+  let headingBlock = 0;
   return blocks.map((block, index) => {
-    if (block.sourceHeading) return headings[headingIndex++] ?? null;
+    if (block.sourceHeading) return headings[places[headingBlock++]!] ?? null;
     // Content before the first heading (or the whole heading-less document)
     // starts at the editor's first element and has no heading to query.
     if (index === 0 && block.contents?.length) {

@@ -25,6 +25,22 @@ describe('markdown HTML sanitization', () => {
     expect(sanitizeUrl('data:text/html,<script>alert(1)</script>', 'link')).toBeNull();
   });
 
+  it('refuses the network path of a Windows share, however its slashes are written', () => {
+    for (const kind of ['link', 'media'] as const) {
+      for (const url of [
+        '\\\\server\\share',
+        '\\/server/share',
+        '/\\server/share',
+        '\\\t\\server\\share',
+      ]) {
+        expect(sanitizeUrl(url, kind)).toBeNull();
+      }
+      for (const url of ['//cdn.example/a.png', 'folder\\a.png', '\\a.png']) {
+        expect(sanitizeUrl(url, kind)).toBe(url);
+      }
+    }
+  });
+
   it('extraLinkSchemes allows host-app schemes but never executable ones', () => {
     expect(sanitizeUrl('workspace-nav:src%2Fa.ts', 'link')).toBeNull();
     expect(

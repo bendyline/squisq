@@ -99,6 +99,21 @@ describe('superscript / subscript serialization', () => {
   });
 });
 
+it('reads thousands of tags without a partner in no time to speak of', () => {
+  const open = inlines('<sup>x '.repeat(20_000));
+  expect(open.filter((node) => node.type === 'htmlInline')).toHaveLength(20_000);
+  expect(open.some((node) => node.type === 'superscript')).toBe(false);
+  // Those inside a pair stay as written, and so does what follows the pair.
+  expect(inlines('<sup>a<sub>b<sub>c</sup>d</sub>')).toMatchObject([
+    {
+      type: 'superscript',
+      children: [{}, { rawHtml: '<sub>' }, {}, { rawHtml: '<sub>' }, {}],
+    },
+    { type: 'text', value: 'd' },
+    { rawHtml: '</sub>' },
+  ]);
+});
+
 describe('superscript / subscript plain-text extraction', () => {
   it('flattens to the bare characters', () => {
     // This is what keeps the SVG/slide path (which takes plain strings)

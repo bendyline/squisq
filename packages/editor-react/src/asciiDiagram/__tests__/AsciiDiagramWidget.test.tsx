@@ -193,6 +193,45 @@ describe('AsciiDiagramWidget canvas gestures', () => {
     expect(widths).toEqual([10, 20, 10]);
   });
 
+  const box = (label: string) => ['┌──────────┐', `│ ${label.padEnd(8)} │`, '└──────────┘'];
+  const beside = (left: string[], right: string[]) =>
+    left.map((line, i) => `${line}        ${right[i]}`);
+
+  it.each([
+    [
+      'two unconnected boxes, one below and beside the other',
+      [...box('Alpha'), '', '', '', ...box('Beta').map((line) => ' '.repeat(16) + line)],
+      ['alpha', 'beta'],
+    ],
+    [
+      'a second arrow into one box',
+      [...beside(box('Alpha'), box('Gamma')), '     │', '     │', '     ▼', ...box('Beta')],
+      ['gamma', 'beta'],
+    ],
+    [
+      'a second arrow out of one box',
+      [...box('Alpha'), '     │', '     │', '     ▼', ...beside(box('Beta'), box('Gamma'))],
+      ['alpha', 'gamma'],
+    ],
+  ])('shows a new arrow where it lands: %s', async (_case, art, [source, target]) => {
+    await useRealCommands();
+    const { container, svg, layerBox } = mountCanvas(art.join('\n'));
+    const edges = () =>
+      [...container.querySelectorAll('.squisq-scene-edge-path')].map((p) => p.getAttribute('d'));
+    const before = edges().length;
+    const inside = (id: string) => {
+      const { x, y } = layerBox(id);
+      return { button: 0, buttons: 1, clientX: x + 30, clientY: y + 20 };
+    };
+    fireEvent.click(screen.getByTitle(/^Connect/));
+    fireEvent.pointerDown(svg, inside(source));
+    fireEvent.pointerMove(svg, inside(target));
+    const preview = container.querySelector('path.squisq-scene-connect-preview')?.getAttribute('d');
+    fireEvent.pointerUp(svg, inside(target));
+    expect(edges()).toHaveLength(before + 1);
+    expect(edges()).toContain(preview);
+  });
+
   it('lets Escape cancel a label edit or a connection before it leaves full screen', () => {
     mountCanvas(ART);
     fireEvent.click(document.querySelector('button[title^="Maximize"]')!);

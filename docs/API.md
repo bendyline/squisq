@@ -1284,6 +1284,11 @@ function readFrontmatterThemeId(fm: Record<string, unknown>): string | undefined
 function parseHtmlToNodes(html: string): HtmlNode[]; // parses only: sanitize untrusted HTML with sanitizeHtmlNodes
 function stringifyHtmlNodes(nodes: HtmlNode[]): string;
 function sanitizeHtmlNodes(nodes: HtmlNode[]): HtmlNode[];
+// A blank line ends an HTML block, so the Markdown between <details> and </details> is parsed as
+// siblings of the tags. nestHtmlBlocks gives one HTML block instead; draw a text node inside it
+// as its enclosedMarkdown when it has some.
+function nestHtmlBlocks(nodes: MarkdownBlockNode[]): MarkdownBlockNode[];
+function enclosedMarkdown(node: HtmlText): MarkdownBlockNode[] | undefined;
 function sanitizeUrl(
   url: string | null | undefined,
   kind?: 'link' | 'media', // default 'link'
@@ -2697,6 +2702,11 @@ function DataGrid(props: {
   lockedReason?: string;
   formulaSupport?: FormulaSupport; // engine-backed =formula editing
   onCellEdited?: (edit: TableCellEdit) => void; // mirror value edits into an engine
+  // Subscribe to edits that reach the provider without this grid (another grid over the same
+  // cells and journal), so that it shows them; returns the unsubscribe function
+  onOutsideEdits?: (
+    listener: (edits: readonly TableCellEdit[], result: TableEditResult) => void,
+  ) => () => void;
   extraDirtyCount?: number; // unsaved formula edits, for the save bar
   onDiscardExtra?: () => void | Promise<void>;
   className?: string;

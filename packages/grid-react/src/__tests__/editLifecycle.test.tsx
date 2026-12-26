@@ -2,9 +2,12 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { beforeAll, expect, it, vi } from 'vitest';
 import type { TableCellEdit } from '@bendyline/squisq/table';
-import { DataGrid, type FormulaSupport } from '../DataGrid';
+import { DataGrid, type DataGridProps, type FormulaSupport } from '../DataGrid';
 import { TableStoreClient } from '../store/client';
 import { EditJournal } from '../store/journal';
+
+type OutsideEditListener = Parameters<NonNullable<DataGridProps['onOutsideEdits']>>[0];
+
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
@@ -410,4 +413,38 @@ it('closing the editor of an unchanged formula records nothing', async () => {
     ui.unmount();
     store.dispose();
   }
+});
+
+it('shows an edit that another grid made, and offers a refresh when it changes the order', async () => {
+  const store = new TableStoreClient(
+    { headers: ['Value'], cells: [[100], [200]] },
+    { forceLocal: true },
+  );
+  const listeners = new Set<OutsideEditListener>();
+  const onOutsideEdits = (listener: OutsideEditListener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const ui = render(
+    <DataGrid
+      provider={store}
+      journal={new EditJournal()}
+      view={{ sort: [{ column: 'Value', dir: 'asc' }], filter: [] }}
+      onOutsideEdits={onOutsideEdits}
+    />,
+  );
+  try {
+    await ui.findByRole('gridcell', { name: '100' });
+    expect(ui.container.querySelector('.squisq-grid-refresh')).toBeNull();
+    const edits = [{ rowId: 0, col: 0, value: 300 }];
+    const result = await store.applyEdits(edits);
+    act(() => listeners.forEach((listener) => listener(edits, result)));
+    expect(ui.getByRole('gridcell', { name: '300' })).toBeTruthy();
+    expect(ui.queryByRole('gridcell', { name: '100' })).toBeNull();
+    expect(ui.container.querySelector('.squisq-grid-refresh')).not.toBeNull();
+  } finally {
+    ui.unmount();
+    store.dispose();
+  }
+  expect(listeners.size).toBe(0);
 });

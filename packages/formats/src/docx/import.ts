@@ -1323,6 +1323,8 @@ interface NumPrInfo {
   ilvl: number;
   /** How deep the item is nested. */
   depth: number;
+  /** Where the item's text starts, in twips, when it is deeper than its level. */
+  left?: number;
 }
 
 /**
@@ -1405,6 +1407,9 @@ function numberingLevel({ numId, ilvl }: NumPrInfo, ctx: ImportContext): Numberi
   );
 }
 
+/** Word numbers nine levels. Deeper items, as the export writes them, differ by indent alone. */
+const DEEPEST_LIST_LEVEL = 8;
+
 /** Where Word sets the text of a list level that does not say. */
 function defaultIndent(ilvl: number): number {
   return 720 * (ilvl + 1);
@@ -1425,7 +1430,7 @@ function continuesItem(el: Element, level: NumPrInfo, ctx: ImportContext): boole
   if (!pPr || !styleId || !ctx.listStyles.has(styleId)) return false;
   // Numbering switched off is how the export writes a task item.
   if (getFirstChildElement(pPr, 'numPr')) return false;
-  return (leftIndent(pPr) ?? defaultIndent(0)) >= numberingLevel(level, ctx).left;
+  return (leftIndent(pPr) ?? defaultIndent(0)) >= (level.left ?? numberingLevel(level, ctx).left);
 }
 
 function readNumPr(pPr: Element): NumPr | null {
@@ -1448,7 +1453,11 @@ function getNumPr(el: Element, ctx: ImportContext): NumPrInfo | null {
   const numId = own?.numId ?? styled?.numId;
   if (!numId || numId === '0') return null; // numId 0 means "no list"
   const ilvl = own?.ilvl ?? styled?.ilvl ?? 0;
-  return { numId, ilvl, depth: own ? ilvl : (styled?.depth ?? ilvl) };
+  const place: NumPrInfo = { numId, ilvl, depth: own ? ilvl : (styled?.depth ?? ilvl) };
+  const left = own && ilvl === DEEPEST_LIST_LEVEL ? leftIndent(pPr) : null;
+  if (left === null) return place;
+  const deeper = Math.round((left - numberingLevel(place, ctx).left) / defaultIndent(0));
+  return deeper > 0 ? { ...place, depth: ilvl + deeper, left } : place;
 }
 
 // ============================================

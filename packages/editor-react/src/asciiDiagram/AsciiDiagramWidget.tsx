@@ -30,6 +30,7 @@ import {
   type AsciiDiagramCanvasOffset,
 } from './asciiDiagramData';
 import { applyAsciiDiagramCommand } from './asciiDiagramCommands';
+import { addEdgeOp } from './asciiDiagramOps';
 import { isAsciiSourceVisible, toggleAsciiSource } from './AsciiDiagramExtension';
 import type { SceneTextChannel } from '../scene/text/sceneTextChannel';
 
@@ -109,6 +110,17 @@ export function AsciiDiagramWidget({
       }
     },
     [editor, blockId],
+  );
+
+  // The arrows at a box share its side, so where a new one goes depends on the others.
+  const diagram = view?.diagram;
+  const connectionAnchors = useCallback(
+    (source: string, target: string) =>
+      diagram &&
+      asciiDiagramToCanvas(addEdgeOp(diagram, source, target)).edges.find(
+        (edge) => edge.source === source && edge.target === target && !edge.label,
+      ),
+    [diagram],
   );
 
   const onResizeStart = useCallback(
@@ -251,6 +263,7 @@ export function AsciiDiagramWidget({
       nodes={canvasView?.nodes ?? view.nodes}
       edges={canvasView?.edges ?? view.edges}
       onCommand={dispatch}
+      connectionAnchors={connectionAnchors}
       showMaximize
       maximized={maximized}
       onToggleMaximize={() => setMaximized((m) => !m)}

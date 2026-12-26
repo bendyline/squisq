@@ -79,7 +79,3 @@ export function edgeEndpoints(
     end: targetAnchor ? anchorPoint(b, targetAnchor) : snapped.end,
   };
 }
-
-export function straightPath(a: { x: number; y: number }, b: { x: number; y: number }): string {
-  return `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
-}

@@ -102,6 +102,8 @@ Contract points worth knowing:
   case toggle, Is empty / Is not empty, a Clear-filter item) and a
   distinct-values picker — powered by the provider's optional `distinct`
   sweep, which the columnar store answers from its string dictionaries.
+- Several cards over the same cells of one file show, count and save the same
+  unsaved edits, whichever card they were made in.
 
 Standalone (no editor): `new TableStoreClient(ingestTable)` implements
 `TableQueryProvider` over a Blob-URL worker (or in-process with

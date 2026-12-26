@@ -782,6 +782,8 @@ its `duration` if it has one.
 
 When only some sections have a recording, the others keep their reading time in
 silence, unless the recording before them is long enough to have read them too.
+The sub-sections of a recorded section belong to its recording and share its
+length, unless it is too short for even a very fast voice to have read them.
 
 ## Inline icons
 
@@ -964,7 +966,7 @@ Diagnostics carry one of three severities: **error**, **warning**, or **info** (
 - `invalid-input-value` — a `{[…]}` value outside a closed enum, or one that fails its coercion (bad `zoom`, malformed `center`) — _warning_
 - `data-view-unknown-column` — a chart's `labelColumn=` or `valueColumns=` names a column its table does not have (includes a did-you-mean among the headers) — _warning_
 - `missing-input` — a required template input is absent from the annotation and can't be derived from the block's fields, a data fence, or the body — _warning_
-- `duplicate-id` — two blocks share an id (pinned `{#id}` clashes; reported as an error) — _error_
+- `duplicate-id` — two blocks share an id (pinned `{#id}` clashes; reported as an error). The second block gets an id of its own, such as `intro-2` — _error_
 - `unresolved-connection` — a `connectsTo` target, or a drawing connector's `from`/`to`, that matches no block/shape id — _warning_
 - `data-fence-parse` — a `json data` / `yaml data` fence that failed to parse (reported as an error) — _error_
 - `possible-data-fence` — a plain ` ```json ` / ` ```yaml ` fence inside a **templated** block whose content parses as an object — likely a forgotten `data` marker; add `data` to the fence to feed it to the template — _info_
