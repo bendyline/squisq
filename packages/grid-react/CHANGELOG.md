@@ -1,3 +1,14 @@
+## @bendyline/squisq-grid-react [2.11.64](https://github.com/bendyline/squisq/compare/@bendyline/squisq-grid-react@2.11.63...@bendyline/squisq-grid-react@2.11.64) (2026-12-27)
+
+### Bug Fixes
+
+* Bug fixes from deep code review ([#150](https://github.com/bendyline/squisq/issues/150)) ([f026628](https://github.com/bendyline/squisq/commit/f026628d75be837e55fa5a636308ae2582772d9d))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.3
+
 ## @bendyline/squisq-grid-react [2.11.63](https://github.com/bendyline/squisq/compare/@bendyline/squisq-grid-react@2.11.62...@bendyline/squisq-grid-react@2.11.63) (2026-12-25)
 
 

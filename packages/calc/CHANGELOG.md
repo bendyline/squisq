@@ -1,3 +1,9 @@
+## @bendyline/squisq-calc [2.11.4](https://github.com/bendyline/squisq/compare/@bendyline/squisq-calc@2.11.3...@bendyline/squisq-calc@2.11.4) (2026-12-27)
+
+### Bug Fixes
+
+* Bug fixes from deep code review ([#150](https://github.com/bendyline/squisq/issues/150)) ([f026628](https://github.com/bendyline/squisq/commit/f026628d75be837e55fa5a636308ae2582772d9d))
+
 ## @bendyline/squisq-calc [2.11.3](https://github.com/bendyline/squisq/compare/@bendyline/squisq-calc@2.11.2...@bendyline/squisq-calc@2.11.3) (2026-12-22)
 
 ### Bug Fixes

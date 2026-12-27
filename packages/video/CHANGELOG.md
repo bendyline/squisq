@@ -1,3 +1,14 @@
+## @bendyline/squisq-video [2.4.41](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video@2.4.40...@bendyline/squisq-video@2.4.41) (2026-12-27)
+
+### Bug Fixes
+
+* Bug fixes from deep code review ([#150](https://github.com/bendyline/squisq/issues/150)) ([f026628](https://github.com/bendyline/squisq/commit/f026628d75be837e55fa5a636308ae2582772d9d))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.3
+
 ## @bendyline/squisq-video [2.4.40](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video@2.4.39...@bendyline/squisq-video@2.4.40) (2026-12-25)
 
 
