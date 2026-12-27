@@ -120,7 +120,7 @@ export function readQuoteAlert(body: string[]): QuoteAlert | null {
 }
 
 /** A first line that Markdown reads as its own block straight after the marker. */
-const RE_OPENS_UNDER_MARKER = /^> (?:[-*+]\s+\S|1[.)]\s+\S|```|~~~|#{1,6}\s|>)/;
+const RE_OPENS_UNDER_MARKER = /^> (?:[-*+]\s+\S|1[.)]\s+\S|```|~~~|#{1,6}(?:\s|$)|>)/;
 
 /** `lines` (a quote's `>` lines) as the alert of this kind and title. */
 export function alertLines(kind: MarkdownAlertKind, title: string, lines: string[]): string[] {
@@ -145,7 +145,7 @@ const RE_QUOTE_BLOCK_START = new RegExp(
 );
 const RE_LIST_ITEM_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
 /** A numbered item that is not the first: it cannot start a list in the middle of a paragraph. */
-const RE_LATE_NUMBER = /^ {0,3}(?!0*1\.)\d+\.\s/;
+const RE_LATE_NUMBER = /^ {0,3}(?!0*1[.)])\d+[.)]\s/;
 
 /**
  * Index one past the last line of the nested block that starts at `start`.
@@ -194,8 +194,9 @@ function quoteBlockRunEnd(body: string[], start: number): number {
  * A bare `>` directly after a nested block is the separator
  * `quoteBodyToMarkdown` writes there, not an empty paragraph.
  *
- * `underMarker`: the body follows an alert's marker line with nothing between,
- * so a number there other than 1 is words, as every other view reads it.
+ * A number other than 1 straight under words is one of them, as every other
+ * view reads it. `underMarker`: the body follows an alert's marker line with
+ * nothing between, which counts as words.
  */
 export function quoteBodyToHtml(
   body: string[],
@@ -204,14 +205,15 @@ export function quoteBodyToHtml(
 ): string {
   const parts: string[] = [];
   let afterBlock = false;
-  let markerText = underMarker;
+  let underWords = underMarker;
   for (let k = 0; k < body.length;) {
     const content = body[k];
-    markerText &&= RE_LATE_NUMBER.test(content);
-    if (!markerText && RE_QUOTE_BLOCK_START.test(content)) {
+    const words = underWords && RE_LATE_NUMBER.test(content);
+    if (!words && RE_QUOTE_BLOCK_START.test(content)) {
       const end = quoteBlockRunEnd(body, k);
       parts.push(convert.markdownToHtml(body.slice(k, end).join('\n')));
       afterBlock = true;
+      underWords = false;
       k = end;
       continue;
     }
@@ -222,6 +224,7 @@ export function quoteBodyToHtml(
     }
     // A picture is a block in the editor: a paragraph around it would stay behind, empty.
     const images = imageLineToHtml(content);
+    underWords = content !== '' && !images;
     if (images) parts.push(...images);
     else parts.push(content ? `<p>${convert.inlineToHtml(content)}</p>` : '<p></p>');
     afterBlock = false;
@@ -272,11 +275,12 @@ export function quoteBodyToMarkdown(inner: string, convert: QuoteConverters): st
       for (const quoteLine of inline.split('\n')) out.push(inline.trim() ? '> ' + quoteLine : '>');
       break;
     }
-    if (afterBlock) out.push('>');
     const blockLines = convert
       .htmlToMarkdown(rest.slice(0, element.end))
       .replace(/\n+$/, '')
       .split('\n');
+    const underWords = (out[out.length - 1] ?? '>') !== '>' && RE_LATE_NUMBER.test(blockLines[0]);
+    if (afterBlock || underWords) out.push('>');
     for (const blockLine of blockLines) out.push(blockLine ? '> ' + blockLine : '>');
     afterBlock = !empty || /^<hr/i.test(empty[0]);
     rest = rest.slice(element.end).trimStart();

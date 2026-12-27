@@ -21,6 +21,7 @@ import { createSourceBaseline, preserveSource } from '../sourcePreservation';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
 import { AlignedTableCell, AlignedTableHeader } from '../tiptap/alignedTableCells';
 import { CodeFenceSource } from '../tiptap/codeFenceSource';
+import { ListDelimiter } from '../tiptap/listDelimiter';
 import { MarkedCodeStarterKit } from '../tiptap/markedInlineCode';
 import { TiptapAudio } from '../tiptap/TiptapAudio';
 import { TiptapVideo } from '../tiptap/TiptapVideo';
@@ -33,6 +34,7 @@ const extensions = [
   MarkedCodeStarterKit.configure({ heading: false }),
   HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
   CodeFenceSource,
+  ListDelimiter,
   AlertExtension,
   Superscript,
   Subscript,
@@ -535,16 +537,112 @@ describe('attribute values that hold markup characters', () => {
   });
 });
 
-describe('inline code inside other marks', () => {
-  /** A key typed at the caret, seen by the input rules first as in a browser. */
-  const type = (live: Editor, text: string) => {
-    const { from, to } = live.state.selection;
-    const { view } = live;
-    const insert = () => live.state.tr.insertText(text);
-    const handled = view.someProp('handleTextInput', (rule) => rule(view, from, to, text, insert));
-    if (!handled) view.dispatch(insert());
+/** A key typed at the caret, seen by the input rules first as in a browser. */
+const type = (live: Editor, text: string) => {
+  const { from, to } = live.state.selection;
+  const { view } = live;
+  const insert = () => live.state.tr.insertText(text);
+  const handled = view.someProp('handleTextInput', (rule) => rule(view, from, to, text, insert));
+  if (!handled) view.dispatch(insert());
+};
+
+describe('headings and numbered lists in every spelling', () => {
+  /** What the Write view and the parser of every other view make of `markdown`. */
+  const kinds = (markdown: string) => {
+    const seen: string[] = [];
+    open(markdown).state.doc.descendants((node) => {
+      if (node.type.name === 'heading') seen.push(`h${node.attrs.level}`);
+      if (node.type.name === 'orderedList') seen.push(`${node.attrs.start}:${node.childCount}`);
+    });
+    const parsed: string[] = [];
+    const walk = (node: MarkdownNode) => {
+      if (node.type === 'heading') parsed.push(`h${node.depth}`);
+      if (node.type === 'list' && node.ordered)
+        parsed.push(`${node.start}:${node.children.length}`);
+      if ('children' in node) (node.children as MarkdownNode[]).forEach(walk);
+    };
+    walk(parseMarkdown(markdown));
+    return { seen, parsed };
   };
 
+  it.each([
+    ['an empty heading', 'Words\n\n##\n\nMore', ['h2']],
+    ['an empty heading right under words', 'Words\n###  \nMore', ['h3']],
+    ['indented headings', ' # One\n\n  ## Two\n   ### Three\n\n    # code', ['h1', 'h2', 'h3']],
+    ['headings in a list item', '- ##\n- a\n\n   ## In', ['h2', 'h2']],
+    ['a heading in a quote', '> ##\n>\n>  # In', ['h2', 'h1']],
+    ['a tag, which is no heading', '#tag\n\n#######', []],
+    ['a list', '1) one\n2) two\n   - inner\n3) three', ['1:3']],
+    ['a list that starts late', '7) one\n8) two', ['7:2']],
+    ['a list in a list', '- a\n  1) b\n  2) c\n- 1) d', ['1:2', '1:1']],
+    ['two lists', '1. one\n2. two\n1) three', ['1:2', '1:1']],
+    ['a list under words', 'Words\n1) one\n2) two', ['1:2']],
+    ['numbers in the middle of words', 'Words (a or\n2) b) and\n1984. More', []],
+    ['the same in a quote', '> Words (a or\n> 2) b) and\n> 1984. More', []],
+    ['the same under an alert', '> [!NOTE]\n> 2) b\n> 3) c', []],
+    ['a list in a quote', '> Words\n>\n> 2) b\n> 3) c', ['2:2']],
+    ['a number that is too long', '1234567890) one', []],
+  ])('agree with the parser: %s', (_name, markdown, expected) => {
+    const { seen, parsed } = kinds(markdown);
+    expect(parsed).toEqual(expected);
+    expect(seen).toEqual(expected);
+    expect(kinds(save(markdown)).parsed).toEqual(expected);
+  });
+
+  it('are written back as they were', () => {
+    for (const markdown of [
+      '# One\n\n##\n\nWords',
+      '## {[map]}',
+      '1) one\n2) two\n   - inner\n3) three',
+      '1. one\n2. two\n\n1) three',
+      '- a\n  1) b\n  2) c',
+      '> [!NOTE]\n> 1) one\n> 2) two',
+    ]) {
+      expect(save(markdown)).toBe(markdown);
+    }
+  });
+
+  it('keep their spelling when something in them changes', () => {
+    const list = '1)  one\n2)  two\n\nWords\n\n5) five\n6) six';
+    expect(edit(list, typeAfter('six', '!'))).toBe(list.replace('six', 'six!'));
+    expect(edit(list, typeAfter('two', '!'))).toBe(
+      list.replace('1)  one\n2)  two', '1) one\n2) two!'),
+    );
+    const set = '  ## In\n\n##\n\nWords';
+    expect(edit(set, typeAfter('Words', '!'))).toBe(set.replace('Words', 'Words!'));
+    const wrapped = 'Words (a or\n2) b).\n\nMore';
+    expect(edit(wrapped, typeAfter('More', '!'))).toBe(wrapped.replace('More', 'More!'));
+  });
+
+  it('stay a list behind words and quotes', () => {
+    const late = '<ol start="9"><li><p>nine</p></li></ol>';
+    for (const html of [
+      `<blockquote><p>Words</p>${late}</blockquote>`,
+      `<blockquote><p>Words</p></blockquote><blockquote>${late}</blockquote>`,
+    ]) {
+      const written = markdownOf(openHtml(html));
+      expect(kinds(written)).toEqual({ seen: ['9:1'], parsed: ['9:1'] });
+      expect(save(written)).toBe(written);
+    }
+  });
+
+  it('make a list as they are typed', () => {
+    const live = open('');
+    for (const key of '1) one') type(live, key);
+    live.commands.splitListItem('listItem');
+    for (const key of 'two') type(live, key);
+    expect(markdownOf(live)).toBe('1) one\n2) two');
+  });
+
+  it('keep words that only look like a list as words', () => {
+    const live = openHtml('<p>1) one</p>');
+    expect(markdownOf(live)).toBe('1\\) one');
+    expect(kinds(markdownOf(live))).toEqual({ seen: [], parsed: [] });
+    expect(open(markdownOf(live)).getText()).toBe('1) one');
+  });
+});
+
+describe('inline code inside other marks', () => {
   it('stays the innermost mark in whatever order they were applied', () => {
     const live = open('word');
     live.chain().selectAll().toggleCode().toggleItalic().toggleBold().run();

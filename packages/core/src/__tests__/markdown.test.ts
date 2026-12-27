@@ -1348,6 +1348,28 @@ describe('frontmatter blocks are found where parseMarkdown finds them', () => {
     expect(setFrontmatterValues(source, { a: 1 })).toBe(`---\na: 1\n---\n${source}`);
   });
 
+  // A `***` rule is never a fence, so the same text after one shows what it says.
+  it.each([
+    ['a list', '- a\n- b\n\n  more\n'],
+    ['a numbered list', 'Text\n\n1. a\n2. b\n'],
+    ['a quote', '> q\n> r\n'],
+    ['a footnote', 'Text[^1]\n\n[^1]: note\n'],
+    ['a line that only starts with dashes', '- a\n\n--- x\n\n----\n\n> q\n'],
+  ])('reads %s after an opening rule that no fence closes', (_name, text) => {
+    const read = (source: string) => parseMarkdown(source).children;
+    expect(read(`---\n\n${text}`)).toEqual(read(`***\n\n${text}`));
+    expect(read(`\ufeff--- \n${text}`)).toEqual(read(`\ufeff*** \n${text}`));
+    expect(parseMarkdown(`---\n\n${text}`, { gfm: false }).children).toEqual(
+      parseMarkdown(`***\n\n${text}`, { gfm: false }).children,
+    );
+  });
+
+  it.each(['\n', '\r\n', '\r'])('reads a block whose lines end with %j', (end) => {
+    const doc = parseMarkdown(['---', 'title: a', 'x: 1', '---', '- item', ''].join(end));
+    expect(doc.frontmatter).toEqual({ title: 'a', x: 1 });
+    expect(doc.children.map((child) => child.type)).toEqual(['list']);
+  });
+
   it('puts a new block after a byte order mark', () => {
     const out = setFrontmatterValues('\ufeff# Hi\n', { a: 1 });
     expect(out).toBe('\ufeff---\na: 1\n---\n# Hi\n');

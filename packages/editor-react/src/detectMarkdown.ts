@@ -13,7 +13,7 @@
 const STRONG_BLOCK_PATTERNS: RegExp[] = [
   /^#{1,6}\s+\S/, // # Heading
   /^[-*+]\s+\S/, // - bullet
-  /^\d+\.\s+\S/, // 1. ordered
+  /^\d+[.)]\s+\S/, // 1. or 1) ordered
   /^>\s+\S/, // > blockquote
   /^```/, // ``` code fence
   /^\|.+\|\s*$/, // | table | row |

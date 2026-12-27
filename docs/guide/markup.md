@@ -21,7 +21,7 @@ Squiggly Square reads CommonMark plus GitHub's extensions.
 | `` `code` ``                             | Inline code                                                            |
 | `[text](https://…)`, a bare `https://…`  | Links; bare web addresses become links on their own                    |
 | `![alt text](images/harbor.svg)`         | Images                                                                 |
-| `-`, `*`, or `1.` at the start of a line | Bulleted and numbered lists, nested by indenting                       |
+| `-`, `*`, `1.` or `1)` at a line's start | Bulleted and numbered lists, nested by indenting                       |
 | `- [ ]` and `- [x]`                      | Task lists with checkboxes                                             |
 | `>` at the start of a line               | Blockquotes                                                            |
 | `> [!NOTE]` and four more kinds          | [Alerts](#alerts), with an icon and a color                            |

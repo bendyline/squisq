@@ -166,22 +166,35 @@ function drawingChild(parent: Element | undefined, local: string): Element | und
   return undefined;
 }
 
+/** The kind of list each DrawingML bullet makes; `buNone` makes none. */
+const BULLETS = new Map<string, SlideParagraph['list']>([
+  ['buNone', null],
+  ['buAutoNum', 'number'],
+  ['buChar', 'bullet'],
+  ['buBlip', 'bullet'],
+]);
+
+/** The bullet that a paragraph's or a list level's `properties` set, if they say. */
+function bulletOf(properties: Element | undefined): Element | undefined {
+  return [...BULLETS.keys()].map((name) => drawingChild(properties, name)).find(Boolean);
+}
+
 /**
  * A paragraph and whether it is a list item: an explicit bullet character or
- * auto-number makes it one, `buNone` makes it plain, and otherwise it follows
- * its shape (a body placeholder bullets by default; a text box does not).
+ * auto-number makes it one, `buNone` makes it plain. Where the paragraph does
+ * not say, the list style of its shape does, and otherwise the kind of shape
+ * (a body placeholder bullets by default; a text box does not).
  */
-function slideParagraph(para: Element, bulletByDefault: boolean): SlideParagraph {
-  const pPr = drawingChild(para, 'pPr');
-  const buChar = drawingChild(pPr, 'buChar');
-  const marker = buChar?.getAttribute('char') ?? '';
-  const list = drawingChild(pPr, 'buNone')
-    ? null
-    : drawingChild(pPr, 'buAutoNum')
-      ? 'number'
-      : buChar || drawingChild(pPr, 'buBlip') || bulletByDefault
-        ? 'bullet'
-        : null;
+function slideParagraph(
+  para: Element,
+  listStyle: Element | undefined,
+  bulletByDefault: boolean,
+): SlideParagraph {
+  const own = drawingChild(para, 'pPr');
+  const level = Number(own?.getAttribute('lvl') ?? 0) + 1;
+  const bullet = bulletOf(own) ?? bulletOf(drawingChild(listStyle, `lvl${level}pPr`));
+  const marker = bullet?.getAttribute('char') ?? '';
+  const list = bullet ? (BULLETS.get(bullet.localName) ?? null) : bulletByDefault ? 'bullet' : null;
   return {
     text: paragraphText(para),
     list,
@@ -451,10 +464,11 @@ async function convertSlide(
     const txBody = sp.getElementsByTagNameNS(NS_PML, 'txBody');
     if (!txBody.length) continue;
     const paras = txBody[0]!.getElementsByTagNameNS(NS_DRAWINGML, 'p');
+    const listStyle = drawingChild(txBody[0], 'lstStyle');
     const bulletByDefault = bulletsByDefault(sp);
     const paragraphs: SlideParagraph[] = [];
     for (let p = 0; p < paras.length; p++) {
-      const paragraph = slideParagraph(paras[p]!, bulletByDefault);
+      const paragraph = slideParagraph(paras[p]!, listStyle, bulletByDefault);
       if (paragraph.text) paragraphs.push(paragraph);
     }
     const texts = paragraphs.map((paragraph) => onOneLine(paragraph.text));

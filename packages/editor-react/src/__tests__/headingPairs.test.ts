@@ -9,7 +9,7 @@ import { dataCardEditor } from './dataCardEditor';
 
 const AFTER = '## Rain\n\n- Evaporation\n- Rain\n\n## Tools\n\nA rope.\n';
 
-/** Each has a heading that only one side takes for a heading of the document. */
+/** Documents with a heading that is easy to leave out, or to take for one of the document. */
 const UNEVEN = {
   'an empty heading': `# Guide\n\n##\n\n${AFTER}`,
   'a heading in a note box': `# Guide\n\n:::note\n## Boxed\n\ntext\n:::\n\n${AFTER}`,
@@ -41,10 +41,7 @@ describe.each(Object.entries(UNEVEN))('in a document with %s', (_name, source) =
     const blocks = flattenBlocks(markdownToDoc(parseMarkdown(source)).blocks);
     const anchors = blockAnchors(blocks, container);
     blocks.forEach((block, index) => {
-      const words = extractPlainText(block.sourceHeading!);
-      const shown = anchors[index]?.textContent;
-      if (['Guide', 'Rain', 'Tools'].includes(words)) expect(shown).toBe(words);
-      else expect(shown).toBeUndefined();
+      expect(anchors[index]?.textContent).toBe(extractPlainText(block.sourceHeading!));
     });
   });
 });

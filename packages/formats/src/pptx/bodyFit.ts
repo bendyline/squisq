@@ -11,8 +11,6 @@ const EMU_PER_POINT = 12_700;
 const INSET_X = 2 * 91_440;
 const INSET_Y = 2 * 45_720;
 const LINE_HEIGHT = 1.2;
-/** Where a first-level paragraph starts, when it does not say. */
-const DEFAULT_MARGIN = 228_600;
 /** How far PowerPoint's own shrinking goes, and in which steps, in percent. */
 const SMALLEST_SCALE = 25;
 const SCALE_STEP = 2.5;
@@ -41,7 +39,7 @@ export function bodyTextHeight(
     const typeface = /typeface="([^"]+)"/.exec(paragraph!)?.[1] ?? font.typeface;
     const charWidth =
       size * scale * averageCharEm({ fontSize: size, fontFamily: typeface, color: '' });
-    const margin = Number(/ marL="(\d+)"/.exec(paragraph!)?.[1] ?? DEFAULT_MARGIN);
+    const margin = Number(/ marL="(\d+)"/.exec(paragraph!)?.[1] ?? 0);
     const columns = Math.floor((width - INSET_X - margin) / EMU_PER_POINT / charWidth);
     // An entity is one character.
     const text = runs.map(([, , run]) => run?.replace(/&\w+;/g, '&') ?? '\n').join('');

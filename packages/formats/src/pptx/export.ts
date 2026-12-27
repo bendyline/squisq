@@ -1558,7 +1558,8 @@ function buildBodyShapeCustom(bodyContent: string, height: number, style: SlideS
     { width: BODY_WIDTH, height },
     { typeface: style.bodyFont, size: style.bodySize },
   );
-  // The body's own text style, for each list level.
+  // The body's own text style, for each list level. A body placeholder has
+  // bullets and hanging indents unless it says otherwise; list items bring theirs.
   const fill = style.hasTheme ? `<a:solidFill><a:srgbClr val="${style.text}"/></a:solidFill>` : '';
   const defRPr =
     `<a:defRPr sz="${style.bodySize}">${fill}` +
@@ -1569,7 +1570,10 @@ function buildBodyShapeCustom(bodyContent: string, height: number, style: SlideS
       ? `<a:spcBef><a:spcPts val="${Math.round(spaceBefore(level) * scale)}"/></a:spcBef>`
       : '';
   const levels = [1, 2, 3, 4, 5, 6, 7, 8, 9]
-    .map((level) => `<a:lvl${level}pPr>${spacing(level)}${defRPr}</a:lvl${level}pPr>`)
+    .map(
+      (level) =>
+        `<a:lvl${level}pPr marL="0" indent="0">${spacing(level)}<a:buNone/>${defRPr}</a:lvl${level}pPr>`,
+    )
     .join('');
   const bodyPr =
     scale < 1
@@ -1751,6 +1755,18 @@ function isOneLineItem(item: MarkdownListItem): boolean {
   );
 }
 
+/** `paragraphs` moved in from the left by `indent` EMU. */
+function setIn(paragraphs: string, indent: number): string {
+  return paragraphs.replace(
+    /<a:p>(?:<a:pPr([^/>]*)(\/?>))?/g,
+    (_start, attributes = '', end = '/>') => {
+      const margin = Number(/ marL="(\d+)"/.exec(attributes)?.[1] ?? 0);
+      const others = attributes.replace(/ marL="\d+"/, '');
+      return `<a:p><a:pPr marL="${margin + indent}"${others}${end}`;
+    },
+  );
+}
+
 function convertListItem(
   item: MarkdownListItem,
   ctx: SlideContext,
@@ -1758,11 +1774,11 @@ function convertListItem(
   depth: number,
 ): string {
   const parts: string[] = [];
+  const indent = 457200 * (depth + 1);
   let marked = false;
   for (const child of item.children) {
     if (child.type === 'paragraph') {
       const runs = convertInlines(child.children, ctx);
-      const indent = 457200 * (depth + 1);
       parts.push(
         `<a:p>` +
           (marked
@@ -1775,7 +1791,7 @@ function convertListItem(
     } else if (child.type === 'list') {
       parts.push(convertList(child, ctx, depth + 1));
     } else {
-      parts.push(convertBlock(child, ctx, depth));
+      parts.push(setIn(convertBlock(child, ctx, depth), indent));
     }
   }
   return parts.join('');

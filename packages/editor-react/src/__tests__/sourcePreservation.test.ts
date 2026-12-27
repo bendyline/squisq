@@ -264,6 +264,18 @@ describe('preserveSource', () => {
     expect(saveAfter(table, (md) => md.replace('two', 'x'))).toBe(table.replace('two', 'x  '));
   });
 
+  it.each([
+    ['a rule under a list', '* one\n---\n\nEnd.\n'],
+    ['a rule under a quote', '>  one\n***\n\nEnd.\n'],
+    ['an empty heading under a list', '* one\n##\n\nEnd.\n'],
+    ['a rule above a heading', 'Words\n***\n#  one\n'],
+    ['an empty heading above a heading', 'Words\n ##\n#  one\n'],
+    ['a rule between two lists', '* one\n***\n+ two\n'],
+  ])('keeps %s when the text beside it changes', (_name, source) => {
+    const saved = saveAfter(source, (md) => md.replace('one', 'changed'));
+    expect(outline(saved)).toBe(outline(source).replace('one', 'changed'));
+  });
+
   it('is a pass-through when the source is already normalized', () => {
     const original = '# Title\n\nParagraph.\n';
     expect(normalize(original)).toBe(original);

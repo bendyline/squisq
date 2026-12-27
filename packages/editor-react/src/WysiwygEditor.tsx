@@ -22,6 +22,7 @@ import TableRow from '@tiptap/extension-table-row';
 import { AlignedTableCell, AlignedTableHeader } from './tiptap/alignedTableCells';
 import { AlertExtension } from './alerts/AlertExtension';
 import { CodeFenceSource } from './tiptap/codeFenceSource';
+import { ListDelimiter } from './tiptap/listDelimiter';
 import { MarkedCodeStarterKit, outsideInlineCode } from './tiptap/markedInlineCode';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
@@ -505,6 +506,7 @@ export function WysiwygEditor({
       }),
       HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
       CodeFenceSource,
+      ListDelimiter,
       AlertExtension,
       Superscript,
       Subscript,

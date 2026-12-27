@@ -20,8 +20,31 @@ import { remarkTextDirectiveRules } from './textDirectives.js';
 import { parseFrontmatter } from './utils.js';
 import { assertMarkdownDocumentWithinLimits, assertMarkdownSourceWithinLimits } from './limits.js';
 
-// Cache the default processor (all extensions enabled) to avoid rebuilding on every call.
-let defaultProcessor: any;
+/** A line that can close a frontmatter block. */
+const CLOSING_FENCE_RE = /[\r\n]---[ \t]*(?:[\r\n]|$)/;
+
+// Processors with all other extensions enabled, with and without frontmatter,
+// kept to avoid rebuilding them on every call.
+const defaultProcessors = new Map<boolean, any>();
+
+// unified's .use() chaining changes the generic signature each time,
+// making strict typing impractical — use a widened Processor type.
+function buildProcessor(options: ParseOptions | undefined, frontmatter: boolean): any {
+  let processor: any = unified().use(remarkWikiLinks).use(remarkParse);
+  if (options?.gfm !== false) {
+    processor = processor.use(remarkGfm);
+  }
+  if (options?.math !== false) {
+    processor = processor.use(remarkMath).use(remarkDollarMathRules);
+  }
+  if (options?.directive !== false) {
+    processor = processor.use(remarkDirective).use(remarkTextDirectiveRules);
+  }
+  if (frontmatter) {
+    processor = processor.use(remarkFrontmatter, ['yaml']);
+  }
+  return processor;
+}
 
 /**
  * Parse a markdown string into a MarkdownDocument.
@@ -40,47 +63,17 @@ let defaultProcessor: any;
 export function parseMarkdown(markdown: string, options?: ParseOptions): MarkdownDocument {
   options?.signal?.throwIfAborted();
   assertMarkdownSourceWithinLimits(markdown, options?.limits);
-  // Use cached default processor when all extensions are enabled (the common case).
+  // After an opening `---` the frontmatter extension reads to the end of the
+  // text for the closing one. If there is none, the lines it gives back can no
+  // longer become lists, quotes or footnotes, so it only runs where one exists.
+  const frontmatter = options?.frontmatter !== false && CLOSING_FENCE_RE.test(markdown);
   const useDefaults =
-    !options ||
-    (options.gfm !== false &&
-      options.math !== false &&
-      options.directive !== false &&
-      options.frontmatter !== false);
+    options?.gfm !== false && options?.math !== false && options?.directive !== false;
 
-  let processor: any;
-
-  if (useDefaults) {
-    if (!defaultProcessor) {
-      defaultProcessor = unified()
-        .use(remarkWikiLinks)
-        .use(remarkParse)
-        .use(remarkGfm)
-        .use(remarkMath)
-        .use(remarkDollarMathRules)
-        .use(remarkDirective)
-        .use(remarkTextDirectiveRules)
-        .use(remarkFrontmatter, ['yaml']);
-    }
-    processor = defaultProcessor;
-  } else {
-    // Build a custom processor with requested extensions.
-    // unified's .use() chaining changes the generic signature each time,
-    // making strict typing impractical — use a widened Processor type.
-    processor = unified().use(remarkWikiLinks).use(remarkParse);
-
-    if (options?.gfm !== false) {
-      processor = processor.use(remarkGfm);
-    }
-    if (options?.math !== false) {
-      processor = processor.use(remarkMath).use(remarkDollarMathRules);
-    }
-    if (options?.directive !== false) {
-      processor = processor.use(remarkDirective).use(remarkTextDirectiveRules);
-    }
-    if (options?.frontmatter !== false) {
-      processor = processor.use(remarkFrontmatter, ['yaml']);
-    }
+  let processor = useDefaults ? defaultProcessors.get(frontmatter) : undefined;
+  if (!processor) {
+    processor = buildProcessor(options, frontmatter);
+    if (useDefaults) defaultProcessors.set(frontmatter, processor);
   }
 
   // Parse markdown → mdast tree (result is an mdast Root node)
@@ -95,7 +88,7 @@ export function parseMarkdown(markdown: string, options?: ParseOptions): Markdow
   });
   assertMarkdownDocumentWithinLimits(doc, options?.limits, options?.signal);
 
-  if (options?.frontmatter !== false) {
+  if (frontmatter) {
     const yamlNode = mdastTree.children?.find((n) => n.type === 'yaml');
     if (yamlNode?.value) {
       const fm = parseFrontmatter(yamlNode.value);

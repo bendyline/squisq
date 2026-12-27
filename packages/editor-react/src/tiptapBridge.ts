@@ -52,6 +52,9 @@ import {
   type QuoteConverters,
 } from './markdownQuote';
 
+/** On an `<ol>` whose numbers have a `)` after them; `tiptap/listDelimiter.ts` keeps it. */
+export const LIST_DELIMITER_ATTR = 'data-squisq-delimiter';
+
 const RE_IMAGE_ROW = new RegExp(`^${IMAGE_ROW}`);
 /** A tag's attributes, where a quoted value may hold `>`. */
 const TAG_ATTRIBUTES = `(?:[^"'<>]|"[^"]*"|'[^']*')*`;
@@ -197,7 +200,8 @@ export function markdownToTiptap(markdown: string): string {
      * than escaping to the parent list) — matching core's CommonMark parser.
      */
     minIndent: number;
-    type: 'ul' | 'ol' | 'task';
+    /** `1.` and `1)` are two kinds, because they make two lists. */
+    type: 'ul' | 'task' | 'ol.' | 'ol)';
     /**
      * First ordinal of an `ol` (the number the author actually wrote). Only
      * the FIRST item's number counts — CommonMark ignores the rest and so
@@ -259,11 +263,12 @@ export function markdownToTiptap(markdown: string): string {
     if (!level) return;
     sealOpenItem(level);
     if (level.items.length === 0) return;
-    const tag = level.type === 'ol' ? 'ol' : 'ul';
+    const tag = level.start === null ? 'ul' : 'ol';
     let attr = level.type === 'task' ? ' data-type="taskList"' : '';
+    if (level.type === 'ol)') attr += ` ${LIST_DELIMITER_ATTR}=")"`;
     // `start` is the ProseMirror OrderedList attribute; Tiptap round-trips it
     // and only renders it when it differs from the default of 1.
-    if (level.type === 'ol' && level.start != null && level.start !== 1) {
+    if (level.start !== null && level.start !== 1) {
       attr += ` start="${level.start}"`;
     }
     const html = `<${tag}${attr}>${level.items.join('')}</${tag}>`;
@@ -289,7 +294,7 @@ export function markdownToTiptap(markdown: string): string {
   /** Open an item; `fillItem` then gives it its text. */
   const addListItem = (
     indent: number,
-    type: 'ul' | 'ol' | 'task',
+    type: ListLevel['type'],
     attrs: string,
     /** Column where the item's text starts. */
     content: number,
@@ -368,14 +373,15 @@ export function markdownToTiptap(markdown: string): string {
   /**
    * Whether a numbered line opens an item. A number with no text ("1984.") is
    * one only beside other numbered items, or as the `1.` of a nested list;
-   * anywhere else it is words that end a sentence.
+   * anywhere else it is words that end a sentence. So is a number other than 1
+   * straight under a paragraph.
    */
-  const isNumberedItem = ([, lead, ordinal, , text]: RegExpExecArray): boolean => {
-    if (text) return true;
+  const isNumberedItem = ([, lead, ordinal, delimiter, , text]: RegExpExecArray): boolean => {
+    if (text) return listStack.length > 0 || !afterParagraph || Number(ordinal) === 1;
     const indent = indentWidth(lead);
     const level = [...listStack].reverse().find(({ minIndent }) => indent >= minIndent);
     if (!level) return false;
-    return indent > level.indent ? ordinal === '1' : level.type === 'ol';
+    return indent > level.indent ? ordinal === '1' : level.type === `ol${delimiter}`;
   };
 
   /** Whether a line inside an open list opens another item of it. */
@@ -390,7 +396,7 @@ export function markdownToTiptap(markdown: string): string {
     line !== undefined &&
     /^[ \t]+\S/.test(line) &&
     !isItemMarker(line) &&
-    (/^\s*\d+\.\s*$/.test(line) ||
+    (/^\s*\d+[.)]\s*$/.test(line) ||
       !(RE_BLOCK_START.test(line.trimStart()) || RE_KEEPS_ITS_LINE.test(line)));
 
   /** Inline HTML for text in a list item: `first`, and the lines it wraps onto. */
@@ -634,10 +640,10 @@ export function markdownToTiptap(markdown: string): string {
     }
 
     // Headings (ATX — `# Title`)
-    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+    const headingMatch = /^ {0,3}(#{1,6})(?:\s+(.*))?$/.exec(line);
     if (headingMatch) {
       flushList();
-      pushBlock(headingToHtml(headingMatch[1].length, headingMatch[2]));
+      pushBlock(headingToHtml(headingMatch[1].length, headingMatch[2] ?? ''));
       continue;
     }
 
@@ -700,10 +706,10 @@ export function markdownToTiptap(markdown: string): string {
     // Ordered list item
     const olMatch = RE_NUMBERED_ITEM.exec(line);
     if (olMatch && isNumberedItem(olMatch)) {
-      const [, lead, ordinal, gap, text] = olMatch;
+      const [, lead, ordinal, delimiter, gap, text] = olMatch;
       addListItem(
         indentWidth(lead),
-        'ol',
+        delimiter === ')' ? 'ol)' : 'ol.',
         '',
         itemTextColumn(lead, ordinal.length + 1, text && gap),
         parseInt(ordinal, 10),
@@ -877,7 +883,8 @@ export function tiptapToMarkdown(html: string): string {
         text += ' {[]}';
       }
 
-      lines.push('#'.repeat(level) + ' ' + text);
+      // A tag alone has a space before it already.
+      lines.push('#'.repeat(level) + (text && ' ' + text.replace(/^ +/, '')));
       lines.push('');
       remaining = remaining.slice(headingMatch[0].length);
       continue;
@@ -906,12 +913,13 @@ export function tiptapToMarkdown(html: string): string {
       lines.push(...(alert ? alertLines(alert.kind, alert.title, quoteLines) : quoteLines));
       const next = remaining.slice(bqMatch.end);
       // Older bridge output and direct Tiptap edits can still leave adjacent
-      // blockquote nodes. Keep those nodes adjacent when serializing;
-      // inserting the normal block separator here turns one quote into two
-      // paragraphs every time the document passes through WYSIWYG mode. An
-      // alert always ends with the separator: a quote right under it would
-      // become part of it, and so would the next alert's marker line.
-      if (alert || !/^\s*<blockquote>/.test(next)) lines.push('');
+      // blockquote nodes, one for each line of a quote. Keep those adjacent
+      // when serializing; inserting the normal block separator here turns one
+      // quote into two paragraphs every time the document passes through
+      // WYSIWYG mode. An alert always ends with the separator: a quote right
+      // under it would become part of it, and so would the next alert's marker
+      // line.
+      if (alert || !/^\s*<blockquote><p>/.test(next)) lines.push('');
       remaining = next;
       continue;
     }
@@ -946,10 +954,7 @@ export function tiptapToMarkdown(html: string): string {
       const tag = listOpenMatch[1].toLowerCase();
       const matched = matchBalancedTag(remaining, 0, tag);
       if (matched) {
-        const isTask = /data-type="taskList"/i.test(listOpenMatch[2] ?? '');
-        lines.push(
-          ...renderList(matched.inner, tag === 'ol', isTask, readListStart(listOpenMatch[2])),
-        );
+        lines.push(...renderList(readList(tag, listOpenMatch[2] ?? '', matched.inner)));
         lines.push('');
         remaining = remaining.slice(matched.end);
         continue;
@@ -1052,9 +1057,9 @@ function opensBlock(text: string): boolean {
   return (
     matchFenceOpen(text) !== null ||
     isQuoteLine(text) ||
-    /^#{1,6}\s+\S/.test(text) ||
+    /^#{1,6}(?:\s|$)/.test(text) ||
     RE_THEMATIC_BREAK.test(text) ||
-    Boolean(RE_BULLET_ITEM.exec(text)?.[3] || RE_NUMBERED_ITEM.exec(text)?.[4]) ||
+    Boolean(RE_BULLET_ITEM.exec(text)?.[3] || RE_NUMBERED_ITEM.exec(text)?.[5]) ||
     RE_IMAGE_TAG_LINE.test(text)
   );
 }
@@ -1183,23 +1188,31 @@ function splitTopLevelListItems(inner: string): { attrs: string; inner: string }
   return items;
 }
 
-interface NestedList {
+interface ListMarkup {
   ordered: boolean;
   task: boolean;
   inner: string;
+  /** First ordinal of an ordered list, and what its author wrote after each one. */
   start: number;
+  delimiter: '.' | ')';
 }
 
-/** Read an `<ol start="N">` attribute, defaulting to ProseMirror's start of 1. */
-function readListStart(attrs: string | undefined): number {
-  const parsed = parseInt(/\bstart="(\d+)"/i.exec(attrs ?? '')?.[1] ?? '', 10);
-  return Number.isFinite(parsed) ? parsed : 1;
+/** A `<ul>` or `<ol>` from its tag's name and attributes, and the markup inside. */
+function readList(tag: string, attrs: string, inner: string): ListMarkup {
+  return {
+    ordered: tag === 'ol',
+    task: /data-type="taskList"/i.test(attrs),
+    inner,
+    // ProseMirror leaves out a start of 1.
+    start: Number(/\bstart="(\d+)"/i.exec(attrs)?.[1] ?? 1),
+    delimiter: attrs.includes(`${LIST_DELIMITER_ATTR}=")"`) ? ')' : '.',
+  };
 }
 
 /** One stretch of a list item: its own text, or a block nested inside it. */
 type ItemPart =
   | { kind: 'content'; html: string }
-  | { kind: 'list'; list: NestedList }
+  | { kind: 'list'; list: ListMarkup }
   | { kind: 'table'; inner: string }
   | { kind: 'code' | 'media' | 'block'; html: string };
 
@@ -1227,15 +1240,7 @@ function splitItemContent(itemHtml: string): ItemPart[] {
     if (!matched) break;
     pushContent(match.index);
     if (tag === 'ul' || tag === 'ol') {
-      parts.push({
-        kind: 'list',
-        list: {
-          ordered: tag === 'ol',
-          task: /data-type="taskList"/i.test(match[2] ?? ''),
-          inner: matched.inner,
-          start: readListStart(match[2]),
-        },
-      });
+      parts.push({ kind: 'list', list: readList(tag, match[2] ?? '', matched.inner) });
     } else if (tag === 'table') {
       parts.push({ kind: 'table', inner: matched.inner });
     } else {
@@ -1264,13 +1269,13 @@ function taskItemBody(itemHtml: string): string {
  * into nested lists at any depth. An item's further lines are indented to its
  * marker's content column, which is what makes them re-parse as its content.
  *
- * `start` is the first ordinal of an ordered list. Marker WIDTH follows from
- * the real ordinal, so the indent below is correct for two-digit markers too.
+ * Marker WIDTH follows from the real ordinal, so the indent below is correct
+ * for two-digit markers too.
  */
-function renderList(inner: string, ordered: boolean, task: boolean, start = 1): string[] {
+function renderList({ inner, ordered, task, start, delimiter }: ListMarkup): string[] {
   const lines: string[] = [];
   splitTopLevelListItems(inner).forEach((item, idx) => {
-    const marker = ordered ? `${start + idx}. ` : '- ';
+    const marker = ordered ? `${start + idx}${delimiter} ` : '- ';
     const indent = ' '.repeat(marker.length);
     // Read checked state from the attribute value only — a bare
     // includes('checked') matches the substring in data-checked="false".
@@ -1301,7 +1306,7 @@ function renderListItem(html: string, task: boolean): string[] {
       // Text beside a checkbox is always text; nothing there needs escaping.
       block = renderItemText(part.html, task && previous === null);
     } else if (part.kind === 'list') {
-      block = renderList(part.list.inner, part.list.ordered, part.list.task, part.list.start);
+      block = renderList(part.list);
     } else if (part.kind === 'table') {
       block = tableToMarkdown(part.inner);
     } else {
@@ -1403,9 +1408,9 @@ const RE_BLOCK_START = new RegExp(
 );
 const RE_THEMATIC_BREAK = new RegExp('^' + THEMATIC_BREAK);
 
-/** A bullet or numbered line: its indent, (number,) the space after the marker, its text. */
+/** A bullet or numbered line: its indent, (number, delimiter,) the space after them, its text. */
 const RE_BULLET_ITEM = /^([ \t]*)[-*+](?:(\s+)(.*))?$/;
-const RE_NUMBERED_ITEM = /^([ \t]*)(\d+)\.(?:(\s+)(.*))?$/;
+const RE_NUMBERED_ITEM = /^([ \t]*)(\d{1,9})([.)])(?:(\s+)(.*))?$/;
 const RE_LIST_MARKER = /^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]+|$)/;
 
 /** Lines the bridge shows one by one because joining them could undo a block it has no node for. */
@@ -1545,8 +1550,8 @@ function escapeTagAttributes(html: string): string {
 /**
  * Escape whatever would make a line of literal text open a block when it is
  * read back: the editor would hold that block, not a paragraph, if it were
- * one. `1)` items and table rows are left alone, because the bridge shows an
- * author's real ones as plain lines and an escape would undo them.
+ * one. Table rows are left alone, because the bridge shows some real ones as
+ * plain lines, and an escape would undo them.
  */
 function escapeBlockStarts(text: string): string {
   return text
@@ -1559,7 +1564,7 @@ function escapeBlockStarts(text: string): string {
         const marker = [...fence.marker].map((ch) => `\\${ch}`).join('');
         return lead + marker + body.slice(fence.marker.length);
       }
-      if (/^\d+\.\s+\S/.test(body)) return lead + body.replace('.', '\\.');
+      if (/^\d+[.)]\s+\S/.test(body)) return lead + body.replace(/[.)]/, '\\$&');
       const opens =
         /^(?:#{1,6}(?:\s|$)|[-+*](?:\s|$)|>)/.test(body) ||
         RE_THEMATIC_BREAK.test(body) ||

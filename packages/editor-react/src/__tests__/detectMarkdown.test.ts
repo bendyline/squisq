@@ -34,6 +34,7 @@ describe('looksLikeMarkdown', () => {
 
   it('detects ordered lists', () => {
     expect(looksLikeMarkdown('1. step one\n2. step two')).toBe(true);
+    expect(looksLikeMarkdown('1) step one\n2) step two')).toBe(true);
   });
 
   it('detects blockquotes', () => {

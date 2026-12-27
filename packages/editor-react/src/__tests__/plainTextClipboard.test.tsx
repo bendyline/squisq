@@ -8,6 +8,7 @@ import TableRow from '@tiptap/extension-table-row';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { AlignedTableCell, AlignedTableHeader } from '../tiptap/alignedTableCells';
+import { ListDelimiter } from '../tiptap/listDelimiter';
 import { PlainTextClipboard } from '../PlainTextClipboard';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 import { mountWriteView } from './mountWriteView';
@@ -45,6 +46,7 @@ function makeEditor(markdown: string, html = markdownToTiptap(markdown)) {
       TableRow,
       AlignedTableCell,
       AlignedTableHeader,
+      ListDelimiter,
       PlainTextClipboard,
     ],
     content: html,
@@ -125,6 +127,11 @@ describe('plain-text clipboard', () => {
     expect(copiedText(editor)).toBe(
       ['3. First', '4. Second', '   continued', '', '- [x] Shipped', '- [ ] Pending'].join('\n'),
     );
+  });
+
+  it('writes the numbers of a list as its author did', () => {
+    const editor = makeEditor('3) First\n4) Second');
+    expect(copiedText(editor)).toBe('3) First\n4) Second');
   });
 
   it('writes a table as tab-separated rows, keeping empty cells', () => {

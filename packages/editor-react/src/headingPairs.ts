@@ -1,7 +1,7 @@
 /**
  * Which heading of the Write view is which heading of the parsed source. The
- * two do not always count alike: the Write view shows an empty or indented
- * `##` as text, and the heading inside a `:::note` as one of the document.
+ * two do not always count alike: the Write view takes the heading inside a
+ * `:::note` for one of the document.
  */
 
 import { extractPlainText } from '@bendyline/squisq/markdown';

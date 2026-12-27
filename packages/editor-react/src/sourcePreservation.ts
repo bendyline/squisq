@@ -376,6 +376,20 @@ function refineGap(
     tail++;
   }
 
+  // A rule or an empty heading has no letters to pair it by. Where its source
+  // sits right against a block, that block is not a pair of its own.
+  const silent = (lines: readonly string[], i: number): boolean =>
+    lines[i]!.trim() !== '' && blockText(lines, [i, i + 1]) === '';
+  if (head > 0 && head < nBlocks.length - tail) {
+    const [next] = nBlocks[head]!;
+    if (silent(n.lines, next) && silent(s.lines, sBlocks[head - 1]![1] - 1)) head--;
+  }
+  if (tail > 0 && head < nBlocks.length - tail) {
+    const previous = nBlocks[nBlocks.length - tail - 1]!;
+    const [first] = sBlocks[sBlocks.length - tail]!;
+    if (silent(n.lines, previous[0]) && silent(s.lines, first)) tail--;
+  }
+
   let sAt = sStart;
   let nAt = nStart;
   const push = (sTo: number, nTo: number): void => {

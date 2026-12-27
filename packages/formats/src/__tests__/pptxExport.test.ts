@@ -303,7 +303,7 @@ describe('markdownDocToPptx slides', () => {
     const options = { defaultFont: 'Garamond', defaultFontSize: 28 };
     for (const themeId of [undefined, 'documentary']) {
       const xml = await slideXml('# A\n\nText\n\n- one\n  - two', { themeId, ...options });
-      const levels = [...xml.matchAll(/<a:lvl(\d)pPr><a:defRPr sz="2800">.*?typeface="(\w+)"/g)];
+      const levels = [...xml.matchAll(/<a:lvl(\d)pPr.*?<a:defRPr sz="2800">.*?typeface="(\w+)"/g)];
       expect(levels.slice(0, 2).map((match) => [match[1], match[2]])).toEqual([
         ['1', 'Garamond'],
         ['2', 'Garamond'],
@@ -531,6 +531,44 @@ describe('markdownDocToPptx lists and links', () => {
       (rel) => rel.target,
     );
     expect(targets).toContain('https://example.com/guide');
+  });
+});
+
+describe('markdownDocToPptx bullets', () => {
+  const MARKDOWN =
+    '# Slide\n\nPlain words.\n\n### Part\n\n> A quote.\n\n```\ncode\n```\n\n' +
+    '| a | b |\n| --- | --- |\n| c | d |\n\n- item\n\n  ```\n  its code\n  ```\n\n' +
+    '  - inner\n\n    > its quote\n\n1. first';
+
+  it('has them on list items only', async () => {
+    const back = await pptxToMarkdownDoc(await markdownDocToPptx(parseMarkdown(MARKDOWN)));
+    const items = back.children.flatMap((node) => (node.type === 'list' ? node.children : []));
+    expect(items.map((item) => extractPlainText(item))).toEqual(['item', 'inner', 'first']);
+    const plain = back.children.filter((node) => node.type === 'paragraph');
+    expect(plain.map((node) => extractPlainText(node))).toEqual([
+      'Plain words.',
+      'Part',
+      'A quote.',
+      'code',
+      'a  |  b',
+      'c  |  d',
+      'its code',
+      'its quote',
+    ]);
+  });
+
+  it('sets the blocks of a list item in to where its text starts', async () => {
+    const bytes = await markdownDocToPptx(parseMarkdown(MARKDOWN));
+    const slide = await getPartXml(await openPackage(bytes), 'ppt/slides/slide1.xml');
+    const margins = Object.fromEntries(
+      Array.from(slide!.getElementsByTagNameNS(NS_DRAWINGML, 'p'), (paragraph) => [
+        paragraph.textContent,
+        paragraph.getElementsByTagNameNS(NS_DRAWINGML, 'pPr')[0]?.getAttribute('marL') ?? null,
+      ]),
+    );
+    expect(margins).toMatchObject({ code: null, 'A quote.': '457200' });
+    expect(margins['its code']).toBe(margins['item']);
+    expect(Number(margins['its quote'])).toBe(Number(margins['inner']) + 457200);
   });
 });
 

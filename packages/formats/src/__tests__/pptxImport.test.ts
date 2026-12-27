@@ -182,6 +182,35 @@ describe('theme inference defaults (ON)', () => {
   });
 });
 
+describe('pptxToMarkdownDoc — bullets of a text box', () => {
+  /** The body of a slide whose shape is `placeholder` with the list style `style`. */
+  async function bodyOf(placeholder: string, style: string) {
+    const paragraph = (properties: string, text: string) =>
+      `<a:p>${properties}<a:r><a:t>${text}</a:t></a:r></a:p>`;
+    const shape =
+      `<p:sp><p:nvSpPr><p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:txBody><a:lstStyle>${style}</a:lstStyle>` +
+      paragraph('', 'one') +
+      paragraph('<a:pPr lvl="1"/>', 'two') +
+      paragraph('<a:pPr lvl="1"><a:buAutoNum type="arabicPeriod"/></a:pPr>', 'three') +
+      '</p:txBody></p:sp>';
+    const doc = await pptxToMarkdownDoc(await buildTestPptx(undefined, undefined, shape));
+    // Behind the title and the list every one of these decks has.
+    return doc.children
+      .slice(2)
+      .map((node) => (node.type === 'list' ? [node.ordered, node.children.length] : node.type));
+  }
+
+  it('are off where the box switches them off', async () => {
+    const off = '<a:lvl1pPr><a:buNone/></a:lvl1pPr><a:lvl2pPr><a:buNone/></a:lvl2pPr>';
+    expect(await bodyOf('<p:ph idx="1"/>', off)).toEqual(['paragraph', 'paragraph', [true, 1]]);
+  });
+
+  it('are on where the box switches them on, level by level', async () => {
+    const on = '<a:lvl2pPr><a:buChar char="•"/></a:lvl2pPr>';
+    expect(await bodyOf('', on)).toEqual(['paragraph', [false, 2]]);
+  });
+});
+
 describe('pptxToMarkdownDoc — decks built from text boxes', () => {
   // A deck with no title placeholders (Squisq's own exports, and many other
   // generators) read back as "Slide 1", "Slide 2"… with every line a bullet.

@@ -3216,8 +3216,8 @@ interface EpubExportOptions {
 
 Import reads slide order from `ppt/presentation.xml` and turns each slide into a
 heading with its title, its text as paragraphs and lists (text in a body
-placeholder is a list, as it is bulleted by default), and its tables
-(`<a:tbl>`). The deck's theme and distinctive layouts come along as custom
+placeholder is a list, as it is bulleted by default, unless its paragraph or its
+text box switches the bullets off), and its tables (`<a:tbl>`). The deck's theme and distinctive layouts come along as custom
 themes and templates; `inferTheme: false` / `inferLayouts: false` leave them out.
 
 `docToPptx` has a visual-deck path for template-backed/player-ready Docs. It

@@ -154,9 +154,12 @@ test('fake mic drives the level meter and voice pacing advances the prompter', a
   await expect(page.locator('.squisq-teleprompter-meter')).toBeVisible();
 
   const meter = page.locator('.squisq-teleprompter-meter');
+  // The fake mic is silent for half of every second. Looking once a second, as
+  // `expect.poll` ends up doing, can fall into that half every time.
   await expect
     .poll(async () => Number((await meter.getAttribute('aria-valuenow')) ?? 0), {
       timeout: 8_000,
+      intervals: [100],
     })
     .toBeGreaterThan(0);
   await expect(meter).toHaveClass(/--voice/, { timeout: 8_000 });

@@ -36,6 +36,8 @@ leaves out any setting that's at its default, so a document carries only what yo
 - A value can run over several lines with `|-`, followed by indented lines. The custom template
   and theme keys use this for readable JSON.
 - If a key appears twice, the last one wins.
+- To open a document with a horizontal rule, write it as `***`. After a first line of `---`,
+  everything down to the next `---` line is frontmatter.
 
 Many keys also accept a name without the `squisq-` prefix (`theme`, `cover-slide`,
 `dashboard-layout`, and so on). Use the `squisq-` names; when both are present, the `squisq-` key
