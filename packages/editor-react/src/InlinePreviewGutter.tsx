@@ -14,9 +14,9 @@
  * narrow (see `.squisq-editor-with-gutter` rules in `styles/editor.css`).
  *
  * Implementation notes:
- * - **View-agnostic positioning** — heading positions, page edges, and
- *   click-to-scroll all come from `useHeadingLayout()`, which has
- *   per-view backends (DOM-query for WYSIWYG, Monaco API for Markdown).
+ * - **View-agnostic positioning** — heading positions and click-to-scroll
+ *   come from `useHeadingLayout()`, which has per-view backends (DOM-query
+ *   for WYSIWYG, Monaco API for Markdown).
  *   The component only handles card stacking (which needs rendered card
  *   heights) and the visual rendering layer.
  * - **Card stacking** — cards are absolutely positioned with `top` set
@@ -30,6 +30,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import type { ViewportConfig, MediaProvider } from '@bendyline/squisq/schemas';
 import { VIEWPORT_PRESETS } from '@bendyline/squisq/schemas';
 import { BlockRenderer, MediaContext } from '@bendyline/squisq-react';
+import { useEditorContext } from './EditorContext';
 import { templateLabel } from './TemplatePicker';
 import { useHeadingLayout } from './useHeadingLayout';
 import { useBlockPreviewItems } from './useBlockPreviewItems';
@@ -84,6 +85,7 @@ export function InlinePreviewGutter({
   mediaProvider = null,
 }: InlinePreviewGutterProps) {
   const gutterRef = useRef<HTMLElement | null>(null);
+  const { doc } = useEditorContext();
   const { entries: headingEntries, scrollToBlock } = useHeadingLayout(gutterRef);
   const [visibleCards, setVisibleCards] = useState<ReadonlySet<string> | null>(() =>
     typeof IntersectionObserver === 'undefined' ? null : new Set(),
@@ -247,49 +249,47 @@ export function InlinePreviewGutter({
         {/* Diagonal connector SVG — overlays the connector strip + the
           start of the card area, drawing a line from each bar to its
           card's caption row. */}
-        {items.length > 0 && (
-          <svg
-            className="squisq-inline-preview-connector-svg"
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: connectorWidth + CARD_LEFT_INSET,
-              height: '100%',
-              pointerEvents: 'none',
-              overflow: 'visible',
-            }}
-          >
-            {items.map((item) => {
-              const headingTop = connectorTops.get(item.id);
-              const cardTop = positions.get(item.id);
-              if (headingTop == null || cardTop == null) return null;
-              const x1 = connectorWidth - BAR_RIGHT_OFFSET - 2;
-              const y1 = headingTop + EXTENT_TOP_PAD;
-              const x2 = connectorWidth + CARD_LEFT_INSET;
-              const y2 = cardTop + CARD_LABEL_OFFSET;
-              return (
-                <g key={item.id}>
-                  <line
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
-                    stroke="#6366f1"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                  <circle cx={x1} cy={y1} r="4" fill="#6366f1" stroke="#ffffff" strokeWidth="2" />
-                  <circle cx={x2} cy={y2} r="4" fill="#6366f1" stroke="#ffffff" strokeWidth="2" />
-                </g>
-              );
-            })}
-          </svg>
-        )}
+        <svg
+          className="squisq-inline-preview-connector-svg"
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: connectorWidth + CARD_LEFT_INSET,
+            height: '100%',
+            pointerEvents: 'none',
+            overflow: 'visible',
+          }}
+        >
+          {items.map((item) => {
+            const headingTop = connectorTops.get(item.id);
+            const cardTop = positions.get(item.id);
+            if (headingTop == null || cardTop == null) return null;
+            const x1 = connectorWidth - BAR_RIGHT_OFFSET - 2;
+            const y1 = headingTop + EXTENT_TOP_PAD;
+            const x2 = connectorWidth + CARD_LEFT_INSET;
+            const y2 = cardTop + CARD_LABEL_OFFSET;
+            return (
+              <g key={item.id}>
+                <line
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke="#6366f1"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+                <circle cx={x1} cy={y1} r="4" fill="#6366f1" stroke="#ffffff" strokeWidth="2" />
+                <circle cx={x2} cy={y2} r="4" fill="#6366f1" stroke="#ffffff" strokeWidth="2" />
+              </g>
+            );
+          })}
+        </svg>
 
         {/* Positioned preview cards. */}
-        <MediaContext.Provider value={mediaProvider ?? null}>
+        <MediaContext.Provider value={mediaProvider}>
           {items.map((item) => {
             const top = positions.get(item.id);
             const hidden = top == null;
@@ -310,7 +310,7 @@ export function InlinePreviewGutter({
               >
                 <div className="squisq-inline-preview-card-label">
                   <span className="squisq-inline-preview-card-template">
-                    {templateLabel(item.template)}
+                    {templateLabel(item.template, doc?.customTemplates)}
                   </span>
                   {item.headingText && (
                     <>
@@ -330,6 +330,7 @@ export function InlinePreviewGutter({
                       block={item.block}
                       buildPlayback="all"
                       blockTime={0}
+                      countUps="final"
                       basePath={basePath}
                       viewport={viewport}
                     />
@@ -343,6 +344,7 @@ export function InlinePreviewGutter({
     );
   }, [
     items,
+    doc?.customTemplates,
     width,
     connectorWidth,
     className,

@@ -81,14 +81,8 @@ export function detectTree(text: string, opts: DetectTreeOptions = {}): TreeDete
     return { isTree: false, reasons: ['markdown-table'] };
   }
 
-  // Box-drawing CORNERS are an unambiguous box-diagram signal. A file tree /
-  // outline is built only from tees (├), elbows (└ ┗ ╰), rails (│), and dashes
-  // (─) — it never contains a TOP corner (┌ ┐) or a BOTTOM-RIGHT corner (┘).
-  // A fence with those is a diagram, even a MALFORMED one whose borders are
-  // misaligned so the tracer finds <2 closed boxes (e.g. hand-drawn art
-  // knocked out of alignment by a later rename that widened the labels).
-  // Without this, such art falls through to a mangled treeview. (Bottom-LEFT
-  // corners └ ┗ ╰ ╚ ╘ are deliberately excluded — they double as tree elbows.)
+  // A corner means a diagram, even one so misaligned that the tracer finds
+  // fewer than 2 closed boxes; without this it falls through to a mangled treeview.
   if (BOX_CORNER_RE.test(text)) {
     return { isTree: false, reasons: ['has-box-corners'] };
   }

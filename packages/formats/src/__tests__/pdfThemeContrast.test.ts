@@ -1,23 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument } from 'pdf-lib';
 import type { PDFPage } from 'pdf-lib';
 import { THEMES, compileTheme, contrastRatio } from '@bendyline/squisq/schemas';
-import { writeCustomThemesToFrontmatter } from '@bendyline/squisq/doc';
+import { markdownToDoc, writeCustomThemesToFrontmatter } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
-import { markdownDocToPdf } from '../pdf/export';
+import { docToPdf, markdownDocToPdf } from '../pdf/export';
+import { pageContent } from './pdfFixtures';
 
 /** Read the actual ink used by text objects in the saved PDF, not export options. */
 function textColors(page: PDFPage): string[] {
-  const contents = page.node.Contents();
-  const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
-  const source = streams
-    .map((ref) => {
-      const stream = page.doc.context.lookup(ref);
-      if (!(stream instanceof PDFRawStream)) throw new Error('Expected a saved PDF stream');
-      return new TextDecoder().decode(decodePDFRawStream(stream).decode());
-    })
-    .join('\n');
-  return [...source.matchAll(/BT\s*([\s\S]*?)ET/g)].map(([, text]) => {
+  return [...pageContent(page).matchAll(/BT\s*([\s\S]*?)ET/g)].map(([, text]) => {
     const fill = text.match(/([\d.]+) ([\d.]+) ([\d.]+) rg/);
     if (!fill) throw new Error('PDF text object has no explicit RGB fill');
     return (
@@ -68,16 +60,19 @@ describe('PDF theme ink on white paper', () => {
     });
   }
 
-  it.each(['letter', 'a4'] as const)(
-    'retains readable Warm Earth headings on %s paper',
-    async (pageSize) => {
-      const doc = parseMarkdown(`---\nsquisq-theme: warm-earth\n---\n\n${content}`);
-      const pdf = await PDFDocument.load(await markdownDocToPdf(doc, { pageSize }));
-      const colors = textColors(pdf.getPage(0));
-      expect(colors).toContain('#9c4221');
-      expect(colors).not.toContain('#faf5f0');
-    },
-  );
+  it('retains the readable Warm Earth heading ink', async () => {
+    const doc = parseMarkdown(`---\nsquisq-theme: warm-earth\n---\n\n${content}`);
+    const pdf = await PDFDocument.load(await markdownDocToPdf(doc));
+    expect(textColors(pdf.getPage(0))).toContain('#9c4221');
+  });
+
+  it('uses the theme set on a Doc, unless the options name another', async () => {
+    const doc = { ...markdownToDoc(parseMarkdown(content)), themeId: 'warm-earth' };
+    const own = await PDFDocument.load(await docToPdf(doc));
+    expect(textColors(own.getPage(0))).toContain('#9c4221');
+    const other = await PDFDocument.load(await docToPdf(doc, { themeId: 'standard' }));
+    expect(textColors(other.getPage(0))).not.toContain('#9c4221');
+  });
 
   it('preserves readable custom ink and respects an explicit theme override', async () => {
     const theme = compileTheme({

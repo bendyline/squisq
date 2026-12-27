@@ -7,7 +7,6 @@ export const BLOCK_TAG_SELECTED_CLASS = 'squisq-block-tags--selected';
 export const BLOCK_TAG_HOVERED_CLASS = 'squisq-block-tags--hovered';
 
 export interface BlockTagActivityPluginState {
-  selectedPosition: number | null;
   hoveredPosition: number | null;
   decorations: DecorationSet;
 }
@@ -137,7 +136,6 @@ function createPluginState(
   const selectedPosition = findOwningHeadingPosition(doc, selectionFrom);
   const validHoveredPosition = validHeadingPosition(doc, hoveredPosition);
   return {
-    selectedPosition,
     hoveredPosition: validHoveredPosition,
     decorations: buildDecorations(doc, selectedPosition, validHoveredPosition),
   };
@@ -279,5 +277,3 @@ export const BlockTagActivityExtension = Extension.create({
     ];
   },
 });
-
-export default BlockTagActivityExtension;

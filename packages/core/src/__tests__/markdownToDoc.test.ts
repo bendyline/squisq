@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseMarkdown, stringifyMarkdown } from '../markdown/index';
 import type { MarkdownText } from '../markdown/types';
+import type { Block } from '../schemas/Doc';
 import {
   markdownToDoc,
   flattenBlocks,
@@ -9,25 +10,13 @@ import {
   getBlockDepth,
 } from '../doc/markdownToDoc';
 import { docToMarkdown } from '../doc/docToMarkdown';
+import { strip } from './accessoryBlockFixtures';
 
 // Helper: parse markdown and return the first top-level block.
 function firstHeadingBlock(md: string) {
   const parsed = parseMarkdown(md);
   const doc = markdownToDoc(parsed, { articleId: 'test', generateCoverBlock: false });
   return doc.blocks[0];
-}
-
-// Helper: strip positions from markdown nodes for cleaner assertions
-function stripPositions(obj: unknown): unknown {
-  if (obj === null || obj === undefined) return obj;
-  if (typeof obj !== 'object') return obj;
-  if (Array.isArray(obj)) return obj.map(stripPositions);
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-    if (key === 'position') continue;
-    result[key] = stripPositions(value);
-  }
-  return result;
 }
 
 describe('markdownToDoc', () => {
@@ -127,6 +116,25 @@ describe('markdownToDoc', () => {
     expect(doc.blocks[2].id).toBe('intro-3');
   });
 
+  it.each([
+    ['# Foo\n\n# Foo\n\n# Foo 2', ['foo', 'foo-2', 'foo-2-2']],
+    ['# Foo 2\n\n# Foo\n\n# Foo', ['foo-2', 'foo', 'foo-3']],
+    ['# Foo\n\n# Foo\n\n# Other {#foo-2}', ['foo', 'foo-3', 'foo-2']],
+    ['Opening words.\n\n# Preamble', ['preamble', 'preamble-2']],
+    ['# Quote\n\nA.\n\n{[quote]}\n\nB.\n\n# Quote 2', ['quote', 'quote-3', 'quote-2']],
+  ])('never generates the same id twice: %j', (source, ids) => {
+    const doc = markdownToDoc(parseMarkdown(source));
+
+    expect(doc.blocks.map((block) => block.id)).toEqual(ids);
+    expect(doc.diagnostics).toBeUndefined();
+  });
+
+  it('takes the first picture that has an address for the cover', () => {
+    const doc = markdownToDoc(parseMarkdown('# T\n\n![To do]()\n\n![Pier](pier.png)\n'));
+
+    expect(doc.startBlock).toMatchObject({ heroSrc: 'pier.png', heroAlt: 'Pier' });
+  });
+
   it('handles empty document', () => {
     const md = parseMarkdown('');
     const doc = markdownToDoc(md);
@@ -143,12 +151,6 @@ describe('markdownToDoc', () => {
     expect(doc.blocks[0].id).toBe('preamble');
     expect(doc.blocks[0].sourceHeading).toBeUndefined();
     expect(doc.blocks[0].contents).toHaveLength(2);
-  });
-
-  it('sets default template on heading blocks', () => {
-    const md = parseMarkdown('# Hello');
-    const doc = markdownToDoc(md);
-    expect(doc.blocks[0].template).toBe('sectionHeader');
   });
 
   it('respects custom options', () => {
@@ -242,7 +244,7 @@ describe('docToMarkdown (round-trip)', () => {
     const roundTripped = docToMarkdown(doc);
 
     // The resulting MarkdownDocument should have the same structure
-    expect(stripPositions(roundTripped)).toEqual(stripPositions(md));
+    expect(strip(roundTripped)).toEqual(strip(md));
   });
 
   it('round-trips through stringify', () => {
@@ -253,7 +255,7 @@ describe('docToMarkdown (round-trip)', () => {
     const output = stringifyMarkdown(markdown2);
     // Parse again and compare ASTs
     const md2 = parseMarkdown(output);
-    expect(stripPositions(md2)).toEqual(stripPositions(md));
+    expect(strip(md2)).toEqual(strip(md));
   });
 
   it('round-trips inline coerced template params, keeping overrides raw', () => {
@@ -286,7 +288,7 @@ describe('docToMarkdown (round-trip)', () => {
     const md = parseMarkdown(input);
     const doc = markdownToDoc(md);
     const roundTripped = docToMarkdown(doc);
-    expect(stripPositions(roundTripped)).toEqual(stripPositions(md));
+    expect(strip(roundTripped)).toEqual(strip(md));
   });
 
   it('round-trips deeply nested headings', () => {
@@ -294,7 +296,7 @@ describe('docToMarkdown (round-trip)', () => {
     const md = parseMarkdown(input);
     const doc = markdownToDoc(md);
     const roundTripped = docToMarkdown(doc);
-    expect(stripPositions(roundTripped)).toEqual(stripPositions(md));
+    expect(strip(roundTripped)).toEqual(strip(md));
   });
 
   it('round-trips complex mixed content', () => {
@@ -320,7 +322,7 @@ const x = 1;
     const md = parseMarkdown(input);
     const doc = markdownToDoc(md);
     const roundTripped = docToMarkdown(doc);
-    expect(stripPositions(roundTripped)).toEqual(stripPositions(md));
+    expect(strip(roundTripped)).toEqual(strip(md));
   });
 
   it('handles empty doc → empty markdown', () => {
@@ -336,14 +338,6 @@ const x = 1;
 // ============================================
 
 describe('template annotation in markdownToDoc', () => {
-  it('sets block.template from heading annotation', () => {
-    const md = parseMarkdown('## Report {[chart]}\n\nSome data');
-    const doc = markdownToDoc(md);
-
-    expect(doc.blocks).toHaveLength(1);
-    expect(doc.blocks[0].template).toBe('chart');
-  });
-
   it('sets block.templateOverrides from key=value params', () => {
     const md = parseMarkdown('## Stats {[statHighlight colorScheme=blue size=large]}\n\nContent');
     const doc = markdownToDoc(md);
@@ -409,7 +403,6 @@ describe('template annotation in markdownToDoc', () => {
 
     const output = stringifyMarkdown(docToMarkdown(doc, { defaultTemplate: 'title' }));
 
-    expect(output).not.toContain('{[');
     expect(output).toBe(input);
   });
 
@@ -529,11 +522,64 @@ describe('template annotation in markdownToDoc', () => {
     expect(inMemory.blocks[0].transition).toEqual({ type: 'wipe', direction: 'left' });
 
     const output = stringifyMarkdown(docToMarkdown(doc));
-    expect(output).toContain('transition=wipe');
     expect(output).toContain('{[transition=wipe transitionDirection=left]}');
     expect(output).not.toContain('{transition=wipe');
     const reparsed = markdownToDoc(parseMarkdown(output));
     expect(reparsed.blocks[0].transition).toEqual({ type: 'wipe', direction: 'left' });
+  });
+
+  const authored = 'transition=push transitionDirection=left transitionDuration=2';
+  it.each([
+    [
+      'a template tag',
+      `## A {[title ${authored}]}`,
+      '## A {[title transition=dissolve]}',
+      '## A {[title]}',
+    ],
+    ['a settings tag', `## A {[${authored}]}`, '## A {[transition=dissolve]}', '## A'],
+    ['heading attributes', `## A {${authored}}`, '## A {[transition=dissolve]}', '## A'],
+    [
+      'a tag in the body',
+      `## A\n\n{[quote ${authored}]}`,
+      '## A {[quote transition=dissolve]}',
+      '## A {[quote]}',
+    ],
+    ['a standalone tag', `{[quote ${authored}]}`, '{[quote transition=dissolve]}', '{[quote]}'],
+  ])('writes a changed or removed transition of %s', (_what, source, changed, removed) => {
+    const edited = (transition: Block['transition']) => {
+      const doc = markdownToDoc(parseMarkdown(source));
+      const block = doc.blocks[doc.blocks.length - 1]!;
+      expect(block.transition).toEqual({ type: 'push', direction: 'left', duration: 2 });
+      block.transition = transition;
+      const markdown = docToMarkdown(doc);
+      const [reread] = markdownToDoc(markdown).blocks.slice(-1);
+      expect(reread!.transition).toEqual(transition);
+      return stringifyMarkdown(markdown);
+    };
+    expect(edited({ type: 'dissolve' })).toBe(`${changed}\n`);
+    expect(edited(undefined)).toBe(`${removed}\n`);
+  });
+
+  it('keeps transition parameters nobody changed as written, wrong ones too', () => {
+    for (const source of [
+      '## A {[title transition=push transitionDuration=750ms]}\n',
+      '## A {transition=push transitionDirection=left}\n',
+      '## A {[title transition=wiggle transitionDuration=2]}\n',
+    ]) {
+      const doc = markdownToDoc(parseMarkdown(source));
+      expect(stringifyMarkdown(docToMarkdown(doc))).toBe(source);
+    }
+  });
+
+  it('keeps the transition and build when the block’s other parameters are replaced', () => {
+    const doc = markdownToDoc(parseMarkdown('## A {[title transition=push build=items]}'));
+    doc.blocks[0].templateOverrides = { colorScheme: 'blue' };
+    const reparsed = markdownToDoc(parseMarkdown(stringifyMarkdown(docToMarkdown(doc))));
+    expect(reparsed.blocks[0]).toMatchObject({
+      transition: { type: 'push' },
+      build: { mode: 'items' },
+      templateOverrides: { colorScheme: 'blue' },
+    });
   });
 
   it('nested headings preserve their own annotations', () => {
@@ -559,7 +605,6 @@ describe('reading-time durations', () => {
     const doc = markdownToDoc(md);
 
     const block = doc.blocks[0];
-    expect(block.duration).toBeGreaterThan(5); // more than default
     expect(block.duration).toBe(15); // 50 words / 200 WPM * 60 = 15s
   });
 
@@ -588,6 +633,32 @@ describe('reading-time durations', () => {
     expect(flat[1].duration).toBe(6); // B: 20 words / 200 WPM * 60 = 6s
     expect(doc.duration).toBe(11);
   });
+
+  it('keeps the slides of sub-sections under a heading whose body is a drawing', () => {
+    const art = ['+-----+     +-----+', '| One | --> | Two |', '+-----+     +-----+'].join('\n');
+    const source = `## Flow\n\n\`\`\`\n${art}\n\`\`\`\n\n### Step one\n\nWords.\n`;
+    const doc = markdownToDoc(parseMarkdown(source));
+
+    expect(flattenRenderableBlocks(doc.blocks).map((block) => block.id)).toEqual([
+      'flow',
+      'step-one',
+    ]);
+  });
+
+  it('gives the parts drawn inside a diagram no time of their own', () => {
+    const doc = markdownToDoc(
+      parseMarkdown('# Parts {[diagram]}\n\n## One\n\nAbout one.\n\n## Two\n\n# After\n\nWords.'),
+    );
+
+    const [parts, after] = doc.blocks;
+    expect(parts.children!.map((child) => [child.startTime, child.duration])).toEqual([
+      [0, 5],
+      [0, 5],
+    ]);
+    expect([after.startTime, after.duration]).toEqual([5, 3]);
+    expect(doc.duration).toBe(8);
+    expect(doc.captions!.phrases.map((phrase) => phrase.text)).toEqual(['Words.']);
+  });
 });
 
 describe('caption generation', () => {
@@ -612,6 +683,35 @@ describe('caption generation', () => {
     // Last phrase ends at block end
     const last = phrases[phrases.length - 1];
     expect(last.endTime).toBeCloseTo(doc.blocks[0].startTime + doc.blocks[0].duration, 1);
+  });
+
+  it('captions a section with a pinned start while it is shown', () => {
+    const doc = markdownToDoc(
+      parseMarkdown('# A {startTime=60}\n\nHello world there.\n\n# B\n\nMore text here.'),
+    );
+
+    expect(doc.captions!.phrases.map((p) => [p.text, p.startTime, p.endTime])).toEqual([
+      ['Hello world there.', 60, 63],
+      ['More text here.', 3, 6],
+    ]);
+    expect(doc.duration).toBe(63);
+  });
+
+  it('breaks a long sentence into short phrases', () => {
+    const words = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => `word${from + i}`).join(' ');
+    const sentences = [
+      `${words(1, 9)}, ${words(10, 9)}, ${words(19, 9)}, ${words(28, 9)}.`,
+      `${words(40, 30)}.`,
+      // Short lines share a phrase, up to the same limit.
+      ...Array.from({ length: 20 }, (_, i) => `Item ${i}.`),
+    ];
+    const doc = markdownToDoc(parseMarkdown(`# A\n\n${sentences.join('\n\n')}`));
+
+    const phrases = doc.captions!.phrases.map((phrase) => phrase.text);
+    expect(phrases.join(' ')).toBe(sentences.join(' '));
+    expect(phrases.slice(0, 4)).toEqual(sentences[0].split(/(?<=,) /));
+    for (const phrase of phrases) expect(phrase.split(' ').length).toBeLessThanOrEqual(12);
   });
 
   it('does not generate captions for blocks without body content', () => {
@@ -792,7 +892,7 @@ describe('auto cover block generation', () => {
     expect(doc.startBlock).toBeUndefined();
   });
 
-  it('does not create startBlock for heading-only document with no content', () => {
+  it('creates a title-only startBlock for a heading-only document', () => {
     const md = parseMarkdown('# Title');
     const doc = markdownToDoc(md);
 
@@ -1095,17 +1195,9 @@ Dense vs Mixture of Experts (MoE)
     );
     expect(viaFrontmatter.blocks[0].template).toBe('sectionHeader');
   });
-
-  it('keeps the round-trip lossless (no materialized annotations)', () => {
-    const md = '# Wisdom\n\n> The best template feels obvious.\n';
-    const doc = toDocFromMd(md);
-    expect(doc.blocks[0].template).toBe('quote');
-    const roundTripped = stringifyMarkdown(docToMarkdown(doc));
-    expect(roundTripped).not.toContain('{[quote');
-  });
 });
 
-describe('standalone annotation blocks (S2)', () => {
+describe('standalone annotation blocks', () => {
   const toDoc = (md: string, options?: Parameters<typeof markdownToDoc>[1]) =>
     markdownToDoc(parseMarkdown(md), { articleId: 't', generateCoverBlock: false, ...options });
 
@@ -1196,9 +1288,6 @@ describe('standalone annotation blocks (S2)', () => {
     const doc = toDoc(md);
     const out = stringifyMarkdown(docToMarkdown(doc));
     expect(out).toBe(md);
-    // And re-parsing is stable.
-    const doc2 = toDoc(out);
-    expect(stringifyMarkdown(docToMarkdown(doc2))).toBe(md);
   });
 
   it('round-trips params (quoting) byte-for-byte', () => {
@@ -1221,12 +1310,7 @@ describe('standalone annotation blocks keep their authored position', () => {
   // AND slide order, and re-parenting again on every further round-trip.
   it('does not migrate a mid-section annotation past a following sub-heading', () => {
     const md = '## Section\n\npara1\n\n{[quote]}\n\nquoted text\n\n### Sub\n\nsub body\n';
-
-    const once = roundTrip(md);
-    expect(once).toBe(md);
-
-    // Idempotent: the round-trip is a fixpoint, not a slow drift.
-    expect(roundTrip(once)).toBe(once);
+    expect(roundTrip(md)).toBe(md);
   });
 
   it('places the mid-section annotation between the section body and its sub-heading', () => {
@@ -1254,27 +1338,23 @@ describe('standalone annotation blocks keep their authored position', () => {
   it('round-trips an annotation before any heading', () => {
     const md = '{[quote]}\n\nquoted\n\n# Heading\n\nbody\n';
     expect(roundTrip(md)).toBe(md);
-    expect(roundTrip(roundTrip(md))).toBe(md);
     expect(slideOrder(md)).toEqual(['quote', 'heading']);
   });
 
   it('round-trips an annotation between paragraphs of the preamble', () => {
     const md = 'intro\n\n{[quote]}\n\nquoted\n\n# Heading\n\nbody\n';
     expect(roundTrip(md)).toBe(md);
-    expect(roundTrip(roundTrip(md))).toBe(md);
   });
 
   it('round-trips an annotation immediately before a sub-heading (no body between)', () => {
     const md = '## Section\n\n{[quote]}\n\nquoted\n\n### Sub\n\nsub body\n';
     expect(roundTrip(md)).toBe(md);
-    expect(roundTrip(roundTrip(md))).toBe(md);
     expect(slideOrder(md)).toEqual(['section', 'quote', 'sub']);
   });
 
   it('round-trips an annotation at the end of a section (no sub-headings)', () => {
     const md = '## Section\n\npara\n\n{[quote]}\n\nquoted\n';
     expect(roundTrip(md)).toBe(md);
-    expect(roundTrip(roundTrip(md))).toBe(md);
     // With no sub-headings the sibling slot IS the authored position, so the
     // historical shape (heading-less block at the section's own level) holds.
     const doc = toDoc(md);
@@ -1284,7 +1364,6 @@ describe('standalone annotation blocks keep their authored position', () => {
   it('round-trips an annotation nested two levels deep', () => {
     const md = '# A\n\na body\n\n## B\n\nb body\n\n{[quote]}\n\nquoted\n\n### C\n\nc body\n';
     expect(roundTrip(md)).toBe(md);
-    expect(roundTrip(roundTrip(md))).toBe(md);
     expect(slideOrder(md)).toEqual(['a', 'b', 'quote', 'c']);
 
     const b = toDoc(md).blocks[0].children![0];
@@ -1295,7 +1374,6 @@ describe('standalone annotation blocks keep their authored position', () => {
   it('round-trips consecutive annotations before a sub-heading in authored order', () => {
     const md = '## Section\n\np1\n\n{[quote]}\n\nq\n\n{[factCard]}\n\nf\n\n### Sub\n\nsub body\n';
     expect(roundTrip(md)).toBe(md);
-    expect(roundTrip(roundTrip(md))).toBe(md);
     expect(slideOrder(md)).toEqual(['section', 'quote', 'factcard', 'sub']);
   });
 

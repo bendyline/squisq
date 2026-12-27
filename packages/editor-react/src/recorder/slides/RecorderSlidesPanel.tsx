@@ -50,6 +50,8 @@ export interface RecorderSlidesPanelProps {
   mediaProvider?: MediaProvider | null;
   /** True while a take is rolling — switches the hint to the recording copy. */
   recording?: boolean;
+  /** Whether the take keeps slide timings; the recording hint then says so. Default true. */
+  captureTimings?: boolean;
   /** Block ids already first-shown this take; drives the progress dots. */
   shownBlockIds?: ReadonlySet<string>;
 }
@@ -145,6 +147,7 @@ export function RecorderSlidesPanel({
   basePath = '/',
   mediaProvider = null,
   recording = false,
+  captureTimings = true,
   shownBlockIds,
   onBuildShown,
 }: RecorderSlidesPanelProps) {
@@ -301,7 +304,7 @@ export function RecorderSlidesPanel({
           <p style={hintStyle}>No additional narrative for this slide.</p>
         )}
         <p style={{ ...hintStyle, marginTop: 8 }}>
-          {recording
+          {recording && captureTimings
             ? 'Recording — each slide is timed from when you first show it.'
             : 'Use the arrow keys or the buttons to move through the deck.'}
         </p>

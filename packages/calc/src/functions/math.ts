@@ -1,10 +1,25 @@
 /** Math + statistical aggregates, SUBTOTAL, and the criteria family. */
 
 import type { Expr } from '../ast.js';
-import { buildCriteria } from '../coerce.js';
+import {
+  buildCriteria,
+  ceilDecimal,
+  floorDecimal,
+  numberFromText,
+  roundDecimal,
+  type CriteriaPredicate,
+  type RoundingMode,
+} from '../coerce.js';
 import { DIV0, NUM_ERROR, VALUE_ERROR, isCalcError } from '../errors.js';
-import type { CalcFunctionDef, EvalContext, EvalResult } from '../evaluate.js';
-import type { CalcErrorValue, CalcValue } from '../types.js';
+import {
+  RangeView,
+  power,
+  type CalcFunctionDef,
+  type EvalContext,
+  type EvalResult,
+} from '../evaluate.js';
+import type { CalcErrorValue } from '../types.js';
+import type { CellSlot } from '../workbook.js';
 import {
   argNumber,
   argRange,
@@ -13,8 +28,6 @@ import {
   isMissing,
   visitAggregate,
 } from './helpers.js';
-
-type Def = CalcFunctionDef;
 
 const num = (
   fn: (x: number) => number | CalcErrorValue,
@@ -33,6 +46,9 @@ function sumOf(values: number[]): number {
   for (const value of values) total += value;
   return total;
 }
+
+const minOf = (values: number[]): number => values.reduce((a, b) => Math.min(a, b), Infinity);
+const maxOf = (values: number[]): number => values.reduce((a, b) => Math.max(a, b), -Infinity);
 
 function variance(values: number[], population: boolean): number | CalcErrorValue {
   const n = values.length;
@@ -53,33 +69,110 @@ const aggregate = (
   };
 };
 
-function excelRound(value: number, digits: number, mode: 'half' | 'up' | 'down'): number {
-  const factor = Math.pow(10, Math.trunc(digits));
-  const scaled = value * factor;
-  // Excel rounds half AWAY from zero, not banker's.
-  let rounded: number;
-  if (mode === 'half') {
-    rounded = Math.sign(scaled) * Math.round(Math.abs(scaled) + Number.EPSILON * Math.abs(scaled));
-  } else if (mode === 'up') {
-    rounded = Math.sign(scaled) * Math.ceil(Math.abs(scaled) - Number.EPSILON * Math.abs(scaled));
-  } else {
-    rounded = Math.trunc(scaled + Math.sign(scaled) * Number.EPSILON * Math.abs(scaled));
-  }
-  return rounded / factor;
+const rounding = (mode: RoundingMode, minArgs = 2): CalcFunctionDef => ({
+  minArgs,
+  maxArgs: 2,
+  fn: (args, ctx) => {
+    const x = argNumber(args[0]!, ctx);
+    if (isCalcError(x)) return x;
+    const digits = args[1] ? argNumber(args[1], ctx) : 0;
+    if (isCalcError(digits)) return digits;
+    return roundDecimal(x, digits, mode);
+  },
+});
+
+/** CEILING/FLOOR: `x` to a multiple of `significance`. */
+function toMultiple(x: number, significance: number, round: (ratio: number) => number): number {
+  return Number((round(x / significance) * significance).toPrecision(15));
 }
 
-function countIf(rangeNode: Expr, criterionNode: Expr, ctx: EvalContext): number | CalcErrorValue {
-  const view = argRange(rangeNode, ctx);
-  if (isCalcError(view)) return view;
-  const matches = buildCriteria(argScalar(criterionNode, ctx));
+function logarithm(x: number, base: number): number {
+  const result = base === 10 ? Math.log10(x) : Math.log(x) / Math.log(base);
+  // The division is a little off for whole powers: LOG(125,5) has to be 3.
+  const whole = Math.round(result);
+  return base ** whole === x ? whole : result;
+}
+
+interface CriteriaPair {
+  view: RangeView;
+  matches: CriteriaPredicate;
+}
+
+type CriteriaMode = 'sum' | 'count' | 'average' | 'max' | 'min';
+
+/**
+ * COUNTIF/SUMIF/AVERAGEIF and the -IFS family, over ranges of one shape: the
+ * cells whose criteria all match. `valueView` is null when they are only counted.
+ */
+function aggregateMatches(
+  ctx: EvalContext,
+  valueView: RangeView | null,
+  pairs: CriteriaPair[],
+  mode: CriteriaMode,
+): number | CalcErrorValue {
+  const views = pairs.map(({ view }) => view);
+  if (valueView) views.push(valueView);
+  const effRows = Math.max(...views.map((view) => view.effectiveRows));
+  const effCols = Math.max(...views.map((view) => view.effectiveCols));
+  ctx.budget.charge(effRows * effCols * (pairs.length + 1));
+
   let count = 0;
-  view.forEach((value) => {
-    if (matches(value)) count++;
-  });
-  return count;
+  let sum = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (let r = 0; r < effRows; r++) {
+    for (let c = 0; c < effCols; c++) {
+      if (!pairs.every(({ view, matches }) => matches(view.get(r, c)))) continue;
+      if (!valueView) {
+        count++;
+        continue;
+      }
+      const value = valueView.get(r, c);
+      if (isCalcError(value)) return value;
+      if (typeof value !== 'number') continue; // non-numeric never aggregates
+      count++;
+      sum += value;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+  }
+  switch (mode) {
+    case 'count': {
+      // The cells past the used extent are blank in every range.
+      const { rows, cols } = pairs[0]!.view;
+      const beyond = pairs.every(({ matches }) => matches(null));
+      return beyond ? count + rows * cols - effRows * effCols : count;
+    }
+    case 'sum':
+      return sum;
+    case 'average':
+      return count === 0 ? DIV0 : sum / count;
+    case 'max':
+      return count === 0 ? 0 : max;
+    case 'min':
+      return count === 0 ? 0 : min;
+  }
 }
 
-type MultiCriteriaMode = 'sum' | 'count' | 'average' | 'max' | 'min';
+/** COUNTIF, SUMIF and AVERAGEIF: one criterion, and an optional range to aggregate. */
+function singleCriterion(
+  args: Expr[],
+  ctx: EvalContext,
+  mode: CriteriaMode,
+): number | CalcErrorValue {
+  const view = argRange(args[0]!, ctx);
+  if (isCalcError(view)) return view;
+  const matches = buildCriteria(argScalar(args[1]!, ctx));
+  if (mode === 'count') return aggregateMatches(ctx, null, [{ view, matches }], mode);
+  const values = isMissing(args[2]) ? view : argRange(args[2]!, ctx);
+  if (isCalcError(values)) return values;
+  // Excel only takes the top-left cell of this range; the shape is the other one's.
+  const { sheet, startRow, startCol } = values;
+  const endRow = startRow + view.rows - 1;
+  const endCol = startCol + view.cols - 1;
+  const valueView = new RangeView(ctx, sheet, startRow, startCol, endRow, endCol);
+  return aggregateMatches(ctx, valueView, [{ view, matches }], mode);
+}
 
 /**
  * SUMIFS/COUNTIFS/AVERAGEIFS/MAXIFS/MINIFS. COUNTIFS is all pairs; the
@@ -87,89 +180,35 @@ type MultiCriteriaMode = 'sum' | 'count' | 'average' | 'max' | 'min';
  * first's dimensions (#VALUE! otherwise — Excel's rule), and criteria pairs
  * AND together.
  */
-function multiCriteria(args: Expr[], ctx: EvalContext, mode: MultiCriteriaMode): EvalResult {
-  const hasValueRange = mode !== 'count';
-  const pairArgs = hasValueRange ? args.slice(1) : args;
+function multiCriteria(args: Expr[], ctx: EvalContext, mode: CriteriaMode): EvalResult {
+  const pairArgs = mode === 'count' ? args : args.slice(1);
   if (pairArgs.length === 0 || pairArgs.length % 2 !== 0) return VALUE_ERROR;
 
-  const valueView = hasValueRange ? argRange(args[0]!, ctx) : null;
-  if (valueView !== null && isCalcError(valueView)) return valueView;
+  const valueView = mode === 'count' ? null : argRange(args[0]!, ctx);
+  if (isCalcError(valueView)) return valueView;
 
-  const pairs: {
-    view: Exclude<ReturnType<typeof argRange>, CalcErrorValue>;
-    matches: ReturnType<typeof buildCriteria>;
-  }[] = [];
+  const pairs: CriteriaPair[] = [];
   for (let i = 0; i < pairArgs.length; i += 2) {
     const view = argRange(pairArgs[i]!, ctx);
     if (isCalcError(view)) return view;
     pairs.push({ view, matches: buildCriteria(argScalar(pairArgs[i + 1]!, ctx)) });
   }
 
-  const reference = valueView ?? pairs[0]!.view;
-  const rows = reference.rows;
-  const cols = reference.cols;
-  for (const { view } of pairs) {
-    if (view.rows !== rows || view.cols !== cols) return VALUE_ERROR;
-  }
-  if (valueView && (valueView.rows !== rows || valueView.cols !== cols)) return VALUE_ERROR;
-
-  const effRows = Math.max(reference.effectiveRows, ...pairs.map(({ view }) => view.effectiveRows));
-  const effCols = Math.max(reference.effectiveCols, ...pairs.map(({ view }) => view.effectiveCols));
-  ctx.budget.charge(effRows * effCols * (pairs.length + 1));
-
-  let count = 0;
-  let sum = 0;
-  let best: number | null = null;
-  let error: CalcErrorValue | null = null;
-  for (let r = 0; r < effRows && !error; r++) {
-    for (let c = 0; c < effCols; c++) {
-      let pass = true;
-      for (const { view, matches } of pairs) {
-        if (!matches(view.get(r, c))) {
-          pass = false;
-          break;
-        }
-      }
-      if (!pass) continue;
-      if (!hasValueRange) {
-        count++;
-        continue;
-      }
-      const value = valueView!.get(r, c);
-      if (isCalcError(value)) {
-        error = value;
-        break;
-      }
-      if (typeof value !== 'number') continue; // non-numeric never aggregates
-      count++;
-      sum += value;
-      if (best === null) best = value;
-      else if (mode === 'max') best = Math.max(best, value);
-      else if (mode === 'min') best = Math.min(best, value);
-    }
-  }
-  if (error) return error;
-  switch (mode) {
-    case 'count':
-      return count;
-    case 'sum':
-      return sum;
-    case 'average':
-      return count === 0 ? DIV0 : sum / count;
-    case 'max':
-      return best ?? 0;
-    case 'min':
-      return best ?? 0;
-  }
+  const { rows, cols } = valueView ?? pairs[0]!.view;
+  if (pairs.some(({ view }) => view.rows !== rows || view.cols !== cols)) return VALUE_ERROR;
+  return aggregateMatches(ctx, valueView, pairs, mode);
 }
+
+/** SUBTOTAL leaves out the cells that hold a subtotal themselves. */
+const isSubtotal = (slot: CellSlot): boolean => slot.subtotal === true;
 
 /** The SUBTOTAL function_num table (10x-codes ignore manual-hide — no such concept here). */
 // Codes 2 (COUNT) and 3 (COUNTA) are handled inline in SUBTOTAL — they
 // count by type and cannot use the numeric collector.
 const SUBTOTAL_OPS: Readonly<Record<number, (values: number[]) => number | CalcErrorValue>> = {
   1: (v) => (v.length === 0 ? DIV0 : sumOf(v) / v.length),
-  4: (v) => (v.length === 0 ? 0 : Math.max(...v)),
-  5: (v) => (v.length === 0 ? 0 : Math.min(...v)),
+  4: (v) => (v.length === 0 ? 0 : maxOf(v)),
+  5: (v) => (v.length === 0 ? 0 : minOf(v)),
   6: (v) => v.reduce((a, b) => a * b, 1),
   7: (v) => {
     const variance7 = variance(v, false);
@@ -184,7 +223,7 @@ const SUBTOTAL_OPS: Readonly<Record<number, (values: number[]) => number | CalcE
   11: (v) => variance(v, true),
 };
 
-export const mathFunctions: Record<string, Def> = {
+export const mathFunctions: Record<string, CalcFunctionDef> = {
   SUM: { minArgs: 1, maxArgs: Number.POSITIVE_INFINITY, fn: aggregate(sumOf) },
   PRODUCT: {
     minArgs: 1,
@@ -194,12 +233,12 @@ export const mathFunctions: Record<string, Def> = {
   MIN: {
     minArgs: 1,
     maxArgs: Number.POSITIVE_INFINITY,
-    fn: aggregate((v) => (v.length === 0 ? 0 : Math.min(...v))),
+    fn: aggregate((v) => (v.length === 0 ? 0 : minOf(v))),
   },
   MAX: {
     minArgs: 1,
     maxArgs: Number.POSITIVE_INFINITY,
-    fn: aggregate((v) => (v.length === 0 ? 0 : Math.max(...v))),
+    fn: aggregate((v) => (v.length === 0 ? 0 : maxOf(v))),
   },
   AVERAGE: {
     minArgs: 1,
@@ -273,9 +312,7 @@ export const mathFunctions: Record<string, Def> = {
           return;
         }
         // Direct args: numeric text and booleans count; range contents don't.
-        if (!viaRange && (typeof value === 'boolean' || !Number.isNaN(Number(value)))) {
-          if (typeof value === 'boolean' || value.trim() !== '') count++;
-        }
+        if (!viaRange && (typeof value === 'boolean' || numberFromText(value) !== null)) count++;
       });
       return count;
     },
@@ -310,61 +347,18 @@ export const mathFunctions: Record<string, Def> = {
   COUNTIF: {
     minArgs: 2,
     maxArgs: 2,
-    fn: (args, ctx) => countIf(args[0]!, args[1]!, ctx),
+    fn: (args, ctx) => singleCriterion(args, ctx, 'count'),
   },
   SUMIF: {
     minArgs: 2,
     maxArgs: 3,
-    fn: (args, ctx) => {
-      const view = argRange(args[0]!, ctx);
-      if (isCalcError(view)) return view;
-      const matches = buildCriteria(argScalar(args[1]!, ctx));
-      const sumView = isMissing(args[2]) ? view : argRange(args[2]!, ctx);
-      if (isCalcError(sumView)) return sumView;
-      let total = 0;
-      let error: CalcErrorValue | null = null;
-      view.forEach((value, row, col) => {
-        if (error || !matches(value)) return;
-        const contribution: CalcValue = sumView === view ? value : sumView.get(row, col);
-        if (isCalcError(contribution)) {
-          error = contribution;
-          return;
-        }
-        if (typeof contribution === 'number') total += contribution;
-      });
-      return error ?? total;
-    },
+    fn: (args, ctx) => singleCriterion(args, ctx, 'sum'),
   },
   AVERAGEIF: {
     minArgs: 2,
     maxArgs: 3,
-    fn: (args, ctx) => {
-      const view = argRange(args[0]!, ctx);
-      if (isCalcError(view)) return view;
-      const matches = buildCriteria(argScalar(args[1]!, ctx));
-      const avgView = isMissing(args[2]) ? view : argRange(args[2]!, ctx);
-      if (isCalcError(avgView)) return avgView;
-      let total = 0;
-      let count = 0;
-      let error: CalcErrorValue | null = null;
-      view.forEach((value, row, col) => {
-        if (error || !matches(value)) return;
-        const contribution: CalcValue = avgView === view ? value : avgView.get(row, col);
-        if (isCalcError(contribution)) {
-          error = contribution;
-          return;
-        }
-        if (typeof contribution === 'number') {
-          total += contribution;
-          count++;
-        }
-      });
-      if (error) return error;
-      return count === 0 ? DIV0 : total / count;
-    },
+    fn: (args, ctx) => singleCriterion(args, ctx, 'average'),
   },
-  /* The -IFS family: pairs of (criteria_range, criterion) ANDed together,
-   * all ranges dimension-matched against the first. */
   SUMIFS: {
     minArgs: 3,
     maxArgs: Number.POSITIVE_INFINITY,
@@ -436,14 +430,19 @@ export const mathFunctions: Record<string, Def> = {
       // cannot ride the numeric collector, which drops text wholesale.
       if (op === 2 || op === 3) {
         let count = 0;
-        visitAggregate(args.slice(1), ctx, ({ value }) => {
-          if (op === 2 ? typeof value === 'number' : value !== null) count++;
-        });
+        visitAggregate(
+          args.slice(1),
+          ctx,
+          ({ value }) => {
+            if (op === 2 ? typeof value === 'number' : value !== null) count++;
+          },
+          isSubtotal,
+        );
         return count;
       }
       const reduce = SUBTOTAL_OPS[op];
       if (!reduce) return VALUE_ERROR;
-      const values = collectAggregateNumbers(args.slice(1), ctx);
+      const values = collectAggregateNumbers(args.slice(1), ctx, isSubtotal);
       if (isCalcError(values)) return values;
       return reduce(values);
     },
@@ -453,65 +452,25 @@ export const mathFunctions: Record<string, Def> = {
   SQRT: { minArgs: 1, maxArgs: 1, fn: num((x) => (x < 0 ? NUM_ERROR : Math.sqrt(x))) },
   EXP: { minArgs: 1, maxArgs: 1, fn: num(Math.exp) },
   LN: { minArgs: 1, maxArgs: 1, fn: num((x) => (x <= 0 ? NUM_ERROR : Math.log(x))) },
-  LOG10: { minArgs: 1, maxArgs: 1, fn: num((x) => (x <= 0 ? NUM_ERROR : Math.log10(x))) },
+  LOG10: { minArgs: 1, maxArgs: 1, fn: num((x) => (x <= 0 ? NUM_ERROR : logarithm(x, 10))) },
   LOG: {
     minArgs: 1,
     maxArgs: 2,
     fn: (args, ctx) => {
       const x = argNumber(args[0]!, ctx);
       if (isCalcError(x)) return x;
-      const base = isMissing(args[1]) ? 10 : argNumber(args[1]!, ctx);
+      const base = args[1] ? argNumber(args[1], ctx) : 10;
       if (isCalcError(base)) return base;
       if (x <= 0 || base <= 0 || base === 1) return NUM_ERROR;
-      return Math.log(x) / Math.log(base);
+      return logarithm(x, base);
     },
   },
   SIGN: { minArgs: 1, maxArgs: 1, fn: num(Math.sign) },
-  INT: { minArgs: 1, maxArgs: 1, fn: num(Math.floor) },
-  TRUNC: {
-    minArgs: 1,
-    maxArgs: 2,
-    fn: (args, ctx) => {
-      const x = argNumber(args[0]!, ctx);
-      if (isCalcError(x)) return x;
-      const digits = isMissing(args[1]) ? 0 : argNumber(args[1]!, ctx);
-      if (isCalcError(digits)) return digits;
-      return excelRound(x, digits, 'down');
-    },
-  },
-  ROUND: {
-    minArgs: 2,
-    maxArgs: 2,
-    fn: (args, ctx) => {
-      const x = argNumber(args[0]!, ctx);
-      if (isCalcError(x)) return x;
-      const digits = argNumber(args[1]!, ctx);
-      if (isCalcError(digits)) return digits;
-      return excelRound(x, digits, 'half');
-    },
-  },
-  ROUNDUP: {
-    minArgs: 2,
-    maxArgs: 2,
-    fn: (args, ctx) => {
-      const x = argNumber(args[0]!, ctx);
-      if (isCalcError(x)) return x;
-      const digits = argNumber(args[1]!, ctx);
-      if (isCalcError(digits)) return digits;
-      return excelRound(x, digits, 'up');
-    },
-  },
-  ROUNDDOWN: {
-    minArgs: 2,
-    maxArgs: 2,
-    fn: (args, ctx) => {
-      const x = argNumber(args[0]!, ctx);
-      if (isCalcError(x)) return x;
-      const digits = argNumber(args[1]!, ctx);
-      if (isCalcError(digits)) return digits;
-      return excelRound(x, digits, 'down');
-    },
-  },
+  INT: { minArgs: 1, maxArgs: 1, fn: num(floorDecimal) },
+  TRUNC: rounding('down', 1),
+  ROUND: rounding('half'),
+  ROUNDUP: rounding('up'),
+  ROUNDDOWN: rounding('down'),
   MOD: {
     minArgs: 2,
     maxArgs: 2,
@@ -533,8 +492,7 @@ export const mathFunctions: Record<string, Def> = {
       if (isCalcError(x)) return x;
       const y = argNumber(args[1]!, ctx);
       if (isCalcError(y)) return y;
-      const result = Math.pow(x, y);
-      return Number.isFinite(result) ? result : NUM_ERROR;
+      return power(x, y);
     },
   },
   CEILING: {
@@ -543,11 +501,11 @@ export const mathFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const x = argNumber(args[0]!, ctx);
       if (isCalcError(x)) return x;
-      const significance = isMissing(args[1]) ? 1 : argNumber(args[1]!, ctx);
+      const significance = args[1] ? argNumber(args[1], ctx) : 1;
       if (isCalcError(significance)) return significance;
       if (significance === 0) return 0;
       if (x > 0 && significance < 0) return NUM_ERROR;
-      return Math.ceil(x / significance) * significance;
+      return toMultiple(x, significance, ceilDecimal);
     },
   },
   FLOOR: {
@@ -556,11 +514,11 @@ export const mathFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const x = argNumber(args[0]!, ctx);
       if (isCalcError(x)) return x;
-      const significance = isMissing(args[1]) ? 1 : argNumber(args[1]!, ctx);
+      const significance = args[1] ? argNumber(args[1], ctx) : 1;
       if (isCalcError(significance)) return significance;
-      if (significance === 0) return DIV0;
+      if (significance === 0) return x === 0 ? 0 : DIV0;
       if (x > 0 && significance < 0) return NUM_ERROR;
-      return Math.floor(x / significance) * significance;
+      return toMultiple(x, significance, floorDecimal);
     },
   },
   PI: { minArgs: 0, maxArgs: 0, fn: () => Math.PI },

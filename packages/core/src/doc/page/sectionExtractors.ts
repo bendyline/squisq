@@ -29,6 +29,8 @@ import type {
   GroupsBlockInput,
   PairsBlockInput,
   ImageWithCaptionInput,
+  InsightBlockInput,
+  KeyPointBlockInput,
   LeftFeatureInput,
   ListBlockInput,
   CardsBlockInput,
@@ -62,9 +64,10 @@ import type {
 import { extractPlainText } from '../../markdown/utils.js';
 import { isVideoEmbedUrl } from '../../markdown/videoEmbed.js';
 import { alertText, readAlertBody, readBodyGroups } from '../bodyShape.js';
-import { extractRichListItems } from '../templateInputs.js';
+import { deriveTemplateInputs, extractRichListItems } from '../templateInputs.js';
 import { buildChartData } from '../templates/chart/parse.js';
 import { splitConceptItem, splitStatItem } from '../templates/conceptItems.js';
+import { resolveTemplateName } from '../templates/templateNames.js';
 import type { PageEmphasis } from '../../schemas/PageStyle.js';
 import type { PageMedia, PageRichText, PageSection, PageSpatialKind } from './PageSection.js';
 
@@ -92,15 +95,18 @@ export interface PageSectionDraft {
 
 export type SectionExtractor = (input: TemplateBlock, ctx: PageSectionContext) => PageSectionDraft;
 
-/** Rich text from the merged input's body contents, when it has any. */
-function bodyRichText(input: TemplateBlock): PageRichText | undefined {
-  const contents = (input as unknown as { contents?: MarkdownBlockNode[] }).contents;
-  if (!contents || contents.length === 0) return undefined;
-  const text = contents
+const richText = (markdown: MarkdownBlockNode[]): PageRichText => ({
+  text: markdown
     .map((node) => extractPlainText(node))
     .join('\n')
-    .trim();
-  return text ? { text, markdown: contents } : undefined;
+    .trim(),
+  markdown,
+});
+
+/** Rich text from the merged input's body contents, when it has any. A body of media has no words. */
+function bodyRichText(input: TemplateBlock): PageRichText | undefined {
+  const contents = (input as unknown as { contents?: MarkdownBlockNode[] }).contents;
+  return contents?.length ? richText(contents) : undefined;
 }
 
 /**
@@ -291,8 +297,8 @@ const twoColumn: SectionExtractor = (input) => {
     slots: {
       title: t.header,
       items: [
-        { title: t.left?.label, body: t.left?.sublabel, accentScheme: t.leftColor },
-        { title: t.right?.label, body: t.right?.sublabel, accentScheme: t.rightColor },
+        { title: t.left.label, body: t.left.sublabel, accentScheme: t.leftColor },
+        { title: t.right.label, body: t.right.sublabel, accentScheme: t.rightColor },
       ],
     },
   };
@@ -387,7 +393,7 @@ const list: SectionExtractor = (input) => {
     slots: {
       title: l.title,
       ...leadSlot(l.lead),
-      items: (l.items ?? []).map((item, index) => {
+      items: l.items.map((item, index) => {
         const rich = richItems[index];
         if (rich?.text !== item) return { body: item };
         return {
@@ -415,7 +421,7 @@ const concept: SectionExtractor = (input) => {
     slots: {
       title: c.title,
       ...leadSlot(c.lead),
-      items: (c.items ?? []).map((item) => {
+      items: c.items.map((item) => {
         const { label, detail, points } = splitConceptItem(item);
         // An item's own bullets stay bullets beneath it.
         if (points?.length)
@@ -505,11 +511,63 @@ const pairs: SectionExtractor = (input) => {
   };
 };
 
-/** A page shows a takeaway and its evidence, or a point and its support, as written. */
+/** Each line of an input as a paragraph. */
+const inputParagraphs = (text: unknown): MarkdownParagraph[] =>
+  String(text ?? '')
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => paragraph(textNode(line)));
+
+/** What an insight that is all inputs, with no body, shows beside its takeaway. */
+function insightEvidence(
+  insight: Partial<Omit<InsightBlockInput, 'template'>>,
+): MarkdownBlockNode[] {
+  const { headers, rows, items, code, quote, attribution } = insight;
+  if (insight.evidence === 'table' && headers?.length)
+    return [
+      {
+        type: 'table',
+        align: insight.align,
+        children: [headers, ...(rows ?? [])].map((cells) => ({
+          type: 'tableRow',
+          children: cells.map((cell) => ({ type: 'tableCell', children: [textNode(cell)] })),
+        })),
+      },
+    ];
+  if (insight.evidence === 'list' && items?.length) return [bulletList(items, insight.ordered)];
+  if (insight.evidence === 'code' && code)
+    return [{ type: 'code', value: code, lang: insight.language }];
+  if (insight.evidence === 'quote' && quote) {
+    const said = attribution ? `${quote}\n— ${attribution}` : quote;
+    return [{ type: 'blockquote', children: inputParagraphs(said) }];
+  }
+  return [];
+}
+
+/**
+ * A page shows a takeaway and its evidence, or a point and its support, as
+ * written, below any of them the author gave as an input instead.
+ */
 const wholeBody: SectionExtractor = (input, ctx) => {
+  const { contents, sourceHeading } = ctx.block;
+  const heading = sourceHeading ? extractPlainText(sourceHeading) : '';
+  const headingLevel = sourceHeading?.depth;
+  const given = input as Partial<Omit<InsightBlockInput, 'template'>> &
+    Pick<Partial<KeyPointBlockInput>, 'point' | 'support'>;
+  const read = deriveTemplateInputs(resolveTemplateName(input.template), heading, contents, {
+    placeholders: true,
+  });
+  const said = (key: 'point' | 'support' | 'takeaway' | 'after') =>
+    given[key] === read?.[key] ? [] : inputParagraphs(given[key]);
+  const words = [...said('point'), ...said('support'), ...said('takeaway')];
+  // Sample rows show an author what to fill in; a page never prints them.
+  const isSample = JSON.stringify(given.rows) === JSON.stringify(read?.rows);
+  const evidence = contents?.length || isSample ? (contents ?? []) : insightEvidence(given);
   const draft = asProse(input);
-  const headingLevel = ctx.block.sourceHeading?.depth;
-  return headingLevel ? { ...draft, slots: { ...draft.slots, headingLevel } } : draft;
+  const slots = { ...draft.slots, ...(headingLevel ? { headingLevel } : {}) };
+  const markdown = [...words, ...evidence, ...said('after')];
+  if (markdown.length) slots.body = richText(markdown);
+  return { ...draft, slots };
 };
 
 /** An alert keeps its own look on a page, under the section's heading. */
@@ -525,10 +583,7 @@ const callout: SectionExtractor = (input, ctx) => {
       type: 'blockquote',
       alert: kind,
       ...(label && label !== MARKDOWN_ALERT_LABELS[kind] ? { alertTitle: label } : {}),
-      children: String(c.text ?? '')
-        .split('\n')
-        .filter((line) => line.trim())
-        .map((line) => paragraph(textNode(line))),
+      children: inputParagraphs(c.text),
     },
   ];
   return { kind: 'prose', slots: { title: c.title, body: { text: c.text ?? '', markdown } } };
@@ -537,19 +592,19 @@ const callout: SectionExtractor = (input, ctx) => {
 const photoGrid: SectionExtractor = (input) => {
   const p = input as PhotoGridInput;
   const images = p.images ?? [];
-  // A gallery block whose body has no images yet would render as an empty
-  // band — keep the authored heading/body text visible instead.
-  const fallback =
-    images.length === 0
-      ? {
-          title: (input as unknown as { title?: string }).title,
-          body: bodyRichText(input),
-        }
-      : undefined;
+  // Fewer than two pictures are no grid: show the body, above its caption.
+  if (!images.length) {
+    const draft = asProse(input, p.caption);
+    const { title, body } = draft.slots;
+    const caption = p.caption === title ? [] : inputParagraphs(p.caption);
+    const markdown = [...(body?.markdown ?? []), ...caption];
+    return markdown.length
+      ? { ...draft, slots: { ...draft.slots, body: richText(markdown) } }
+      : draft;
+  }
   return {
     kind: 'gallery',
     slots: {
-      ...fallback,
       caption: p.caption,
       items: images.map((img) => ({
         media: {

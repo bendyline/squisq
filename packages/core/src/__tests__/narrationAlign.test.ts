@@ -126,6 +126,11 @@ describe('alignNarration', { timeout: 30_000 }, () => {
     expect(alignment.detectedSyllables).toBe(0);
     expect(alignment.words.length).toBe(script.tokens.length);
     expect(alignment.words.every((w) => w.interpolated)).toBe(true);
+    const times = alignment.words.map((w) => w.tSec);
+    const middle = times[Math.floor(times.length / 2)];
+    expect(middle).toBeGreaterThan(1.5);
+    expect(middle).toBeLessThan(3.5);
+    expect(times[times.length - 1]).toBeGreaterThan(4.5);
     expect(alignment.blocks.length).toBe(script.blocks.length);
   });
 

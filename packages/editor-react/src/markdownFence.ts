@@ -1,11 +1,7 @@
 /**
  * Fenced code blocks for the Markdown bridge, by CommonMark's rules.
  *
- * The bridge used to know one fence: three backticks at the left margin.
- * `~~~` fences became escaped paragraphs, info strings were cut to the
- * language (Tiptap keeps one `language-*` class), and a code line of
- * ```` ``` ```` closed its own fence on the way back out. The marker and the
- * info string past the language now ride on the `<pre>` as
+ * The marker and the info string past the language ride on the `<pre>` as
  * `data-squisq-fence` / `data-squisq-fence-meta`, which
  * `tiptap/codeFenceSource.ts` keeps as code-block attributes.
  */

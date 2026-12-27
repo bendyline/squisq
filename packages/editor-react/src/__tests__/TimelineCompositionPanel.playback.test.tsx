@@ -1,7 +1,5 @@
-/** @vitest-environment jsdom */
-
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { render, waitFor } from '@testing-library/react';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import type { TimelineClock } from '../useTimelineClock';
@@ -29,11 +27,6 @@ vi.mock('../PreviewControls', () => ({
 vi.mock('../EditorContext', () => ({
   useEditorContext: () => ({ fileName: 'composition.md' }),
 }));
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 describe('TimelineCompositionPanel playback projection', () => {
   it('shows the second short block when the timeline clock crosses its boundary', async () => {

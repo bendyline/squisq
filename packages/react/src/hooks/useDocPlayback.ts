@@ -27,7 +27,6 @@ import {
   expandDocBlocks,
   flattenRenderableBlocks,
   readDocHeaderFooter,
-  isAccessoryBlock,
   isTemplateBlock,
   resolvePersistentLayers,
   VIEWPORT_PRESETS,
@@ -159,14 +158,8 @@ export function useDocPlayback(
     // `flattenRenderableBlocks` skips the children of container templates
     // (`diagram`, `drawing`) — those are consumed by the parent's render as
     // nodes/shapes, so they must not also appear as their own slides.
-    // It also leaves out accessory blocks (slide summaries), which can sit at
-    // the top level of an otherwise flat document.
-    const needsFlattening = script.blocks.some(
-      (b) => (b.children && b.children.length > 0) || isAccessoryBlock(b),
-    );
-    const flatBlocks = needsFlattening ? flattenRenderableBlocks(script.blocks) : script.blocks;
+    const flatBlocks = flattenRenderableBlocks(script.blocks);
 
-    // Check if any blocks are templates
     const hasTemplates = flatBlocks.some(isTemplateBlock);
 
     // Doc persistent layers win wholesale; docs without any inherit the
@@ -179,7 +172,6 @@ export function useDocPlayback(
     );
 
     if (hasTemplates) {
-      // Extract audio segment timing for proper block synchronization
       const audioSegments = useAudioSegmentTiming
         ? script.audio?.segments?.map((seg) => ({
             startTime: seg.startTime,
@@ -187,7 +179,6 @@ export function useDocPlayback(
           }))
         : undefined;
 
-      // Expand template blocks with audio segment timing, viewport, and persistent layers
       const expanded = expandDocBlocks(flatBlocks as DocBlock[], {
         audioSegments,
         viewport,
@@ -216,7 +207,7 @@ export function useDocPlayback(
       const transition = resolveBlockTransition(block, resolvedTheme, index);
       const ownLayers = block.layers ?? [];
       const layers =
-        slideHeaderFooter && (block as { useHeaderFooter?: boolean }).useHeaderFooter !== false
+        slideHeaderFooter && block.useHeaderFooter !== false
           ? withSlideChrome(ownLayers, slideHeaderFooter, {
               theme: resolvedTheme,
               viewport,
@@ -241,7 +232,6 @@ export function useDocPlayback(
     slideHeaderFooter,
   ]);
 
-  // Find current block based on time
   const currentBlock = useMemo(() => getBlockAtTime(blocks, currentTime), [blocks, currentTime]);
 
   const currentBlockIndex = useMemo(
@@ -249,37 +239,19 @@ export function useDocPlayback(
     [blocks, currentBlock],
   );
 
-  // Calculate block-relative time
-  const blockTime = useMemo(() => {
-    if (!currentBlock) return 0;
-    return Math.max(0, currentTime - currentBlock.startTime);
-  }, [currentBlock, currentTime]);
+  const blockTime = currentBlock ? Math.max(0, currentTime - currentBlock.startTime) : 0;
+  const blockProgress =
+    !currentBlock || currentBlock.duration === 0
+      ? 0
+      : Math.min(1, blockTime / currentBlock.duration);
+  const docProgress =
+    !script || script.duration === 0 ? 0 : Math.min(1, currentTime / script.duration);
 
-  // Calculate progress values
-  const blockProgress = useMemo(() => {
-    if (!currentBlock || currentBlock.duration === 0) return 0;
-    return Math.min(1, blockTime / currentBlock.duration);
-  }, [currentBlock, blockTime]);
-
-  const docProgress = useMemo(() => {
-    if (!script || script.duration === 0) return 0;
-    return Math.min(1, currentTime / script.duration);
-  }, [script, currentTime]);
-
-  // ─── Transition tracking (synchronous — no effect lag) ──────────────
-  // `isEntering` is simply "we are within the block's entrance window"
-  // (blockTime < the transition's duration). Deriving it during render —
-  // rather than flipping it in an effect a frame AFTER the block changes —
-  // means a newly-active block renders WITH its entrance state on its very
-  // first frame. Otherwise the block paints once fully settled and then, a
-  // frame later, snaps back to the start of its entrance animation: the brief
-  // "flash then re-animate" seen between blocks. This runs identically for
-  // real-time playback and frame-seeked render (export) mode.
-  //
-  // The block we transitioned FROM (for the crossfade) is tracked with refs
-  // updated during render — the standard "previous value" pattern — so the
-  // outgoing block is known on the SAME frame the new block becomes active
-  // (an effect would lag a frame and drop the crossfade's first frames).
+  // `isEntering` ("within the transition's duration") is derived during render: an
+  // effect lags a frame, so a new block would paint settled and then snap back to the
+  // start of its entrance. The outgoing block is kept in refs written during render for
+  // the same reason: the crossfade needs it on its first frame. Real-time playback and
+  // frame-seeked export take the same path.
   const outgoingBlockRef = useRef<Block | null>(null);
   const activeBlockIdRef = useRef<string | null>(null);
   const lastRenderedBlockRef = useRef<Block | null>(null);
@@ -323,7 +295,6 @@ export function useDocPlayback(
   const isExiting = isEntering && outgoingBlock != null && outgoingBlock.id !== currentBlock?.id;
   const previousBlock = isExiting ? outgoingBlock : null;
 
-  // Manual navigation
   const goToBlock = useCallback(
     (index: number) => {
       if (!script || index < 0 || index >= blocks.length) return;
@@ -360,9 +331,6 @@ export function useDocPlayback(
     prevBlock,
     goToBlock,
     suppressOutgoingForNextBlock,
-    /** Expanded blocks (templates converted to full blocks with layers) */
     blocks,
   };
 }
-
-export default useDocPlayback;

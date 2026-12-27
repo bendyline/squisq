@@ -2,10 +2,10 @@
  * Markdown source transforms
  *
  * One-time, whole-document transforms over markdown SOURCE TEXT (not the
- * AST): unwrap forced line wrapping, wrap prose at a column width, and
- * canonical cleanup — plus detection of a document's prevailing wrap
- * convention. A shared registry drives both the editor's Transform menu and
- * the `squisq transform` CLI command.
+ * AST): unwrap forced line wrapping, wrap prose at a column width, canonical
+ * cleanup, and condensed tables and dividers — plus detection of a document's
+ * prevailing wrap convention. A shared registry drives both the editor's
+ * Transform menu and the `squisq transform` CLI command.
  *
  * Wrap and unwrap rewrite ONLY paragraph prose, located by source position:
  * headings, tables, code fences, math, HTML blocks, frontmatter, and link
@@ -127,7 +127,6 @@ interface Span {
 }
 
 interface ParagraphInfo {
-  node: MarkdownParagraph;
   /** Offset of the paragraph's first content character. */
   start: number;
   /** Offset just past the paragraph's last character. */
@@ -313,7 +312,6 @@ function analyzeParagraphs(source: string, doc: MarkdownDocument): ParagraphInfo
         const firstLinePrefix = source.slice(lineStart, span.start);
         if (SANE_PREFIX_RE.test(firstLinePrefix)) {
           const info: ParagraphInfo = {
-            node,
             start: span.start,
             end: span.end,
             firstLinePrefix,
@@ -594,9 +592,6 @@ function normalizeForCompare(node: MarkdownNode): Record<string, unknown> {
       } else {
         out[key] = value;
       }
-    } else if (typeof value === 'object' && value !== null) {
-      // Non-node structured props (table align, directive attributes).
-      out[key] = JSON.parse(JSON.stringify(value)) as unknown;
     } else {
       out[key] = value;
     }
@@ -695,16 +690,9 @@ function reflowTransform(
     output = output.slice(0, edit.start) + edit.text + output.slice(edit.end);
   }
 
+  let reparsed: MarkdownDocument;
   try {
-    const reparsed = parseMarkdown(output, { parseHtml: false });
-    if (!documentsEquivalent(doc, reparsed)) {
-      return degrade(
-        id,
-        source,
-        options?.strict,
-        'the transformed markdown no longer parses to an equivalent document',
-      );
-    }
+    reparsed = parseMarkdown(output, { parseHtml: false });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return degrade(
@@ -712,6 +700,14 @@ function reflowTransform(
       source,
       options?.strict,
       `the transformed markdown failed to reparse (${message})`,
+    );
+  }
+  if (!documentsEquivalent(doc, reparsed)) {
+    return degrade(
+      id,
+      source,
+      options?.strict,
+      'the transformed markdown no longer parses to an equivalent document',
     );
   }
 
@@ -754,19 +750,12 @@ function cleanupTransform(
 
   if (output === source) return noopResult(source, false);
 
+  let reparsed: MarkdownDocument;
   try {
-    const reparsed = parseMarkdown(splitFrontmatterBlock(output).body, {
+    reparsed = parseMarkdown(splitFrontmatterBlock(output).body, {
       frontmatter: false,
       parseHtml: false,
     });
-    if (!documentsEquivalent(parsedBody, reparsed)) {
-      return degrade(
-        'cleanup',
-        source,
-        options?.strict,
-        'the cleaned markdown no longer parses to an equivalent document',
-      );
-    }
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return degrade(
@@ -774,6 +763,14 @@ function cleanupTransform(
       source,
       options?.strict,
       `the cleaned markdown failed to reparse (${message})`,
+    );
+  }
+  if (!documentsEquivalent(parsedBody, reparsed)) {
+    return degrade(
+      'cleanup',
+      source,
+      options?.strict,
+      'the cleaned markdown no longer parses to an equivalent document',
     );
   }
 

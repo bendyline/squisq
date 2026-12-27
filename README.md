@@ -29,6 +29,9 @@ Open-source monorepo providing reusable libraries for document/block rendering, 
 | [`@bendyline/squisq-editor-react`](packages/editor-react) | React editor shell — raw/WYSIWYG/preview modes                                                                       |
 | [`@bendyline/squisq-video`](packages/video)               | Cross-runtime video/GIF helpers plus browser-based ffmpeg.wasm encoding                                              |
 | [`@bendyline/squisq-video-react`](packages/video-react)   | React browser export UI — MP4 with audio or animated GIF via WebCodecs + ffmpeg.wasm                                 |
+| [`@bendyline/squisq-graph`](packages/graph)               | Graph layout for diagrams, inline or in a Web Worker                                                                 |
+| [`@bendyline/squisq-calc`](packages/calc)                 | Spreadsheet calculation engines                                                                                      |
+| [`@bendyline/squisq-grid-react`](packages/grid-react)     | Virtualized data grid for sidecar tables                                                                             |
 | [`@bendyline/squisq-cli`](packages/cli)                   | CLI tool — markdown **and** binary conversion, MP4/GIF rendering, `squisq transform` source cleanup, `squisq doctor` |
 
 ## Documentation
@@ -40,7 +43,7 @@ Open-source monorepo providing reusable libraries for document/block rendering, 
 - **Developers** — overview, installation, quick start, concepts, task guides, and complete sample apps
 - **API reference** — every exported function, component, and type, one page per package (source: [docs/API.md](docs/API.md))
 
-Also in the repo: the full [Squiggly Square format specification](docs/SquigglySquare.md), each package's README, and [MIGRATION.md](MIGRATION.md) for every v1.5 API rename and removal. To work on the docs, see [docs/\_theme/README.md](docs/_theme/README.md); `npm run dev` serves them at `/docs/`.
+Also in the repo: the full [Squiggly Square format specification](docs/SquigglySquare.md), each package's README, and [MIGRATION.md](MIGRATION.md) for every v1.5 and v2.0 API rename and removal. To work on the docs, see [docs/\_theme/README.md](docs/_theme/README.md); `npm run dev` serves them at `/docs/`.
 
 ## Quick Start
 
@@ -85,7 +88,7 @@ npm run build
 # Run unit tests
 npm test
 
-# Run E2E tests (starts the dev site automatically)
+# Run E2E tests (builds everything, then tests a preview of the built site)
 npm run test:e2e
 
 # Start the dev site

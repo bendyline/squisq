@@ -73,8 +73,8 @@ first image in the body.
 
 - Pick a photo with a calm area in the middle, or one that is simply dark; the text sits at the
   center of the frame.
-- Put the attribution in the tag rather than on a line inside the blockquote, which would be set
-  as part of the quotation.
+- Name the speaker either in the tag or on a closing `— Name` line of the blockquote. The tag wins
+  when both are there.
 - Long quotes shrink to fit and stay in the frame, but a sentence or two reads best over a photo.
 - In [page view](../guide/display-modes.md#page), the block becomes a full-bleed quote band with
   the photo as its background.

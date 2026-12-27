@@ -1,5 +1,5 @@
 /**
- * Shared CSS bundler for the React-facing packages (react, editor-react).
+ * Shared CSS bundler for the React-facing packages.
  *
  * Bundles a package's stylesheet into its dist/ so published consumers load
  * CSS from build output (not src/). Resolves the `@import` graph rooted at

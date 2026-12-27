@@ -151,8 +151,9 @@ Settings in the toolbar:
   greyed out.
 - **Theme** — see [Themes](themes.md).
 - **Cover** — the title slide generated from the document's opening: whether it appears
-  (`squisq-cover-slide`), its design (`squisq-cover-template`), and, for video, how long it stays
-  up (`squisq-cover-duration`) and whether the story waits for it (`squisq-cover-playback`).
+  (`squisq-cover-slide`), its design (`squisq-cover-template`), how long it stays up in a video
+  (`squisq-cover-duration`), and whether the story of an exported video waits for it
+  (`squisq-cover-playback`). In the preview the story always starts underneath the cover.
 - **Video** — appears when the document contains video clips; see [Video](#video).
 
 To re-cut the document into a presentation in a style such as Documentary, Magazine,

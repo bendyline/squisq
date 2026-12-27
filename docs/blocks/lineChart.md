@@ -117,7 +117,8 @@ template-params
   space: `valueColumns="Weekday riders,Weekend riders"`.
 - `unit` adds a space and the unit after every tick and value label (`60 °F`); a currency
   symbol such as `$` goes before the number, and `%` right after it.
-- Axis ticks and value labels shorten thousands, millions and billions: `612,000` shows as `612K`.
+- Axis ticks shorten thousands, millions and billions; value labels do from 10,000 up: `612,000` shows
+  as `612K`.
 - `stacked` doesn't apply to lines.
 
 ## Tips

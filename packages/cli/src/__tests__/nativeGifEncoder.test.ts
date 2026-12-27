@@ -36,7 +36,7 @@ describe('native animated GIF encoder validation', () => {
     const message = await rejectionMessage(
       framesToGifNative('not-used', [new Uint8Array([1])], 'out.gif', { fps: 101 }),
     );
-    expect(message).to.include('GIF FPS must be a finite number between 1 and 100');
+    expect(message).to.include('GIF FPS must be a finite number above 0 and at most 100');
   });
 
   it('validates dimensions before writing temporary frames', async () => {

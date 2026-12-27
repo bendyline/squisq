@@ -1,8 +1,8 @@
 /**
  * The in-house engine tier: `createInHouseEngine()`.
  *
- * Evaluation is BATCH, never per-cell request/response (the Phase-0 spike
- * measured per-cell feeding at ~10× overhead): `evaluateAll` walks the
+ * Evaluation is BATCH, never per-cell request/response (per-cell feeding
+ * measured ~10× overhead): `evaluateAll` walks the
  * dirty set with an EXPLICIT-STACK topological DFS — no JS recursion, so a
  * 100k-row running-total chain cannot blow the call stack — and the
  * interpreter then reads only already-settled values.
@@ -23,20 +23,19 @@
  *    and already-settled cells keep their fresh values.
  */
 
-import type { Expr } from './ast.js';
+import { visitExpr, type Expr } from './ast.js';
 import { CALC_ERROR, NAME_ERROR } from './errors.js';
 import {
   BudgetExceededSignal,
   BudgetTracker,
   evaluateExpr,
-  isRangeView,
   toScalar,
   type CalcFunctionDef,
   type EvalContext,
-  type EvalResult,
 } from './evaluate.js';
 import { buildFunctionRegistry, volatileFunctionNames } from './functions/registry.js';
-import { CalcParseError, collectReferences, parseFormula } from './parser.js';
+import { CalcParseError } from './lexer.js';
+import { collectReferences, parseFormula } from './parser.js';
 import { DependencyIndex, dependencyComponents } from './dependencyGraph.js';
 import type {
   CalcBudgets,
@@ -77,6 +76,14 @@ function rectContains(range: CalcRangeAddress, row: number, col: number): boolea
   return (
     row >= range.startRow && row <= range.endRow && col >= range.startCol && col <= range.endCol
   );
+}
+
+function callsAny(expr: Expr, test: (name: string) => boolean): boolean {
+  let found = false;
+  visitExpr(expr, (node) => {
+    if (node.type === 'call') found ||= test(node.name);
+  });
+  return found;
 }
 
 class InHouseEngine implements CalcEngine {
@@ -231,6 +238,7 @@ class InHouseEngine implements CalcEngine {
     }
     slot.refs = ranges;
     slot.volatile = volatile;
+    slot.subtotal = callsAny(ast, (name) => name === 'SUBTOTAL' || name === 'AGGREGATE');
     this.dependencyIndex = null;
     const sheetLower = sheet.name.toLowerCase();
     const key = packKey(row, col);
@@ -247,22 +255,7 @@ class InHouseEngine implements CalcEngine {
   }
 
   private astIsVolatile(expr: Expr): boolean {
-    switch (expr.type) {
-      case 'call': {
-        const def = this.functions.get(expr.name);
-        if (def?.volatile) return true;
-        return expr.args.some((arg) => this.astIsVolatile(arg));
-      }
-      case 'binary':
-        return this.astIsVolatile(expr.left) || this.astIsVolatile(expr.right);
-      case 'unary':
-      case 'percent':
-        return this.astIsVolatile(expr.operand);
-      case 'array':
-        return expr.rows.some((row) => row.some((cell) => this.astIsVolatile(cell)));
-      default:
-        return false;
-    }
+    return callsAny(expr, (name) => this.functions.get(name)?.volatile === true);
   }
 
   /** Transitively mark formulas reading (sheet,row,col) dirty. */
@@ -287,7 +280,7 @@ class InHouseEngine implements CalcEngine {
           const id = cellId(edge.sheetLower, edge.key);
           if (dirtied.has(id)) continue;
           dirtied.add(id);
-          const depSheet = this.sheetByLower(edge.sheetLower);
+          const depSheet = this.workbook.sheet(edge.sheetLower);
           const depRow = unpackRow(edge.key);
           const depCol = unpackCol(edge.key);
           const slot = depSheet?.get(depRow, depCol);
@@ -304,10 +297,6 @@ class InHouseEngine implements CalcEngine {
       // as stale, without walking the workbook on this mutation path.
       this.allFormulasDirty = true;
     }
-  }
-
-  private sheetByLower(sheetLower: string): SheetData | undefined {
-    return this.workbook.sheet(sheetLower);
   }
 
   // ── Evaluation ─────────────────────────────────────────────────────
@@ -344,14 +333,22 @@ class InHouseEngine implements CalcEngine {
   ): CalcValue {
     if (slot.parseFailed || !slot.ast) return NAME_ERROR;
     const ctx = this.buildContext(budget, sheet.name, row, col);
-    const result: EvalResult = evaluateExpr(slot.ast, ctx);
-    const scalar = toScalar(result, ctx);
-    if (isRangeView(scalar as never)) return CALC_ERROR;
-    // A formula whose RESULT dereferences an empty cell displays 0 in
-    // Excel (`=D7` with D7 blank is 0, not blank) — the conversion happens
-    // only here at the top level, so inner blank semantics (ISBLANK,
-    // comparisons against "") are untouched.
-    return scalar ?? 0;
+    return this.evaluateTop(slot.ast, ctx);
+  }
+
+  /** A whole formula's value. */
+  private evaluateTop(ast: Expr, ctx: EvalContext): CalcValue {
+    try {
+      // A formula whose RESULT dereferences an empty cell displays 0 in
+      // Excel (`=D7` with D7 blank is 0, not blank) — the conversion happens
+      // only here at the top level, so inner blank semantics (ISBLANK,
+      // comparisons against "") are untouched.
+      return toScalar(evaluateExpr(ast, ctx), ctx) ?? 0;
+    } catch (err: unknown) {
+      // Nested deeper than the stack: this cell fails, not the whole batch.
+      if (err instanceof RangeError) return CALC_ERROR;
+      throw err;
+    }
   }
 
   async evaluateAll(budgets?: CalcBudgets): Promise<CalcEvaluationResult> {
@@ -411,13 +408,10 @@ class InHouseEngine implements CalcEngine {
       return out;
     };
 
-    const idOf = (sheet: SheetData, row: number, col: number): string =>
-      cellId(sheet.name.toLowerCase(), packKey(row, col));
-
     try {
       const components = dependencyComponents(
         targets,
-        (node) => idOf(node.sheet, node.row, node.col),
+        (node) => cellId(node.sheet.name.toLowerCase(), packKey(node.row, node.col)),
         (node) =>
           (node.slot.refs ?? []).flatMap((range) =>
             precedentFormulaCells(range).flatMap((precedent) => {
@@ -538,8 +532,7 @@ class InHouseEngine implements CalcEngine {
     const budget = new BudgetTracker(this.config.budgets);
     const ctx = this.buildContext(budget, sheetName, context?.row ?? 0, context?.col ?? 0);
     try {
-      // Same top-level blank-dereference rule as evaluateSlot.
-      return toScalar(evaluateExpr(ast, ctx), ctx) ?? 0;
+      return this.evaluateTop(ast, ctx);
     } catch (err: unknown) {
       if (err instanceof BudgetExceededSignal) return CALC_ERROR;
       throw err;
@@ -564,7 +557,7 @@ class InHouseEngine implements CalcEngine {
       const id = cellId(edge.sheetLower, edge.key);
       if (seen.has(id)) continue;
       seen.add(id);
-      const sheet = this.sheetByLower(edge.sheetLower);
+      const sheet = this.workbook.sheet(edge.sheetLower);
       if (!sheet) continue;
       out.push({ sheet: sheet.name, row: unpackRow(edge.key), col: unpackCol(edge.key) });
     }

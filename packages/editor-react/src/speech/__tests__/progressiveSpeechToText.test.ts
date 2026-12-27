@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_LONG_PAUSE_MS,
   DEFAULT_SEGMENT_MS,
-  MAX_RECOGNITION_PROMPT_CHARS,
   ProgressiveSpeechToText,
   extendRecognitionPrompt,
   normalizeSpeechTranscript,
@@ -131,6 +130,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -369,6 +369,31 @@ describe('ProgressiveSpeechToText transcription queue', () => {
     expect(errors).toEqual([]);
   });
 
+  it('releases the microphone when the first recorder cannot start', () => {
+    const { engine, stream } = make();
+    vi.spyOn(FakeRecorder.prototype, 'start').mockImplementation(() => {
+      throw new Error('cannot record');
+    });
+    expect(() => engine.start()).toThrow('cannot record');
+    expect(stream.tracks[0].readyState).toBe('ended');
+  });
+
+  it('keeps the captured phrase, releases the microphone and reports when recording cannot go on', async () => {
+    const { engine, stream, replies, transcripts, errors } = make();
+    engine.start();
+    vi.spyOn(FakeRecorder.prototype, 'start').mockImplementation(() => {
+      throw new Error('microphone gone');
+    });
+    await vi.advanceTimersByTimeAsync(DEFAULT_SEGMENT_MS);
+    await flush();
+    expect(stream.tracks[0].readyState).toBe('ended');
+
+    replies[0].resolve('last words');
+    await flush();
+    expect(transcripts).toEqual(['last words']);
+    expect(errors.map((error) => error.message)).toEqual(['microphone gone']);
+  });
+
   it('reports a transcription failure once', async () => {
     const { engine, replies, errors } = make();
     engine.start();
@@ -383,12 +408,11 @@ describe('ProgressiveSpeechToText transcription queue', () => {
 
 describe('recognition prompt + transcript helpers', () => {
   it('keeps a word-aligned tail of at most 1,000 characters', () => {
-    const word = 'alpha ';
+    const words = Array.from({ length: 400 }, (_, index) => `word${100 + index}`);
     let prompt = '';
-    for (let index = 0; index < 400; index += 1) prompt = extendRecognitionPrompt(prompt, word);
-    expect(prompt.length).toBeLessThanOrEqual(MAX_RECOGNITION_PROMPT_CHARS);
-    expect(prompt.startsWith('alpha')).toBe(true);
-    expect(prompt.split(' ').every((part) => part === 'alpha')).toBe(true);
+    for (const word of words) prompt = extendRecognitionPrompt(prompt, `${word} `);
+    // 125 words of 7 characters and the spaces between them: 999.
+    expect(prompt).toBe(words.slice(-125).join(' '));
   });
 
   it('joins with single spaces and trims', () => {
@@ -411,6 +435,27 @@ describe('speech activity gate', () => {
     // Below the open threshold but above the close threshold: still speaking.
     expect(gate.step(0.01)).toBe(true);
     expect(gate.step(0.001)).toBe(false);
+  });
+
+  it.each([0.009, 0.015, 0.03])(
+    'learns the steady noise of a room (%s) that it first took for speech',
+    (room) => {
+      const gate = createSpeechGate();
+      expect(gate.step(0.05)).toBe(true);
+      for (let step = 0; step < 100; step++) gate.step(room);
+      expect(gate.step(room)).toBe(false);
+      // Speech above that noise still opens it, and the noise closes it again.
+      expect(gate.step(0.1)).toBe(true);
+      expect(gate.step(room)).toBe(false);
+    },
+  );
+
+  it('does not learn ten seconds of speech, with its short dips, as noise', () => {
+    const gate = createSpeechGate();
+    for (let step = 0; step < 200; step++) {
+      if (step % 8 === 7) gate.step(0.012);
+      else expect(gate.step(0.06)).toBe(true);
+    }
   });
 
   it('computes RMS', () => {

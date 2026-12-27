@@ -44,9 +44,12 @@ export interface DashboardCellDefinition {
 export interface DashboardTitleSlotDefinition {
   /** Which canvas edge hosts the band. Default 'top'. */
   placement: 'top' | 'bottom';
-  /** Band height as a `%`-string of the canvas height. Default '9%'. */
+  /** Band height as a `%`-string of the canvas height. An authored slot may leave it out: '9%'. */
   height: string;
 }
+
+/** The title band of a layout that says nothing about it. */
+export const DEFAULT_TITLE_SLOT: DashboardTitleSlotDefinition = { placement: 'top', height: '9%' };
 
 /**
  * A dashboard layout definition — JSON-serializable so built-ins and
@@ -103,7 +106,7 @@ const NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
  * Parse a percent value: accepts `'33.4%'`, `'33.4'`, or a bare number
  * (hand-authored JSON friendliness). Returns undefined when unparseable.
  */
-function parsePercent(value: unknown): number | undefined {
+export function parsePercent(value: unknown): number | undefined {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : undefined;
   }
@@ -223,12 +226,12 @@ function validateTitleSlot(
     errors.push({ path: 'titleSlot.placement', message: "placement must be 'top' or 'bottom'" });
     return undefined;
   }
-  const height = parsePercent(slot.height);
+  const height = parsePercent(slot.height ?? DEFAULT_TITLE_SLOT.height);
   if (height === undefined || height <= 0 || height > 40) {
     errors.push({ path: 'titleSlot.height', message: 'height must be a percent between 0 and 40' });
     return undefined;
   }
-  return { placement: placement ?? 'top', height: formatPercent(height) };
+  return { placement: placement ?? DEFAULT_TITLE_SLOT.placement, height: formatPercent(height) };
 }
 
 /**

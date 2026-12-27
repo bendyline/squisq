@@ -170,7 +170,8 @@ function frameTimes(annotation: Annotation, point?: AnnotationPoint): number[] {
     add(annotation.from + ANNOTATION_FADE_IN_SECONDS);
   }
   if (annotation.until !== undefined) {
-    add(annotation.until - ANNOTATION_FADE_OUT_SECONDS);
+    // Gone within the fade itself, it starts part-way through it.
+    add(Math.max(0, annotation.until - ANNOTATION_FADE_OUT_SECONDS));
     add(annotation.until);
   }
   if (point && isAnnotationTrack(point)) for (const key of point.track) add(key.t);

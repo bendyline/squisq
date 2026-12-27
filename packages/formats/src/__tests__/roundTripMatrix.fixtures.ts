@@ -1,22 +1,17 @@
 import { parseMarkdown, type MarkdownDocument } from '@bendyline/squisq/markdown';
 
 export interface RoundTripFixture {
-  name: string;
-  markdown: string;
   doc: MarkdownDocument;
   keyPhrases: string[];
   headingTexts: string[];
 }
 
 function makeFixture(
-  name: string,
   markdown: string,
   keyPhrases: string[],
   headingTexts: string[],
 ): RoundTripFixture {
   return {
-    name,
-    markdown,
     doc: parseMarkdown(markdown),
     keyPhrases,
     headingTexts,
@@ -25,7 +20,6 @@ function makeFixture(
 
 export const ROUNDTRIP_FIXTURES = {
   story: makeFixture(
-    'story',
     `# River Journal
 
 The field team walked the north bank and recorded water conditions.
@@ -45,7 +39,6 @@ The crew published an update and linked the [full report](https://example.com/re
   ),
 
   mixed: makeFixture(
-    'mixed',
     `# Ops Weekly
 
 This week we tracked **launch readiness**, *quality signals*, and risk burn-down.
@@ -71,7 +64,6 @@ Launch readiness improved and support tickets declined.
   ),
 
   table: makeFixture(
-    'table',
     `# Metrics
 
 | Metric | Value |

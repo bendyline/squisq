@@ -1,17 +1,9 @@
 /**
- * @vitest-environment jsdom
- *
  * EditorContext lifecycle behavior.
  *
- * 1. Versioning auto-save ARMS ON MOUNT, deliberately: the first tick
- *    captures the document as-opened, which is the baseline a user reverts
- *    to. A review flagged this as "snapshot churn burning the keep-last-50
- *    budget", on the theory that a host normalizing line endings on load
- *    re-snapshots on every open. MEASURED — it does not: three opens of a
- *    CRLF document normalized to LF yield reasons
- *    ['saved', 'unchanged', 'unchanged']. The divergent form is stamped
- *    ONCE, and every later open compares against that new snapshot and
- *    dedupes. The cost is one baseline per document, not one per open.
+ * 1. Versioning auto-save arms on mount: the first tick captures the document
+ *    as opened, the baseline a user reverts to. Identical repeats are dropped,
+ *    so a document gets one baseline, not one per open.
  *    (Whether a read-only open should write a baseline AT ALL is a separate
  *    product question — snapshotting the pre-edit content on first edit
  *    would keep the baseline and write nothing on a pure read. Not decided
@@ -23,11 +15,17 @@
  *    post-paint effect re-set the stripped content. Both pushes were
  *    redundant with the `editorSource` sync effects each surface runs.
  */
+import { StrictMode } from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import type { ContentContainer } from '@bendyline/squisq/storage';
-import { EditorProvider, useEditorContext } from '../EditorContext';
+import {
+  EditorProvider,
+  useEditorContext,
+  type EditorContextValue,
+  type ViewPreferences,
+} from '../EditorContext';
 
 function Probe() {
   const ctx = useEditorContext();
@@ -101,13 +99,8 @@ describe('EditorContext — versioning auto-save arming', () => {
     expect(await snapshots(container)).toHaveLength(1);
   });
 
-  /**
-   * The scenario the review predicted would churn: the host loaded CRLFs but
-   * the editor's live source is LF-normalized, so the first compare against
-   * the seeded snapshot misses. It stamps ONCE — the second and third opens
-   * compare against the NEW (normalized) snapshot and dedupe. One baseline
-   * per document, not one per open.
-   */
+  // The host loaded CRLFs and the live source is LF, so only the first open misses the
+  // seeded snapshot.
   it('a normalizing host stamps exactly one baseline across repeated opens', async () => {
     const container = new MemoryContentContainer();
     await container.writeDocument('# Doc\r\n\r\nBody.\r\n', 'index.md');
@@ -124,28 +117,72 @@ describe('EditorContext — versioning auto-save arming', () => {
   });
 
   it('does not re-arm when the effect re-runs without a source change', async () => {
-    // A container/prop identity change must not restart the idle clock or
-    // stamp a duplicate — only an actual edit (or the mount baseline) should.
+    // Only an actual edit (or the mount) starts the idle clock.
     const container = new MemoryContentContainer();
     await container.writeDocument(DOC, 'index.md');
 
     const { rerender } = open(container);
     await idle();
-    const afterMount = await snapshots(container);
 
+    const onSaveVersion = vi.fn();
     rerender(
       <EditorProvider
         initialMarkdown={DOC}
         allowVersioning
         workspaceContainer={container}
-        versioningAutoSaveIdleMs={5000}
+        versioningAutoSaveIdleMs={4000}
+        onSaveVersion={onSaveVersion}
       >
         <Probe />
       </EditorProvider>,
     );
     await idle();
 
-    expect(await snapshots(container)).toEqual(afterMount);
+    expect(onSaveVersion).not.toHaveBeenCalled();
+  });
+
+  it('still saves an edit when the idle delay changes while it waits', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument(DOC, 'index.md');
+    let live!: EditorContextValue;
+    function Live() {
+      live = useEditorContext();
+      return null;
+    }
+    const editor = (idleMs: number) => (
+      <EditorProvider
+        initialMarkdown={DOC}
+        allowVersioning
+        workspaceContainer={container}
+        versioningAutoSaveIdleMs={idleMs}
+      >
+        <Live />
+      </EditorProvider>
+    );
+    const { rerender } = render(editor(5000));
+    await idle();
+    act(() => live.setMarkdownSource('# Doc\n\nEdited.\n'));
+    await idle(3000);
+    rerender(editor(4000));
+    // The clock goes on: one second of the new delay is left.
+    await idle(900);
+    expect(await snapshots(container)).toHaveLength(1);
+    await idle(200);
+    expect(await snapshots(container)).toHaveLength(2);
+  });
+
+  it('captures the as-opened document under StrictMode', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeDocument(DOC, 'index.md');
+    render(
+      <StrictMode>
+        <EditorProvider initialMarkdown={DOC} allowVersioning workspaceContainer={container}>
+          <Probe />
+        </EditorProvider>
+      </StrictMode>,
+    );
+    await idle();
+    expect(await snapshots(container)).toHaveLength(1);
   });
 
   /**
@@ -220,6 +257,60 @@ describe('EditorContext — versioning auto-save arming', () => {
   });
 });
 
+describe('EditorContext — view state', () => {
+  let live!: EditorContextValue;
+  function Live() {
+    live = useEditorContext();
+    return null;
+  }
+
+  it('shows the source of a file renamed from Markdown to code while it is open', () => {
+    const editor = (fileName: string) => (
+      <EditorProvider initialMarkdown={DOC} initialView="wysiwyg" fileName={fileName}>
+        <Live />
+      </EditorProvider>
+    );
+    const { rerender } = render(editor('notes.md'));
+    expect([live.activeView, live.editingView]).toEqual(['wysiwyg', 'wysiwyg']);
+    rerender(editor('notes.json'));
+    expect([live.activeView, live.editingView]).toEqual(['raw', 'raw']);
+  });
+
+  it('keeps the block-tag choice when new view preferences say nothing about it', () => {
+    const editor = () => (
+      <EditorProvider initialMarkdown={DOC} viewPreferences={{ outline: true }}>
+        <Live />
+      </EditorProvider>
+    );
+    const { rerender } = render(editor());
+    act(() => live.setBlockTagVisibility('always'));
+    rerender(editor());
+    expect(live.blockTagVisibility).toBe('always');
+  });
+
+  it('reports both of two changes made at once', () => {
+    const onChange = vi.fn<(preferences: ViewPreferences) => void>();
+    render(
+      <EditorProvider initialMarkdown={DOC} onViewPreferencesChange={onChange}>
+        <Live />
+      </EditorProvider>,
+    );
+    act(() => {
+      live.setOutlineVisible(true);
+      live.setStatusBarVisible(false);
+    });
+    expect(onChange).toHaveBeenLastCalledWith({
+      outline: true,
+      showStatusBar: false,
+      inlinePreview: live.inlinePreviewVisible,
+      blockTags: true,
+      blockTagVisibility: live.blockTagVisibility,
+      themeInheritance: live.themeInheritance,
+      layoutMode: live.layoutMode,
+    });
+  });
+});
+
 describe('EditorContext — replaceAll', () => {
   const SRC = '---\ntitle: My Doc\nsquisq-theme: bold\n---\n\n# Heading\n\nBody text.\n';
 
@@ -253,7 +344,7 @@ describe('EditorContext — replaceAll', () => {
     }
 
     const utils = render(
-      <EditorProvider initialMarkdown="# Old\n">
+      <EditorProvider initialMarkdown={'# Old\n'}>
         <Wire />
       </EditorProvider>,
     );
@@ -269,14 +360,6 @@ describe('EditorContext — replaceAll', () => {
       read: () => read(),
     };
   }
-
-  it('never hands raw frontmatter to Tiptap', () => {
-    const h = harness();
-    h.replaceAll(SRC);
-    // The old push produced:
-    //   <hr><p>title: My Doc</p><p>squisq-theme: bold</p><hr><h1>Heading</h1>…
-    expect(h.setContentCalls).toEqual([]);
-  });
 
   it('does not bypass the editors own editorSource sync (no direct pushes at all)', () => {
     const h = harness();

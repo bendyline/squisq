@@ -42,6 +42,22 @@ describe('Monaco language demand detection', () => {
     expect(monacoLanguagesForDocument('markdown', source)).toEqual(['markdown', 'python']);
   });
 
+  it.each([
+    ['inline code that starts a line', ['```npm install``` does it']],
+    ['a tagged fence line inside an untagged fence', ['```', '```js', '```']],
+    ['a tagged fence line inside a tagged fence', ['```markdown', '```ts', '```']],
+  ])('finds the language of a fence after %s', (_name, before) => {
+    const source = [...before, '', '```python', 'pass', '```'].join('\n');
+    expect(monacoLanguagesForDocument('markdown', source)).toEqual(['markdown', 'python']);
+  });
+
+  it('reads a fence tagged with the name of an object member', () => {
+    expect(monacoLanguagesForDocument('markdown', '```constructor\n```')).toEqual([
+      'markdown',
+      'constructor',
+    ]);
+  });
+
   it('does not scan ordinary code files for Markdown fences', () => {
     expect(monacoLanguagesForDocument('tsx', '```python\npass\n```')).toEqual(['typescript']);
   });

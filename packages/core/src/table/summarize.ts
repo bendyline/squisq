@@ -428,9 +428,9 @@ function aggregateValues(values: readonly number[], aggregate: TableAggregate): 
     case 'mean':
       return values.reduce((sum, value) => sum + value, 0) / values.length;
     case 'min':
-      return Math.min(...values);
+      return values.reduce((least, value) => Math.min(least, value));
     case 'max':
-      return Math.max(...values);
+      return values.reduce((most, value) => Math.max(most, value));
     case 'median': {
       const sorted = [...values].sort((a, b) => a - b);
       const middle = Math.floor(sorted.length / 2);
@@ -600,7 +600,10 @@ function sortRows(
     .filter((entry): entry is { term: SortTerm; column: number } => entry.column !== undefined)
     .map(({ term, column }) => {
       const strict = inferNumericColumn(rows, column);
-      const parsed = numbersIn(rows, column);
+      // Plain numbers in any notation JavaScript reads ("0x1F"), as the view state sorts them.
+      const parsed = strict
+        ? rows.map((row) => Number(row[column] ?? ''))
+        : numbersIn(rows, column);
       const formatted =
         !strict &&
         rows.every((row, at) => (row[column] ?? '').trim() === '' || parsed[at] !== null);

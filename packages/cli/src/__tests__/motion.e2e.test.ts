@@ -12,20 +12,9 @@ import { join } from 'node:path';
 import type { Doc, MotionSpec } from '@bendyline/squisq/schemas';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { renderDocToMp4 } from '../api.js';
-import { detectFfmpegDetailed } from '../util/detectFfmpeg.js';
+import { requireNativeTools } from './helpers.js';
 
-async function chromiumAvailable(): Promise<boolean> {
-  try {
-    const { chromium } = await import('playwright-core');
-    const browser = await chromium.launch({ headless: true });
-    await browser.close();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** A chart, a statistic and a comparison — every effect a profile switches on. */
+/** A bar chart, then a statistic. */
 function motionDoc(): Doc {
   return {
     articleId: 'motion-e2e',
@@ -92,15 +81,7 @@ describe('motion profile e2e', function () {
   let dir: string;
 
   before(async function () {
-    let hasFfmpeg = false;
-    try {
-      hasFfmpeg = (await detectFfmpegDetailed()) !== null;
-    } catch {
-      hasFfmpeg = false;
-    }
-    if (!hasFfmpeg || !(await chromiumAvailable())) {
-      this.skip();
-    }
+    await requireNativeTools(this, 'chromium', 'ffmpeg');
     dir = await mkdtemp(join(tmpdir(), 'squisq-motion-e2e-'));
   });
 

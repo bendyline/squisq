@@ -53,4 +53,28 @@ describe('ASCII diagram canvas mapping', () => {
     const initialLegs = paths.map((path) => path.content.d.split(' L ').slice(0, 2).join(' L '));
     expect(new Set(initialLegs).size).toBe(1);
   });
+
+  it('keeps the arrivals at a shared target apart when one comes from a fan-out', () => {
+    const box = (id: string, col: number, row: number) => {
+      return { id, label: id, col, row, wCols: 9, hRows: 3 };
+    };
+    const { edges } = asciiDiagramToTemplateData({
+      nodes: [box('a', 0, 0), box('b', 14, 0), box('c', 28, 0), box('x', 0, 8), box('y', 14, 8)],
+      edges: [
+        { source: 'a', target: 'x', directed: true },
+        { source: 'a', target: 'y', directed: true },
+        { source: 'b', target: 'y', directed: true },
+        { source: 'c', target: 'y', directed: true },
+      ],
+      style: 'unicode',
+      warnings: [],
+    });
+
+    expect(edges.map((edge) => edge.sourceAnchor)).toEqual(
+      Array(4).fill({ side: 'bottom', offset: 0.5 }),
+    );
+    expect(edges.map((edge) => edge.targetAnchor)).toEqual(
+      [0.5, 0.25, 0.5, 0.75].map((offset) => ({ side: 'top', offset })),
+    );
+  });
 });

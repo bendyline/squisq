@@ -27,7 +27,7 @@
 
 import {
   isFigureText,
-  oppositeLabels,
+  labelPair,
   splitConceptItem,
   splitStatItem,
   timelineItems,
@@ -101,8 +101,9 @@ const HIERARCHY_CUE =
 const TOP_FIRST_CUE = /\b(?:chain of command|pecking order|priorit(?:y|ies)|ranks?|food chain)\b/iu;
 const APEX = /\b(?:top|highest|peak|apex|summit|chief|executive|president|king|queen|ceo)\b/iu;
 const BASE = /\b(?:base|bottom|foundation(?:al)?|basic|lowest|ground|bedrock|physiological)\b/iu;
+/** What narrows, not a thing or a setting ("water filters", "filter by", "unit conversion"). */
 const FUNNEL_CUE =
-  /\b(?:funnels?|conversion|drop[- ]?off|narrow(?:s|ing|ed)? down|winnow(?:s|ing|ed)?|whittl(?:e|es|ing|ed) down|filter(?:s|ing|ed)?(?: down)?|sieve)\b/iu;
+  /\b(?:funnels?|(?<!\b(?:unit|file|currency|data|format|type|image|energy)\s)conversion|drop[- ]?off(?!\s+(?:points?|locations?|times?|zones?|areas?))|narrow(?:s|ing|ed)? down|winnow(?:s|ing|ed)?|whittl(?:e|es|ing|ed) down|filter(?:s|ing|ed)? down|(?:is|are|was|were|gets?) filtered(?!\s+(?:by|on|with|using|in)\b)|sieve)\b/iu;
 const SEQUENCE_CUE =
   /\b(?:steps?|how to|process(?:es)?|stages?|phases?|procedure|workflow|instructions?|journey|roadmap|pathway|sequence|walkthrough)\b/iu;
 const ORDINAL_OPENER =
@@ -198,11 +199,7 @@ export function classifyListShape(input: ListShapeInput): ListShapeResult {
   if (vennOverlapIndex(items) >= 0 && n === 3)
     return result('overlap', 'venn', 'strong', 'two sets and an item naming what they share');
 
-  if (
-    n === 2 &&
-    items.every((item) => item.label) &&
-    oppositeLabels(items[0]!.label, items[1]!.label)
-  )
+  if (n === 2 && items.every((item) => item.label) && labelPair(items[0]!.label, items[1]!.label))
     return result('contrast', 'cards', 'strong', 'two items labelled as opposites', {
       versus: true,
     });

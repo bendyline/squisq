@@ -1,10 +1,12 @@
 /**
  * createDrawShapeTool — drag to draw the currently-pending shape kind.
  *
- * Generalizes `ShapeTool` to any kind in the drawing vocabulary. The pending
+ * Draws any kind in the drawing vocabulary. The pending
  * kind is read on demand (set by the ShapePalette), and committing calls back
  * to the host with the kind + bounding box so the adapter can insert a
- * `{[kind …]}` heading. The live preview renders the actual shape geometry.
+ * `{[kind …]}` heading. A line's box runs from the press to the release, so
+ * its size is negative where the drag goes left or up. The live preview renders
+ * the actual shape geometry.
  */
 
 import { createElement, type JSX } from 'react';
@@ -18,6 +20,9 @@ export interface DrawShapeOptions {
   onDraw: (kind: string, box: { x: number; y: number; width: number; height: number }) => void;
 }
 
+/** Shorter than this, in viewport units, a drag is a slip of the pointer. */
+const MIN_DRAG = 4;
+
 export function createDrawShapeTool(options: DrawShapeOptions): SceneTool {
   let drag: { start: { x: number; y: number }; current: { x: number; y: number } } | null = null;
 
@@ -26,9 +31,12 @@ export function createDrawShapeTool(options: DrawShapeOptions): SceneTool {
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
   }
 
+  const isLine = (): boolean => ['line', 'arrow'].includes(options.getKind() ?? '');
+
   function box(): { x: number; y: number; width: number; height: number } {
     const a = drag!.start;
     const b = drag!.current;
+    if (isLine()) return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y };
     return {
       x: Math.min(a.x, b.x),
       y: Math.min(a.y, b.y),
@@ -62,8 +70,15 @@ export function createDrawShapeTool(options: DrawShapeOptions): SceneTool {
       const kind = options.getKind();
       drag = null;
       (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
-      if (kind && b.width >= 4 && b.height >= 4) options.onDraw(kind, b);
+      const drawn = isLine()
+        ? Math.hypot(b.width, b.height) >= MIN_DRAG
+        : b.width >= MIN_DRAG && b.height >= MIN_DRAG;
+      if (kind && drawn) options.onDraw(kind, b);
       ctx.setActiveTool?.('select');
+    },
+
+    onPointerCancel() {
+      drag = null;
     },
 
     renderOverlay(): JSX.Element | null {
@@ -73,7 +88,11 @@ export function createDrawShapeTool(options: DrawShapeOptions): SceneTool {
       const d = kind ? shapePath(kind, b.x, b.y, b.width, b.height) : null;
       return createElement('path', {
         key: 'draw-preview',
-        d: d ?? `M ${b.x} ${b.y} h ${b.width} v ${b.height} h ${-b.width} Z`,
+        d:
+          d ??
+          (isLine()
+            ? `M ${b.x} ${b.y} l ${b.width} ${b.height}`
+            : `M ${b.x} ${b.y} h ${b.width} v ${b.height} h ${-b.width} Z`),
         className: 'squisq-scene-connect-preview',
         fill: 'none',
       });

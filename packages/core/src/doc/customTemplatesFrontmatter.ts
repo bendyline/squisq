@@ -46,12 +46,9 @@ export { FRONTMATTER_CUSTOM_TEMPLATES_KEY };
 // ─── Compact key codec ──────────────────────────────────────────────
 
 /**
- * Long → short property-name map. Values must be unique and must not
- * collide with any real key that passes through unmapped (those are
- * 1-char — `x`/`y`/`d`/`id`/`to` — or full words; the codes here are
- * 2-letter combos, so they never clash). A field literally named like a
- * code (e.g. a real `fz` key) would be the one corruption case — none
- * exist in the schema, and the round-trip test guards against it.
+ * Long → short property-name map. Values must be unique, and never the name
+ * of a real field that passes through unmapped (`id`, `to` and `of` are
+ * two-letter ones): reading the document back would rename that field.
  */
 const LONG_TO_SHORT: Readonly<Record<string, string>> = {
   // definition

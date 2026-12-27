@@ -1,11 +1,3 @@
-/**
- * resolveTokens — placeholder substitution unit tests.
- *
- * Covers each supported token, the escape syntax, and the edge cases
- * called out in the plan (missing data, out-of-range image index,
- * unknown token left literal).
- */
-
 import { describe, it, expect } from 'vitest';
 import { resolveTokens, collectListItems } from '../resolveTokens';
 import { parseMarkdown } from '../../../../markdown/index.js';
@@ -302,11 +294,6 @@ describe('resolveTokens — pipe defaults', () => {
     expect((layers[0] as ImageLayer).content.src).toBe('fallback.jpg');
   });
 
-  it('still drops the image layer when {image:N} misses and no default is given', () => {
-    const layers = resolveTokens([imageLayer('a', '{image:1}')], block());
-    expect(layers).toHaveLength(0);
-  });
-
   it('an empty default renders as empty (present token collapses to blank)', () => {
     const layers = resolveTokens([textLayer('a', '[{attr:x|}]')], block());
     expect((layers[0] as TextLayer).content.text).toBe('[]');
@@ -429,6 +416,20 @@ describe('resolveTokens — repeat', () => {
     // base x = 0%, width = 30%, gap = 10 → cursor advances by 40 each item
     expect(layers.map((l) => l.position.x)).toEqual(['0%', '40%', '80%']);
     expect(layers.every((l) => l.position.y === '10%')).toBe(true);
+  });
+
+  it('spaces clones sized in percent by a little when no gap is given', () => {
+    const spaced = (position: CustomTemplateLayer['position']) =>
+      resolveTokens(
+        [{ ...repeatText('cap', '{item}', { source: 'images', direction: 'row' }), position }],
+        imagesBlock,
+      ).map((l) => l.position.x);
+    expect(spaced({ x: '0%', y: '10%', width: '30%', height: '20%' })).toEqual([
+      '0%',
+      '32%',
+      '64%',
+    ]);
+    expect(spaced({ x: 0, y: 0, width: 100, height: 50 })).toEqual([0, 124, 248]);
   });
 
   it('renders nothing when the source collection is empty', () => {

@@ -62,6 +62,29 @@ describe('parseFormula — references', () => {
     expect(rows.args[0]).toMatchObject({ type: 'range', wholeRows: true, startRow: 1, endRow: 2 });
   });
 
+  it('parses whole-row ranges with $ on either side', () => {
+    const rows = { startRow: 0, endRow: 2, startCol: 0, endCol: 16_383, wholeRows: true };
+    for (const source of ['=1:3', '=$1:$3', '=$1:3', '=1:$3']) {
+      expect(parseFormula(source)).toMatchObject({ type: 'range', sheet: null, ...rows });
+    }
+    expect(parseFormula('=Data!$1:$3')).toMatchObject({ type: 'range', sheet: 'Data', ...rows });
+  });
+
+  it('parses sheet names and defined names in any script without quotes', () => {
+    expect(parseFormula('=\u00dcbersicht!A1')).toMatchObject({
+      type: 'ref',
+      sheet: '\u00dcbersicht',
+    });
+    expect(parseFormula('=\u58f2\u4e0a!A1:B2')).toMatchObject({
+      type: 'range',
+      sheet: '\u58f2\u4e0a',
+    });
+    expect(parseFormula('=Pre\u00e7o*2')).toMatchObject({
+      type: 'binary',
+      left: { type: 'name', name: 'Pre\u00e7o' },
+    });
+  });
+
   it('parses quoted and unquoted sheet prefixes', () => {
     expect(parseFormula("'Q3 Notes'!A1")).toMatchObject({ type: 'ref', sheet: 'Q3 Notes' });
     expect(parseFormula('Sales!B2:C3')).toMatchObject({ type: 'range', sheet: 'Sales' });
@@ -96,7 +119,13 @@ describe('parseFormula — calls', () => {
 
   it('parses array literals with row/column separators', () => {
     const array = parseFormula('{1,2;3,4}');
-    expect(array).toMatchObject({ type: 'array' });
+    expect(array).toMatchObject({
+      type: 'array',
+      rows: [
+        [{ value: 1 }, { value: 2 }],
+        [{ value: 3 }, { value: 4 }],
+      ],
+    });
   });
 
   it('rejects unsupported syntax with CalcParseError', () => {

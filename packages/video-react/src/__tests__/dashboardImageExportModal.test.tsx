@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Doc } from '@bendyline/squisq/schemas';
-import { imageExportFilename } from '../imageExportShared.js';
 
 const mocks = vi.hoisted(() => {
   const fakeCanvas = {
@@ -42,18 +41,6 @@ beforeEach(() => {
   mocks.init.mockClear();
   mocks.captureCanvasFrame.mockClear();
   mocks.destroy.mockClear();
-});
-
-describe('imageExportShared filename helper', () => {
-  it('builds sanitized suffixed filenames', () => {
-    expect(imageExportFilename('Quarterly plan.md', 'dashboard', 'png')).toBe(
-      'Quarterly plan-dashboard.png',
-    );
-    expect(imageExportFilename('bad:<name>.md', 'dashboard', 'jpeg')).toBe(
-      'bad--name--dashboard.jpg',
-    );
-    expect(imageExportFilename(undefined, 'dashboard', 'webp')).toBe('document-dashboard.webp');
-  });
 });
 
 describe('DashboardImageExportModal', () => {

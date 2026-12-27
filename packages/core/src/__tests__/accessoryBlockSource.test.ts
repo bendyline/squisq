@@ -65,7 +65,6 @@ describe('placing an accessory block', () => {
     expect(add(deep, 'six', 'summary', 'Deep slide')).toBe(
       `${deep}\n###### Deep slide {[summary of=six]}\n`,
     );
-    expect(convert(add(deep, 'six', 'summary', 'Deep slide')).blocks.length).toBeGreaterThan(0);
   });
 
   it('puts the text before the first heading’s blocks at the top of the document', () => {
@@ -79,6 +78,17 @@ describe('placing an accessory block', () => {
     const crlf = DOC.replace(/\n/g, '\r\n');
     expect(add(crlf, 'plan', 'summary', 'Slide')).toBe(
       crlf.replace('## Steps', '## Slide {[summary]}\r\n\r\n## Steps'),
+    );
+  });
+
+  it('keeps one blank line between blocks added at the end in one write', () => {
+    const located = openAccessoryBlockSource(DOC);
+    const at = located.nodes.length;
+    const edits = ['First', 'Second'].map((title) =>
+      located.insertion(at, 3, 'close', () => [`### ${title} {[summary]}`]),
+    );
+    expect(located.finish(edits.flatMap((edit) => edit ?? [])).result).toBe(
+      `${DOC}\n### First {[summary]}\n\n### Second {[summary]}\n`,
     );
   });
 
@@ -101,7 +111,10 @@ describe('ordering accessory blocks of different types', () => {
   it('puts a new block after those at or before its order, and before the rest', () => {
     // A zone whose last block comes after this type stops before it.
     const located = openAccessoryBlockSource(
-      DOC.replace('## Steps', '## One {[summary]}\n\n## Two {[summary]}\n\n## Steps'),
+      DOC.replace(
+        '## Steps',
+        '## One {[summary]}\n\n## Two {[summary]}\n\n## Why? {[flashcard]}\n\n## Steps',
+      ),
     );
     const zone = located.zone('plan', 'summary')!;
     expect(located.nodes[zone.start]).toMatchObject({ type: 'heading', depth: 2 });
@@ -117,6 +130,12 @@ describe('removing accessory blocks', () => {
       DOC.replace('## Steps', '## Second {[summary]}\n\n## Steps'),
     );
     expect(removeAccessoryBlocks(source, ids, 'summary').result).toBe(DOC);
+  });
+
+  it('ends the document with one line ending when the last block goes', () => {
+    const source = add(DOC, 'close', 'summary', 'Closing slide');
+    const [block] = collectAccessoryBlocks(convert(source).blocks);
+    expect(removeAccessoryBlocks(source, [block!.id]).result).toBe(DOC);
   });
 });
 

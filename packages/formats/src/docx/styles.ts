@@ -2,8 +2,7 @@
  * DOCX Constants & Style Definitions
  *
  * Shared constants for DOCX import and export: built-in style IDs,
- * numbering format mappings, content type strings, and default
- * formatting values.
+ * numbering format mappings, and default formatting values.
  */
 
 import type { MarkdownAlertKind } from '@bendyline/squisq/markdown';
@@ -65,6 +64,13 @@ export const ALERT_STYLE_IDS: Readonly<Record<MarkdownAlertKind, string>> = {
 };
 
 /**
+ * The bookmark over the marks of the notes nothing in the text cites. Word
+ * drops a note without a mark, so the export adds them in a last paragraph,
+ * and import leaves that paragraph out.
+ */
+export const UNCITED_NOTES_BOOKMARK = '_UncitedNotes';
+
+/**
  * Paragraph style ID for code blocks.
  */
 export const CODE_STYLE_IDS = new Set(['Code', 'CodeBlock', 'HTMLCode', 'PlainText']);
@@ -83,29 +89,12 @@ export const INLINE_CODE_STYLE_IDS = new Set(['CodeChar', 'HTMLCodeChar', 'Verba
  */
 export const BULLET_NUM_FORMATS = new Set(['bullet', 'none']);
 
-/**
- * Word numbering format values that indicate an ordered (numbered) list.
- */
-export const ORDERED_NUM_FORMATS = new Set([
-  'decimal',
-  'upperRoman',
-  'lowerRoman',
-  'upperLetter',
-  'lowerLetter',
-  'ordinal',
-  'cardinalText',
-  'ordinalText',
-]);
-
 // ============================================
 // Default Formatting
 // ============================================
 
 /** Default font family for document body text */
 export const DEFAULT_FONT = 'Calibri';
-
-/** Default font family for headings */
-export const DEFAULT_HEADING_FONT = 'Calibri Light';
 
 /** Default font size in half-points (22 = 11pt) */
 export const DEFAULT_FONT_SIZE_HALF_POINTS = 22;
@@ -133,25 +122,6 @@ export const HEADING_FONT_SIZES: Record<number, number> = {
 
 /** Hyperlink color (standard Word blue) */
 export const HYPERLINK_COLOR = '0563C1';
-
-// ============================================
-// EMU (English Metric Units) Helpers
-// ============================================
-
-/**
- * Convert inches to EMUs (English Metric Units).
- * 1 inch = 914400 EMUs.
- */
-export function inchesToEmu(inches: number): number {
-  return Math.round(inches * 914400);
-}
-
-/**
- * Convert points to half-points (Word's internal unit for font sizes).
- */
-export function pointsToHalfPoints(points: number): number {
-  return Math.round(points * 2);
-}
 
 /**
  * Convert points to twentieths of a point (twips), used for spacing/margins.

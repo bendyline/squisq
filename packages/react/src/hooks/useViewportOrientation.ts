@@ -27,16 +27,10 @@ interface UseViewportOrientationResult {
   windowSize: { width: number; height: number };
 }
 
-/**
- * Determine viewport orientation from window dimensions.
- */
 function getOrientationFromWindow(width: number, height: number): ViewportOrientation {
   const ratio = width / height;
 
-  // Use thresholds to determine orientation
-  // - Ratio > 1.2 = landscape (wider than tall)
-  // - Ratio < 0.83 (1/1.2) = portrait (taller than wide)
-  // - Otherwise = square-ish
+  // 0.83 is 1 / 1.2, rounded.
   if (ratio > 1.2) {
     return 'landscape';
   } else if (ratio < 0.83) {
@@ -71,7 +65,6 @@ export function useViewportOrientation(): UseViewportOrientationResult {
     height: typeof window !== 'undefined' ? window.innerHeight : 1080,
   }));
 
-  // Listen for window resize
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -111,5 +104,3 @@ export function useViewportOrientation(): UseViewportOrientationResult {
     windowSize,
   };
 }
-
-export default useViewportOrientation;

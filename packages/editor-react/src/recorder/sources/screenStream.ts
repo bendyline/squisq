@@ -101,8 +101,19 @@ export interface ScreenStreamHandle {
 export async function requestScreenStream(
   options?: ScreenStreamOptions,
 ): Promise<ScreenStreamHandle> {
+  return openScreenStream(options);
+}
+
+/**
+ * {@link requestScreenStream}, reporting each stream the moment the browser
+ * grants it, so a caller that gives up meanwhile can end it.
+ */
+export async function openScreenStream(
+  options?: ScreenStreamOptions,
+  onGranted?: (stream: MediaStream) => void,
+): Promise<ScreenStreamHandle> {
   if (options?.crop) validateScreenCaptureRegion(options.crop);
-  const handle = await requestFullScreenStream(options);
+  const handle = await requestFullScreenStream(options, onGranted);
   if (!options?.crop) return handle;
   try {
     const cropped = await cropScreenStream(handle.stream, options.crop);
@@ -120,7 +131,10 @@ export async function requestScreenStream(
   }
 }
 
-async function requestFullScreenStream(options?: ScreenStreamOptions): Promise<ScreenStreamHandle> {
+async function requestFullScreenStream(
+  options?: ScreenStreamOptions,
+  onGranted?: (stream: MediaStream) => void,
+): Promise<ScreenStreamHandle> {
   if (!supportsDisplayMedia()) {
     throw new Error('navigator.mediaDevices.getDisplayMedia is not available in this environment.');
   }
@@ -136,6 +150,7 @@ async function requestFullScreenStream(options?: ScreenStreamOptions): Promise<S
     .catch((err: unknown) => {
       throw markDisplayCaptureError(err);
     });
+  onGranted?.(displayStream);
 
   if (!includeMic) {
     return {
@@ -166,6 +181,7 @@ async function requestFullScreenStream(options?: ScreenStreamOptions): Promise<S
     displayStream.getTracks().forEach((t) => t.stop());
     throw err;
   }
+  onGranted?.(micStream);
 
   const mix = mixAudioTracks([displayStream, micStream]);
 

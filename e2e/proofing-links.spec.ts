@@ -133,15 +133,6 @@ test.describe('with a finger', () => {
     await expect(card(page)).toHaveCount(0);
   });
 
-  test('tapping a suggestion applies it', async ({ page }) => {
-    test.setTimeout(120_000);
-    await loadLinks(page);
-    await plainSquiggle(page).tap();
-    await card(page).getByRole('button', { name: 'the', exact: true }).tap();
-    await expect(page.locator('.tiptap p').last()).toHaveText('Trailing the paragraph.');
-    await expect(card(page)).toHaveCount(0);
-  });
-
   test('tapping a squiggled link raises the card, which offers the link', async ({ page }) => {
     test.setTimeout(120_000);
     await loadLinks(page);

@@ -13,6 +13,7 @@
  */
 
 import type { DocumentImportProgress, DocumentImportStage } from './documentImport';
+import { DIALOG_PALETTES } from './dialogPalette';
 import { useRef } from 'react';
 import { useModalDialog } from '@bendyline/squisq-react';
 
@@ -44,46 +45,6 @@ function stageIndex(stage: DocumentImportStage): number {
 
 // ── Styles ─────────────────────────────────────────────────────────
 
-interface ImportDialogPalette {
-  overlay: string;
-  surface: string;
-  border: string;
-  text: string;
-  heading: string;
-  muted: string;
-  track: string;
-  bar: string;
-  secondary: string;
-  danger: string;
-}
-
-const PALETTES: Record<'light' | 'dark', ImportDialogPalette> = {
-  light: {
-    overlay: 'rgba(0, 0, 0, 0.5)',
-    surface: '#FFFDF7',
-    border: '#c9b98a',
-    text: '#4a3c1f',
-    heading: '#2d2310',
-    muted: '#6f6044',
-    track: '#E8DFC6',
-    bar: '#8B6914',
-    secondary: '#E8DFC6',
-    danger: '#c53030',
-  },
-  dark: {
-    overlay: 'rgba(2, 6, 23, 0.72)',
-    surface: '#111827',
-    border: '#475569',
-    text: '#e5e7eb',
-    heading: '#f8fafc',
-    muted: '#94a3b8',
-    track: '#1e293b',
-    bar: '#d1a73b',
-    secondary: '#1e293b',
-    danger: '#fca5a5',
-  },
-};
-
 /**
  * The sliding-bar keyframes. Scoped to this dialog and frozen under
  * `prefers-reduced-motion` — an indeterminate bar is decoration, and the stage
@@ -102,7 +63,7 @@ const KEYFRAMES = [
 // ── Component ──────────────────────────────────────────────────────
 
 export function ImportProgressModal({ state, colorScheme, onClose }: ImportProgressModalProps) {
-  const palette = PALETTES[colorScheme];
+  const palette = DIALOG_PALETTES[colorScheme];
   const failed = state.phase === 'error';
   const fileName = failed ? state.fileName : state.progress.fileName;
   const current = failed ? -1 : stageIndex(state.progress.stage);
@@ -232,7 +193,7 @@ export function ImportProgressModal({ state, colorScheme, onClose }: ImportProgr
             </ol>
 
             <div
-              style={{ height: 4, background: palette.track, overflow: 'hidden' }}
+              style={{ height: 4, background: palette.secondary, overflow: 'hidden' }}
               role="progressbar"
               aria-label="Import progress"
             >
@@ -241,7 +202,7 @@ export function ImportProgressModal({ state, colorScheme, onClose }: ImportProgr
                 style={{
                   height: '100%',
                   width: '33%',
-                  background: palette.bar,
+                  background: colorScheme === 'dark' ? palette.primaryBorder : palette.primary,
                   animation: 'squisq-site-import-slide 1.1s ease-in-out infinite',
                 }}
               />

@@ -42,8 +42,8 @@ harbor-notes/
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@bendyline/squisq": "2.13.6",
-    "@bendyline/squisq-formats": "2.8.7"
+    "@bendyline/squisq": "2.15.2",
+    "@bendyline/squisq-formats": "2.9.2"
   },
   "devDependencies": {
     "@types/node": "25.9.9",
@@ -504,13 +504,15 @@ Open `dist/index.html` in a browser, or serve the folder with any static server.
 
 ### Rendering a post
 
-`markdownDocToPlainHtmlParts(doc, { title })` returns three parts:
+`markdownDocToPlainHtmlParts(doc, { title })` returns these parts:
 
 | Part              | Contents                                                                                                                                            |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bodyHtml`        | The document as semantic HTML (`<h2>`, `<p>`, `<table>`, and so on), footnotes included                                                             |
 | `featureHeadHtml` | `<head>` markup for the CSS the body's own constructs need, such as feature sections and video embeds, and nothing that styles the rest of the page |
 | `title`           | The `title` option, unescaped                                                                                                                       |
+| `headerHtml`      | The document's `squisq-header` as a `<header>` element, or `''`; it is not in `bodyHtml`, so place it yourself                                      |
+| `footerHtml`      | The same for `squisq-footer`, as a `<footer>` element                                                                                               |
 
 All the typography comes from your stylesheet. A post can use Squisq block tags: most blocks render as their plain content, and the feature layouts (`{[leftFeature]}`, `{[rightFeature]}`) become an image-and-text section styled by `featureHeadHtml`.
 

@@ -1,6 +1,6 @@
 /**
- * SummaryDesigner — the Custom summary style's designer, shown in Write ›
- * Summarize while Custom (core's `dynamic-slides`) is chosen.
+ * SummaryDesigner — the Custom summary style's designer, shown in Edit ›
+ * Summaries while Custom (core's `dynamic-slides`) is chosen.
  *
  * Custom slides are generated from the document's current text on every
  * projection. What persists is the author's INTENT, in the document itself
@@ -28,7 +28,6 @@ import { createPortal } from 'react-dom';
 import { BlockRenderer, MediaContext } from '@bendyline/squisq-react';
 import {
   markdownToDoc,
-  resolveAudioMapping,
   buildPreviewDoc,
   expandDocBlocks,
   flattenBlocks,
@@ -87,7 +86,7 @@ import { useBatchedSave } from '../designer/useBatchedSave';
 import { AssistantRunControls } from '../designer/AssistantRunControls';
 import { gist, sectionName } from '../designer/designerText';
 import { usePreviewSettingsOptional } from '../PreviewControls';
-import { resolveDataPreviews } from '../usePreviewProjection';
+import { resolvePreviewSource } from '../usePreviewProjection';
 import { templateLabel } from '../TemplatePicker';
 import { setBlockDurationInSource, setBlockStartTimeInSource } from '../timelineSource';
 import { Icon } from '../Icon';
@@ -203,13 +202,11 @@ export interface SummaryDesignerProps {
   basePath?: string;
   /**
    * Where the designer's own controls go (the summary length, supporting
-   * slides, Reset design, Suggest with AI) when its host keeps a row for them
-   * — Summaries puts them beside the Summary style. The host then also names
-   * the region that holds both ("Summarization designer"), so the designer is
-   * not a region of its own. Null while that row is not there yet; left out,
-   * the designer heads itself with its controls.
+   * slides, Reset design, Suggest with AI): Summaries puts them beside the
+   * Summary style, and names the region that holds both ("Summarization
+   * designer"). Null while that row is not there yet.
    */
-  controlsSlot?: HTMLElement | null;
+  controlsSlot: HTMLElement | null;
 }
 
 export function SummaryDesigner({
@@ -288,17 +285,11 @@ export function SummaryDesigner({
     // A chart or table that reads its rows from a file (`src=`) previews them,
     // as the preview panel does; a file that cannot be read leaves it as it is.
     const load = workspaceContainer
-      ? resolveAudioMapping(parsed, workspaceContainer).then((doc) =>
-          resolveDataPreviews(doc, workspaceContainer, mediaRevision ?? 0),
-        )
+      ? resolvePreviewSource(parsed, workspaceContainer, mediaRevision ?? 0)
       : Promise.resolve(parsed);
-    void load
-      .then((doc) => {
-        if (!disposed) setLoaded({ doc, source: markdownSource });
-      })
-      .catch((cause: unknown) => {
-        if (!disposed) setError(cause instanceof Error ? cause.message : String(cause));
-      });
+    void load.then((doc) => {
+      if (!disposed) setLoaded({ doc, source: markdownSource });
+    });
     return () => {
       disposed = true;
     };
@@ -476,7 +467,8 @@ export function SummaryDesigner({
     }
     return summaryLayoutLabel(layout);
   };
-  // Slides number as the deck shows them; a section on another slide has no number.
+  // Slides number by their place in this list, hidden ones included; a section
+  // on another slide has no number.
   const slideNumbers = useMemo(() => {
     let counted = 0;
     return (plan?.beats ?? []).map((item) =>
@@ -704,8 +696,6 @@ export function SummaryDesigner({
         : design;
     if (!slide) return withSlideHint(next, section.blockId, beatKey, null);
     const { at: _at, length: _length, ...rest } = slide;
-    void _at;
-    void _length;
     return withSlideHint(next, section.blockId, beatKey, {
       ...rest,
       ...(beatAt !== undefined ? { at: beatAt } : {}),
@@ -736,7 +726,6 @@ export function SummaryDesigner({
       // the section prefers one: that preference wins over AI, and must keep
       // winning once the wording is yours.
       const { passage: _passage, origin, ...existing } = saved ?? {};
-      void _passage;
       if (origin === 'ai' && isSummaryPresentationLayout(block?.layout)) delete existing.layout;
       const next: PresentationSlideHint = { ...existing, ...patch };
       if ('headline' in patch && patch.headline === undefined) delete next.headline;
@@ -789,9 +778,6 @@ export function SummaryDesigner({
       if (!existing) return design;
       // A summary that only hid the slide goes; one with wording stays, shown.
       const { hidden: _hidden, label: _label, passage: _passage, ...rest } = existing;
-      void _hidden;
-      void _label;
-      void _passage;
       return saveSlideDesign(design, from, true, slideHintHasWording(rest) ? rest : null);
     });
   };
@@ -841,11 +827,15 @@ export function SummaryDesigner({
       });
       run.signal.throwIfAborted();
       setNotice(
-        outcome.retained
-          ? `Kept automatic summaries for ${outcome.retained} slides because the AI suggestions could not be validated.`
-          : 'AI summaries are ready to review. Each is saved with the passage it summarizes.',
+        outcome.retained === 1
+          ? 'Kept the automatic summary for 1 slide because the AI suggestion could not be validated.'
+          : outcome.retained
+            ? `Kept automatic summaries for ${outcome.retained} slides because the AI suggestions could not be validated.`
+            : 'AI summaries are ready to review. Each is saved with the passage it summarizes.',
       );
     } catch (cause: unknown) {
+      // Before the error is shown: a save clears it.
+      batch.flush();
       if (!run.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
       else if (controller.current === run)
         setNotice(
@@ -875,9 +865,6 @@ export function SummaryDesigner({
       ? assistant.renderReport(suggestionsText(hints))
       : null;
 
-  // The designer's own controls: at its head, or on the row its host keeps
-  // for them (`controlsSlot`).
-  const embedded = controlsSlot !== undefined;
   const controls = (
     <>
       <div className="squisq-summary-designer-fields squisq-summary-designer-preferences">
@@ -983,18 +970,11 @@ export function SummaryDesigner({
       </div>
     </>
   );
-  // Its host names the region when the controls sit on the host's row.
-  const Root = embedded ? 'div' : 'section';
 
   return (
-    <Root
-      className="squisq-summary-designer"
-      aria-label={embedded ? undefined : 'Summarization designer'}
-      onKeyDown={handleSlideKeyDown}
-    >
+    <div className="squisq-summary-designer" onKeyDown={handleSlideKeyDown}>
       {controlsSlot && createPortal(controls, controlsSlot)}
       <div className="squisq-summary-designer-inner">
-        {!embedded && <div className="squisq-summary-designer-header">{controls}</div>}
         <p className="squisq-summary-designer-status" role="status" aria-live="polite">
           {plan && projection?.doc
             ? `${slideCount} · ${projection.doc.duration.toFixed(1)} seconds · ${doc?.presentationNarration ? 'Follows narration' : 'Estimated pacing — add narration to synchronize'}`
@@ -1462,6 +1442,6 @@ export function SummaryDesigner({
           </div>
         )}
       </div>
-    </Root>
+    </div>
   );
 }

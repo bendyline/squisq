@@ -22,7 +22,7 @@
  *
  * The model chooses display wording and a layout, nothing else: source spans,
  * order, media and timing stay the plan's. `presentationWording.ts` runs the
- * exchange (one request for the storyboard, one per slide, a retry with
+ * exchange (one request per storyboard window, one per slide, a retry with
  * {@link presentationCorrection}) and keeps the automatic slide whenever a
  * reply is refused; the host supplies only the transport.
  *
@@ -36,6 +36,7 @@ import { readMatrixItems, splitStatItem } from '../doc/templates/conceptItems.js
 import { matchNumberHighlight } from '../recommend/numberHighlight.js';
 import { CONCEPT_TEMPLATES, conceptTemplate } from '../doc/templates/conceptSpecs.js';
 import { classifyListShape, shapeIsStated, unstatedShapeFallback } from '../recommend/listShape.js';
+import { readLenientJson, stripModelChatter } from './lenientJson.js';
 import {
   isGroundedParaphrase,
   numbersIn,
@@ -57,7 +58,10 @@ import {
   type PresentationPlan,
 } from './presentationPlan.js';
 
-/** What a host needs to size its requests; none of it is enforced here. */
+/**
+ * The sizes the prompts and the reading of replies assume. A host applies only
+ * `slideTokens` and `temperature`, to its own requests.
+ */
 export const PRESENTATION_AUTHOR_LIMITS = {
   /** A passage longer than this keeps its automatic slide: it would not fit a small model. */
   passageCharacters: 2400,
@@ -68,7 +72,7 @@ export const PRESENTATION_AUTHOR_LIMITS = {
   temperature: 0.3,
   /** A deck of at least this many slides to word is storyboarded first… */
   storyboardMinimum: 3,
-  /** …and one of more than this many is not: a small model cannot see it at once. */
+  /** …in windows of at most this many: a small model cannot see more at once. */
   storyboardLimit: 16,
   /** How much of each passage the storyboard sees: enough to recognize its shape. */
   storyboardGist: 240,
@@ -330,10 +334,6 @@ export function presentationStoryboardRequest(
   });
 }
 
-function unfenced(text: string): string {
-  return text.replace(/^\s*```(?:json)?\s*/u, '').replace(/\s*```\s*$/u, '');
-}
-
 /**
  * The layout a storyboard reply plans for each asked slide. Empty when the
  * reply does not name one layout per slide; a picture keeps its image slide,
@@ -345,12 +345,7 @@ export function readPresentationStoryboardReply(
   asked: readonly number[],
 ): Map<number, PresentationLayout> {
   const planned = new Map<number, PresentationLayout>();
-  let layouts: unknown;
-  try {
-    layouts = (JSON.parse(unfenced(text)) as { layouts?: unknown }).layouts;
-  } catch {
-    return planned;
-  }
+  const layouts = (readLenientJson(text) as { layouts?: unknown } | null | undefined)?.layouts;
   if (!Array.isArray(layouts) || layouts.length !== asked.length) return planned;
   asked.forEach((index, position) => {
     const layout = layouts[position];
@@ -625,6 +620,13 @@ export interface PresentationSlideReply {
 const YEAR_PHRASE = /(?:\b(?:in|by|during|since|from)\s+)?\b(1\d{3}|20\d{2})\b,?\s*/iu;
 
 /**
+ * A year led to by a word for time ("in 2016", "March 2018"). Without one, or
+ * before what it counts ("in 1800 homes"), a number is a quantity.
+ */
+const DATED =
+  /\b(?:(?:in|during|since|(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)(?:[a-z]*|\.))\s+(?:1\d{3}|20\d{2})|(?:by|from)\s+(?:19|20)\d{2})\b(?!\s+(?:people|(?!(?:its|this|has|was|is)\b)[a-z]+s)\b)/iu;
+
+/**
  * Points that each state exactly one year, the years running forward, as
  * dated stages ("2016: Founded by three engineers"), which a process draws
  * as a timeline. Anything else is returned as it was.
@@ -637,7 +639,8 @@ function datedPoints(points: string[]): string[] {
     const years = point.match(/\b(?:1\d{3}|20\d{2})\b/gu) ?? [];
     const year = Number(years[0]);
     // Already led by its date, or not one dated event: leave them all alone.
-    if (years.length !== 1 || year < last || /^\s*(?:1\d{3}|20\d{2})\b/u.test(point)) return points;
+    if (years.length !== 1 || year < last || !DATED.test(point)) return points;
+    if (/^\s*(?:1\d{3}|20\d{2})\b/u.test(point)) return points;
     last = year;
     const rest = point
       .replace(YEAR_PHRASE, ' ')
@@ -658,13 +661,26 @@ const PLACEHOLDER_LABEL = /^(?:figure|number|stat|statistic|value|label)\s*:\s*/
 /** What links a subject to its figure ("rose to", "came in at", "reached"), once the figure is lifted out. */
 const FIGURE_LINK =
   /\s+(?:(?:rose|grew|fell|dropped|climbed|improved|increased|decreased|came in|stood|reached|hit|totall?ed|was|were|is|are|of|about|around|nearly|almost|over|just)\s+)*(?:to|at|by|of|reached|hit|was|were|is|are|about|around|nearly|almost|over)?\s*$/iu;
+/**
+ * What links a subject to how much it changed ("fell by", "dropped"). The verb
+ * is kept: without it, "Churn fell by 30%" would say that churn is 30%.
+ */
+const CHANGE_LINK =
+  /(\s(?:rose|grew|fell|dropped|climbed|improved|increased|decreased))(?:\s+by)?(?:\s+(?:about|around|nearly|almost|over|just))*\s*$/iu;
+
+/** The words of a key number that say what it measures, without the ones that led to it. */
+function statSubject(text: string): string {
+  return (
+    CHANGE_LINK.test(text) ? text.replace(CHANGE_LINK, '$1') : text.replace(FIGURE_LINK, '')
+  ).trim();
+}
 
 /**
  * One key number as the template reads it, "figure: what it measures". A
  * point already in that form is left alone. A sentence that turns on one
  * prominent figure ("Weekly retention rose to 71%") has it lifted to the
- * front and the words that led to it dropped ("71%: Weekly retention"); every
- * word kept is one the model wrote, so grounding still judges the same text.
+ * front and the words that led to it dropped ("71%: Weekly retention"), while
+ * a change keeps its verb ("30%: Churn fell"); every word kept is one the model wrote, so grounding still judges the same text.
  */
 function statPoint(point: string): string {
   const text = point.replace(PLACEHOLDER_LABEL, '').trim();
@@ -673,12 +689,12 @@ function statPoint(point: string): string {
   // A caption that still ends on the words that led to its figure
   // ("71%: Weekly retention rose to") reads as cut off; they are dropped.
   if (stat.figure) {
-    const caption = stat.caption.replace(FIGURE_LINK, '').trim();
+    const caption = statSubject(stat.caption);
     return caption && caption !== stat.caption ? `${stat.figure}: ${caption}` : text;
   }
   const figure = matchNumberHighlight(text);
   if (!figure) return text;
-  const before = text.slice(0, figure.index).replace(FIGURE_LINK, '').trim();
+  const before = statSubject(text.slice(0, figure.index));
   const after = text
     .slice(figure.end)
     .replace(/^[\s,;:–—-]+/u, '')
@@ -716,14 +732,9 @@ export function readPresentationSlideReply(
     problem: string,
     kind: PresentationRefusal = 'reply',
   ): PresentationSlideReply => ({ beat: null, problem, kind, notes: [] });
-  if (text.length > PRESENTATION_AUTHOR_LIMITS.replyCharacters)
+  if (stripModelChatter(text).length > PRESENTATION_AUTHOR_LIMITS.replyCharacters)
     return refuse('the reply is far longer than a slide');
-  let value: unknown;
-  try {
-    value = JSON.parse(unfenced(text));
-  } catch {
-    return refuse('the reply is not a JSON object');
-  }
+  const value = readLenientJson(text);
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return refuse('the reply is not a JSON object');
   const proposal = value as Record<string, unknown>;
@@ -752,10 +763,8 @@ export function readPresentationSlideReply(
     return refuse('"points" is not a list of strings');
   let headline = proposal.headline.replace(/\s+/gu, ' ').trim();
   const notes: string[] = [];
-  // A later slide of a section titled by the section's heading again says
-  // nothing about what this part adds. Asked once more, a model usually finds
-  // a headline; when it still does not, its points are worth keeping, under
-  // the automatic headline (one of the passage's own lines) instead.
+  // A later slide may not repeat the section heading (see `lastAttempt`):
+  // asked once more, a model usually finds a headline of its own.
   const section = presentationSlideSection(plan, index);
   if (laterInSection(section) && restatesHeadline(headline, section.heading)) {
     if (!options.lastAttempt)

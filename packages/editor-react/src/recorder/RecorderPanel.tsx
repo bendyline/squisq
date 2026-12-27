@@ -105,11 +105,9 @@ export function RecorderPanel({
               colorScheme={colorScheme}
               narration={narration}
               slides={slides}
-              {...(title !== undefined ? { title } : {})}
+              title={title}
               onClose={handleClose}
-              onSave={(result) => {
-                onSave?.(result);
-              }}
+              onSave={onSave}
             />
           </Suspense>,
           document.body,

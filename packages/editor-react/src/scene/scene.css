@@ -1,10 +1,8 @@
 /*
  * Squisq Scene engine — visual styles for the 2D editing surface.
  *
- * The Scene is a position:relative root with three children:
- *   1. Optional toolbar (top-left)
- *   2. SVG viewport (fills the root)
- *   3. Optional maximize button (top-right)
+ * The Scene is a position:relative root that holds the SVG viewport, the
+ * view controls, the maximize button and the text overlay.
  *
  * Colors lean on existing `--squisq-*` CSS variables so light/dark
  * themes apply automatically.
@@ -22,18 +20,13 @@
 
 /* The scene canvas sits a step DEEPER than the surrounding panel so the
    drawing surface reads as a well. Derived from the chrome palette rather
-   than pinned, so a host that retones the editor retones the canvas too. */
+   than pinned, so a host that retones the editor retones the canvas too.
+   `var(--squisq-surface)` would read the value set here; the overlay token
+   still holds the panel's own. */
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-shell {
   --squisq-surface: var(--squisq-surface-sunken);
-  --squisq-surface-raised: var(--squisq-surface);
+  --squisq-surface-raised: var(--squisq-surface-overlay);
   --squisq-surface-hover: var(--squisq-surface-subtle);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-root,
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-inline,
-.squisq-editor-shell[data-theme='dark'] .squisq-diagram-inline {
-  background: var(--squisq-surface);
-  border-color: var(--squisq-border);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-layer--shape,
@@ -78,7 +71,7 @@
     default;
 }
 
-/* Crosshair — used by ConnectTool / PathTool / ShapeTool. Hotspot is
+/* Crosshair — used by the connect, path and shape tools. Hotspot is
    the cross center (11, 11). */
 .squisq-scene-viewport[data-cursor='crosshair'] {
   cursor:
@@ -153,23 +146,6 @@
 
 /* ── Toolbar ──────────────────────────────────────────────── */
 
-.squisq-scene-toolbar {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 10;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px;
-  background: var(--squisq-surface-raised);
-  border: 1px solid var(--squisq-border);
-  border-radius: 6px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-  max-width: calc(100% - 16px);
-}
-
 .squisq-scene-tool {
   display: inline-flex;
   align-items: center;
@@ -219,18 +195,16 @@
   color: inherit;
 }
 
-/* ── Block toolbar (above & outside the canvas) ───────────────
- * Shared chrome for diagram / drawing / layout. A right-aligned row
- * that sits above the canvas box (rendered by `SceneBlockToolbar`).
+/* ── Block toolbar (outside the canvas) ───────────────────────
+ * Shared chrome for diagram / drawing / layout (rendered by
+ * `SceneBlockToolbar`, placed by the side and narrow-width rules below).
  * Tool buttons reuse `.squisq-scene-tool`; actions use `.squisq-scene-action`. */
 .squisq-scene-block-toolbar {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
-  margin-bottom: 6px;
   min-height: 30px;
 }
 
@@ -244,7 +218,7 @@
   background: var(--squisq-surface-raised);
   border: 1px solid var(--squisq-border);
   border-radius: 6px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgb(var(--squisq-shadow-rgb) / 6%);
 }
 
 .squisq-scene-action {
@@ -313,39 +287,25 @@
   color: var(--squisq-danger-strong);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-toolbar,
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-block-tools,
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-block-actions,
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-block-props {
   background: var(--squisq-surface-raised);
-  border-color: var(--squisq-border);
-  color: var(--squisq-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
-}
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-tool:hover,
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-action:hover:not(:disabled) {
-  background: var(--squisq-surface-hover);
-  border-color: var(--squisq-border);
-  color: var(--squisq-text);
+  box-shadow: 0 1px 2px rgb(var(--squisq-shadow-rgb) / 32%);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-tool--active,
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-tool--active:hover,
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-action--active,
-.squisq-editor-shell[data-theme='dark'] .squisq-scene-action--active:hover:not(:disabled) {
+.squisq-editor-shell[data-theme='dark'] .squisq-scene-tool--active:hover {
   background: var(--squisq-accent);
-  border-color: var(--squisq-accent-hover);
-  color: var(--squisq-text-on-accent);
 }
+
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-action--danger:hover:not(:disabled) {
-  background: var(--squisq-danger-soft);
   border-color: var(--squisq-danger);
-  color: var(--squisq-danger-strong);
 }
 
 /* Maximized overlay: a flex-filling canvas with the toolbar as a right-hand
    column (full screen has room to reserve it). */
 .squisq-scene-block-max {
+  box-sizing: border-box;
   display: flex;
   flex-direction: row;
   align-items: stretch;
@@ -360,6 +320,15 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+/* The row is full, so the note about a refused edit floats over the canvas. */
+.squisq-scene-block-max > .squisq-mermaid-edit-notice {
+  position: absolute;
+  left: 24px;
+  bottom: 24px;
+  max-width: min(560px, calc(100% - 48px));
+  z-index: 30;
 }
 
 /* ── Side (gutter) contextual toolbar ─────────────────────────
@@ -386,14 +355,12 @@
   overflow-y: auto;
 }
 
-/* Re-flow the (normally horizontal, right-aligned) gutter toolbar into a
+/* Re-flow the (normally horizontal) gutter toolbar into a
    top-aligned vertical column whose button groups wrap within the 180px. */
 .squisq-scene-side-toolbar .squisq-scene-block-toolbar {
   flex-direction: column;
   align-items: stretch;
-  justify-content: flex-start;
   width: 100%;
-  margin: 0;
 }
 .squisq-scene-side-toolbar .squisq-scene-block-tools,
 .squisq-scene-side-toolbar .squisq-scene-block-actions,
@@ -426,10 +393,7 @@
   margin-bottom: 8px;
 }
 .squisq-scene-inline-toolbar .squisq-scene-block-toolbar {
-  flex-wrap: wrap;
-  justify-content: flex-start;
   width: 100%;
-  margin: 0;
 }
 
 /* ── View controls + maximize ─────────────────────────────── */
@@ -446,7 +410,7 @@
   border-radius: 6px;
   background: var(--squisq-surface-overlay);
   color: var(--squisq-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 2px rgb(var(--squisq-shadow-rgb) / 8%);
 }
 
 .squisq-scene-view-controls button,
@@ -486,8 +450,6 @@
 
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-view-controls {
   background: var(--squisq-surface-raised);
-  border-color: var(--squisq-border);
-  color: var(--squisq-text);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-view-controls button:hover,
@@ -513,7 +475,7 @@
   font-size: 16px;
   line-height: 1;
   color: var(--squisq-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 2px rgb(var(--squisq-shadow-rgb) / 8%);
 }
 
 .squisq-scene-maximize-btn:hover {
@@ -523,39 +485,10 @@
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-maximize-btn {
-  background: var(--squisq-surface-raised);
-  border-color: var(--squisq-border);
-  color: var(--squisq-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
-}
-/* ── Diagram node card (used by nodeCard.tsx) ─────────────── */
-
-.squisq-scene-node-card {
-  fill: var(--squisq-surface);
-  stroke: var(--squisq-text);
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
+  box-shadow: 0 1px 2px rgb(var(--squisq-shadow-rgb) / 32%);
 }
 
-.squisq-scene-node-label {
-  fill: var(--squisq-text);
-  font-weight: 600;
-  font-size: 22px;
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
-  user-select: none;
-  pointer-events: none;
-}
-
-.squisq-scene-node-handle {
-  fill: var(--squisq-text);
-  cursor: crosshair;
-  pointer-events: all;
-}
-
-.squisq-scene-node-handle:hover {
-  fill: var(--squisq-accent);
-}
+/* ── Edges (diagram and drawing connectors) ───────────────── */
 
 .squisq-scene-edge-path {
   fill: none;
@@ -609,7 +542,7 @@
   color: var(--squisq-text);
   border: 1px solid var(--squisq-border-subtle);
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 8px 24px rgb(var(--squisq-shadow-rgb) / 18%);
   z-index: 30;
   padding: 8px;
 }
@@ -678,16 +611,13 @@
 
 .squisq-editor-shell[data-theme='dark'] .squisq-shape-palette {
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text);
   border-color: var(--squisq-border);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 8px 24px rgb(var(--squisq-shadow-rgb) / 42%);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-shape-palette-search,
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-prop-select {
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text);
-  border-color: var(--squisq-border);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-shape-palette-item:hover,
@@ -708,7 +638,7 @@
   background: var(--squisq-surface);
   border: 1px solid var(--squisq-border);
   border-radius: 6px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgb(var(--squisq-shadow-rgb) / 6%);
   color: var(--squisq-text);
   font-size: 11px;
 }
@@ -762,8 +692,6 @@
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-prop-color,
 .squisq-editor-shell[data-theme='dark'] .squisq-scene-prop-clear {
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text);
-  border-color: var(--squisq-border);
 }
 
 /* ── Inline widget host (mirrors squisq-diagram-inline) ──── */
@@ -816,53 +744,8 @@
   content: 'Canvas open in full screen — press Esc to return';
 }
 
-/* Hide sub-headings that belong to a layout/drawing block — the canvas
-   owns their visual representation. */
+/* Hide sub-headings and text boxes that belong to a layout/drawing block —
+   the canvas owns their visual representation. */
 [data-squisq-scene-child='true'] {
   display: none;
-}
-
-/* ── Empty state ──────────────────────────────────────────── */
-
-.squisq-scene-empty {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  pointer-events: none;
-  text-align: center;
-  padding: 24px;
-}
-
-.squisq-scene-empty-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--squisq-text);
-}
-
-.squisq-scene-empty-hint {
-  font-size: 12px;
-  color: var(--squisq-text-muted);
-  max-width: 320px;
-  line-height: 1.45;
-}
-
-.squisq-scene-empty-btn {
-  pointer-events: auto;
-  margin-top: 4px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--squisq-text-on-accent);
-  background: var(--squisq-accent);
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.squisq-scene-empty-btn:hover {
-  background: var(--squisq-accent-hover);
 }

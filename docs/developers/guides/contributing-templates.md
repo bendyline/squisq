@@ -60,7 +60,7 @@ carries the theme, the viewport and its orientation, a font scale, layout hints,
 profile. Read [Templates](../concepts/templates.md) for the model and
 [Document model](../concepts/document-model.md) for the layer types.
 
-The steps below add a hypothetical `callout` template, written `## Bring a tide table {[callout tone=warning]}`.
+The steps below add a hypothetical `notice` template, written `## Bring a tide table {[notice tone=warning]}`.
 
 ## The nine steps
 
@@ -72,13 +72,13 @@ step.
 | --- | ----------------------------------- | ----------------------------------------------- | -------------------------------- |
 | 1   | Input interface                     | `packages/core/src/schemas/BlockTemplates.ts`   | typecheck, after step 4          |
 | 2   | Add it to the `TemplateBlock` union | same file                                       | typecheck, after step 4          |
-| 3   | The template function               | `calloutBlock.ts`                               | —                                |
+| 3   | The template function               | `noticeBlock.ts`                                | —                                |
 | 4   | Register it                         | `registry.ts`                                   | `npm run typecheck`              |
 | 5   | Label and description               | `metadata.ts`                                   | `templateMetadata.test.ts`       |
 | 6   | Picker entry with an icon           | `packages/editor-react/src/TemplatePicker.tsx`  | `templatePickerMetadata.test.ts` |
 | 7   | Tests                               | `packages/core/src/__tests__/templates.test.ts` | review                           |
 | 8   | Parameter descriptors               | `inputDescriptors.ts`                           | nothing                          |
-| 9   | Gallery page                        | `docs/blocks/callout.md`                        | `docsSite.test.ts`               |
+| 9   | Gallery page                        | `docs/blocks/notice.md`                         | `docsSite.test.ts`               |
 
 Four more registries also have to list the new id; `npm test` fails until they do. They're covered
 [after the nine steps](#four-more-registries).
@@ -93,9 +93,9 @@ transition, build settings, and the rest every block carries), with a literal `t
 add it to the `TemplateBlock` discriminated union in the same file:
 
 ```ts
-/** Callout - a short highlighted note. */
-export interface CalloutInput extends BaseTemplateBlock {
-  template: 'callout';
+/** Notice - a short highlighted note. */
+export interface NoticeInput extends BaseTemplateBlock {
+  template: 'notice';
   /** The note text */
   text: string;
   /** Visual tone (default 'info') */
@@ -105,7 +105,7 @@ export interface CalloutInput extends BaseTemplateBlock {
 export type TemplateBlock =
   | TitleBlockInput
   // …
-  | CalloutInput;
+  | NoticeInput;
 ```
 
 ### Step 3: write the function
@@ -115,9 +115,9 @@ them. The helpers in `packages/core/src/doc/utils/themeUtils.ts` cover fonts, si
 shadows, and entrances:
 
 ```ts
-// packages/core/src/doc/templates/calloutBlock.ts
+// packages/core/src/doc/templates/noticeBlock.ts
 import type { Layer } from '../../schemas/Doc.js';
-import type { CalloutInput, TemplateContext } from '../../schemas/BlockTemplates.js';
+import type { NoticeInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import {
   getThemeFont,
   motionEntrance,
@@ -127,7 +127,7 @@ import {
 } from '../utils/themeUtils.js';
 import { createBackgroundLayer } from './captionUtils.js';
 
-export function calloutBlock(input: CalloutInput, context: TemplateContext): Layer[] {
+export function noticeBlock(input: NoticeInput, context: TemplateContext): Layer[] {
   const { theme } = context;
   return [
     createBackgroundLayer('bg', themedSurfaceGradient(context)),
@@ -171,7 +171,7 @@ Rules every built-in follows:
 ### Step 4: register it
 
 Import the function in `registry.ts` and add it to `templateRegistry` under its canonical short id
-(`callout: calloutBlock`). The registry's type is a mapped type over the `TemplateBlock` union, so
+(`notice: noticeBlock`). The registry's type is a mapped type over the `TemplateBlock` union, so
 `npm run typecheck` fails until the union and the registry agree.
 
 ### Step 5: label and description
@@ -195,12 +195,12 @@ materialize a block with a test theme and viewport.
 
 ### Step 8: parameters
 
-Add a `TEMPLATE_INPUT_DESCRIPTORS.callout` entry listing each `{[…]}` parameter: its `key`, a
+Add a `TEMPLATE_INPUT_DESCRIPTORS.notice` entry listing each `{[…]}` parameter: its `key`, a
 `description`, a `coerce` kind (`string`, `number`, `boolean`, `latLng`, `labeledPair`,
 `stringList`), a closed `values` list for enums, and `required` where it applies:
 
 ```ts
-callout: [
+notice: [
   { key: 'text', description: 'The note text', required: true },
   { key: 'tone', description: 'Visual tone', values: ['info', 'warning'] },
 ],
@@ -220,22 +220,22 @@ page conventions are in [`docs/_theme/README.md`](https://github.com/bendyline/s
 
 ````markdown
 ---
-template: callout
+template: notice
 description: A short highlighted note that stands on its own slide.
 ---
 
-# Callout
+# Notice
 
-Use a callout for one sentence the audience must not miss.
+Use a notice for one sentence the audience must not miss.
 
 ```markdown preview
-## Bring a tide table {[callout tone=warning]}
+## Bring a tide table {[notice tone=warning]}
 
 The north channel dries at low water.
 ```
 ````
 
-Check each example with `npm run docs:check -- --layers blocks/callout.md`, which prints the
+Check each example with `npm run docs:check -- --layers blocks/notice.md`, which prints the
 template every block resolved to and the layers it drew.
 
 ### Four more registries
@@ -247,7 +247,7 @@ new id is in all four:
   group it joins), its `bodyPolicy` (`complete`, `derived`, `ignored`, or `structured` — how much of
   the section body it shows), `safeForContentFirst: false` (only `content` may be `true`), and
   `placement: 'heading'`.
-- **`TEMPLATE_TOKEN_NAMES`** (`templateNames.ts`): reserves the id so a bare `{[callout]}` is read as
+- **`TEMPLATE_TOKEN_NAMES`** (`templateNames.ts`): reserves the id so a bare `{[notice]}` is read as
   a block tag rather than an inline icon. It is a hard-coded set to keep the markdown parser free of
   import cycles, which is why a test compares it with the registry.
 - **`BLOCK_MEDIA_LAYOUT_POLICIES`** (`mediaLayoutPolicy.ts`): what happens to images and video in
@@ -271,8 +271,8 @@ Page mode renders blocks as scrolling HTML sections, not slides. Add a `SectionE
 and its slots:
 
 ```ts
-const callout: SectionExtractor = (input) => {
-  const c = input as CalloutInput;
+const notice: SectionExtractor = (input) => {
+  const c = input as NoticeInput;
   return { kind: 'callout', variant: 'fact', slots: { body: { text: c.text } } };
 };
 ```
@@ -288,6 +288,9 @@ None of these are enforced, but most templates need at least the first:
 - **Deriving inputs from Markdown.** `deriveTemplateInputs` in `packages/core/src/doc/templateInputs.ts`
   maps a heading and its body onto inputs — `factCard`, for example, takes the heading as `fact` and
   the body as `explanation`. Without a case for your id, the template receives only its parameters.
+  Inputs that come from the body also need a case in `getTemplateDefaults`
+  (`packages/core/src/doc/buildPreviewDoc.ts`), or the slide is empty in the slideshow and in
+  PowerPoint.
 - **Geometry-bound text.** If text is positioned against drawn marks (axes, legends, labels on
   shapes), add the id to `GEOMETRY_BOUND_TEMPLATES` in `registry.ts` so the slideshow's
   grow-text-to-fit pass leaves its sizes alone.
@@ -306,9 +309,9 @@ measures the result for text leaving the frame, overlapping text, clipped or tin
 cards, and body prose a full-body template failed to show:
 
 ```bash
-npm run screenshots:swatches -- --template callout
-npm run screenshots:swatches -- --template callout --orientation portrait,square --keep
-npm run screenshots:swatches -- --template callout --theme bold,gezellig --montage
+npm run screenshots:swatches -- --template notice
+npm run screenshots:swatches -- --template notice --orientation portrait,square --keep
+npm run screenshots:swatches -- --template notice --theme bold,gezellig --montage
 ```
 
 It renders workspace source directly, so you don't rebuild between runs. Results land in

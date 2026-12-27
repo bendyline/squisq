@@ -1,7 +1,4 @@
-/** @vitest-environment jsdom */
-
 import { describe, expect, it } from 'vitest';
-import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
@@ -13,10 +10,11 @@ import {
   setMediaClipInSource,
   setMediaClipsInSource,
 } from '../timelineSource';
-import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
+import { tiptapToMarkdown } from '../tiptapBridge';
 import { TiptapVideo } from '../tiptap/TiptapVideo';
 import { TiptapAudio } from '../tiptap/TiptapAudio';
 import { collectEmbeddedMediaSchedule } from '../embeddedMedia';
+import { throughEditor } from './testEditors';
 
 const cleanup: MediaEdits = {
   fx: parseMediaFx('denoise:0.8 debreath:-15 loudness:-16')!,
@@ -88,7 +86,7 @@ describe('clip relocation keeps the recipe', () => {
     const source = '# One\n\n{[audio src=a.webm fx=loudness]}\n\n# Two\n\nBody\n';
     const edits = parseMediaEdits({ fx: 'loudness' });
     const next = placeClipInBlock(source, 3, 5, { kind: 'audio', src: 'a.webm', edits }, 1)!;
-    expect(next).toContain('# Two\n\n{[audio src=a.webm startAt=1 fx=loudness:-16]}');
+    expect(next).toContain('# Two\n\n{[audio src=a.webm fx=loudness startAt=1]}');
   });
 });
 
@@ -113,12 +111,7 @@ describe('Write view round-trip', () => {
       ' data-squisq-video-lock-to-block="false" data-squisq-video-fx="loudness:-16"' +
       ' data-squisq-video-cuts="1-2"></video>\n\n' +
       '<audio src="a.webm" controls data-squisq-audio-gain="-3"></audio>';
-    const editor = new Editor({
-      extensions: [StarterKit, TiptapVideo, TiptapAudio],
-      content: markdownToTiptap(md),
-    });
-    const out = tiptapToMarkdown(editor.getHTML());
-    editor.destroy();
+    const out = throughEditor(md, [StarterKit, TiptapVideo, TiptapAudio]);
     expect(out).toContain('data-squisq-video-fx="loudness:-16" data-squisq-video-cuts="1-2"');
     expect(out).toContain('data-squisq-audio-gain="-3"');
   });

@@ -117,29 +117,16 @@ export interface Transition {
 
 const TRANSITION_TYPE_SET = new Set<string>(TRANSITION_TYPES);
 
-const TRANSITION_TYPE_ALIASES: Record<string, TransitionType> = {
-  none: 'cut',
-  randombars: 'randomBars',
-  randombar: 'randomBar',
-  // Self-referential spellings (`checkerboard`, `shape`, `uncover`) are
-  // intentionally absent: an exact valid type returns early from
-  // `normalizeTransitionType`, and any case variant resolves through
-  // `NORMALIZED_TRANSITION_TYPES`. Only the *plural* aliases need an entry.
-  checkerboards: 'checkerboard',
-  shapes: 'shape',
-  ferris: 'ferrisWheel',
-  ferriswheel: 'ferrisWheel',
-  flythrough: 'flyThrough',
-  flythru: 'flyThrough',
-  pagecurl: 'pageCurl',
-  pagecurldouble: 'pageCurlDouble',
-  pagecurlsingle: 'pageCurlSingle',
-  wheelreverse: 'wheelReverse',
-  slideleft: 'slideLeft',
-  slideright: 'slideRight',
-  slideup: 'slideUp',
-  slidedown: 'slideDown',
-};
+const TRANSITION_TYPE_ALIASES = new Map<string, TransitionType>([
+  // Not here: spellings `NORMALIZED_TRANSITION_TYPES` resolves. `ferris` and
+  // `flythrough` are canonical names mapped to another one for any other casing.
+  ['none', 'cut'],
+  ['checkerboards', 'checkerboard'],
+  ['shapes', 'shape'],
+  ['ferris', 'ferrisWheel'],
+  ['flythrough', 'flyThrough'],
+  ['flythru', 'flyThrough'],
+]);
 
 const NORMALIZED_TRANSITION_TYPES = new Map<string, TransitionType>(
   TRANSITION_TYPES.map((type) => [normalizeToken(type), type]),
@@ -154,7 +141,9 @@ export function normalizeTransitionType(value: string): TransitionType | null {
   if (!trimmed) return null;
   if (isTransitionType(trimmed)) return trimmed;
   const normalized = normalizeToken(trimmed);
-  return TRANSITION_TYPE_ALIASES[normalized] ?? NORMALIZED_TRANSITION_TYPES.get(normalized) ?? null;
+  return (
+    TRANSITION_TYPE_ALIASES.get(normalized) ?? NORMALIZED_TRANSITION_TYPES.get(normalized) ?? null
+  );
 }
 
 export function normalizeTransitionDirection(value: string): TransitionDirection | null {

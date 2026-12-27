@@ -162,12 +162,14 @@ export function buildTargetState(
   };
 }
 
-/** Explicit authored times are never rewritten by this projection. */
 export function hasBlockBuilds(block: Pick<Block, 'build'>): boolean {
   return !!block.build && block.build.mode !== 'off';
 }
 
-/** Align exact source passages only. Summaries without exact anchors use estimates. */
+/**
+ * Align exact source passages only. Summaries without exact anchors use
+ * estimates, and a block whose timing already matches its steps keeps it.
+ */
 export function resolveDocBuildTiming(doc: Doc, blocks: Block[]): Block[] {
   const narration = doc.presentationNarration;
   if (!narration || !blocks.some(hasBlockBuilds)) return blocks;

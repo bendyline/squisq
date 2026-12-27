@@ -182,7 +182,15 @@ export async function renderSvgIslandPicture(
   return imageToPng(image, width, (island.height * width) / island.width, options);
 }
 
-/** A file-tree fence as monospace text lines, exactly as written. */
+/** How wide the widest of `lines` draws, in CSS pixels. */
+function measureLines(lines: readonly string[], fontSize: number, fontFamily: string): number {
+  const context = document.createElement('canvas').getContext('2d');
+  if (!context) throw new Error('No 2D canvas is available to measure the text.');
+  context.font = `${String(fontSize)}px ${fontFamily}`;
+  return Math.max(...lines.map((line) => context.measureText(line).width));
+}
+
+/** A file-tree fence as monospace text lines, exactly as written (capped at `maxWidth`). */
 export async function renderTreePicture(
   source: string,
   options: DiagramPictureOptions = {},
@@ -192,11 +200,10 @@ export async function renderTreePicture(
   if (lines.length === 0) return null;
   const fontSize = 14;
   const lineHeight = 20;
-  const longest = Math.max(...lines.map((line) => [...line].length));
-  const width = Math.min(maxWidth, Math.ceil(longest * fontSize * 0.62) + 2 * PADDING);
+  const textWidth = Math.ceil(measureLines(lines, fontSize, EXPORT_MONO_STACK)) + 2 * PADDING;
   const height = lines.length * lineHeight + 2 * PADDING;
   const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${String(width)} ${String(height)}`);
+  svg.setAttribute('viewBox', `0 0 ${String(textWidth)} ${String(height)}`);
   const text = document.createElementNS(SVG_NS, 'text');
   text.setAttribute('font-family', EXPORT_MONO_STACK);
   text.setAttribute('font-size', String(fontSize));
@@ -210,7 +217,8 @@ export async function renderTreePicture(
     text.append(span);
   });
   svg.append(text);
-  return svgToPng(svg, width, height, options);
+  const width = Math.min(maxWidth, textWidth);
+  return svgToPng(svg, width, (height * width) / textWidth, options);
 }
 
 /** Layers that are slide chrome rather than the diagram itself. */

@@ -19,6 +19,7 @@ import {
   KNOWN_BLOCK_META_KEYS,
   matchTrailingPandocAttr,
   matchTrailingTemplateAnnotation,
+  parseMarkdown,
   splitKeyValueToken,
   tokenizeAttrTokens,
 } from '@bendyline/squisq/markdown';
@@ -26,8 +27,55 @@ import { isMarkdownFencedCodeLine } from './markdownCodeFence';
 
 const BLOCK_META_KEYS = new Set<string>(Object.keys(KNOWN_BLOCK_META_KEYS));
 
+/** The optional closing `#`s of an ATX heading. Text after them would make them part of the title. */
+const CLOSING_HASHES_RE = /[ \t]+#+[ \t]*$/;
+
 /** An ATX heading line: up to three spaces, 1–6 `#`, whitespace, then text. */
 const HEADING_LINE_RE = /^( {0,3}#{1,6}[ \t]+)(.*\S.*)$/;
+
+/** An ATX heading without text. */
+const EMPTY_HEADING_RE = /^ {0,3}#{1,6}[ \t]*$/;
+
+/**
+ * Rewrite the heading that starts on 1-based `line` of a document, leaving
+ * every other character — line endings included — as it was. `edit` works on
+ * an ATX line. An underlined heading goes through it as one, and stays
+ * underlined. Null when no heading starts there or `edit` returns null.
+ */
+export function editSourceHeading(
+  source: string,
+  line: number,
+  edit: (heading: string) => string | null,
+): string | null {
+  // Odd entries are the line terminators, so joining restores them verbatim.
+  const parts = source.split(/(\r\n|\r|\n)/);
+  const first = (line - 1) * 2;
+  const text = parts[first];
+  if (text === undefined) return null;
+  if (HEADING_LINE_RE.test(text) || EMPTY_HEADING_RE.test(text)) {
+    const next = edit(text);
+    if (next === null) return null;
+    parts[first] = next;
+    return parts.join('');
+  }
+
+  const heading = parseMarkdown(source).children.find(
+    ({ type, position }) => type === 'heading' && position?.start.line === line,
+  );
+  if (!heading) return null;
+  // Its underline is its last line, and its tags end the line above that.
+  const last = (heading.position!.end.line - 2) * 2;
+  const [, indent, title] = /^([ \t]*)(.*)$/.exec(parts[last]!)!;
+  // An ATX heading would lose these; they are words of this one.
+  if (CLOSING_HASHES_RE.test(title!)) return null;
+  const next = edit(`# ${title}`)?.slice(2);
+  if (next === undefined) return null;
+  if (next.trim()) parts[last] = indent! + next;
+  // A tag alone on its line leaves none: a blank one would end the heading.
+  else if (last > first) parts.splice(last, 2);
+  else return null;
+  return parts.join('');
+}
 
 /** The `key=value` tokens that configure the block rather than its template. */
 export function keepBlockMetaParamTokens(tokens: readonly string[]): string[] {
@@ -47,13 +95,15 @@ export function keepBlockMetaParamString(inner: string | null | undefined): stri
   return params.length > 0 ? params.join(' ') : null;
 }
 
-interface HeadingLineParts {
+export interface HeadingLineParts {
   /** `## `, including any leading indent. */
   prefix: string;
   /** Heading text with both trailing annotation blocks removed. */
   text: string;
   /** The Pandoc `{…}` block as written, with its leading whitespace, or ''. */
   pandoc: string;
+  /** What is inside that block's braces, or null when there is no block. */
+  pandocInner: string | null;
   /** The annotation's template name, or '' when it names none. */
   template: string;
   /** The annotation's tokens after the template name. */
@@ -65,12 +115,13 @@ interface HeadingLineParts {
  * blocks may appear in either order, as the parser accepts (`convert.ts`
  * peels them in a bounded loop for the same reason).
  */
-function splitHeadingLine(line: string): HeadingLineParts | null {
+export function splitHeadingLine(line: string): HeadingLineParts | null {
   const match = HEADING_LINE_RE.exec(line);
   if (!match) return null;
-  let rest = match[2];
+  let rest = match[2].replace(CLOSING_HASHES_RE, '');
   let annotationInner: string | null = null;
   let pandoc = '';
+  let pandocInner: string | null = null;
   for (let pass = 0; pass < 4; pass++) {
     let matched = false;
     if (annotationInner === null) {
@@ -85,6 +136,7 @@ function splitHeadingLine(line: string): HeadingLineParts | null {
       const attrs = matchTrailingPandocAttr(rest);
       if (attrs) {
         pandoc = rest.slice(attrs.index).replace(/\s+$/, '');
+        pandocInner = attrs.inner;
         rest = rest.slice(0, attrs.index);
         matched = true;
       }
@@ -98,6 +150,7 @@ function splitHeadingLine(line: string): HeadingLineParts | null {
     prefix: match[1],
     text: rest.replace(/\s+$/, ''),
     pandoc,
+    pandocInner,
     template: firstIsParam ? '' : (tokens[0] ?? ''),
     params: tokens.slice(firstIsParam || tokens.length === 0 ? 0 : 1),
   };
@@ -133,8 +186,8 @@ export function setHeadingLineTemplate(line: string, template: string): string {
  * as it was.
  *
  * Returns `null` when that line is not a heading the type can be written to
- * (out of range, inside a fenced code block, or not an ATX heading), so a
- * caller holding a stale line number refuses instead of editing prose.
+ * (out of range, inside a fenced code block, or no heading), so a caller
+ * holding a stale line number refuses instead of editing prose.
  */
 export function setSourceHeadingTemplate(
   source: string,
@@ -142,12 +195,8 @@ export function setSourceHeadingTemplate(
   template: string,
 ): string | null {
   if (!Number.isInteger(lineNumber) || lineNumber < 1) return null;
-  // Odd entries are the line terminators, so joining restores them verbatim.
-  const parts = source.split(/(\r\n|\r|\n)/);
-  const index = (lineNumber - 1) * 2;
-  if (index >= parts.length) return null;
   if (isMarkdownFencedCodeLine(source, lineNumber)) return null;
-  if (!splitHeadingLine(parts[index])) return null;
-  parts[index] = setHeadingLineTemplate(parts[index], template);
-  return parts.join('');
+  return editSourceHeading(source, lineNumber, (heading) =>
+    splitHeadingLine(heading) ? setHeadingLineTemplate(heading, template) : null,
+  );
 }

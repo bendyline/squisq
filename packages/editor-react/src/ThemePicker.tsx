@@ -1,12 +1,9 @@
 /**
  * ThemePicker
  *
- * Custom theme dropdown that replaces a plain `<select>` with a popover
- * showing each theme as a card: the theme name rendered in the theme's
- * own background / foreground / title font, plus three color swatches
- * (primary, secondary, highlight). Used by both the play-mode preview
- * toolbar and the Document Settings dialog so authors see a
- * preview-on-hover style listing rather than a wall of names.
+ * Theme dropdown whose popover shows each theme as a card: the theme name
+ * rendered in the theme's own background / foreground / title font, plus
+ * three color swatches (primary, secondary, highlight).
  */
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -305,6 +302,7 @@ export function ThemePicker({
           ref={popoverRef}
           id={popoverId}
           className="squisq-theme-picker-popover"
+          data-theme={triggerRef.current?.closest<HTMLElement>('[data-theme]')?.dataset.theme}
           role="listbox"
           aria-label={ariaLabel}
           style={popoverStyle}
@@ -425,7 +423,10 @@ export function ThemePicker({
                     <button
                       type="button"
                       className="squisq-theme-picker-card-action"
-                      onClick={() => onEditCustom(entry.id)}
+                      onClick={() => {
+                        setOpen(false);
+                        onEditCustom(entry.id);
+                      }}
                       aria-label={`Edit ${entry.name}`}
                       title="Edit theme"
                     >

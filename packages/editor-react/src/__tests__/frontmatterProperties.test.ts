@@ -111,6 +111,14 @@ describe('readCustomProperties', () => {
     expect(readCustomProperties('---\nsquisq-theme: bold\n---\n')).toEqual([]);
   });
 
+  it.each([
+    ['an empty block', '---\n---\n\nauthor: not a property\n---\n', []],
+    ['a byte order mark', '\uFEFF---\nauthor: A\n---\n', ['author']],
+    ['spaces after the fences', '---  \nauthor: A\n--- \n\n# Body\n', ['author']],
+  ])('reads frontmatter with %s', (_name, source, keys) => {
+    expect(readCustomProperties(source).map((p) => p.key)).toEqual(keys);
+  });
+
   it('shows a list that commas could not round-trip as nested', () => {
     const [property] = readCustomProperties('---\nnames:\n  - "Duarte, Ines"\n---\n');
     expect(property.kind).toBe('nested');
@@ -144,6 +152,19 @@ describe('coercePropertyText', () => {
       2026,
       true,
     ]);
+  });
+});
+
+describe('coercePropertyText on a list', () => {
+  const years = { kind: 'list' as const, value: ['2023', 'true'] };
+
+  it('keeps text items text, the added ones included', () => {
+    expect(coercePropertyText('2023, true, 2025', years)).toEqual(['2023', 'true', '2025']);
+  });
+
+  it('gives each item of a mixed list back its own type', () => {
+    const mixed = { kind: 'list' as const, value: ['2023', 2023, true] };
+    expect(coercePropertyText('2023, 2023, true, 2025', mixed)).toEqual(['2023', 2023, true, 2025]);
   });
 });
 
@@ -196,6 +217,27 @@ describe('planPropertyEdits / applyPropertyEdits', () => {
   it('changes a value in place, keeping a text value text', () => {
     const out = edit(SOURCE, (rows) => setRow(rows, 'version', { text: '2.0' }));
     expect(out).toBe(SOURCE.replace('version: "1.0"', 'version: "2.0"'));
+  });
+
+  it.each([
+    ['an empty block', '---\n---\n\n# Body\n', '---\nauthor: B\n---\n\n# Body\n'],
+    [
+      'a byte order mark',
+      '\uFEFF---\nauthor: A\n---\n\n# Body\n',
+      '\uFEFF---\nauthor: B\n---\n\n# Body\n',
+    ],
+    [
+      'spaces after the fences',
+      '---  \nauthor: A\n--- \n\n# Body\n',
+      '---  \nauthor: B\n--- \n\n# Body\n',
+    ],
+  ])('edits a property in frontmatter with %s', (_name, source, expected) => {
+    const out = edit(source, (rows) =>
+      rows.length > 0
+        ? setRow(rows, 'author', { text: 'B' })
+        : [{ ...newPropertyRow(), key: 'author', text: 'B' }],
+    );
+    expect(out).toBe(expected);
   });
 
   it('renames in place and changes the value of the same row', () => {

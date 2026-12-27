@@ -2,10 +2,10 @@
  * SummaryStylePicker — the Summary style field in Edit › Summaries.
  *
  * A dropdown rather than a panel of every style: the trigger names the chosen
- * style, and the list it opens shows each style with its description, so the
- * choice reads as richly as the old cards did. What the chosen style does is
- * said beside the trigger — or, where the field shares its row with other
- * controls (the Custom designer's), in the trigger's tooltip instead. Behaves like the other Squisq pickers (`ThemePicker`): a
+ * style, and the list it opens shows each style with its description. What the
+ * chosen style does is said beside the trigger — or, where the field shares
+ * its row with other controls (the Custom designer's), in the trigger's
+ * tooltip instead. Behaves like the other Squisq pickers (`ThemePicker`): a
  * listbox portaled to the body, arrow keys and Home/End between styles, Enter
  * to choose, Escape or Tab to close.
  */
@@ -14,12 +14,11 @@ import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useEditorContext } from '../EditorContext';
 import { useEscapeDismissal } from '../useEscapeDismissal';
-import type { SummaryStyleOption } from './summaryStyles';
+import { SUMMARY_STYLE_OPTIONS } from './summaryStyles';
 
 export interface SummaryStylePickerProps {
   /** The chosen style's `squisq-transform` value; `''` is None. */
   value: string;
-  options: readonly SummaryStyleOption[];
   onChange: (id: string) => void;
   disabled?: boolean;
   /**
@@ -39,7 +38,6 @@ const UNPLACED: CSSProperties = { position: 'fixed', visibility: 'hidden' };
 
 export function SummaryStylePicker({
   value,
-  options,
   onChange,
   disabled = false,
   showDescription = true,
@@ -54,12 +52,13 @@ export function SummaryStylePicker({
   const valueId = `${id}-value`;
   const descriptionId = `${id}-description`;
   const listId = `${id}-list`;
-  const selected = options.find((option) => option.id === value) ?? options[0];
+  const selected =
+    SUMMARY_STYLE_OPTIONS.find((option) => option.id === value) ?? SUMMARY_STYLE_OPTIONS[0];
 
-  const close = useCallback((refocus: boolean) => {
+  const close = () => {
     setOpen(false);
-    if (refocus) triggerRef.current?.focus();
-  }, []);
+    triggerRef.current?.focus();
+  };
   useEscapeDismissal(open, () => setOpen(false), triggerRef);
 
   // Hangs from the trigger's left edge, at least as wide as it; opens upwards
@@ -70,6 +69,8 @@ export function SummaryStylePicker({
     if (!trigger || !list) return;
     const rect = trigger.getBoundingClientRect();
     const width = Math.min(window.innerWidth - EDGE * 2, Math.max(rect.width, MIN_LIST_WIDTH));
+    // Its height is known only at this width, where the descriptions wrap.
+    list.style.width = `${width}px`;
     const left = Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE));
     const below = window.innerHeight - rect.bottom - GAP - EDGE;
     const above = rect.top - GAP - EDGE;
@@ -131,7 +132,7 @@ export function SummaryStylePicker({
 
   const choose = (next: string) => {
     if (next !== value) onChange(next);
-    close(true);
+    close();
   };
 
   const list = open
@@ -147,7 +148,7 @@ export function SummaryStylePicker({
           onKeyDown={(event) => {
             // Tab closes the list and moves on from the trigger, as from a select.
             if (event.key === 'Tab') {
-              close(true);
+              close();
               return;
             }
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -165,7 +166,7 @@ export function SummaryStylePicker({
             items[next]?.focus();
           }}
         >
-          {options.map((option) => {
+          {SUMMARY_STYLE_OPTIONS.map((option) => {
             const key = option.id || 'none';
             const chosen = option.id === selected?.id;
             return (

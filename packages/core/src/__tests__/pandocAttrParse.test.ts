@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { parseMarkdown, stringifyMarkdown } from '../markdown/index.js';
+import { extractPlainText, parseMarkdown, stringifyMarkdown } from '../markdown/index.js';
+import type { MarkdownDocument } from '../markdown/types.js';
 
 function getHeading(md: string) {
   const doc = parseMarkdown(md);
@@ -119,16 +120,11 @@ describe('Coexistence of {#…} and {[…]}', () => {
   it('both with params on each side', () => {
     const h = getHeading('## X {#a x=400 y=200} {[chart colorScheme=blue]}');
     expect(h.attributes?.id).toBe('a');
+    expect(h.attributes?.params).toEqual({ x: '400', y: '200' });
     expect(h.attributes?.blockMeta?.x).toBe(400);
     expect(h.attributes?.blockMeta?.y).toBe(200);
     expect(h.templateAnnotation?.template).toBe('chart');
     expect(h.templateAnnotation?.params).toEqual({ colorScheme: 'blue' });
-  });
-
-  it('Pandoc block-meta does not leak into templateOverrides', () => {
-    const h = getHeading('## X {#a x=400} {[chart colorScheme=blue]}');
-    expect(h.templateAnnotation?.params).toEqual({ colorScheme: 'blue' });
-    expect(h.attributes?.params).toEqual({ x: '400' });
   });
 });
 
@@ -184,4 +180,74 @@ describe('Markdown round-trip with attributes', () => {
     const md = parseMarkdown(src);
     expect(stringifyMarkdown(md).trim()).toBe(src);
   });
+});
+
+describe('Braces that are not an attribute block', () => {
+  it.each([
+    '## GET /users/{id}',
+    '## What does {} mean in {}',
+    '## Set {foo bar}',
+    '## Type {id, name}',
+    '## Rest {...args}',
+    '## Preface {-}',
+    '## Issue {#}',
+    '## Results {#results draft}',
+    '## GET /users/{id} {[quote]}',
+  ])('stay in the heading and in the source: %s', (line) => {
+    const h = getHeading(line);
+    expect(h.attributes).toBeUndefined();
+    expect(extractPlainText(h)).toBe(line.replace(/^## /, '').replace(/ \{\[quote\]\}$/, ''));
+    expect(stringifyMarkdown(parseMarkdown(line))).toBe(`${line}\n`);
+  });
+
+  it('keep a link that is written inside them', () => {
+    const doc: MarkdownDocument = {
+      type: 'document',
+      children: [
+        { type: 'heading', depth: 2, children: [{ type: 'text', value: 'See {the [docs](x)}' }] },
+      ],
+    };
+    const again = parseMarkdown(stringifyMarkdown(doc));
+    expect(extractPlainText(again)).toBe('See {the [docs](x)}');
+  });
+});
+
+describe('Web and email addresses in an attribute block', () => {
+  it.each([
+    ['## Load {src=https://example.com/a.png}', { src: 'https://example.com/a.png' }],
+    [
+      '## Load {src=https://example.com/a_b.png?c=1&d=2}',
+      { src: 'https://example.com/a_b.png?c=1&d=2' },
+    ],
+    ['## Load {src="https://example.com/a.png" x=4}', { src: 'https://example.com/a.png', x: '4' }],
+    ['## Load {src=www.example.com/a.png}', { src: 'www.example.com/a.png' }],
+    ['## Load {to=ann@example.com}', { to: 'ann@example.com' }],
+    ['## Load {to=ann@example.com} {[card]}', { to: 'ann@example.com' }],
+  ])('are read as values and saved unchanged: %s', (line, params) => {
+    const h = getHeading(line);
+    expect(h.attributes?.params).toEqual(params);
+    expect(extractPlainText(h)).toBe('Load');
+    const saved = stringifyMarkdown(parseMarkdown(line));
+    expect(getHeading(saved)).toMatchObject({ attributes: { params } });
+    expect(stringifyMarkdown(parseMarkdown(saved))).toBe(saved);
+    if (!line.includes('"')) expect(saved).toBe(`${line}\n`);
+  });
+
+  it('keep an id that follows the address', () => {
+    expect(getHeading('## Load {src=https://example.com/a.png #x}').attributes?.id).toBe('x');
+  });
+
+  it('keep an address in the heading text that runs into braces', () => {
+    const h = getHeading('## See https://example.com/{a=b}');
+    expect(extractPlainText(h)).toBe('See https://example.com/{a=b}');
+  });
+});
+
+describe('Headings that hold only a tag', () => {
+  it.each(['## {[barChart]}\n', '## {#intro}\n', '## {#intro} {[barChart]}\n'])(
+    'are saved unchanged: %s',
+    (md) => {
+      expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+    },
+  );
 });

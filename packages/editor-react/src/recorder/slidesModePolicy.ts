@@ -86,8 +86,10 @@ export function showSlideTimingCheckbox(options: {
  */
 export function unshownSlidesWarning(total: number, unshown: number): string | null {
   if (unshown <= 0 || total <= 0) return null;
-  const noun = unshown === 1 ? 'slide was' : 'slides were';
-  return `${unshown} of ${total} ${noun} never shown — they'll be skipped during playback.`;
+  const slides = `${unshown} of ${total} ${total === 1 ? 'slide' : 'slides'}`;
+  return unshown === 1
+    ? `${slides} was never shown in order — it'll be skipped during playback.`
+    : `${slides} were never shown in order — they'll be skipped during playback.`;
 }
 
 /** The exact label of the review-state block-timings checkbox. */

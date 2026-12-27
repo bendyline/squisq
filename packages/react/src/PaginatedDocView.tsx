@@ -54,6 +54,10 @@ export interface PaginatedDocViewProps {
   pageStyle?: CSSProperties;
 }
 
+/** Elements in a page that take the arrow keys themselves. */
+const ARROW_KEY_TARGETS =
+  'input, textarea, select, audio, video, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"], [role="menu"], [role="dialog"], [aria-modal="true"], .monaco-editor';
+
 export function PaginatedDocView({
   doc,
   pages,
@@ -107,7 +111,7 @@ export function PaginatedDocView({
   const [currentPage, setCurrentPage] = useState(() =>
     Math.min(Math.max(0, initialPage), lastPage),
   );
-  // Read by the layout reset, which must not re-run on every page turn.
+  // The page on screen, for code that must not re-run on every page turn.
   const currentPageRef = useRef(currentPage);
   currentPageRef.current = currentPage;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -116,10 +120,10 @@ export function PaginatedDocView({
 
   const commitPage = useCallback(
     (next: number) => {
-      setCurrentPage((current) => {
-        if (current !== next) onPageChange?.(next);
-        return next;
-      });
+      if (currentPageRef.current === next) return;
+      currentPageRef.current = next;
+      setCurrentPage(next);
+      onPageChange?.(next);
     },
     [onPageChange],
   );
@@ -172,8 +176,12 @@ export function PaginatedDocView({
     }
     container.scrollLeft = initial * container.clientWidth;
     setCurrentPage(initial);
-    if (focusOnMount) container.focus({ preventScroll: true });
-  }, [focusOnMount, initialPage, lastPage, pageKeys]);
+  }, [initialPage, lastPage, pageKeys]);
+
+  const focusOnMountRef = useRef(focusOnMount);
+  useLayoutEffect(() => {
+    if (focusOnMountRef.current) scrollRef.current?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(
     () => () => {
@@ -226,6 +234,11 @@ export function PaginatedDocView({
   }, [commitPage, lastPage]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    const taker = event.target instanceof Element && event.target.closest(ARROW_KEY_TARGETS);
+    // The reader itself may stand in a dialog.
+    if (taker && !taker.contains(event.currentTarget)) return;
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
       event.preventDefault();
       updatePage((pendingPageRef.current ?? currentPage) + 1);

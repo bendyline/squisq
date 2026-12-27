@@ -4,49 +4,42 @@
  * `squisq-custom-templates`).
  *
  * Both the WYSIWYG editor and the standalone Custom Layout Manager need
- * the same two things: the current `Doc.customTemplates` array and a way
- * to write a new list back into the markdown source. Centralizing the
- * frontmatter encoding here keeps the two call sites from drifting.
+ * the same two things: the layouts the markdown source holds now and a way
+ * to write a new list back into it. Centralizing the frontmatter encoding
+ * here keeps the two call sites from drifting.
  */
 
 import { useCallback, useMemo } from 'react';
 import type { CustomTemplateDefinition } from '@bendyline/squisq/schemas';
-import {
-  FRONTMATTER_CUSTOM_TEMPLATES_KEY,
-  writeCustomTemplatesToFrontmatter,
-} from '@bendyline/squisq/doc';
-import { setFrontmatterValues } from '@bendyline/squisq/markdown';
+import { readDocCustomTemplates, writeDocCustomTemplates } from '../customDefinitionsFrontmatter';
 import { useEditorContext } from '../EditorContext';
+import { stripFrontmatter } from '../frontmatter';
 
 export interface DocCustomTemplates {
   /** Custom templates inlined in the active doc's frontmatter. */
   docTemplates: CustomTemplateDefinition[];
   /**
    * Persist a new custom-templates list back into the markdown source's
-   * frontmatter so the doc round-trips through save/load. The whole list
-   * is encoded as a single base64-JSON string per the flat YAML
-   * frontmatter parser's constraint.
+   * frontmatter so the doc round-trips through save/load. Layouts in the
+   * source that cannot be read are not in `docTemplates`, and are kept.
+   * Does nothing when the document is read-only.
    */
   onDocTemplatesChange: (next: CustomTemplateDefinition[]) => void;
 }
 
 export function useDocCustomTemplates(): DocCustomTemplates {
-  const { doc, markdownSource, setMarkdownSource } = useEditorContext();
+  const { markdownSource, setMarkdownSource, readOnly } = useEditorContext();
+  const { frontmatter } = stripFrontmatter(markdownSource);
   // Memoized so identity is stable across renders that don't touch
   // frontmatter — keeps the CustomTemplateProvider value stable.
-  const docTemplates = useMemo<CustomTemplateDefinition[]>(
-    () => doc?.customTemplates ?? [],
-    [doc?.customTemplates],
-  );
+  const docTemplates = useMemo(() => readDocCustomTemplates(frontmatter), [frontmatter]);
   const onDocTemplatesChange = useCallback(
     (next: CustomTemplateDefinition[]) => {
-      const payload = writeCustomTemplatesToFrontmatter(next);
-      const updated = setFrontmatterValues(markdownSource, {
-        [FRONTMATTER_CUSTOM_TEMPLATES_KEY]: payload ?? null,
-      });
+      if (readOnly) return;
+      const updated = writeDocCustomTemplates(markdownSource, next);
       if (updated !== markdownSource) setMarkdownSource(updated);
     },
-    [markdownSource, setMarkdownSource],
+    [markdownSource, readOnly, setMarkdownSource],
   );
   return { docTemplates, onDocTemplatesChange };
 }

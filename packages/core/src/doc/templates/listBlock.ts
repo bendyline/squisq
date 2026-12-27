@@ -11,8 +11,6 @@ import type { MarkdownBlockNode } from '../../markdown/types.js';
  * until the whole list sits above the bottom margin, stopping at a minimum
  * readable size. Past that floor the tail of the list simply runs off the
  * slide — an unreadable list is worse than a truncated one.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import { taskMarker, type Layer, type TextLayer } from '../../schemas/Doc.js';
@@ -28,7 +26,7 @@ import {
 import {
   ACCENT_STRIP_SIZE,
   createAccentLayers,
-  getAccentLayout,
+  textColumn,
   adjustY,
   accentForViewport,
 } from './accentImage.js';
@@ -51,10 +49,6 @@ const LIST_ITEM_GAP_PX = 18;
 const LIST_ITEM_MIN_FONT_PX = 16;
 /** Breathing room between the last item and a bottom accent strip. */
 const LIST_STRIP_CLEARANCE_PCT = 2;
-// The wrap estimator now lives with the other shared text-metric helpers so
-// every prose template reserves space the same way; re-exported here because
-// the list tests (and any external caller) import it from this module.
-export { estimateWrappedLineCount } from './captionUtils.js';
 
 interface ListItemGeometry {
   /** Right-aligned column holding the `N.` marker. */
@@ -137,11 +131,9 @@ function accentTextRegion(accent: AccentImage, context: TemplateContext): FrameR
 /**
  * A list slide in the shared lockup the concept slides use (`frame`: themed
  * surface, accent rule, 60px headline), its items set as large as the room
- * allows. The relaxed layout this replaces set a 44px title over 34px items
- * in the top half of the frame — a heading barely larger than its body, and
- * an empty lower half — and the player cannot grow these items itself, since
- * each item's box is sized to its lines. So short lists grow here, up to the
- * ramp's top step, and long ones shrink to the readable floor as before.
+ * allows. The player cannot grow these items, since each item's box is sized
+ * to its lines: short lists grow here, up to the ramp's top step, and long
+ * ones shrink to the readable floor.
  */
 function lockupListLayers(
   input: ListBlockInput,
@@ -191,8 +183,7 @@ function lockupListLayers(
       fontSize,
       listItemGeometry(fontSize, baseFontSize, items.length, widthPx, ordered),
     );
-  // A dense list starts right under the headline, as the old condensed
-  // layout did, before it spends any type size.
+  // A dense list starts right under the headline before it spends any type size.
   const { height: H } = context.viewport;
   const top =
     heightAt(baseFontSize) > lockup.bottom - lockup.top && !input.lead
@@ -370,7 +361,7 @@ export function listBlock(input: ListBlockInput, context: TemplateContext): Laye
     );
     const accent = accentForViewport(input.accentImage, context.viewport);
     if (accent) {
-      const layout = getAccentLayout(accent.position);
+      const layout = textColumn(accent, context);
       layers.splice(
         1,
         0,
@@ -398,16 +389,11 @@ export function listBlock(input: ListBlockInput, context: TemplateContext): Laye
     }
     return layers;
   }
-  // `items` is required by the schema, but malformed / partially-authored
-  // blocks (e.g. someone wrote `template: list` with no items yet) reach
-  // this code path during live preview; `items` above is already [] then.
   // Unordered Markdown lists render bullets; ordered (and legacy unflagged)
   // inputs keep the `1.` markers.
   const ordered = input.ordered !== false;
   const richItems = extractRichListItems(context.block?.contents);
-  // Every list, with or without an accent image, sets in the lockup: the
-  // relaxed plan image lists used to keep put a 44px title over small items
-  // in the top half of the frame.
+  // Every list, with or without an accent image, sets in the lockup.
   return lockupListLayers(
     input,
     items,

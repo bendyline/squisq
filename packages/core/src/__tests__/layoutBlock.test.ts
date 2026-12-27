@@ -1,35 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { layoutBlock } from '../doc/templates/layoutBlock.js';
-import { createTemplateContext } from '../schemas/BlockTemplates.js';
-import { DEFAULT_THEME } from '../schemas/themeLibrary.js';
-import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
 import { isContainerTemplate } from '../doc/templates/index.js';
-import { parseMarkdown } from '../markdown/parse.js';
+import { child, ctxWith } from './sceneTestUtils.js';
 import type { Block, Layer, TextLayer } from '../schemas/Doc.js';
 import type { RawLayersInput } from '../schemas/BlockTemplates.js';
-
-function child(
-  id: string,
-  template: string,
-  overrides: Record<string, string> = {},
-  bodyMd = '',
-): Block {
-  return {
-    id,
-    startTime: 0,
-    duration: 0,
-    audioSegment: 0,
-    template,
-    templateOverrides: overrides,
-    ...(bodyMd ? { contents: parseMarkdown(bodyMd).children } : {}),
-  } as Block;
-}
-
-function ctxWith(children: Block[]) {
-  const ctx = createTemplateContext(DEFAULT_THEME, 0, 1, VIEWPORT_PRESETS.landscape);
-  ctx.children = children;
-  return ctx;
-}
 
 const INPUT: RawLayersInput = { template: 'layout', id: 'lay', duration: 0, audioSegment: 0 };
 
@@ -41,6 +15,8 @@ describe('layoutBlock template', () => {
     expect(layers[0].id).toBe('bg');
     expect(layers[1].type).toBe('text');
     expect((layers[1] as TextLayer).content.text).toBe('Empty layout');
+    // Boxed inside the frame, so a long heading wraps.
+    expect(Number(layers[1].position.width)).toBeLessThan(1920);
   });
 
   it('emits one layer per child over the page, in document order, at absolute positions', () => {

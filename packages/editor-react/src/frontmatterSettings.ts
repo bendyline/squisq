@@ -4,7 +4,7 @@ import {
   DEFAULT_COVER_SLIDE_SETTINGS,
   DEFAULT_DASHBOARD_SETTINGS,
 } from '@bendyline/squisq/doc';
-import { DEFAULT_PROOF_SETTINGS, PROOF_FRONTMATTER_KEYS } from '@bendyline/squisq/proof';
+import { PROOF_FRONTMATTER_KEYS } from '@bendyline/squisq/proof';
 
 /** Canonical and legacy keys for frontmatter settings managed by the editor. */
 export const FRONTMATTER_SETTING_KEYS = {
@@ -59,9 +59,16 @@ export const FRONTMATTER_SETTING_DEFAULTS = {
   dashboardLayout: DEFAULT_DASHBOARD_SETTINGS.layout,
   dashboardTitle: DEFAULT_DASHBOARD_SETTINGS.showTitle,
   dashboardStyle: DEFAULT_DASHBOARD_SETTINGS.style,
-  proofing: DEFAULT_PROOF_SETTINGS.enabled,
-  proofDialect: DEFAULT_PROOF_SETTINGS.dialect,
 } as const;
+
+/**
+ * A frontmatter value as the text it reads as. `title: 2024` parses to a
+ * number and `title: true` to a boolean; lists and nested values are not text.
+ */
+export function frontmatterText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : undefined;
+}
 
 /** Return `null` when a setting matches its runtime default so writers remove it. */
 export function omitFrontmatterDefault<T extends string | number | boolean>(

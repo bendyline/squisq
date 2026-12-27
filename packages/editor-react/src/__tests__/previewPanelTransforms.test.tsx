@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-import type { ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Doc } from '@bendyline/squisq/schemas';
@@ -33,9 +31,10 @@ vi.mock('../PlainHtmlPreview', () => ({
   ),
 }));
 
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import { PreviewSettingsProvider, usePreviewSettings } from '../PreviewControls';
+import { EditorProvider } from '../EditorContext';
+import { usePreviewSettings } from '../PreviewControls';
 import { PreviewPanel } from '../PreviewPanel';
+import { DocPreviewSettings } from './DocPreviewSettings';
 
 const SOURCE = `---
 title: Metrics Brief
@@ -70,24 +69,16 @@ function TransformButton() {
   );
 }
 
-function Harness({ children }: { children?: ReactNode }) {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <TransformButton />
-      {children}
-      <PreviewPanel />
-    </PreviewSettingsProvider>
-  );
-}
-
 function renderMode(displayMode?: string) {
   const source = displayMode
     ? SOURCE.replace('title: Metrics Brief', `title: Metrics Brief\ndisplay-mode: ${displayMode}`)
     : SOURCE;
   return render(
     <EditorProvider initialMarkdown={source} initialView="preview">
-      <Harness />
+      <DocPreviewSettings>
+        <TransformButton />
+        <PreviewPanel />
+      </DocPreviewSettings>
     </EditorProvider>,
   );
 }
@@ -140,7 +131,8 @@ describe('PreviewPanel transform projection', () => {
     await waitFor(() => {
       const markdown = screen.getByTestId('mock-plain-document').textContent ?? '';
       expect(markdown).toContain('Metrics Brief');
-      expect(markdown).toContain('42%');
+      // A generated block's heading; the source has the figure only in prose.
+      expect(markdown).toContain('## 42%');
     });
   });
 });

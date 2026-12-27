@@ -1,8 +1,7 @@
 /**
  * HTML export integration tests
  *
- * Validates that standalone HTML and HTML ZIP exports correctly embed images
- * and that the player can resolve and display them.
+ * Validates that standalone HTML and HTML ZIP exports correctly embed images.
  */
 
 import { describe, it, before, after } from 'mocha';
@@ -18,24 +17,8 @@ import { MemoryContentContainer } from '@bendyline/squisq/storage';
 const exec = promisify(execFile);
 const CLI_PATH = join(import.meta.dirname, '..', '..', 'dist', 'index.js');
 
-/** Create a minimal 1x1 red PNG (68 bytes). */
-function createTestPng(): Buffer {
-  // Minimal valid PNG: 1x1 pixel, red (#FF0000), RGBA
-  const png = Buffer.from(
-    '89504e470d0a1a0a' + // PNG signature
-      '0000000d49484452' + // IHDR chunk length + type
-      '00000001' + // width: 1
-      '00000001' + // height: 1
-      '08020000009001' + // bit depth 8, color type 2 (RGB), compression/filter/interlace
-      '2e00' + // CRC
-      '0000000c49444154' + // IDAT chunk length + type
-      '08d763f86f0000' + // compressed data (1 red pixel)
-      '00020001e221bc33' + // CRC
-      '0000000049454e44ae426082', // IEND
-    'hex',
-  );
-  return png;
-}
+/** A PNG signature and an IHDR chunk header: nothing here decodes the image. */
+const TEST_PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 
 /**
  * Run the CLI with the given args.
@@ -72,7 +55,7 @@ describe('HTML export with images', () => {
     ].join('\n');
 
     await container.writeDocument(md);
-    await container.writeFile('test-image.png', createTestPng(), 'image/png');
+    await container.writeFile('test-image.png', TEST_PNG, 'image/png');
 
     const blob = await containerToZip(container);
     const buf = Buffer.from(await blob.arrayBuffer());
@@ -143,7 +126,7 @@ describe('HTML export with images', () => {
 
     const markdownPath = join(sourceDir, 'article.md');
     await writeFile(markdownPath, md);
-    await writeFile(join(sourceDir, 'test-image.png'), createTestPng());
+    await writeFile(join(sourceDir, 'test-image.png'), TEST_PNG);
 
     const outDir = join(tempDir, 'folder-html-out');
     await mkdir(outDir, { recursive: true });

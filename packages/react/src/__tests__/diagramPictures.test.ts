@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderSquisqDiagramPicture } from '../export/diagramPictures';
+import { renderSquisqDiagramPicture, renderTreePicture } from '../export/diagramPictures';
 
 const ASCII_DIAGRAM = [
   '```diagram',
@@ -21,7 +21,15 @@ const BROWSER_STAND_INS: ReadonlyArray<[object, string, unknown]> = [
   [
     HTMLCanvasElement.prototype,
     'getContext',
-    () => ({ fillStyle: '', fillRect: () => undefined, drawImage: () => undefined }),
+    () => ({
+      fillStyle: '',
+      fillRect: () => undefined,
+      drawImage: () => undefined,
+      // Eight pixels a character, sixteen for a wide one.
+      measureText: (text: string) => ({
+        width: [...text].reduce((sum, char) => sum + (char > '\u2fff' ? 16 : 8), 0),
+      }),
+    }),
   ],
   [
     HTMLCanvasElement.prototype,
@@ -31,7 +39,7 @@ const BROWSER_STAND_INS: ReadonlyArray<[object, string, unknown]> = [
   ],
 ];
 
-describe('renderSquisqDiagramPicture', () => {
+describe('diagram pictures', () => {
   const originals = new Map<string, PropertyDescriptor | undefined>();
 
   beforeEach(() => {
@@ -65,5 +73,22 @@ describe('renderSquisqDiagramPicture', () => {
     expect(Array.from(picture?.data ?? [])).toEqual([137, 80, 78, 71]);
     // The off-screen host never outlives the call.
     expect(document.body.querySelector('svg.block-svg')).toBeNull();
+  });
+
+  it.each([
+    ['a line longer than the picture may be', `└── ${'x'.repeat(116)}`, 680, 992],
+    ['wide characters', '└── 项目说明文档文件夹', 208, 208],
+  ])('keeps all of a file tree with %s', async (_name, line, width, drawnWidth) => {
+    let svg = '';
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (
+      this: HTMLImageElement,
+    ) {
+      svg = decodeURIComponent(this.src);
+    });
+    const picture = await renderTreePicture(`src/\n${line}`);
+    // Two lines and the padding, scaled with the width.
+    expect(svg).toContain(`viewBox="0 0 ${drawnWidth} 72"`);
+    expect(picture?.width).toBe(width);
+    expect(picture?.height).toBe(Math.round((72 * width) / drawnWidth));
   });
 });

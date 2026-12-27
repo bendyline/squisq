@@ -61,10 +61,11 @@ const PACKED_SIZE_BUDGETS: Record<string, number> = {
   '@bendyline/squisq-formats': 15_600_000,
   // Ships the ESM entries plus the light and full standalone players, and each
   // again as an embeddable string (`standalone-source`, and the Mermaid-bearing
-  // `standalone-source/full`, ~1.4 MB packed on its own) — so anything the
-  // player renders is paid roughly four times over. Packs to ~4.50 MB; leave
+  // `standalone-source/full`, ~1.7 MB packed on its own) — so anything the
+  // player renders is paid roughly four times over. Packs to ~5.27 MB since
+  // Mermaid 12, with its ELK layout engine left out of the full player; leave
   // roughly 15% headroom.
-  '@bendyline/squisq-react': 5_200_000,
+  '@bendyline/squisq-react': 6_050_000,
   // Columnar store + kernel + TanStack-Virtual renderer; tiny by design.
   '@bendyline/squisq-grid-react': 60_000,
   '@bendyline/squisq-calc': 110_000,
@@ -77,7 +78,7 @@ const PACKED_SIZE_BUDGETS: Record<string, number> = {
   // media-edit render engine: mediabunny's audio demuxers for imported
   // formats and its WebM/WAV writers (~60 KB packed; RNNoise stays an
   // external dependency), plus the audio-file encoder's audio-only MP4
-  // writer (loaded lazily, ~287 KB packed in total at release B), plus the
+  // writer (loaded lazily), plus the
   // media-bake engine — a clip's recipe rendered into one ordinary file —
   // which adds mediabunny's video decode sink and encode source to the
   // media-edit worker and to its main-thread fallback (~19 KB packed for
@@ -88,12 +89,12 @@ const PACKED_SIZE_BUDGETS: Record<string, number> = {
   // inline HTML, and the icon catalog for {[icon]} tokens, minified to ~240 KB
   // packed. Packs to ~1.24 MB; leave roughly 15% headroom.
   '@bendyline/squisq-editor-react': 1_420_000,
-  // Includes the light and full (Mermaid-bearing, ~1.42 MB packed on its own)
+  // Includes the light and full (Mermaid-bearing, ~1.67 MB packed on its own)
   // standalone players plus one shared Font Awesome webfont payload so CLI
   // video export remains self-contained without duplicating the fonts into
   // both player variants. Grows with every template the player renders.
-  // Packs to ~2.26 MB; leave roughly 15% headroom.
-  '@bendyline/squisq-cli': 2_600_000,
+  // Packs to ~2.62 MB since Mermaid 12; leave roughly 15% headroom.
+  '@bendyline/squisq-cli': 3_000_000,
 };
 
 function dryRunPack(directory: string, cache: string): PackResult {

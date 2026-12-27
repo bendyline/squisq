@@ -2,44 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { mediaBakeKey, mediaClipRenderKey } from '@bendyline/squisq/mediaEdit';
-import type { Doc, MediaClip, MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
+import type { Doc, MediaClip } from '@bendyline/squisq/schemas';
 import { createMediaEditRenderManager } from '../mediaEdit/mediaEditRenderManager.js';
 import type { MediaEditRenderer } from '../mediaEdit/mediaEditRenderer.js';
+import { memoryProvider } from './memoryMediaProvider.js';
 
 const TAKE = 'audio/take.webm';
-
-function memoryProvider(initial: Record<string, Uint8Array> = {}) {
-  const files = new Map<string, { data: Uint8Array; mimeType: string }>();
-  for (const [name, data] of Object.entries(initial)) files.set(name, { data, mimeType: 'x/y' });
-  const provider: MediaProvider = {
-    resolveUrl: async (path) => `mem:${path}`,
-    listMedia: async (): Promise<MediaEntry[]> =>
-      [...files].map(([name, f]) => ({ name, mimeType: f.mimeType, size: f.data.byteLength })),
-    addMedia: vi.fn(async (name, data, mimeType) => {
-      const bytes =
-        data instanceof Uint8Array
-          ? data
-          : new Uint8Array(data instanceof Blob ? await data.arrayBuffer() : data);
-      files.set(name, { data: bytes, mimeType });
-      return name;
-    }),
-    removeMedia: vi.fn(async (path) => {
-      files.delete(path);
-    }),
-    dispose: () => {},
-  };
-  const fetchImpl = (async (url: string) => {
-    const file = files.get(String(url).replace(/^mem:/, ''));
-    if (!file) return { ok: false, status: 404 } as Response;
-    return {
-      ok: true,
-      status: 200,
-      text: async () => new TextDecoder().decode(file.data),
-      blob: async () => new Blob([file.data.slice()]),
-    } as Response;
-  }) as typeof fetch;
-  return { provider, files, fetchImpl };
-}
 
 function fakeRenderer(options: { bake?: 'ok' | 'fail'; render?: 'ok' | 'fail' } = {}) {
   const render = vi.fn(async () => {
@@ -88,13 +56,14 @@ function setup(
 ) {
   const memory = memoryProvider(files);
   const fake = fakeRenderer(rendererOptions);
+  const clock = { minutes: 0 };
   const manager = createMediaEditRenderManager({
     mediaProvider: memory.provider,
     renderer: fake.renderer,
     fetch: memory.fetchImpl,
-    now: () => new Date('2026-11-12T00:00:00Z'),
+    now: () => new Date(Date.UTC(2026, 10, 12, 0, clock.minutes)),
   });
-  return { manager, ...memory, ...fake };
+  return { manager, clock, ...memory, ...fake };
 }
 
 describe('media-edit render manager — baked clips', () => {
@@ -203,12 +172,28 @@ describe('media-edit render manager — baked clips', () => {
     expect(bake).not.toHaveBeenCalled();
   });
 
+  it('rejects when the manager is disposed, and writes nothing afterwards', async () => {
+    for (const recipe of ['fx="loudness:-16" cuts=2-3', 'cuts=2-3']) {
+      const { manager, render, bake, files } = setup();
+      const never = () => new Promise<never>(() => {});
+      if (recipe.includes('fx=')) render.mockImplementation(never);
+      const baking = manager.bake(clipOf(docWith(recipe)));
+      const outcome = expect(baking).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(files.size).toBe(1));
+      manager.dispose();
+      await outcome;
+      expect(bake).not.toHaveBeenCalled();
+      expect([...files.keys()]).toEqual([TAKE]);
+    }
+  });
+
   it('replaces the baked copy when the recipe changes', async () => {
-    const { manager, files } = setup();
+    const { manager, files, clock } = setup();
     const before = docWith('cuts=2-3');
     manager.sync(before);
     const first = await manager.bake(clipOf(before));
 
+    clock.minutes = 10;
     const after = docWith('cuts="2-3 6-8"');
     manager.sync(after);
     expect(manager.bakedMedia(clipOf(after))).toBeUndefined();
@@ -218,35 +203,58 @@ describe('media-edit render manager — baked clips', () => {
     expect(baked.sort()).toEqual([second, second.replace(/\.m4a$/, '.json')].sort());
   });
 
+  it('keeps every bake a caller asked for, whatever document it last synced', async () => {
+    const { manager, files } = setup();
+    manager.sync(docWith('cuts=9-10'));
+    const first = await manager.bake(clipOf(docWith('cuts=2-3')));
+    const second = await manager.bake(clipOf(docWith('cuts=6-8')));
+    expect(second).not.toBe(first);
+    expect(files.has(first)).toBe(true);
+    expect(files.has(second)).toBe(true);
+  });
+
+  it('keeps the bakes of one export while the user edits and a long one runs', async () => {
+    const { manager, files, bake, clock } = setup();
+    manager.sync(docWith(''));
+    const first = await manager.bake(clipOf(docWith('cuts=2-3')));
+    manager.sync(docWith('gain=-3'));
+    const quick = bake.getMockImplementation()!;
+    bake.mockImplementationOnce(async (request) => {
+      clock.minutes += 30;
+      return quick(request);
+    });
+    const second = await manager.bake(clipOf(docWith('cuts=6-8')));
+    const third = await manager.bake(clipOf(docWith('cuts=9-10')));
+    const doc = docWith('');
+    manager.sync(doc);
+    expect(await manager.collectGarbage(doc)).toEqual([]);
+    for (const path of [first, second, third]) expect(files.has(path)).toBe(true);
+
+    clock.minutes += 10;
+    expect(await manager.collectGarbage(doc)).toHaveLength(6);
+    expect([...files.keys()]).toEqual([TAKE]);
+  });
+
   it('re-bakes when the source file was replaced', async () => {
-    const { manager, bake, files, provider } = setup();
+    const { manager, provider, fetchImpl } = setup();
     const clip = clipOf(docWith('cuts=2-3'));
     const path = await manager.bake(clip);
     // A new take under the same name, then a fresh manager (a reopened document).
     await provider.addMedia(TAKE, new Uint8Array(250), 'audio/webm');
+    const { renderer, bake: rebake } = fakeRenderer();
     const reopened = createMediaEditRenderManager({
       mediaProvider: provider,
-      renderer: fakeRenderer().renderer,
-      fetch: (async (url: string) => {
-        const file = files.get(String(url).replace(/^mem:/, ''));
-        return file
-          ? ({
-              ok: true,
-              status: 200,
-              text: async () => new TextDecoder().decode(file.data),
-              blob: async () => new Blob([file.data.slice()]),
-            } as Response)
-          : ({ ok: false, status: 404 } as Response);
-      }) as typeof fetch,
+      renderer,
+      fetch: fetchImpl,
     });
     await reopened.whenReady(docWith('cuts=2-3'));
     expect(reopened.bakedMedia(clip)).toBeUndefined();
     expect(await reopened.bake(clip)).toBe(path);
-    expect(bake).toHaveBeenCalledTimes(1);
+    expect(rebake).toHaveBeenCalledTimes(1);
   });
 
-  it('garbage-collects baked copies no current recipe asks for, at once', async () => {
-    const { manager, files } = setup();
+  it('garbage-collects baked copies no current recipe asks for', async () => {
+    const { manager, files, clock } = setup();
     const edited = docWith('cuts=2-3');
     manager.sync(edited);
     const path = await manager.bake(clipOf(edited));
@@ -259,6 +267,7 @@ describe('media-edit render manager — baked clips', () => {
     const plain = docWith('');
     manager.sync(plain);
     await manager.whenReady(plain);
+    clock.minutes = 10;
     const removed = await manager.collectGarbage(plain);
     expect(removed.sort()).toEqual([path, path.replace(/\.m4a$/, '.json')].sort());
     expect(manager.bakedMedia(clipOf(edited))).toBeUndefined();

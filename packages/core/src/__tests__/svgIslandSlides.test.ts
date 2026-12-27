@@ -5,36 +5,18 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { markdownToDoc, materializeBlockLayers } from '../doc/index';
-import { buildPreviewDoc } from '../doc/buildPreviewDoc';
-import { parseMarkdown } from '../markdown/index';
 import { validateDocSchema } from '../schemas/validateDoc';
 import { validateCustomTemplateDefinition } from '../schemas/CustomTemplates';
-import type { DocBlock, Layer, SvgLayer, TextLayer } from '../schemas/index';
+import type { Layer, SvgLayer } from '../schemas/index';
 import { DEFAULT_THEME } from '../schemas/themeLibrary';
+import { layerText as text, slideLayers } from './materializeTestUtils';
 
 const WIDE =
   '<svg viewBox="0 0 400 100"><rect width="400" height="100" fill="currentColor"/></svg>';
 const TALL = '<svg viewBox="0 0 100 300"><circle cx="50" cy="150" r="40"/></svg>';
 
-function slideLayers(markdown: string, index = 0): Layer[] {
-  const doc = markdownToDoc(parseMarkdown(markdown), {
-    articleId: 'svg-slides',
-    generateCoverBlock: false,
-  });
-  const slide = buildPreviewDoc(doc).blocks[index] as DocBlock;
-  return materializeBlockLayers(slide, { persistentLayers: false }).layers;
-}
-
 function islands(layers: Layer[]): SvgLayer[] {
   return layers.filter((layer): layer is SvgLayer => layer.type === 'svg');
-}
-
-function text(layers: Layer[]): string {
-  return layers
-    .filter((layer): layer is TextLayer => layer.type === 'text')
-    .map((layer) => `${layer.content.text}\n${layer.content.html ?? ''}`)
-    .join('\n');
 }
 
 function boxAspect(layer: SvgLayer): number {
@@ -112,8 +94,10 @@ describe('svg layers in authored docs', () => {
   it('is not a custom-template layer type', () => {
     const result = validateCustomTemplateDefinition({
       name: 'withSvg',
+      label: 'With SVG',
+      viewport: { width: 1920, height: 1080 },
       layers: [{ id: 's', type: 'svg', position: { x: 0, y: 0 }, content: { source: WIDE } }],
     });
-    expect(result.valid).toBe(false);
+    expect(result.errors.map((error) => error.path)).toEqual(['$.layers[0].type']);
   });
 });

@@ -32,6 +32,8 @@ const harness = vi.hoisted(() => {
     exportJson: '{"context_hashes":[2617823912457726629]}',
   };
 
+  const DEFAULT_CONFIG = { SpellCheck: true, UseTitleCase: null, RepeatedWords: true };
+
   const makeLint = (spec: FakeLintSpec) => ({
     span: () => ({ start: spec.start, end: spec.end }),
     lint_kind: () => spec.kind,
@@ -72,7 +74,7 @@ const harness = vi.hoisted(() => {
       state.clearIgnoredCalls += 1;
     }
     async getLintConfig(): Promise<Record<string, boolean | null>> {
-      return { SpellCheck: true, UseTitleCase: null, RepeatedWords: true };
+      return state.lintConfigCalls[state.lintConfigCalls.length - 1] ?? DEFAULT_CONFIG;
     }
     async setLintConfig(config: Record<string, boolean | null>): Promise<void> {
       state.lintConfigCalls.push(config);
@@ -82,6 +84,10 @@ const harness = vi.hoisted(() => {
     }
     async setDialect(dialect: number): Promise<void> {
       state.setDialectCalls.push(dialect);
+      // The real one is a new engine from here on.
+      state.importWordsCalls = [];
+      state.lintConfigCalls = [];
+      state.importIgnoredCalls = [];
     }
     async dispose(): Promise<void> {
       state.disposeCount += 1;
@@ -207,6 +213,16 @@ describe('lint mapping', () => {
     // Ids are unique within the pass.
     expect(new Set(findings.map((finding) => finding.id)).size).toBe(3);
   });
+
+  it('tells the engine which language the text is in', async () => {
+    const provider = createHarperProofingProvider({ binary: {} });
+    await provider.lint('# Title', { language: 'markdown' });
+    await provider.lint('Title');
+    expect(harness.state.lintCalls).toEqual([
+      { text: '# Title', options: { language: 'markdown' } },
+      { text: 'Title', options: { language: 'plaintext' } },
+    ]);
+  });
 });
 
 describe('stacked-rule ignore', () => {
@@ -270,6 +286,23 @@ describe('dictionary', () => {
   });
 });
 
+describe('another dialect', () => {
+  it('keeps the words, the ignored findings and the rule settings', async () => {
+    const provider = createHarperProofingProvider({
+      initialWords: ['zorblax'],
+      lintConfig: { UseTitleCase: false },
+    });
+    await provider.setup();
+    await provider.setDialect('British');
+    const { state } = harness;
+    expect(state.importWordsCalls).toEqual([['zorblax']]);
+    expect(state.importIgnoredCalls).toEqual([state.exportJson]);
+    expect(state.lintConfigCalls).toEqual([
+      { SpellCheck: true, UseTitleCase: false, RepeatedWords: true },
+    ]);
+  });
+});
+
 describe('ignored-state transfer', () => {
   it('imports, exports, and clears on demand for per-document scoping', async () => {
     const provider = createHarperProofingProvider({ binary: {} });
@@ -282,11 +315,13 @@ describe('ignored-state transfer', () => {
 });
 
 describe('setup', () => {
-  it('applies the configured dialect', async () => {
+  it('applies the configured dialect, and a later change of it', async () => {
     const provider = createHarperProofingProvider({ binary: {}, dialect: 'British' });
     await provider.setup();
     const init = harness.state.constructedWith[0] as { dialect: number };
     expect(init.dialect).toBe(1);
+    await provider.setDialect('Canadian');
+    expect(harness.state.setDialectCalls).toEqual([3]);
   });
 
   it('a failed load is retryable', async () => {

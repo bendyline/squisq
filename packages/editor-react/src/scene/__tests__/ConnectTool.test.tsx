@@ -1,36 +1,17 @@
 import { render } from '@testing-library/react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ShapeLayer } from '@bendyline/squisq/schemas';
 import { ConnectTool } from '../tools/ConnectTool';
 import type { SceneToolContext } from '../tools/SceneTool';
 
 function context(scale = 1): SceneToolContext {
-  const layers: ShapeLayer[] = [
-    {
-      id: 'node-card-a',
-      type: 'shape',
-      position: { x: 100, y: 100, width: 100, height: 80 },
-      content: { shape: 'rect' },
-    },
-    {
-      id: 'node-card-b',
-      type: 'shape',
-      position: { x: 400, y: 100, width: 100, height: 80 },
-      content: { shape: 'rect' },
-    },
+  const hitItems = [
+    { id: 'node-card-a', bounds: { x: 100, y: 100, width: 100, height: 80 } },
+    { id: 'node-card-b', bounds: { x: 400, y: 100, width: 100, height: 80 } },
   ];
-  const hitItems = layers.map((layer, index) => ({
-    id: layer.id,
-    layer,
-    bounds: { x: 100 + index * 300, y: 100, width: 100, height: 80 },
-  }));
   return {
     interaction: {},
-    viewport: { width: 800, height: 600 },
     transform: { tx: 30, ty: 20, scale },
-    layers,
-    edges: [],
     selection: new Set(),
     hitItems,
     screenToViewport: (x, y) => ({ x: (x - 30) / scale, y: (y - 20) / scale }),
@@ -131,6 +112,20 @@ describe('diagram connection gestures', () => {
     expect(ctx.interaction.connect).toBeUndefined();
   });
 
+  it('previews the right-angled line that a diagram draws', () => {
+    const ctx = context();
+    ctx.hitItems = [
+      ctx.hitItems[0],
+      { ...ctx.hitItems[1], bounds: { x: 400, y: 200, width: 100, height: 80 } },
+    ];
+    ConnectTool.onPointerDown!(pointer(ctx, 200, 140), ctx);
+    ConnectTool.onPointerMove!(pointer(ctx, 400, 240), ctx);
+    const { container } = render(<svg>{ConnectTool.renderOverlay!(ctx)}</svg>);
+    expect(container.querySelector('path')?.getAttribute('d')).toBe(
+      'M 200 180 L 300 180 L 300 200 L 400 200',
+    );
+  });
+
   it('Escape cancels the gesture before mouse release', () => {
     const ctx = context();
     ConnectTool.onPointerDown!(pointer(ctx, 200, 140), ctx);
@@ -145,17 +140,10 @@ describe('diagram connection gestures', () => {
 
   it('prefers a nearby child port to its enclosing container', () => {
     const ctx = context();
-    const layer: ShapeLayer = {
-      id: 'node-card-container',
-      type: 'shape',
-      position: { x: 50, y: 50, width: 500, height: 250 },
-      content: { shape: 'rect' },
-    };
-    const hitItems = [
-      { id: layer.id, layer, bounds: { x: 50, y: 50, width: 500, height: 250 } },
+    ctx.hitItems = [
+      { id: 'node-card-container', bounds: { x: 50, y: 50, width: 500, height: 250 } },
       ...ctx.hitItems,
     ];
-    ctx.hitItems = hitItems;
     ctx.hit = () => 'node-card-container';
     ConnectTool.onPointerDown!(pointer(ctx, 205, 140), ctx);
     ConnectTool.onPointerUp!(pointer(ctx, 395, 140), ctx);

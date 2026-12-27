@@ -36,18 +36,66 @@ describe('validateMarkdownSource — templates', () => {
   });
 });
 
+describe('validateMarkdownSource — tags wherever they are written', () => {
+  it('accepts {[callout]}, a template that is also a shape name, and lints its inputs', () => {
+    expect(codes('## Watch the tide {[callout]}\n\nIt turns at noon.\n')).toEqual([]);
+    expect(codes('## Watch the tide {[callout colorSchem=blue]}\n\nNoon.\n')).toEqual([
+      'unknown-input',
+    ]);
+  });
+
+  it.each([
+    ['on its own line', (tag: string) => `# H\n\nWords.\n\n${tag}\n\nMore.\n`],
+    ['at the end of a body', (tag: string) => `# H\n\nWords ${tag}\n`],
+  ])('lints the inputs and settings of a tag %s', (_where, source) => {
+    expect(codes(source('{[quote qoute="x"]}'))).toEqual(['unknown-input']);
+    expect(codes(source('{[map center="abc"]}'))).toContain('invalid-input-value');
+    expect(codes(source('{[quote duration=abc]}'))).toEqual(['invalid-attribute']);
+    expect(codes(source('{[quote duration=8]}'))).toEqual([]);
+  });
+
+  it('flags a malformed setting in a heading tag', () => {
+    for (const tag of ['{[quote duration=abc]}', '{[quote startTime=99:99]}', '{[duration=abc]}']) {
+      expect(codes(`## X ${tag}\n\nWords.\n`), tag).toEqual(['invalid-attribute']);
+    }
+  });
+});
+
+describe('validateMarkdownSource — words a tag ignores', () => {
+  it('reports each word without an `=`, on a heading or on its own line', () => {
+    const { diagnostics } = validateMarkdownSource(
+      '## Img {[imageWithCaption imageSrc=a.jpg isTitle]}\n\nBody.\n\n{[audio intro.mp3 src=a.mp3]}\n',
+    );
+    expect(diagnostics.map((d) => [d.severity, d.code, d.line])).toEqual([
+      ['warning', 'ignored-word', 1],
+      ['warning', 'ignored-word', 5],
+    ]);
+    expect(diagnostics[0].message).toContain('write isTitle=true');
+    expect(diagnostics[1].message).not.toContain('=true');
+  });
+
+  it('says nothing about a tag with only settings', () => {
+    expect(codes('## Img {[imageWithCaption imageSrc=a.jpg isTitle=true]}')).toEqual([]);
+  });
+});
+
 describe('validateMarkdownSource — unparsed annotations', () => {
-  it('flags {[…]} text in body content (annotations are heading-only)', () => {
+  it('flags {[…]} text nested in a list', () => {
     const result = validateMarkdownSource('## X\n\n- {[imageWithCaption src=photo.jpg]}\n');
     const d = result.diagnostics.find((x) => x.code === 'unparsed-annotation');
     expect(d).toBeDefined();
     expect(d!.message).toContain('headings');
+    expect(d!.message).toContain('standalone paragraphs');
     expect(d!.line).toBe(3);
   });
 
   it('flags non-trailing {[…]} text left in a heading', () => {
     const result = validateMarkdownSource('## The {[chart]} section\n');
     expect(result.diagnostics.map((d) => d.code)).toContain('unparsed-annotation');
+  });
+
+  it('does not flag inline code, in a heading or in the body', () => {
+    expect(codes('## Using `{[cards]}` blocks\n\nBody `{[cards]}` here.\n')).toEqual([]);
   });
 
   it('does not flag resolved inline icons or code blocks', () => {
@@ -139,7 +187,8 @@ describe('validateMarkdownSource — assets', () => {
 
   it('passes when the asset exists, and skips absolute/external URLs', () => {
     const md =
-      '## X\n\n![a](images/hero.jpg)\n\n![b](https://example.com/x.jpg)\n\n![c](data:image/png;base64,AA==)\n';
+      '## X\n\n![a](images/hero.jpg)\n\n![b](https://example.com/x.jpg)\n\n![c](data:image/png;base64,AA==)\n' +
+      '\n![d](//cdn.example/x.png)\n\n![e](/\\cdn.example/x.png)\n';
     expect(codes(md, { assets: new Set(['images/hero.jpg']) })).toEqual([]);
   });
 
@@ -148,6 +197,27 @@ describe('validateMarkdownSource — assets', () => {
       assets: new Set<string>(),
     });
     expect(result.diagnostics.map((d) => d.code)).toContain('missing-asset');
+  });
+
+  it('finds a file by its encoded name, or with a query or fragment', () => {
+    const md = '## X\n\n![a](my%20image.png)\n\n![b](./photo.png?v=2)\n\n![c](100%.png#x)\n';
+    const assets = new Set(['my image.png', 'photo.png', '100%.png']);
+    expect(codes(md, { assets })).toEqual([]);
+    expect(codes(md, { assets: (path) => assets.has(path) })).toEqual([]);
+  });
+
+  it.each([
+    ['## Clip\n\nWords.\n\n<video src="gone.mp4" poster="gone.jpg"></video>\n', 5, 2],
+    ['## Clip {[videoWithCaption]}\n\n<video src="gone.mp4"></video>\n', 3, 1],
+    ['## Clip\n\nWords.\n\n<audio src="gone.mp3"></audio>\n', 5, 1],
+    ['## Clip\n\nWords.\n\n{[audio src=gone.mp3]}\n', 5, 1],
+    ['## Clip\n\nWords.\n\n{[video src=gone.mp4 anchor=document]}\n', 5, 1],
+    ['## Clip {[videoWithCaption videoSrc=clip.mp4 posterSrc=gone.jpg]}\n', 1, 1],
+  ])('reports a clip, recording or poster that is missing: %j', (md, line, count) => {
+    const { diagnostics } = validateMarkdownSource(md, { assets: new Set(['clip.mp4']) });
+    expect(diagnostics.map((d) => [d.code, d.line])).toEqual(
+      Array.from({ length: count }, () => ['missing-asset', line]),
+    );
   });
 
   it('skips asset checks entirely when no asset set is provided', () => {
@@ -217,6 +287,29 @@ describe('validateMarkdownSource — template inputs', () => {
     expect(codesFor).not.toContain('missing-input');
   });
 
+  it('flags chart columns that the table does not have', () => {
+    const table =
+      '\n\n| Region | Q1 | Q2 |\n| --- | --- | --- |\n| North | 4 | 5 |\n| South | 6 | 7 |\n';
+    const { diagnostics } = validateMarkdownSource(
+      `## A {[columnChart labelColumn=Regoin valueColumns="q1,2,Q9"]}${table}`,
+    );
+    expect(diagnostics.map((d) => [d.code, d.severity, d.line])).toEqual([
+      ['data-view-unknown-column', 'warning', 1],
+      ['data-view-unknown-column', 'warning', 1],
+    ]);
+    expect(diagnostics[0].message).toContain('labelColumn names "Regoin"');
+    expect(diagnostics[0].message).toContain('Did you mean "Region"?');
+    expect(diagnostics[1].message).toContain('valueColumns names "Q9"');
+  });
+
+  it('checks chart columns of a table taken from another section', () => {
+    const table = '## Data\n\n| Region | Sales |\n| --- | --- |\n| North | 4 |\n| North | 5 |\n\n';
+    const chart = (params: string) => codes(`${table}## A {[barChart data=#data ${params}]}\n`);
+    expect(chart('valueColumns=Sales')).toEqual([]);
+    expect(chart('valueColumns=Costs')).toEqual(['data-view-unknown-column']);
+    expect(chart('groupBy=Region aggregate=count valueColumns=Sales')).toEqual([]);
+  });
+
   it('does not lint templates without descriptors', () => {
     // factCard derives inputs from heading/body and has no override descriptors.
     expect(codes('## Fact {[factCard whatever=5]}')).toEqual([]);
@@ -228,7 +321,7 @@ describe('validateMarkdownSource — template inputs', () => {
   });
 });
 
-describe('validateMarkdownSource — standalone annotations (S2)', () => {
+describe('validateMarkdownSource — standalone annotations', () => {
   it('does not flag a valid standalone template annotation as unparsed', () => {
     const result = validateMarkdownSource('# H\n\n{[quote]}\n\nquoted\n');
     expect(result.diagnostics.find((d) => d.code === 'unparsed-annotation')).toBeUndefined();
@@ -243,16 +336,9 @@ describe('validateMarkdownSource — standalone annotations (S2)', () => {
     // Not double-reported as an unparsed annotation.
     expect(result.diagnostics.find((x) => x.code === 'unparsed-annotation')).toBeUndefined();
   });
-
-  it('still flags {[…]} nested inside a list (not a standalone block)', () => {
-    const result = validateMarkdownSource('## X\n\n- {[imageWithCaption src=x.jpg]}\n');
-    const d = result.diagnostics.find((x) => x.code === 'unparsed-annotation');
-    expect(d).toBeDefined();
-    expect(d!.message).toContain('standalone paragraphs');
-  });
 });
 
-describe('validateMarkdownSource — possible-data-fence (S3)', () => {
+describe('validateMarkdownSource — possible-data-fence', () => {
   const info = (md: string) =>
     validateMarkdownSource(md).diagnostics.filter((d) => d.code === 'possible-data-fence');
 

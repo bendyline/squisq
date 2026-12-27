@@ -87,18 +87,23 @@ export function SvgIslandWidget({ editor, blockId, host }: SvgIslandWidgetProps)
       id: 'svg-source',
       label: 'Source',
       icon: <Icon icon="fa-solid fa-code" />,
-      title: showSource ? 'Hide SVG source' : 'Edit SVG source',
-      active: showSource,
+      title: showSource && !maximized ? 'Hide SVG source' : 'Edit SVG source',
+      active: showSource && !maximized,
       disabled: !result.ok,
-      onClick: () => toggleSvgIslandSource(editor, blockId),
+      onClick: () => {
+        // The source opens in the page, behind the larger view.
+        setMaximized(false);
+        if (!maximized || !sourceVisible) toggleSvgIslandSource(editor, blockId);
+      },
     },
     {
       id: 'svg-expand',
       label: 'Expand',
-      icon: <Icon icon="fa-solid fa-expand" />,
-      title: 'Show larger',
+      icon: <Icon icon={`fa-solid ${maximized ? 'fa-compress' : 'fa-expand'}`} />,
+      title: maximized ? 'Show in the page' : 'Show larger',
+      active: maximized,
       disabled: !result.ok,
-      onClick: () => setMaximized(true),
+      onClick: () => setMaximized(!maximized),
     },
   ];
   const toolbar = <SceneBlockToolbar actions={actions} />;

@@ -15,7 +15,7 @@
 
 import type { ContentContainer } from '../storage/ContentContainer.js';
 import type { ImageEditCanvas, ImageEditDoc, ImageEditLayer } from '../schemas/ImageEditDoc.js';
-import type { MarkerStyle, Position } from '../schemas/Doc.js';
+import type { BorderStyle, LinearGradient, MarkerStyle, Position } from '../schemas/Doc.js';
 import { markerPath, shapePath } from '../doc/utils/shapeGeometry.js';
 import { bytesToBase64 } from '../base64.js';
 
@@ -30,6 +30,11 @@ export interface ImageEditExportOptions {
   quality?: number;
   /** Resolution scale factor. Defaults to `1` (canvas pixels = output pixels). */
   scale?: number;
+  /**
+   * Return a PNG when the browser cannot write `format` (Safari has no WebP
+   * encoder), instead of rejecting. The blob's `type` says which one it is.
+   */
+  pngFallback?: boolean;
 }
 
 const FORMAT_MIME: Record<ImageEditExportFormat, string> = {
@@ -73,7 +78,12 @@ export async function exportImageEditDoc(
   }
 
   ctx.drawImage(img as CanvasImageSource, 0, 0, outW, outH);
-  return canvasToBlob(canvas, mime, quality);
+  const blob = await canvasToBlob(canvas, mime, quality);
+  // A browser without an encoder for the format answers with a PNG.
+  if (blob.type && blob.type !== mime && !options.pngFallback) {
+    throw new Error(`exportImageEditDoc: this browser cannot write ${mime}`);
+  }
+  return blob;
 }
 
 // ============================================
@@ -118,8 +128,14 @@ async function renderLayerToSvg(
 ): Promise<string> {
   const opacity = layer.opacity ?? 1;
   const opacityAttr = opacity < 1 ? ` opacity="${opacity}"` : '';
+  const blend = layer.blendMode;
+  // CSS has its own name for Canvas2D's `lighter`.
+  const blendAttr =
+    blend && blend !== 'source-over'
+      ? ` style="mix-blend-mode:${escapeAttr(blend === 'lighter' ? 'plus-lighter' : blend)}"`
+      : '';
   const inner = await renderLayerInner(layer, canvas, container);
-  return `<g data-layer-id="${escapeAttr(layer.id)}"${opacityAttr}>${inner}</g>`;
+  return `<g data-layer-id="${escapeAttr(layer.id)}"${opacityAttr}${blendAttr}>${inner}</g>`;
 }
 
 async function renderLayerInner(
@@ -142,7 +158,7 @@ async function renderLayerInner(
     const c = layer.content;
     const fill = c.fill ?? 'none';
     const stroke = c.stroke ? ` stroke="${escapeAttr(c.stroke)}"` : '';
-    const strokeWidth = c.strokeWidth ? ` stroke-width="${c.strokeWidth}"` : '';
+    const strokeWidth = c.strokeWidth === undefined ? '' : ` stroke-width="${c.strokeWidth}"`;
     if (c.shape === 'rect') {
       const rx = c.borderRadius ? ` rx="${c.borderRadius}" ry="${c.borderRadius}"` : '';
       return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${escapeAttr(fill)}"${stroke}${strokeWidth}${rx}/>`;
@@ -152,7 +168,7 @@ async function renderLayerInner(
       return `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${r}" fill="${escapeAttr(fill)}"${stroke}${strokeWidth}/>`;
     }
     // line
-    return `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}"${stroke}${strokeWidth}/>`;
+    return `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y + h}" stroke="${escapeAttr(c.stroke ?? '#000')}" stroke-width="${c.strokeWidth ?? 1}"/>`;
   }
 
   if (layer.type === 'path') {
@@ -167,7 +183,9 @@ async function renderLayerInner(
   const lines = (c.text ?? '').split('\n');
   const tspans = lines
     .map(
-      (line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : lineHeightPx}">${escapeText(line)}</tspan>`,
+      (line, i) =>
+        // `dy` moves characters, so an empty line needs one to take up its height.
+        `<tspan x="${x}" dy="${i === 0 ? 0 : lineHeightPx}">${escapeText(line) || '\u00a0'}</tspan>`,
     )
     .join('');
   const fontFamily = style.fontFamily ?? 'sans-serif';
@@ -187,8 +205,8 @@ async function renderLayerInner(
  * Serialize a `path` layer to SVG. Mirrors the runtime
  * `react/src/layers/PathLayer.tsx`: when `shapeKind` is set, `d` is
  * re-derived from the position box via `shapePath` (so named shapes scale);
- * otherwise the stored absolute `d` is used. Start/end markers are emitted
- * as `<marker>` defs scoped to the layer id, matching `markerPath` geometry.
+ * otherwise the stored absolute `d` is used. The gradient and the start/end
+ * markers (`markerPath` geometry) are emitted as defs scoped to the layer id.
  */
 function renderPathToSvg(
   layer: ImageEditLayer & { type: 'path' },
@@ -201,8 +219,13 @@ function renderPathToSvg(
   const d = c.shapeKind ? (shapePath(c.shapeKind, x, y, w, h) ?? c.d) : c.d;
   const stroke = c.stroke ?? '#1e293b';
   const strokeWidth = c.strokeWidth ?? 2;
-  const fill = c.fill ?? 'none';
-  const dash = c.dasharray ? ` stroke-dasharray="${escapeAttr(c.dasharray)}"` : '';
+  const dasharray = c.borderStyle ? borderDashArray(c.borderStyle, strokeWidth) : c.dasharray;
+  const dash = dasharray ? ` stroke-dasharray="${escapeAttr(dasharray)}"` : '';
+  const fillOpacity = c.fillOpacity === undefined ? '' : ` fill-opacity="${c.fillOpacity}"`;
+  // `url(#…)` cannot hold every character an `id` can.
+  const defsId = layer.id.replace(/[^A-Za-z0-9_-]/g, (ch) => `_${ch.charCodeAt(0).toString(16)}_`);
+  const gradientId = `gradient-${defsId}`;
+  const fill = c.gradient ? `url(#${gradientId})` : (c.fill ?? 'none');
 
   // Keep old serialized documents readable without retaining `arrow` in the public type.
   const legacyArrow = (c as typeof c & { arrow?: 'none' | 'end' | 'start' | 'both' }).arrow;
@@ -210,21 +233,38 @@ function renderPathToSvg(
   const endStyle = effectiveExportMarker(c.endMarker, legacyArrow, 'end');
   const start = markerPath(startStyle, 'start');
   const end = markerPath(endStyle, 'end');
-  const startId = `marker-start-${layer.id}`;
-  const endId = `marker-end-${layer.id}`;
+  const startId = `marker-start-${defsId}`;
+  const endId = `marker-end-${defsId}`;
   const defs =
-    start || end
-      ? `<defs>${start ? markerDefSvg(startId, 'start', start, stroke) : ''}${
-          end ? markerDefSvg(endId, 'end', end, stroke) : ''
-        }</defs>`
-      : '';
+    (c.gradient ? gradientDefSvg(gradientId, c.gradient) : '') +
+    (start ? markerDefSvg(startId, 'start', start, stroke) : '') +
+    (end ? markerDefSvg(endId, 'end', end, stroke) : '');
   const markerStart = start ? ` marker-start="url(#${startId})"` : '';
   const markerEnd = end ? ` marker-end="url(#${endId})"` : '';
 
   return (
-    defs +
-    `<path d="${escapeAttr(d)}" fill="${escapeAttr(fill)}"` +
+    (defs && `<defs>${defs}</defs>`) +
+    `<path d="${escapeAttr(d)}" fill="${escapeAttr(fill)}"${fillOpacity}` +
     ` stroke="${escapeAttr(stroke)}" stroke-width="${strokeWidth}"${dash}${markerStart}${markerEnd}/>`
+  );
+}
+
+/** The dash pattern of react's `borderDashArray`. */
+function borderDashArray(style: BorderStyle, strokeWidth: number): string | undefined {
+  if (style === 'solid') return undefined;
+  const w = Math.max(1, strokeWidth);
+  return style === 'dotted' ? `${w} ${w * 2}` : `${w * 3} ${w * 2}`;
+}
+
+/** The gradient line of react's `resolveFill`: 0° runs down, 90° left to right. */
+function gradientDefSvg(id: string, { from, to, angle = 0 }: LinearGradient): string {
+  const a = (angle * Math.PI) / 180;
+  const dx = Math.sin(a) / 2;
+  const dy = Math.cos(a) / 2;
+  return (
+    `<linearGradient id="${id}" x1="${0.5 - dx}" y1="${0.5 - dy}" x2="${0.5 + dx}" y2="${0.5 + dy}">` +
+    `<stop offset="0%" stop-color="${escapeAttr(from)}"/>` +
+    `<stop offset="100%" stop-color="${escapeAttr(to)}"/></linearGradient>`
   );
 }
 
@@ -256,8 +296,8 @@ function markerDefSvg(
 
 function preserveAspectRatioFor(fit?: 'cover' | 'contain' | 'fill'): string {
   if (fit === 'cover') return 'xMidYMid slice';
-  if (fit === 'fill') return 'none';
-  return 'xMidYMid meet'; // contain (default)
+  if (fit === 'contain') return 'xMidYMid meet';
+  return 'none'; // fill, the editor canvas's default
 }
 
 function resolveBox(
@@ -305,8 +345,11 @@ function anchorOffset(
 // ============================================
 
 async function loadAssetAsDataUrl(container: ContentContainer, src: string): Promise<string> {
-  // Already a data: or absolute URL — pass through.
-  if (/^(data:|https?:|blob:)/.test(src)) return src;
+  if (/^data:/i.test(src)) return src;
+  // A browser loads nothing from outside into an SVG it draws as a picture.
+  if (/^(?:https?|blob):/i.test(src)) {
+    throw new Error(`exportImageEditDoc: "${src}" is not a file beside the image`);
+  }
   const data = await container.readFile(src);
   if (!data) throw new Error(`exportImageEditDoc: missing asset "${src}"`);
   const list = await container.listFiles(src);
@@ -371,19 +414,12 @@ function createRasterCanvas(width: number, height: number): RasterCanvas {
 }
 
 async function canvasToBlob(canvas: RasterCanvas, mime: string, quality: number): Promise<Blob> {
-  if ('convertToBlob' in canvas) {
-    return canvas.convertToBlob({ type: mime, quality });
-  }
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('exportImageEditDoc: canvas.toBlob returned null'));
-      },
-      mime,
-      quality,
-    );
-  });
+  const blob =
+    'convertToBlob' in canvas
+      ? await canvas.convertToBlob({ type: mime, quality })
+      : await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality));
+  if (!blob) throw new Error('exportImageEditDoc: canvas.toBlob returned null');
+  return blob;
 }
 
 // ============================================

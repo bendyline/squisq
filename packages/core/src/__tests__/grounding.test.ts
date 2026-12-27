@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   distinctiveStems,
+  groundingSentences,
   isGroundedParaphrase,
   isVerbatimQuote,
   numbersIn,
@@ -37,6 +38,11 @@ describe('grounding', () => {
     expect(ungroundedNumber('10 peaks', 'Ten peaks rise above the clouds.')).toBeUndefined();
   });
 
+  it('compares a negative number by the digits a text shows', () => {
+    expect(ungroundedNumber(-5, 'It fell to -5 degrees')).toBeUndefined();
+    expect(ungroundedNumber(-6, 'It fell to -5 degrees')).toBe('6');
+  });
+
   it('reads numbers a source spells out', () => {
     expect(
       spelledNumbers(
@@ -50,6 +56,15 @@ describe('grounding', () => {
     expect(isVerbatimQuote('The town was founded in 1875 by settlers', source)).toBe(true);
     expect(isVerbatimQuote('Settlers from the coast built the town', source)).toBe(false);
     expect(isVerbatimQuote('', source)).toBe(false);
+  });
+
+  it('keeps a decimal inside its sentence', () => {
+    const ridge = 'The ridge rises a full 3.5 miles above the floor. It is steep.';
+    expect(groundingSentences(ridge)).toEqual([
+      'The ridge rises a full 3.5 miles above the floor.',
+      'It is steep.',
+    ]);
+    expect(isVerbatimQuote('The ridge rises 3.5 miles above the floor', ridge)).toBe(true);
   });
 
   it('holds a paraphrase to the source’s numbers and most of its distinctive words', () => {
@@ -91,6 +106,17 @@ describe('grounding', () => {
     expect(statedRanges('1,500–2,500 feet').map(({ low, high }) => [low, high])).toEqual([
       ['1500', '2500'],
     ]);
+  });
+
+  it.each([
+    ['7%', 'Growth ran from 3% to 7% a year.', '3% to 7'],
+    ['7%', 'Growth was between 3% and 7%.', 'between 3% and 7'],
+    ['$7 million', 'It cost $3 to $7 million.', '$3 to $7'],
+    ['$7 million', 'It cost $3 million to $7 million.', '$3 million to $7'],
+    ['7 miles', 'The lake is 3 miles to 7 miles deep.', '3 miles to 7'],
+    ['40', 'It grew from 3 villages to 40 towns.', undefined],
+  ])('reads %s in "%s" as %s', (value, text, range) => {
+    expect(rangeEndOnly(value, text)?.text).toBe(range);
   });
 
   it('flags a value the source gives only as one end of a range', () => {

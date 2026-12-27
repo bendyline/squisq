@@ -10,8 +10,6 @@
  * with `mark`. Two equal options have no direction.
  *
  * For two titled LISTS, `compare` (`groupBlocks.ts`) is the template.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -24,6 +22,7 @@ import {
 } from '../utils/themeUtils.js';
 import { alertAccent } from '../../schemas/alertStyle.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
+import { parsePercent } from '../../schemas/LayoutStrategy.js';
 import { fitProse } from './captionUtils.js';
 import { box, frame, textLayer } from './conceptBlocks.js';
 import { labelPair } from './conceptItems.js';
@@ -67,6 +66,27 @@ function columnColors(
   return { accent: before ? withAlpha(theme.colors.text, 0.4) : accent, text: theme.colors.text };
 }
 
+/** The shortest and narrowest panels a theme's own places may leave, in percent of the frame. */
+const MIN_PANEL_PCT = 15;
+
+/**
+ * Where the theme puts the middles of the two panels along the axis they
+ * share, in px, and the extent that leaves each: neither passes `start` or
+ * `end`, nor comes nearer to the other than `gap`. Undefined when the theme
+ * names no place (`layoutOverrides`), or places that leave no room.
+ */
+function placedPanels(
+  places: readonly [string | undefined, string | undefined],
+  usual: readonly [number, number],
+  { size, start, end, gap }: { size: number; start: number; end: number; gap: number },
+): { middles: [number, number]; extent: number } | undefined {
+  const asked = places.map(parsePercent);
+  if (asked.every((place) => place === undefined)) return undefined;
+  const [a, b] = asked.map((place, i) => (place === undefined ? usual[i]! : (place / 100) * size));
+  const extent = Math.min(2 * (a! - start), 2 * (end - b!), b! - a! - gap);
+  return extent >= (MIN_PANEL_PCT / 100) * size ? { middles: [a!, b!], extent } : undefined;
+}
+
 export function twoColumn(input: TwoColumnInput, context: TemplateContext): Layer[] {
   const { left, right, header } = input;
 
@@ -82,14 +102,28 @@ export function twoColumn(input: TwoColumnInput, context: TemplateContext): Laye
   const W = area.right - area.left;
   const H = area.bottom - area.top;
   const mark = markBetween(input);
-  const stacked = area.portrait;
+  const placed = theme.renderStyle.layoutOverrides;
+  const stacked = placed?.stackColumns ?? area.portrait;
   const markSize = themedFontSize(56, context, true);
   const gap =
     mark === 'none'
       ? Math.round(viewport.width * 0.025)
       : Math.round(markSize * (stacked ? 1.3 : 1.7));
-  const panelW = stacked ? W : (W - gap) / 2;
-  const roomH = stacked ? (H - gap) / 2 : H;
+  const usualW = stacked ? W : (W - gap) / 2;
+  const usualH = stacked ? (H - gap) / 2 : H;
+  const panels = stacked
+    ? placedPanels(
+        [placed?.columnTopY, placed?.columnBottomY],
+        [area.top + usualH / 2, area.bottom - usualH / 2],
+        { size: viewport.height, start: area.top, end: area.bottom, gap },
+      )
+    : placedPanels(
+        [placed?.columnLeftX, placed?.columnRightX],
+        [area.left + usualW / 2, area.right - usualW / 2],
+        { size: viewport.width, start: area.left, end: area.right, gap },
+      );
+  const panelW = stacked ? W : (panels?.extent ?? usualW);
+  const roomH = stacked ? (panels?.extent ?? usualH) : H;
   const pad = Math.round(Math.min(64, Math.max(26, panelW * 0.08)));
   const inner = panelW - pad * 2;
   const ruleH = Math.max(4, Math.round(viewport.height * 0.007));
@@ -145,10 +179,17 @@ export function twoColumn(input: TwoColumnInput, context: TemplateContext): Laye
   const panelH = Math.min(roomH, Math.max(contentH, roomH * (stacked ? 0.72 : 0.6)));
   const blockH = stacked ? panelH * 2 + gap : panelH;
   const top = area.top + Math.max(0, (H - blockH) * 0.3);
+  const places = [0, 1].map((index) => ({
+    x: stacked
+      ? area.left
+      : panels
+        ? panels.middles[index]! - panelW / 2
+        : area.left + index * (panelW + gap),
+    y: !stacked ? top : panels ? panels.middles[index]! - panelH / 2 : top + index * (panelH + gap),
+  }));
 
   sides.forEach((side, index) => {
-    const x = stacked ? area.left : area.left + index * (panelW + gap);
-    const y = stacked ? top + index * (panelH + gap) : top;
+    const { x, y } = places[index]!;
     const delay = index * 0.4;
     // The words sit a little above the panel's middle, both sides on one line.
     const textTop = y + pad + ruleH * 4 + Math.max(0, (panelH - contentH) * 0.35);
@@ -234,8 +275,9 @@ export function twoColumn(input: TwoColumnInput, context: TemplateContext): Laye
         },
       },
       position: {
-        x: stacked ? area.left + W / 2 : area.left + panelW + gap / 2,
-        y: stacked ? top + panelH + gap / 2 : top + panelH / 2,
+        // Midway between the panels.
+        x: (places[0]!.x + places[1]!.x + panelW) / 2,
+        y: (places[0]!.y + places[1]!.y + panelH) / 2,
         anchor: 'center',
       },
       animation: { type: 'fadeIn', duration: 0.6, delay: 0.4 },

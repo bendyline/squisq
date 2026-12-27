@@ -21,7 +21,7 @@ export interface RunningHeaderFooterProps {
 }
 
 export function RunningHeaderFooter({ kind, content, values }: RunningHeaderFooterProps) {
-  const { theme, htmlPolicy, linkSchemes } = usePageView();
+  const { markdownBasePath, theme, htmlPolicy, linkSchemes } = usePageView();
   const Element = kind === 'header' ? 'header' : 'footer';
   return (
     <Element
@@ -43,6 +43,7 @@ export function RunningHeaderFooter({ kind, content, values }: RunningHeaderFoot
                       children: fillHeaderFooterPlaceholders(row[align]!, values),
                     },
                   ]}
+                  basePath={markdownBasePath}
                   theme={theme}
                   htmlPolicy={htmlPolicy}
                   linkSchemes={linkSchemes}

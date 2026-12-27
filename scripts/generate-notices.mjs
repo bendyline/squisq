@@ -23,47 +23,20 @@ const workspaceByName = new Map(
   [...manifests.entries()].map(([dir, manifest]) => [manifest.name, { dir, manifest }]),
 );
 
+/** Only packages whose manifest does not already lead to this address. */
 const repositoryOverrides = {
-  '@monaco-editor/loader': 'https://github.com/suren-atoyan/monaco-loader',
-  '@monaco-editor/react': 'https://github.com/suren-atoyan/monaco-react',
-  '@pdf-lib/upng': 'https://github.com/Hopding/upng',
-  '@xmldom/xmldom': 'https://github.com/xmldom/xmldom',
-  '@ffmpeg/core': 'https://github.com/ffmpegwasm/ffmpeg.wasm',
-  '@ffmpeg/ffmpeg': 'https://github.com/ffmpegwasm/ffmpeg.wasm',
-  '@ffmpeg/util': 'https://github.com/ffmpegwasm/ffmpeg.wasm',
-  '@fortawesome/fontawesome-free': 'https://github.com/FortAwesome/Font-Awesome',
-  commander: 'https://github.com/tj/commander.js',
   'genson-js': 'https://github.com/aspecto-io/genson-js',
   'hast-util-from-html': 'https://github.com/syntax-tree/hast-util-from-html',
   html2canvas: 'https://github.com/niklasvh/html2canvas',
-  jszip: 'https://github.com/Stuk/jszip',
-  localforage: 'https://github.com/localForage/localForage',
-  mediabunny: 'https://github.com/Vanilagy/mediabunny',
-  mermaid: 'https://github.com/mermaid-js/mermaid',
-  'monaco-editor': 'https://github.com/microsoft/monaco-editor',
-  'mp4-muxer': 'https://github.com/Vanilagy/mp4-muxer',
-  ngeohash: 'https://github.com/sunng87/node-geohash',
+  'mdast-util-math': 'https://github.com/syntax-tree/mdast-util-math',
   'pdf-lib': 'https://pdf-lib.js.org',
   'pdfjs-dist': 'https://mozilla.github.io/pdf.js',
-  'playwright-core': 'https://github.com/microsoft/playwright',
   preact: 'https://github.com/preactjs/preact',
-  react: 'https://github.com/facebook/react',
-  'react-dom': 'https://github.com/facebook/react',
   'remark-directive': 'https://github.com/remarkjs/remark-directive',
   'remark-frontmatter': 'https://github.com/remarkjs/remark-frontmatter',
   'remark-gfm': 'https://github.com/remarkjs/remark-gfm',
-  'remark-math': 'https://github.com/remarkjs/remark-math',
-  'remark-parse': 'https://github.com/remarkjs/remark/tree/main/packages/remark-parse',
-  'remark-stringify': 'https://github.com/remarkjs/remark/tree/main/packages/remark-stringify',
-  'state-local': 'https://github.com/suren-atoyan/state-local',
   'type-fest': 'https://github.com/sindresorhus/type-fest',
   unified: 'https://unifiedjs.com',
-};
-
-const licenseOverrides = {
-  '@fortawesome/fontawesome-free': 'CC-BY-4.0 AND OFL-1.1 AND MIT',
-  jszip: 'MIT OR GPL-3.0-or-later',
-  'type-fest': 'MIT OR CC0-1.0',
 };
 
 const footers = {
@@ -212,7 +185,7 @@ function dependencyMetadata(name) {
 
 function dependencyRow(name, version, role) {
   const metadata = dependencyMetadata(name);
-  const license = licenseOverrides[name] ?? String(metadata.license ?? 'SEE PACKAGE');
+  const license = String(metadata.license ?? 'SEE PACKAGE');
   const repository = repositoryOverrides[name] ?? normalizeRepository(metadata);
   return {
     package: role ? `${name} _(${role})_` : name,

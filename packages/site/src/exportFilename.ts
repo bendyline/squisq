@@ -1,5 +1,5 @@
 /**
- * Filename helpers for export downloads.
+ * Filename and save helpers for export downloads.
  *
  * Derives a stable, filesystem-safe filename from the document's title
  * (frontmatter `title` → first H1/H2 → fallback `document`), suffixed
@@ -19,22 +19,25 @@ import { inferDocumentTitle, parseMarkdown } from '@bendyline/squisq/markdown';
  */
 export function slugifyTitle(raw: string): string {
   const slug = raw
-    // Decompose accented characters, then strip the combining marks —
+    // Decompose accented Latin letters, then strip the combining marks —
     // turns "Café résumé" into "cafe-resume" instead of "café-résumé"
-    // (some download paths transcode poorly).
+    // (some download paths transcode poorly). Marks in other scripts are part
+    // of their letters and stay.
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    // Drop characters that filesystems reject or that confuse path
-    // tooling (control chars + Windows-reserved set).
-    // eslint-disable-next-line no-control-regex
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
+    .normalize('NFC')
     .replace(/[\s_]+/g, '-')
-    .replace(/[^\w\-.]/g, '')
+    // Keep letters, digits, hyphens and dots: no control characters, no
+    // punctuation a file system reserves.
+    .replace(/[^\p{L}\p{M}\p{N}\-.]/gu, '')
     .replace(/-+/g, '-')
-    .replace(/^[-.]+|[-.]+$/g, '')
-    .toLowerCase()
-    .slice(0, 60);
-  return slug || 'document';
+    .toLowerCase();
+  // By character, so the cut never splits a surrogate pair.
+  const stem = [...slug]
+    .slice(0, 60)
+    .join('')
+    .replace(/^[-.]+|[-.]+$/g, '');
+  return stem || 'document';
 }
 
 /**
@@ -47,4 +50,16 @@ export function buildExportFilename(markdownSource: string, ext: string): string
   const slug = slugifyTitle(title ?? 'document');
   const ts = new Date().toISOString().slice(0, 10);
   return `${slug}-${ts}.${ext}`;
+}
+
+/** Save a blob as a browser download. */
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }

@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, appendFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
@@ -31,9 +41,9 @@ describe('install-script allowlist', () => {
   });
 
   /** Run the allowlist script, capturing status + output. */
-  function run(args: string[] = []): { status: number; output: string } {
+  function run(args: string[] = [], script = runner): { status: number; output: string } {
     try {
-      const output = execFileSync(process.execPath, [runner, ...args], {
+      const output = execFileSync(process.execPath, [script, ...args], {
         cwd: repoRoot,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -93,6 +103,40 @@ describe('install-script allowlist', () => {
     expect(output).toContain(tamperedHash);
     expect(output).toContain('RE-REVIEW');
     expect(output).toMatch(/scripts\/run-install-allowlist\.mjs/);
+  });
+
+  it('reports a second installed copy, which it neither pins nor runs', () => {
+    const root = mkdtempSync(join(tmpdir(), 'squisq-allowlist-'));
+    const write = (file: string, content: string) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), content);
+    };
+    try {
+      const install = '// does nothing\n';
+      const pin = createHash('sha256').update(install).digest('hex');
+      const script = join(root, 'scripts', 'run-install-allowlist.mjs');
+      write(
+        'scripts/run-install-allowlist.mjs',
+        source.replace(/scriptSha256: '[0-9a-f]{64}'/, () => `scriptSha256: '${pin}'`),
+      );
+      const copies = ['node_modules/esbuild', 'packages/site/node_modules/esbuild'];
+      for (const copy of copies) {
+        write(`${copy}/package.json`, '{ "version": "1.0.0" }');
+        write(`${copy}/install.js`, install);
+      }
+      const lock = (paths: string[]) =>
+        JSON.stringify({ packages: Object.fromEntries(paths.map((path) => [path, {}])) });
+
+      write('package-lock.json', lock(copies.slice(0, 1)));
+      expect(run([], script).status).toBe(0);
+
+      write('package-lock.json', lock(copies));
+      const { status, output } = run([], script);
+      expect(status).toBe(1);
+      expect(output).toContain('nested duplicate at packages/site/node_modules/esbuild');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('runs the install script when the pin matches', () => {

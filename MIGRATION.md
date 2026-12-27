@@ -1,6 +1,6 @@
 # Squisq Migration Guide
 
-## Next-major API cleanup (unreleased)
+## Upgrading to Squisq v2.0
 
 This release removes code-only compatibility shims and process-global
 registries. The replacements are explicit, instance-scoped APIs. Persisted
@@ -110,8 +110,8 @@ editor, keep `monaco-editor` in your dependencies.
 
 ## `@bendyline/squisq-video-react`
 
-The pre-built player script is now optional (the components fall back to the
-bundled standalone player), and the export result carries audio provenance.
+The pre-built player script is now optional and unused (frames come from a live
+in-page `DocPlayer`), and the export result carries audio provenance.
 
 | Old (1.4)                 | New (1.5)                              | Notes                                                                         |
 | ------------------------- | -------------------------------------- | ----------------------------------------------------------------------------- |

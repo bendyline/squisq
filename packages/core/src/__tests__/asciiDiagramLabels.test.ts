@@ -30,30 +30,25 @@ const mk = (nodes: AsciiDiagramNode[], edges: AsciiDiagramEdge[] = []): AsciiDia
   warnings: [],
 });
 
-/** Node ids the renderer/parser agree on, keyed by position rather than slug. */
 function labelsByPosition(d: AsciiDiagram): string[] {
   return [...d.nodes].sort((a, b) => a.row - b.row || a.col - b.col).map((n) => n.label);
 }
 
-function semantic(d: AsciiDiagram): { nodes: string[]; edges: string[] } {
-  return {
-    nodes: d.nodes.map((n) => `${n.id}|${n.label}|${n.containerId ?? ''}`).sort(),
-    edges: d.edges.map((e) => `${e.source}|${e.target}|${e.directed}|${e.label ?? ''}`).sort(),
-  };
-}
+/** A and B side by side, one edge between them. By default the label fits the gap. */
+const spread = (label: string, gap = label.length + 8): AsciiDiagram =>
+  mk(
+    [
+      { id: 'a', label: 'A', col: 0, row: 0, wCols: 5, hRows: 3 },
+      { id: 'b', label: 'B', col: 5 + gap, row: 0, wCols: 5, hRows: 3 },
+    ],
+    [{ source: 'a', target: 'b', label, directed: true }],
+  );
 
-/**
- * Assert the codec's two fixpoint invariants hold from `d` onward. Returns
- * the canonical (parsed) form so callers can assert on content.
- */
+/** Asserts byte idempotence and returns the parsed form, for the caller to compare with `d`. */
 function expectFixpoint(d: AsciiDiagram): AsciiDiagram {
   const art = renderAsciiDiagram(d);
   const parsed = parseAsciiDiagram(art);
-  // Cycle 2 must be identical, byte for byte, to cycle 1.
-  const art2 = renderAsciiDiagram(parsed);
-  expect(art2).toBe(art);
-  const parsed2 = parseAsciiDiagram(art2);
-  expect(semantic(parsed2)).toEqual(semantic(parsed));
+  expect(renderAsciiDiagram(parsed)).toBe(art);
   return parsed;
 }
 
@@ -235,6 +230,18 @@ describe('adversarial container titles', () => {
     });
   }
 
+  it('a title of any length keeps the container and its child', () => {
+    const label = 'Order pipeline, from the shop front to the warehouse and the courier';
+    const parsed = expectFixpoint(
+      mk([
+        { id: 'c', label, col: 0, row: 0, wCols: 24, hRows: 7 },
+        { id: 'a', label: 'A', col: 2, row: 2, wCols: 5, hRows: 3, containerId: 'c' },
+      ]),
+    );
+    expect(parsed.nodes.map((n) => n.label)).toEqual([label, 'A']);
+    expect(parsed.nodes[1].containerId).toBe(parsed.nodes[0].id);
+  });
+
   it('an untitled container still keeps its children', () => {
     const d = mk([
       { id: 'c', label: '', col: 0, row: 0, wCols: 24, hRows: 7 },
@@ -247,16 +254,6 @@ describe('adversarial container titles', () => {
 });
 
 describe('adversarial edge labels', () => {
-  // Wide enough that every label below fits the `label + 4` embed budget.
-  const spread = (label: string): AsciiDiagram =>
-    mk(
-      [
-        { id: 'a', label: 'A', col: 0, row: 0, wCols: 5, hRows: 3 },
-        { id: 'b', label: 'B', col: 5 + label.length + 8, row: 0, wCols: 5, hRows: 3 },
-      ],
-      [{ source: 'a', target: 'b', label, directed: true }],
-    );
-
   for (const [name, label] of ADVERSARIAL) {
     it(`edge label round-trips: ${name}`, () => {
       const parsed = expectFixpoint(spread(label));
@@ -270,7 +267,7 @@ describe('adversarial edge labels', () => {
     expect(parsed.edges).toEqual([{ source: 'a', target: 'b', directed: true }]);
   });
 
-  it('two edges pointing into the same gap stay independent and directed', () => {
+  it('two arrowheads that meet in a gap are never merged into one labelled edge', () => {
     // The label-vs-structure test must treat an ARROWHEAD as structure
     // unconditionally. A horizontal arrowhead has no vertical continuation,
     // so gating it on continuity (as the vertical-rule case requires) made
@@ -285,18 +282,8 @@ describe('adversarial edge labels', () => {
 
     const parsed = parseAsciiDiagram(art);
 
-    expect(parsed).not.toBeNull();
-    // Two arrowheads facing away from each other are not one edge.
-    expect(parsed!.edges.every((e) => e.label === undefined)).toBe(true);
-    expect(parsed!.edges.some((e) => e.directed === false)).toBe(false);
-  });
-
-  it('a `|` in an edge label is still read as text, not structure', () => {
-    // The counterpart of the case above: a vertical rule with nothing above
-    // or below it is label text, and must NOT be mistaken for structure.
-    const parsed = expectFixpoint(spread('stdin | out'));
-    expect(parsed.edges).toHaveLength(1);
-    expect(parsed.edges[0].label).toBe('stdin | out');
+    expect(parsed.edges).toEqual([]);
+    expect(parsed.warnings).toEqual(['dangling-edge', 'dangling-edge']);
   });
 
   it('a bidirectional labeled edge keeps both arrowheads, the label, and both edges', () => {
@@ -316,6 +303,48 @@ describe('adversarial edge labels', () => {
   });
 });
 
+describe('labels beside a vertical edge', () => {
+  const LONG = 'sends every accepted command on, in the order it came in';
+
+  for (const label of [
+    'да',
+    '日本語',
+    'stdin | out',
+    'A + B',
+    'yes → no',
+    '--force',
+    'wait--',
+    LONG,
+  ]) {
+    it(`reads ${JSON.stringify(label)} whole, and writes it back`, () => {
+      const art = [
+        '┌─────┐',
+        '│  A  │',
+        '└──┬──┘',
+        `   │ ${label}`,
+        '   ▼',
+        '┌─────┐',
+        '│  B  │',
+        '└─────┘',
+      ].join('\n');
+      const authored = parseAsciiDiagram(art);
+      expect(authored.edges).toEqual([{ source: 'a', target: 'b', directed: true, label }]);
+      expect(expectFixpoint(authored).edges).toEqual(authored.edges);
+    });
+  }
+
+  it('leaves out a label that would read back as part of the line', () => {
+    const boxes: AsciiDiagramNode[] = [
+      { id: 'a', label: 'A', col: 0, row: 0, wCols: 7, hRows: 3 },
+      { id: 'b', label: 'B', col: 0, row: 8, wCols: 7, hRows: 3 },
+    ];
+    const edges = expectFixpoint(
+      mk(boxes, [{ source: 'a', target: 'b', directed: true, label: '│' }]),
+    ).edges;
+    expect(edges).toEqual([{ source: 'a', target: 'b', directed: true }]);
+  });
+});
+
 describe('directed edges across a range of node gaps and label lengths', () => {
   // Defect 2 failed at exactly one gap (label.length + 4). Sweeping the whole
   // neighbourhood — for several label lengths, directed and bidirectional —
@@ -323,14 +352,7 @@ describe('directed edges across a range of node gaps and label lengths', () => {
   for (const label of ['x', 'lbl', 'label', 'a longer label']) {
     for (let gap = 2; gap <= label.length + 10; gap++) {
       it(`gap ${gap}, label "${label}" (${label.length}) keeps the edge`, () => {
-        const d = mk(
-          [
-            { id: 'a', label: 'A', col: 0, row: 0, wCols: 5, hRows: 3 },
-            { id: 'b', label: 'B', col: 5 + gap, row: 0, wCols: 5, hRows: 3 },
-          ],
-          [{ source: 'a', target: 'b', label, directed: true }],
-        );
-        const parsed = expectFixpoint(d);
+        const parsed = expectFixpoint(spread(label, gap));
         expect(parsed.edges).toHaveLength(1);
         expect(parsed.edges[0]).toMatchObject({ source: 'a', target: 'b', directed: true });
         // Once the label is embedded at all, it must survive intact — a
@@ -345,15 +367,7 @@ describe('directed edges across a range of node gaps and label lengths', () => {
     // and the EDGE vanished (and the art was not byte-stable). Refusing to
     // embed a label the parser cannot read back trades the label for the edge.
     for (const len of [39, 41, 60, 120]) {
-      const label = 'x'.repeat(len);
-      const d = mk(
-        [
-          { id: 'a', label: 'A', col: 0, row: 0, wCols: 5, hRows: 3 },
-          { id: 'b', label: 'B', col: 5 + len + 12, row: 0, wCols: 5, hRows: 3 },
-        ],
-        [{ source: 'a', target: 'b', label, directed: true }],
-      );
-      const parsed = expectFixpoint(d);
+      const parsed = expectFixpoint(spread('x'.repeat(len), len + 12));
       expect(parsed.edges).toHaveLength(1);
       expect(parsed.edges[0]).toMatchObject({ source: 'a', target: 'b', directed: true });
     }
@@ -362,16 +376,8 @@ describe('directed edges across a range of node gaps and label lengths', () => {
   it('the label embeds as soon as the gap affords it, arrowheads included', () => {
     // ` label ` (7) + one surviving line char on each side (2) + the
     // arrowhead's own cell (1) === 10.
-    const at = (gap: number): string | undefined => {
-      const d = mk(
-        [
-          { id: 'a', label: 'A', col: 0, row: 0, wCols: 5, hRows: 3 },
-          { id: 'b', label: 'B', col: 5 + gap, row: 0, wCols: 5, hRows: 3 },
-        ],
-        [{ source: 'a', target: 'b', label: 'label', directed: true }],
-      );
-      return parseAsciiDiagram(renderAsciiDiagram(d)).edges[0]?.label;
-    };
+    const at = (gap: number): string | undefined =>
+      parseAsciiDiagram(renderAsciiDiagram(spread('label', gap))).edges[0]?.label;
     expect(at(9)).toBeUndefined();
     expect(at(10)).toBe('label');
   });

@@ -2,19 +2,12 @@
  * MarkdownRenderer Component
  *
  * Converts a MarkdownBlockNode[] AST into React elements for rendering
- * markdown content as readable HTML. Used by LinearDocView to display
- * non-annotated document sections as flowing text.
+ * markdown content as readable HTML: page sections, flashcards, running
+ * headers and footers, and JSON rich-text values.
  *
- * Supports all block and inline node types from the markdown DOM:
- * - Block: paragraph, heading, blockquote, alert (`> [!NOTE]`, `:::note`),
- *   list, code, table,
- *   thematicBreak, math, htmlBlock, definitionList, directives
- *   (a paragraph that is only a link to a YouTube/Vimeo/… page, or an HTML
- *   block holding that provider's `<iframe>` embed code, renders as the
- *   provider's player — see `findBlockVideoEmbed`)
- * - Inline: text, emphasis, strong, delete, inlineCode, link,
- *   image, break, inlineMath, htmlInline, footnoteReference,
- *   superscript, subscript
+ * A paragraph that is only a link to a YouTube/Vimeo/… page, or an HTML
+ * block holding that provider's `<iframe>` embed code, renders as the
+ * provider's player — see `findBlockVideoEmbed`.
  *
  * All elements use the `squisq-md-*` CSS class prefix for styling.
  */
@@ -31,7 +24,11 @@ import {
 import type { FenceRendererMap } from '@bendyline/squisq/fence';
 import { mayBeAnimatedImage } from '@bendyline/squisq/imageEdit';
 import {
+  DEFAULT_MARKDOWN_SAFETY_LIMITS,
+  enclosedMarkdown,
   findBlockVideoEmbed,
+  nestHtmlBlocks,
+  parseHtmlToNodes,
   sanitizeHtmlNodes,
   mediaKindForUrl,
   readAlert,
@@ -84,6 +81,11 @@ export interface MarkdownRendererProps {
   /** Optional CSS class for the wrapper element */
   className?: string;
   /**
+   * Prefix for relative media paths when no media provider is in context.
+   * Defaults to `'.'`, the page's own folder.
+   */
+  basePath?: string;
+  /**
    * Raw HTML policy. Defaults to `sanitize`, which removes unsafe tags,
    * event handlers, and executable URL schemes before rendering.
    */
@@ -116,6 +118,7 @@ export interface MarkdownRendererProps {
 
 /** Options threaded through the recursive renderers. */
 interface RenderCtx {
+  basePath: string;
   htmlPolicy: HtmlPolicy;
   linkSchemes?: readonly string[];
   theme?: Theme;
@@ -129,9 +132,9 @@ interface RenderCtx {
    * video page renders as the player.
    */
   nested?: boolean;
+  /** How many inline HTML elements stand around the node. */
+  htmlDepth?: number;
 }
-
-const DEFAULT_CTX: RenderCtx = { htmlPolicy: 'sanitize' };
 
 function nestedCtx(ctx: RenderCtx): RenderCtx {
   return ctx.nested ? ctx : { ...ctx, nested: true };
@@ -221,16 +224,23 @@ function CodeBlock({
 /**
  * Containment for host fence widgets: a renderer that throws during
  * render falls back to the plain code block, so one broken widget never
- * takes the whole document down.
+ * takes the whole document down. A new `source` is a new try.
  */
 class FenceWidgetBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
-  { failed: boolean }
+  { source: string; fallback: ReactNode; children: ReactNode },
+  { source: string; failed: boolean }
 > {
-  state = { failed: false };
+  state = { source: this.props.source, failed: false };
 
   static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true };
+  }
+
+  static getDerivedStateFromProps(
+    { source }: { source: string },
+    state: { source: string; failed: boolean },
+  ): { source: string; failed: boolean } | null {
+    return source === state.source ? null : { source, failed: false };
   }
 
   override render(): ReactNode {
@@ -266,13 +276,90 @@ function HostFence({
 
 // ── Inline Renderer ────────────────────────────────────────────────
 
-/** Render an array of inline nodes into React elements. */
-function renderInline(
-  nodes: MarkdownInlineNode[],
-  keyPrefix = '',
-  ctx: RenderCtx = DEFAULT_CTX,
-): React.ReactNode[] {
-  return nodes.map((node, i) => {
+/** An inline HTML element and what stands between its two tags. */
+interface InlineHtmlPair {
+  type: 'htmlPair';
+  element: HtmlElement;
+  children: InlineItem[];
+}
+
+type InlineItem = MarkdownInlineNode | InlineHtmlPair;
+
+/**
+ * Markdown gives each inline HTML tag a node of its own, so `<a href>text</a>`
+ * arrives as three siblings. Match the tags up again; one with no partner
+ * stays as it is. `depth` elements are open around `nodes`: the parser limits
+ * the depth of Markdown, but not of tags in a row.
+ */
+function pairInlineHtml(nodes: InlineItem[], depth: number): InlineItem[] {
+  if (!nodes.some((node) => node.type === 'htmlInline')) return nodes;
+  const out: InlineItem[] = [];
+  const open: { at: number; element: HtmlElement }[] = [];
+  for (const node of nodes) {
+    const closing = closingTagName(node);
+    const match = closing
+      ? open.map(({ element }) => element.tagName.toLowerCase()).lastIndexOf(closing)
+      : -1;
+    if (match >= 0) {
+      const { at, element } = open[match]!;
+      open.length = match;
+      // HTML knows no link inside a link: the inner one stays, as in a browser.
+      if (closing === 'a' && out.slice(at).some(holdsLink)) {
+        out.push(node);
+        continue;
+      }
+      const children = out.splice(at).slice(1);
+      // The element keeps the tags inside it too: a clip's <source> is one.
+      const tags = children.flatMap((child) => (child.type === 'htmlInline' ? htmlOf(child) : []));
+      out.push({ type: 'htmlPair', element: { ...element, children: tags }, children });
+      continue;
+    }
+    const element = openTagElement(node);
+    if (element && depth + open.length < DEFAULT_MARKDOWN_SAFETY_LIMITS.maxDepth) {
+      open.push({ at: out.length, element });
+    }
+    out.push(node);
+  }
+  return out;
+}
+
+function holdsLink(node: InlineItem): boolean {
+  if (node.type === 'link') return true;
+  if (node.type === 'htmlPair' && node.element.tagName === 'a') return true;
+  return 'children' in node && node.children.some(holdsLink);
+}
+
+/** The element an inline tag opens, or null for a closing, void or complete one. */
+function openTagElement(node: InlineItem): HtmlElement | null {
+  if (node.type !== 'htmlInline') return null;
+  const [element, ...rest] = htmlOf(node);
+  if (element?.type !== 'htmlElement' || rest.length > 0) return null;
+  if (element.selfClosing || element.children.length > 0) return null;
+  // React accepts nothing but a string inside it.
+  if (element.tagName === 'textarea') return null;
+  return /^<[a-z]/i.test(node.rawHtml) && !/<\/|\/>$/.test(node.rawHtml) ? element : null;
+}
+
+/** The lowercase name in a closing inline tag; undefined for any other node. */
+function closingTagName(node: InlineItem): string | undefined {
+  if (node.type !== 'htmlInline') return undefined;
+  return /^<\/([a-z][^\s/>]*)\s*>$/i.exec(node.rawHtml)?.[1]?.toLowerCase();
+}
+
+/** Inline HTML: marked as such, but with nothing between an element and those inside it. */
+function wrapInlineHtml(key: string, depth: number, children: ReactNode): ReactNode {
+  if (depth > 0) return <Fragment key={key}>{children}</Fragment>;
+  return (
+    <span key={key} className="squisq-md-html-inline">
+      {children}
+    </span>
+  );
+}
+
+function renderInline(nodes: InlineItem[], keyPrefix: string, ctx: RenderCtx): React.ReactNode[] {
+  const htmlDepth = ctx.htmlDepth ?? 0;
+  const items = ctx.htmlPolicy === 'strip' ? nodes : pairInlineHtml(nodes, htmlDepth);
+  return items.map((node, i) => {
     const key = `${keyPrefix}i${i}`;
     switch (node.type) {
       case 'text': {
@@ -385,14 +472,15 @@ function renderInline(
           if (!src) return null;
           const label = node.alt || node.title || undefined;
           return kind === 'video' ? (
-            <InlineVideoPlayer key={key} src={src} basePath="." label={label} />
+            <InlineVideoPlayer key={key} src={src} basePath={ctx.basePath} label={label} />
           ) : (
-            <InlineAudioPlayer key={key} src={src} basePath="." label={label} />
+            <InlineAudioPlayer key={key} src={src} basePath={ctx.basePath} label={label} />
           );
         }
         return (
           <MdImage
             key={key}
+            basePath={ctx.basePath}
             src={node.url}
             alt={node.alt ?? ''}
             title={node.title ?? undefined}
@@ -427,11 +515,22 @@ function renderInline(
         // Reconstruct every subtree as React. Besides routing media through
         // MediaContext, this keeps event-handler attributes and unsafe URLs
         // out of the DOM even when the caller selected `trusted` structure.
-        return (
-          <span key={key} className="squisq-md-html-inline">
-            {renderHtmlNodes(resolveHtmlNodes(node.htmlChildren, ctx.htmlPolicy), `${key}h`, ctx)}
-          </span>
+        return wrapInlineHtml(
+          key,
+          htmlDepth,
+          renderHtmlNodes(resolveHtmlNodes(htmlOf(node), ctx), `${key}h`, ctx),
         );
+
+      case 'htmlPair': {
+        const inner = renderInline(node.children, key, { ...ctx, htmlDepth: htmlDepth + 1 });
+        // For a tag that may not be drawn the policy returns what is inside it.
+        const [element] = resolveHtmlNodes([node.element], ctx);
+        const drawn =
+          element?.type === 'htmlElement' && element.tagName === node.element.tagName
+            ? renderHtmlElement(element, `${key}h`, ctx, inner)
+            : null;
+        return wrapInlineHtml(key, htmlDepth, drawn ?? inner);
+      }
 
       case 'footnoteReference':
         return (
@@ -484,12 +583,7 @@ function renderInline(
 
 // ── Block Renderer ─────────────────────────────────────────────────
 
-/** Render a single block-level node into a React element. */
-function renderBlock(
-  node: MarkdownBlockNode,
-  key: string,
-  ctx: RenderCtx = DEFAULT_CTX,
-): React.ReactNode {
+function renderBlock(node: MarkdownBlockNode, key: string, ctx: RenderCtx): React.ReactNode {
   switch (node.type) {
     case 'paragraph': {
       const video = ctx.nested ? null : findBlockVideoEmbed(node);
@@ -504,7 +598,11 @@ function renderBlock(
     case 'heading': {
       const Tag = `h${node.depth}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
       return (
-        <Tag key={key} className={`squisq-md-heading squisq-md-h${node.depth}`}>
+        <Tag
+          key={key}
+          id={node.attributes?.id}
+          className={`squisq-md-heading squisq-md-h${node.depth}`}
+        >
           {renderInline(node.children, key, ctx)}
         </Tag>
       );
@@ -543,6 +641,7 @@ function renderBlock(
         return (
           <FenceWidgetBoundary
             key={key}
+            source={`${fenceLang} ${node.meta ?? ''}\n${node.value}`}
             fallback={<CodeBlock value={node.value} language={node.lang} ctx={ctx} />}
           >
             <HostFence node={node} lang={fenceLang} ctx={ctx} />
@@ -588,7 +687,7 @@ function renderBlock(
       // HTML strings never bypass the tag, attribute, and URL policy below.
       return (
         <div key={key} className="squisq-md-html-block">
-          {renderHtmlNodes(resolveHtmlNodes(node.htmlChildren, ctx.htmlPolicy), `${key}h`, ctx)}
+          {renderHtmlNodes(resolveHtmlNodes(htmlOf(node), ctx), `${key}h`, ctx)}
         </div>
       );
     }
@@ -663,7 +762,6 @@ function renderBlock(
   }
 }
 
-/** Render a list item, including task-list checkbox support. */
 /** An alert: its icon and title in its colour, over what it says. */
 function renderAlert(alert: MarkdownAlert, key: string, ctx: RenderCtx): ReactNode {
   const { shape, mark } = ALERT_ICONS[alert.kind];
@@ -696,11 +794,7 @@ function renderAlert(alert: MarkdownAlert, key: string, ctx: RenderCtx): ReactNo
   );
 }
 
-function renderListItem(
-  item: MarkdownListItem,
-  key: string,
-  ctx: RenderCtx = DEFAULT_CTX,
-): React.ReactNode {
+function renderListItem(item: MarkdownListItem, key: string, ctx: RenderCtx): React.ReactNode {
   const isTask = item.checked !== null && item.checked !== undefined;
   return (
     <li key={key} className={`squisq-md-li${isTask ? ' squisq-md-task' : ''}`}>
@@ -718,12 +812,11 @@ function renderListItem(
   );
 }
 
-/** Render a table from rows and alignment data. */
 function renderTable(
   rows: MarkdownTableRow[],
   align: (('left' | 'right' | 'center') | null)[] | undefined,
   key: string,
-  ctx: RenderCtx = DEFAULT_CTX,
+  ctx: RenderCtx,
 ): React.ReactNode {
   const [headerRow, ...bodyRows] = rows;
   return (
@@ -764,13 +857,14 @@ function renderTable(
   );
 }
 
-/** Render an array of block-level nodes. */
 function renderBlocks(
   nodes: MarkdownBlockNode[],
-  keyPrefix = '',
-  ctx: RenderCtx = DEFAULT_CTX,
+  keyPrefix: string,
+  ctx: RenderCtx,
 ): React.ReactNode[] {
-  return nodes.map((node, i) => renderBlock(node, `${keyPrefix}b${i}`, ctx));
+  // Without its HTML elements, the Markdown inside them stands on its own.
+  const blocks = ctx.htmlPolicy === 'strip' ? nodes : nestHtmlBlocks(nodes);
+  return blocks.map((node, i) => renderBlock(node, `${keyPrefix}b${i}`, ctx));
 }
 
 // ── Image with MediaProvider resolution ───────────────────────────
@@ -779,15 +873,17 @@ function renderBlocks(
  * Renders an <img> that resolves its src through the MediaProvider when
  * available. A format that can animate (GIF, WebP, APNG) gets a positioned
  * wrapper so an animated one can carry play/pause controls; everything else
- * is a bare <img> as before.
+ * is a bare <img>.
  */
 function MdImage({
+  basePath,
   src,
   alt,
   title,
   width,
   height,
 }: {
+  basePath: string;
   src: string;
   alt: string;
   title?: string;
@@ -796,7 +892,7 @@ function MdImage({
   height?: number;
 }) {
   const safeSrc = sanitizeUrl(src, 'media') ?? svgDataImageSrc(src);
-  const resolved = useMediaUrl(safeSrc ?? '', '.');
+  const resolved = useMediaUrl(safeSrc ?? '', basePath);
   const imageRef = useRef<HTMLImageElement>(null);
   const playback = useAnimatedImage(safeSrc ?? '', resolved);
   if (!safeSrc) return null;
@@ -834,13 +930,36 @@ function MdImage({
   );
 }
 
-// ── Raw-HTML walker (intercepts <video>/<audio>) ─────────────────
+/**
+ * An `<img>` written as HTML: its file comes from where a Markdown picture's
+ * does, and its other attributes stay as written.
+ */
+function HtmlImage({
+  basePath,
+  src,
+  attrs,
+}: {
+  basePath: string;
+  src: string;
+  attrs: Record<string, unknown>;
+}) {
+  const safeSrc = sanitizeUrl(src, 'media') ?? svgDataImageSrc(src);
+  const resolved = useMediaUrl(safeSrc ?? '', basePath);
+  return <img {...attrs} src={(safeSrc && resolved) || undefined} />;
+}
+
+// ── Raw-HTML walker (intercepts <img>/<video>/<audio>) ───────────
+
+/** A raw-HTML node's elements, also when it was parsed with `parseHtml: false`. */
+function htmlOf(node: { rawHtml: string; htmlChildren: HtmlNode[] }): HtmlNode[] {
+  return node.htmlChildren.length > 0 ? node.htmlChildren : parseHtmlToNodes(node.rawHtml);
+}
 
 /** Apply the caller's structural HTML policy before React reconstruction. */
-function resolveHtmlNodes(nodes: HtmlNode[], htmlPolicy: HtmlPolicy): HtmlNode[] {
-  if (htmlPolicy === 'strip') return [];
-  if (htmlPolicy === 'trusted') return nodes;
-  return sanitizeHtmlNodes(nodes);
+function resolveHtmlNodes(nodes: HtmlNode[], ctx: RenderCtx): HtmlNode[] {
+  if (ctx.htmlPolicy === 'strip') return [];
+  if (ctx.htmlPolicy === 'trusted') return nodes;
+  return sanitizeHtmlNodes(nodes, { extraLinkSchemes: ctx.linkSchemes });
 }
 
 /**
@@ -880,7 +999,7 @@ const PASSTHROUGH_ATTRS: Record<string, string> = {
   id: 'id',
   title: 'title',
   style: 'style',
-  // media-adjacent (used when video/audio appear inside other wrappers)
+  // images (<video> and <audio> become players before this table is read)
   width: 'width',
   height: 'height',
   src: 'src',
@@ -893,18 +1012,29 @@ const PASSTHROUGH_ATTRS: Record<string, string> = {
   rel: 'rel',
 };
 
+/** Attributes passed through on their own elements only. */
+const TAG_ATTRS: Record<string, Record<string, string>> = {
+  col: { span: 'span' },
+  colgroup: { span: 'span' },
+  li: { value: 'value' },
+  ol: { start: 'start', type: 'type' },
+  td: { colspan: 'colSpan', rowspan: 'rowSpan', align: 'align' },
+  th: { colspan: 'colSpan', rowspan: 'rowSpan', align: 'align', scope: 'scope' },
+};
+
 /** Link targets that reuse an existing browsing context, so carry no
  *  `window.opener` exposure and need no `rel="noopener"`. An empty target is
  *  equivalent to `_self`. */
 const RE_USED_TARGETS = new Set(['', '_self', '_parent', '_top']);
 
 function reactPropsFromAttrs(
+  tagName: string,
   attrs: Record<string, string>,
   ctx: RenderCtx,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(attrs)) {
-    const propName = PASSTHROUGH_ATTRS[name];
+    const propName = PASSTHROUGH_ATTRS[name] ?? TAG_ATTRS[tagName]?.[name];
     if (!propName) continue;
     if (propName === 'style') {
       // We can't safely parse arbitrary `style="..."` strings without
@@ -944,7 +1074,25 @@ function reactPropsFromAttrs(
   return out;
 }
 
-function renderHtmlElement(el: HtmlElement, key: string, ctx: RenderCtx): React.ReactNode {
+/** What a `<video>` or `<audio>` plays: its own `src`, else its first `<source>`. */
+function mediaElementSrc(el: HtmlElement): string {
+  const sources = el.children.flatMap((child) =>
+    child.type === 'htmlElement' && child.tagName.toLowerCase() === 'source'
+      ? [child.attributes.src]
+      : [],
+  );
+  return (
+    [el.attributes.src, ...sources].map((src) => sanitizeUrl(src, 'media')).find(Boolean) ?? ''
+  );
+}
+
+/** @param inner - Drawn in place of the element's children. */
+function renderHtmlElement(
+  el: HtmlElement,
+  key: string,
+  ctx: RenderCtx,
+  inner?: ReactNode,
+): React.ReactNode {
   const tagName = el.tagName.toLowerCase();
   if (tagName === 'iframe') {
     const video = videoEmbedFromIframe(el);
@@ -956,12 +1104,13 @@ function renderHtmlElement(el: HtmlElement, key: string, ctx: RenderCtx): React.
   // leak globally), whatever the policy.
   if (DANGEROUS_HTML_TAGS.has(tagName)) return null;
   if (tagName === 'video') {
-    const src = sanitizeUrl(el.attributes.src ?? '', 'media') ?? '';
+    const src = mediaElementSrc(el);
     const poster = sanitizeUrl(el.attributes.poster ?? '', 'media') ?? undefined;
     return (
       <InlineVideoPlayer
         key={key}
         src={src}
+        basePath={ctx.basePath}
         edits={parseMediaEdits(mediaEditValuesFromAttributes('video', el.attributes))}
         width={el.attributes.width}
         height={el.attributes.height}
@@ -969,6 +1118,8 @@ function renderHtmlElement(el: HtmlElement, key: string, ctx: RenderCtx): React.
         // The `controls` attribute is a boolean — present means true,
         // even if its value is an empty string.
         controls={'controls' in el.attributes}
+        muted={'muted' in el.attributes}
+        loop={'loop' in el.attributes}
         preload={
           el.attributes.preload === 'none' ||
           el.attributes.preload === 'metadata' ||
@@ -980,13 +1131,16 @@ function renderHtmlElement(el: HtmlElement, key: string, ctx: RenderCtx): React.
     );
   }
   if (tagName === 'audio') {
-    const src = sanitizeUrl(el.attributes.src ?? '', 'media') ?? '';
+    const src = mediaElementSrc(el);
     return (
       <InlineAudioPlayer
         key={key}
         src={src}
+        basePath={ctx.basePath}
         edits={parseMediaEdits(mediaEditValuesFromAttributes('audio', el.attributes))}
         controls={'controls' in el.attributes}
+        muted={'muted' in el.attributes}
+        loop={'loop' in el.attributes}
         preload={
           el.attributes.preload === 'none' ||
           el.attributes.preload === 'metadata' ||
@@ -998,30 +1152,35 @@ function renderHtmlElement(el: HtmlElement, key: string, ctx: RenderCtx): React.
     );
   }
 
+  const props = reactPropsFromAttrs(tagName, el.attributes, ctx);
+  if (tagName === 'img') {
+    return (
+      <HtmlImage key={key} basePath={ctx.basePath} src={el.attributes.src ?? ''} attrs={props} />
+    );
+  }
   const Tag = tagName as keyof JSX.IntrinsicElements;
-  const props = reactPropsFromAttrs(el.attributes, ctx);
   if (el.selfClosing) {
     return <Tag key={key} {...props} />;
   }
   return (
     <Tag key={key} {...props}>
-      {renderHtmlNodes(el.children, `${key}c`, ctx)}
+      {inner ?? renderHtmlNodes(el.children, `${key}c`, ctx)}
     </Tag>
   );
 }
 
-function renderHtmlNodes(
-  nodes: HtmlNode[],
-  keyPrefix: string,
-  ctx: RenderCtx = DEFAULT_CTX,
-): React.ReactNode[] {
+function renderHtmlNodes(nodes: HtmlNode[], keyPrefix: string, ctx: RenderCtx): React.ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${keyPrefix}${i}`;
     switch (node.type) {
       case 'htmlElement':
         return renderHtmlElement(node, key, ctx);
-      case 'htmlText':
-        return <Fragment key={key}>{node.value}</Fragment>;
+      case 'htmlText': {
+        const blocks = enclosedMarkdown(node);
+        return (
+          <Fragment key={key}>{blocks ? renderBlocks(blocks, key, ctx) : node.value}</Fragment>
+        );
+      }
       case 'htmlComment':
         // Comments don't render in React; ignore.
         return null;
@@ -1055,6 +1214,7 @@ const clearAccessoryPaths = (prev: ReadonlySet<string>): ReadonlySet<string> =>
 export function MarkdownRenderer({
   nodes,
   className,
+  basePath = '.',
   htmlPolicy = 'sanitize',
   linkSchemes,
   theme,
@@ -1093,6 +1253,7 @@ export function MarkdownRenderer({
   return (
     <div className={`squisq-md ${className || ''}`}>
       {renderBlocks(shown, '', {
+        basePath,
         htmlPolicy,
         linkSchemes,
         theme,

@@ -30,6 +30,21 @@ describe('chooseControl', () => {
       'card-stack',
     );
   });
+  it('arrays whose items are a $ref → the control of what it names', () => {
+    const root = {
+      $defs: {
+        Person: { type: 'object', properties: { name: { type: 'string' } } },
+        Tag: { type: 'string' },
+        Alias: { $ref: '#/$defs/Person' },
+      },
+    };
+    const listOf = (name: string) => ({ type: 'array', items: { $ref: `#/$defs/${name}` } });
+    expect(chooseControl(listOf('Person'), root)).toBe('card-stack');
+    expect(chooseControl(listOf('Alias'), root)).toBe('card-stack');
+    expect(chooseControl(listOf('Tag'), root)).toBe('chip-bin');
+    expect(chooseControl(listOf('Missing'), root)).toBe('chip-bin');
+    expect(chooseControl({ ...root, ...listOf('Person') })).toBe('card-stack');
+  });
   it('arrays of primitives → chip-bin', () => {
     expect(chooseControl({ type: 'array', items: { type: 'string' } })).toBe('chip-bin');
   });

@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Typing must not re-parse or re-convert the whole document per keystroke.
  * On a 12,000-word document one full parse cost ~110 ms, and three paths ran
  * on every key: the block navigator slicing the source while block mode was
@@ -9,9 +7,9 @@
  * Together they made each keystroke take ~350 ms. The debounced parse in
  * EditorContext is the only full parse typing should schedule.
  */
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import type { Editor } from '@tiptap/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { Toolbar } from '../Toolbar';
 import { WysiwygEditor } from '../WysiwygEditor';
@@ -50,15 +48,7 @@ function EditorProbe() {
 
 beforeEach(() => {
   captured = null;
-  if (typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
-    });
-  }
 });
-
-afterEach(cleanup);
 
 describe('typing in WYSIWYG', () => {
   it('runs no full parse or Markdown-to-Tiptap conversion per keystroke', async () => {

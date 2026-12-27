@@ -109,13 +109,16 @@ The third argument is `ConvertOptions`. Every field is optional.
 | `transformStyle`      | style id or `TransformStyleConfig`     | Restyle the document with a slideshow transform (such as `'documentary'`) before export                 |
 | `transformRegistry`   | `TransformStyleRegistry`               | Your own transform styles                                                                               |
 | `autoTemplates`       | `boolean`                              | Content-aware template picking for unannotated headings (default on)                                    |
-| `title`               | `string`                               | Title for formats with document metadata                                                                |
+| `title`               | `string`                               | Document title. Without it, EPUB and HTML use the frontmatter `title`, then the source's file name      |
 | `from`                | format id                              | Source format of a bytes source; skips detection                                                        |
 | `registry`            | `FormatRegistry`                       | Resolve formats here instead of `defaultRegistry()`                                                     |
 | `resolvePlayerScript` | `() => Promise<string>`                | Supplies the standalone player; required for `html` and `htmlzip` export                                |
 | `formatOptions`       | object keyed by format id              | Per-format import and export options (below)                                                            |
 | `limits`              | `Partial<ConversionLimits>` or `false` | Safety limits; `false` turns them off for trusted input                                                 |
 | `signal`              | `AbortSignal`                          | Cancels normalization, transformation, or export                                                        |
+
+With a `transformStyle`, document formats such as DOCX and PDF write each slide as a heading with
+its text and picture.
 
 ### Per-format options
 
@@ -140,6 +143,10 @@ const result = await convert({ kind: 'bytes', data, filename: 'budget.xlsx' }, '
   formatOptions: { xlsx: { regions: false } }, // one whole-sheet table per worksheet
 });
 ```
+
+`html.images` has a meaning for each direction. A `Map` holds image bytes for the export. A policy
+(`'keep'`, `'alt'`, `'drop'`) or a function decides about pictures on import. Each side ignores the
+other's kind.
 
 The full option interfaces are in the [formats API reference](../../API.md#bendylinesquisq-formats).
 
@@ -210,7 +217,9 @@ const docx = await convert(
 ```
 
 The DOCX, PDF, PPTX, EPUB, and HTML exporters read image bytes from the container by the path the
-Markdown uses. An image they can't find exports as a placeholder or alt text.
+Markdown uses. An image they can't find exports as a placeholder or alt text. EMF, WMF and TIFF
+pictures go into DOCX and PPTX files only; the other formats leave them out and name them in
+`warnings`.
 
 Importing works the other way: DOCX, PDF, PPTX, XLSX, CSV, and DBK imports produce a container with
 the Markdown and every extracted file. Export to `md` and you get only the Markdown text — its
@@ -277,10 +286,13 @@ const roundTrip = await docxToMarkdownDoc(docx, { extractImages: true });
 const deck = await docToPptx(markdownToDoc(markdownDoc), { themeId: 'bold' });
 ```
 
-Two things to know when you call these directly:
+Three things to know when you call these directly:
 
 - **The exporters don't read a container.** Pass image bytes yourself through the `images` option,
-  keyed by the path the Markdown uses. `convert()` does this for you.
+  keyed by the path the Markdown uses. `convert()` does this for you, and it also finds
+  `images/my photo.png` when the Markdown writes `./images/my%20photo.png`.
+- **`docxToMarkdownDoc` leaves pictures out unless you ask.** Without `extractImages: true` a
+  picture imports as the text `[Image: its description]`. `docxToContainer` always keeps them.
 - **Use `docToPptx` for decks.** It runs the same slideshow projection as the player, so the deck
   has one slide per block, matching the browser. `markdownDocToPptx` is a simpler fallback that
   splits slides at headings only.
@@ -334,10 +346,12 @@ configurePdfWorker(workerUrl);
 
 Other bundlers have their own asset-URL imports, or you can point at a copy of the worker you host.
 If your package manager doesn't hoist dependencies, add `pdfjs-dist` to your own `package.json` so
-the import resolves.
+the import resolves. Code that also runs in Node, such as server rendering, can make the same call:
+Node ignores an address that only a browser can load.
 
-In Node, pdf.js falls back to running in the same thread when no worker is configured, and may
-print warnings about optional canvas polyfills. To configure one anyway, pass a `file://` URL:
+In Node, pdf.js runs in the same thread, with the worker script it finds beside itself, and may
+print warnings about optional canvas polyfills. An app bundled into one file has no script there:
+ship a copy and pass its `file://` URL:
 
 ```ts
 import { createRequire } from 'node:module';

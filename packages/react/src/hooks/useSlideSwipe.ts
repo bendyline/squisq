@@ -27,7 +27,7 @@ const FLICK_VELOCITY = 0.5;
 const MIN_FLICK_DISTANCE = 12;
 /** Resistance factor applied when dragging past the first/last slide. */
 const RUBBER_BAND = 0.35;
-/** Default settle animation duration (ms). Must match the CSS in doc-animations.css. */
+/** Settle animation duration (ms). Must match the CSS in doc-animations.css. */
 const DEFAULT_SETTLE_MS = 260;
 
 /** The lifecycle of a swipe gesture. */
@@ -82,12 +82,8 @@ export interface UseSlideSwipeOptions {
   canGoNext: boolean;
   /** Whether a previous slide exists (`currentBlockIndex > 0`). */
   canGoPrev: boolean;
-  /** Commit to the next slide. */
   onNext: () => void;
-  /** Commit to the previous slide. */
   onPrev: () => void;
-  /** Settle animation duration (ms); must match the CSS. Defaults to 260. */
-  settleMs?: number;
 }
 
 export interface UseSlideSwipeResult {
@@ -106,12 +102,7 @@ interface DragState {
   target: Element;
 }
 
-/**
- * Manage the swipe gesture state machine for a slideshow player.
- */
 export function useSlideSwipe(opts: UseSlideSwipeOptions): UseSlideSwipeResult {
-  const settleMs = opts.settleMs ?? DEFAULT_SETTLE_MS;
-
   const [offsetPx, setOffsetPx] = useState(0);
   const [phase, setPhase] = useState<SwipePhase>('idle');
 
@@ -191,7 +182,7 @@ export function useSlideSwipe(opts: UseSlideSwipeOptions): UseSlideSwipeResult {
           onArrive?.();
           setOffsetPx(0);
           setPhase('idle');
-        }, settleMs);
+        }, DEFAULT_SETTLE_MS);
       });
     }
 
@@ -246,7 +237,7 @@ export function useSlideSwipe(opts: UseSlideSwipeOptions): UseSlideSwipeResult {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
     };
-  }, [settleMs]);
+  }, []);
 
   // Reset all in-flight state if the gesture is disabled mid-drag (e.g. mode switch).
   useEffect(() => {

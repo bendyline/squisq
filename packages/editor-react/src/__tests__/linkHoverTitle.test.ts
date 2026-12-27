@@ -1,14 +1,8 @@
-/** @vitest-environment jsdom */
-
 /**
  * The hover title of a delegated link, against a real ProseMirror view.
  *
- * The regression this pins: the title used to be written on the link itself.
- * ProseMirror redraws a range when an attribute changes on anything it
- * rendered, and under a link carrying a proofing squiggle that redraw replaced
- * the element the pointer was on — repeatedly, since each replacement was
- * "entered" in turn — so no element lived from press to release and the click
- * that opens the link never fired.
+ * Regression: a title on the link itself made ProseMirror redraw under the
+ * pointer, so the click that opens the link never fired. See `titleHost`.
  */
 
 import { Editor } from '@tiptap/core';

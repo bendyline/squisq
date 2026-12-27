@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { switchView } from './view-tabs';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 
 /**
  * E2E tests for the ASCII-fence diagram editor.
@@ -14,21 +14,14 @@ import { waitForAppReady } from './appReady';
  * - `fenceText()` reads the hidden `<pre>` — the live fence content —
  *   without any view switching (Monaco's virtualized DOM is unreliable
  *   for content assertions, and switching views can remount the editor).
- * - `readMarkdown()` reads the full source via Monaco's model API for the
- *   whole-document round-trip checks.
+ * - `readMarkdown()` reads the source lines Monaco has rendered, so check only
+ *   text near the top of the document with it.
  */
 
 /** Non-breaking space (Monaco renders plain spaces as nbsp). */
 const NBSP_RE = new RegExp(String.fromCharCode(160), 'g');
 
 // ── Helpers ──────────────────────────────────────────────────────────
-
-async function loadSample(page: Page, sample: string) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption(sample);
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
-}
 
 async function loadDiagramSample(page: Page, sample = 'diagram-family-tree') {
   await loadSample(page, sample);
@@ -85,7 +78,7 @@ async function dragPointer(
   await page.mouse.up();
 }
 
-/** Read the full markdown source from Monaco's model (not the virtualized DOM). */
+/** Read the markdown lines Monaco has rendered (not the whole document). */
 async function readMarkdown(page: Page): Promise<string> {
   await switchView(page, 'Markdown');
   await page.locator('[data-testid="raw-editor"]').waitFor({ state: 'visible' });
@@ -345,9 +338,8 @@ test.describe('ASCII diagram editor', () => {
 
   test('legacy heading-based diagrams load without a canvas (render-only)', async ({ page }) => {
     await loadSample(page, 'diagram-legacy-headings');
-    // No ASCII widget mounts (no fence), and no legacy widget exists anymore.
-    await expect(page.locator('.squisq-ascii-diagram-widget-host')).toHaveCount(0);
     // The child headings are plain editable text in the WYSIWYG.
     await expect(page.locator('.tiptap.ProseMirror')).toContainText('API Server');
+    await expect(page.locator('.squisq-scene-widget-host')).toHaveCount(0);
   });
 });

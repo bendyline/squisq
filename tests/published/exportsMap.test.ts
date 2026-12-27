@@ -1,6 +1,7 @@
 /**
- * Test 1 — every `package.json#exports` entry of every public
- * package points to a file that exists in the freshly-built `dist/`.
+ * Every `package.json#exports` entry of every public package points
+ * to a file that exists in the freshly-built `dist/`, and every
+ * JavaScript entry has types.
  *
  * Catches: subpath added to the exports map but the corresponding
  * tsup entry forgotten ("./X added but ./dist/X/index.js missing"),
@@ -24,11 +25,18 @@ describe('package.json#exports entries resolve to real files', () => {
     describe(pkg.name, () => {
       const leaves = flattenExports(pkg.pkg);
 
-      it('declares an exports map (or main + types)', () => {
+      it('declares an exports map', () => {
         // A published package without `exports` is legal but a foot-gun;
         // every Squisq package uses one. If this ever becomes
         // intentional, drop the package from the registry instead.
         expect(pkg.pkg.exports, `${pkg.name} has no "exports" entry`).toBeDefined();
+      });
+
+      it('declares types for every conditional export', () => {
+        const untyped = Object.entries(pkg.pkg.exports ?? {})
+          .filter(([, entry]) => typeof entry === 'object' && !entry.types)
+          .map(([subpath]) => subpath);
+        expect(untyped).toEqual([]);
       });
 
       for (const leaf of leaves) {

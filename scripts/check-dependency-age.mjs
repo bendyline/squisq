@@ -30,7 +30,7 @@
  *   fast (a handful of registry lookups) and precise about what a change is
  *   actually introducing.
  *
- *   Full audit (`--all`). Checks every registry-resolved version in the
+ *   Full audit (`--all`). Checks every installed version in the
  *   lockfile. Slower — one packument per distinct package name — and used for
  *   the scheduled backstop sweep and for on-demand audits.
  *
@@ -43,7 +43,7 @@
  *   node scripts/check-dependency-age.mjs --all --json     # machine-readable
  *
  * Options:
- *   --all                 Audit every registry-resolved version in the lockfile.
+ *   --all                 Audit every installed version in the lockfile.
  *   --base <ref>          Git ref to diff the lockfile against (changed-only
  *                         mode). Default: $SQUISQ_DEP_AGE_BASE, else
  *                         origin/main, else main, else HEAD~1.
@@ -53,13 +53,15 @@
  *   --min-age-days <n>    Cooldown window in days. Default 7, or
  *                         $SQUISQ_DEP_MIN_AGE_DAYS.
  *   --registry <url>      Registry base URL. Default https://registry.npmjs.org.
+ *                         Any other registry implies --no-cache.
  *   --concurrency <n>     Parallel registry requests. Default 8.
  *   --no-cache            Ignore (and do not write) the publish-time cache.
  *   --json                Print a JSON report to stdout instead of prose.
  *
  * Exit codes:
  *   0  every checked version satisfies the cooldown
- *   1  policy violation — at least one version is too young, or undatable
+ *   1  policy violation — at least one version is too young, undatable, or
+ *      not from the registry (git, plain URL, local file)
  *   2  operational failure — bad arguments, unreadable lockfile, registry
  *      unreachable. Deliberately distinct from 1: "we could not check" must
  *      never be mistaken for "we checked and it is fine".
@@ -178,7 +180,7 @@ function parseArgs(argv) {
     lockfile: path.join(REPO_ROOT, LOCKFILE_NAME),
     base: process.env.SQUISQ_DEP_AGE_BASE || null,
     minAgeDays: Number(process.env.SQUISQ_DEP_MIN_AGE_DAYS || DEFAULT_MIN_AGE_DAYS),
-    registry: stripTrailingSlashes(process.env.SQUISQ_DEP_AGE_REGISTRY || DEFAULT_REGISTRY),
+    registry: DEFAULT_REGISTRY,
     concurrency: DEFAULT_CONCURRENCY,
     cache: true,
     json: false,
@@ -227,6 +229,8 @@ function parseArgs(argv) {
   if (!Number.isInteger(opts.concurrency) || opts.concurrency < 1) {
     fail(`--concurrency must be a positive integer (got ${opts.concurrency})`);
   }
+  // The cache holds npmjs.org's dates; another registry's must not mix with them.
+  if (opts.registry !== DEFAULT_REGISTRY) opts.cache = false;
   if (!opts.all && opts.lockfile !== path.join(REPO_ROOT, LOCKFILE_NAME)) {
     fail('--lockfile requires --all (a foreign lockfile has no base ref to diff against)');
   }
@@ -250,6 +254,7 @@ function isRegistryTarball(resolved, registryUrl) {
 /**
  * Every distinct registry-resolved `name@version` in a lockfile, with the
  * node_modules paths that install it (so a violation can name its dependents).
+ * npm omits `resolved` from some registry entries; they count as registry ones.
  *
  * Workspace links and bundled deps are skipped — they are not separately
  * published artifacts. First-party packages are set aside (see
@@ -280,16 +285,18 @@ function collectLockVersions(lockJson, registryUrl) {
   for (const [pkgPath, entry] of Object.entries(packages)) {
     if (!pkgPath) continue; // the root project itself
     if (!entry || entry.link) continue; // workspace symlink
-    if (!pkgPath.includes(marker) && entry.name) workspaceNames.add(entry.name);
-    if (!entry.version) continue; // bare workspace declaration
+    const index = pkgPath.lastIndexOf(marker);
+    if (index < 0) {
+      if (entry.name) workspaceNames.add(entry.name); // a workspace folder
+      continue;
+    }
     if (entry.inBundle) continue; // ships inside another package's tarball
 
-    const index = pkgPath.lastIndexOf(marker);
-    const name = entry.name || (index >= 0 ? pkgPath.slice(index + marker.length) : pkgPath);
+    const name = entry.name || pkgPath.slice(index + marker.length);
     const resolved = entry.resolved || '';
 
-    if (!isRegistryTarball(resolved, registryUrl)) {
-      if (resolved) unresolvable.push({ path: pkgPath, resolved });
+    if (!entry.version || (resolved && !isRegistryTarball(resolved, registryUrl))) {
+      unresolvable.push({ path: pkgPath, resolved });
       continue;
     }
 
@@ -465,6 +472,9 @@ async function resolvePublishTimes(entries, opts, cache) {
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
+const hasViolation = (report) =>
+  report.tooYoung.length > 0 || report.undatable.length > 0 || report.unresolvable.length > 0;
+
 function describeDependents(entry) {
   const shown = entry.paths.slice(0, 3).join(', ');
   const more = entry.paths.length > 3 ? `, +${entry.paths.length - 3} more` : '';
@@ -489,16 +499,6 @@ function printHumanReport(report) {
     }
   }
 
-  if (report.unresolvable.length > 0) {
-    warn(
-      `${report.unresolvable.length} lockfile entries do not resolve to an npm registry tarball ` +
-        'and cannot be dated:',
-    );
-    for (const item of report.unresolvable.slice(0, 10)) {
-      console.error(`    ${item.path} -> ${item.resolved}`);
-    }
-  }
-
   if (report.shadowedWorkspaces.length > 0) {
     warn(
       `${report.shadowedWorkspaces.length} of this repo's own workspace package(s) resolve from ` +
@@ -517,6 +517,17 @@ function printHumanReport(report) {
     console.error(
       `    ${paint(DIM, 'agree, then re-run `npm run install:safe` (tests/workspace-pins.test.ts).')}`,
     );
+  }
+
+  if (report.unresolvable.length > 0) {
+    console.error('');
+    console.error(
+      `${paint(RED, 'error:')} ${report.unresolvable.length} lockfile entries do not resolve to an ` +
+        'npm registry tarball and cannot be dated:',
+    );
+    for (const item of report.unresolvable) {
+      console.error(`  ${item.path} -> ${item.resolved || '(no version)'}`);
+    }
   }
 
   if (report.undatable.length > 0) {
@@ -556,7 +567,7 @@ function printHumanReport(report) {
     console.error('      in scripts/check-dependency-age.mjs');
   }
 
-  if (report.tooYoung.length === 0 && report.undatable.length === 0) {
+  if (!hasViolation(report)) {
     if (report.checked === 0) {
       ok(`No new or changed dependency versions to check (base ${report.base || 'n/a'}).`);
     } else {
@@ -595,6 +606,7 @@ async function main() {
   let mode = opts.all ? 'all' : 'changed';
   let base = null;
   let toCheck = [...head.versions.values()];
+  let unresolvable = head.unresolvable;
 
   if (mode === 'changed') {
     base = resolveBaseRef(opts.base);
@@ -606,8 +618,14 @@ async function main() {
       );
       mode = 'all';
     } else {
-      const baseVersions = collectLockVersions(baseLock, opts.registry).versions;
-      toCheck = toCheck.filter((entry) => !baseVersions.has(`${entry.name}@${entry.version}`));
+      const baseline = collectLockVersions(baseLock, opts.registry);
+      toCheck = toCheck.filter((entry) => !baseline.versions.has(`${entry.name}@${entry.version}`));
+      unresolvable = unresolvable.filter(
+        (item) =>
+          !baseline.unresolvable.some(
+            (known) => known.path === item.path && known.resolved === item.resolved,
+          ),
+      );
       if (!opts.json) {
         info(
           `Comparing ${LOCKFILE_NAME} against ${base}: ${toCheck.length} new or changed ` +
@@ -618,7 +636,7 @@ async function main() {
   }
 
   if (mode === 'all' && !opts.json) {
-    info(`Auditing all ${head.versions.size} registry-resolved version(s) in ${LOCKFILE_NAME}.`);
+    info(`Auditing all ${head.versions.size} installed version(s) in ${LOCKFILE_NAME}.`);
   }
 
   const cache = loadCache(opts.cache);
@@ -660,8 +678,15 @@ async function main() {
     }
   }
 
+  // Changed-only mode did not look at the age of a version the base already has.
+  const wasSkipped = (item) => {
+    const entry = head.versions.get(`${item.name}@${item.version}`);
+    return entry !== undefined && !toCheck.includes(entry);
+  };
   const stale = EXCEPTIONS.filter(
-    (item) => !exempted.some((used) => used.name === item.name && used.version === item.version),
+    (item) =>
+      !wasSkipped(item) &&
+      !exempted.some((used) => used.name === item.name && used.version === item.version),
   );
 
   dated.sort((a, b) => a.ageDays - b.ageDays);
@@ -676,7 +701,7 @@ async function main() {
     undatable,
     exempted,
     stale,
-    unresolvable: head.unresolvable,
+    unresolvable,
     shadowedWorkspaces: head.shadowed,
     youngest: dated[0] || null,
     recent: dated.slice(0, 10),
@@ -685,7 +710,7 @@ async function main() {
   if (opts.json) console.log(JSON.stringify(report, null, 2));
   else printHumanReport(report);
 
-  process.exitCode = tooYoung.length > 0 || undatable.length > 0 ? 1 : 0;
+  process.exitCode = hasViolation(report) ? 1 : 0;
 }
 
 main().catch((err) => {

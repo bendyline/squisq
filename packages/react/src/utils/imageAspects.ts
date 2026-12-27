@@ -31,7 +31,11 @@
 
 import { useEffect, useState } from 'react';
 import type { Block, MediaProvider } from '@bendyline/squisq/schemas';
-import { isResourceUrlAllowed, type ResourcePolicy } from '@bendyline/squisq/markdown';
+import {
+  isResourceUrlAllowed,
+  isSvgImageSource,
+  type ResourcePolicy,
+} from '@bendyline/squisq/markdown';
 
 /** Most shapes kept; the oldest is forgotten first. */
 const MAX_ENTRIES = 1000;
@@ -194,9 +198,7 @@ export async function measureDocImageAspects(
   policy: ResourcePolicy,
 ): Promise<void> {
   if (typeof Image === 'undefined') return;
-  const sources = collectCoverImageSources(blocks).filter(
-    (src) => !/\.svg(?:[?#]|$)/i.test(src) && !/^data:image\/svg\+xml[;,]/i.test(src),
-  );
+  const sources = collectCoverImageSources(blocks).filter((src) => !isSvgImageSource(src));
   await Promise.all(
     sources.map(async (src) => {
       const url = await resolveImageUrl(src, provider, basePath, policy);

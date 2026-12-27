@@ -57,6 +57,27 @@ const GENERIC_FONT_FAMILIES: ReadonlySet<string> = new Set([
   'math',
 ]);
 
+/** Where a click leads: a relationship of the slide, and whether it is another slide. */
+export interface LinkTarget {
+  relId: string;
+  slide?: boolean;
+}
+
+/**
+ * The click hyperlink of a run, the last of its `a:rPr` children. PowerPoint
+ * would give it the theme's link colour; the extension leaves it the run's
+ * own, as the slideshow does.
+ */
+export function textLinkXml(link: LinkTarget | undefined): string {
+  if (!link) return '';
+  return (
+    `<a:hlinkClick r:id="${link.relId}"${link.slide ? ' action="ppaction://hlinksldjump"' : ''}>` +
+    `<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}">` +
+    `<ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/>` +
+    `</a:ext></a:extLst></a:hlinkClick>`
+  );
+}
+
 export function solidColorXml(color: ParsedColor): string {
   const alpha = color.alpha < 100000 ? `<a:alpha val="${color.alpha}"/>` : '';
   return `<a:solidFill><a:srgbClr val="${color.hex}">${alpha}</a:srgbClr></a:solidFill>`;
@@ -72,12 +93,10 @@ export function fillXml(
   if (fill.includes('gradient(')) {
     const parsed = parseCssGradient(fill);
     if (parsed) return cssGradientFillXml(parsed, opacity ?? 1);
+    // One DrawingML cannot draw (conic): its first colour over its last.
     const colors = fill.match(/#[0-9a-f]{3,8}|rgba?\([^)]*\)/gi) ?? [];
     if (colors.length >= 2) {
-      const angle = Number.parseFloat(
-        /(?:linear-gradient\()\s*([\d.-]+)deg/i.exec(fill)?.[1] ?? '0',
-      );
-      return gradientFillXml(colors[0]!, colors[colors.length - 1]!, angle, opacity);
+      return gradientFillXml(colors[0]!, colors[colors.length - 1]!, 0, opacity);
     }
   }
   const color = parseCssColor(fill, '000000');
@@ -86,7 +105,7 @@ export function fillXml(
   return solidColorXml(color);
 }
 
-export function gradientFillXml(
+function gradientFillXml(
   from: string,
   to: string,
   angle: number,

@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 // The Vite server every visual-review harness shares: workspace source through
 // package aliases, so a template or theme edit shows without a rebuild.
 import { createHarnessServer, REPO_ROOT } from './harness-server.ts';
+import { clearOutputDir } from './outputDir.ts';
+import { isHex, relativeLuminance } from '../packages/core/src/schemas/colorUtils.ts';
 
 const HARNESS_PATH = '/scripts/template-screenshots/index.html';
 const DEFAULT_OUT_DIR = 'reports/template-screenshots/latest';
@@ -162,11 +164,6 @@ function resolveOutputDir(outDir) {
   return resolved;
 }
 
-async function prepareOutputDir(outDir) {
-  await fs.rm(outDir, { recursive: true, force: true });
-  await fs.mkdir(outDir, { recursive: true });
-}
-
 const CAPTURE_ATTEMPTS = 3;
 
 async function captureScreenshot(page, baseUrl, outDir, theme, template, rendition) {
@@ -225,23 +222,6 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-/** WCAG relative luminance of a #rgb / #rrggbb color, or null for anything else. */
-function relativeLuminance(value) {
-  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value ?? '').trim());
-  if (!match) return null;
-  const hex =
-    match[1].length === 3
-      ? match[1]
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : match[1];
-  const [r, g, b] = [0, 2, 4]
-    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
 const PALETTE_SLOTS = [
   ['background', 'Background'],
   ['backgroundLight', 'Panel'],
@@ -255,7 +235,7 @@ const PALETTE_SLOTS = [
 
 function themeHeaderHtml(theme) {
   const colors = theme.colors ?? {};
-  const luminance = relativeLuminance(colors.background);
+  const luminance = isHex(colors.background) ? relativeLuminance(colors.background) : null;
   const tags = [
     theme.id,
     luminance === null ? null : luminance < 0.2 ? 'dark' : 'light',
@@ -587,7 +567,7 @@ async function run() {
     const total = themes.length * templates.length;
     const screenshots = [];
 
-    await prepareOutputDir(outDir);
+    clearOutputDir(outDir, path.resolve(REPO_ROOT, DEFAULT_OUT_DIR));
 
     const jobs = themes.flatMap((theme) => templates.map((template) => ({ theme, template })));
     const pages = [page];

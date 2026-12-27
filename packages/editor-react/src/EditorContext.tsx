@@ -26,12 +26,7 @@ import { useVideoDurations, type CodeBlockCopyHandler } from '@bendyline/squisq-
 
 export type { FenceRendererMap };
 import type { MarkdownDocument } from '@bendyline/squisq/markdown';
-import {
-  parseMarkdown,
-  stringifyMarkdown,
-  resolveWikiLinks,
-  type WikiLinkSupport,
-} from '@bendyline/squisq/markdown';
+import { parseMarkdown, stringifyMarkdown, type WikiLinkSupport } from '@bendyline/squisq/markdown';
 import {
   applyVideoDurations,
   collectVideoDurationSources,
@@ -88,6 +83,7 @@ import {
   restoreWysiwygScrollRatio,
 } from './editorScrollSync';
 import { replacesWriteSurface } from './writeModes';
+import { resolveReadableWikiLinks } from './wikiLinkEditing';
 
 /** Monaco standalone code editor instance type */
 type MonacoEditor = MonacoEditorNs.IStandaloneCodeEditor;
@@ -194,8 +190,7 @@ export interface EditorSelectionInfo {
 /**
  * Light/dark chrome mode for the editor shell (toolbar, tabs, status bar,
  * side panes). This is the editor's *UI color scheme* — distinct from a
- * Squisq `Theme` object, which styles the rendered document. Renamed from
- * the former `EditorTheme` to remove that ambiguity.
+ * Squisq `Theme` object, which styles the rendered document.
  */
 export type EditorColorScheme = 'light' | 'dark';
 /**
@@ -307,6 +302,11 @@ export interface EditorState {
    */
   mediaRevision: number;
   /**
+   * The document cannot be edited. Controls that write to it check this; the
+   * actions here do not, because a host still loads and replaces the text.
+   */
+  readOnly: boolean;
+  /**
    * Whether the in-editor media recorder should be available. Defaults
    * to true when a `mediaProvider` is wired; hosts that explicitly
    * don't want the affordance (e.g. read-only embeds, surfaces where
@@ -337,11 +337,10 @@ export interface EditorState {
    */
   preserveSourceWrapping: boolean;
   /**
-   * Write layout mode. `'document'` (default) edits the whole document;
-   * `'block'` activates the block-at-a-time card view; `'summary'` shows the
-   * Summarize view in place of the editor. Initialized from the
-   * EditorShell `layoutMode` prop; the Write mode menu can toggle it at
-   * runtime. Source ignores it — see {@link blockScoped}.
+   * Write layout mode. `'document'` (default) edits the whole document; see
+   * {@link LayoutMode} for the others. Initialized from the provider's
+   * `layoutMode` or `viewPreferences`; the View menu changes it at runtime.
+   * Source ignores it — see {@link blockScoped}.
    */
   layoutMode: LayoutMode;
   /**
@@ -369,8 +368,8 @@ export interface EditorState {
    * Bumped on every selection change in either surface.
    *
    * Exists so a host can gate on "is there a selection" without subscribing to
-   * Tiptap or Monaco internals. The counter, rather than the selection itself,
-   * is what keeps a toolbar from re-rendering on every keystroke inside one.
+   * Tiptap or Monaco internals. It is part of the context value, so every bump
+   * re-renders the context's consumers.
    */
   selectionVersion: number;
 }
@@ -378,13 +377,15 @@ export interface EditorState {
 export interface EditorActions {
   /** Set markdown source and trigger re-parse */
   setMarkdownSource: (source: string) => void;
+  /** The source as it is now, for work that outlives a render. Never changes identity. */
+  getMarkdownSource: () => string;
   /**
    * Write through the active editor channel. While `blockScoped` it splices
    * the edited block back into the full document; otherwise it is
    * `setMarkdownSource`. Editors call this instead of `setMarkdownSource`.
    */
   setEditorSource: (source: string) => void;
-  /** Switch between Document and Block-at-a-time layouts. */
+  /** Switch the Write layout mode. */
   setLayoutMode: (mode: LayoutMode) => void;
   /** Show a block by index in block mode (clamped to range). */
   goToBlock: (key: number) => void;
@@ -402,8 +403,11 @@ export interface EditorActions {
   addBlock: () => void;
   /** Set markdown from a MarkdownDocument (e.g. from WYSIWYG) */
   setMarkdownDoc: (doc: MarkdownDocument) => void;
-  /** Switch the active view */
-  setActiveView: (view: EditorView) => void;
+  /**
+   * Switch the active view. `line` opens Source at that 1-based line instead of
+   * where the view being left was.
+   */
+  setActiveView: (view: EditorView, options?: { line?: number }) => void;
   /** Enter or leave the host-triggered Find toolbar mode. */
   setFindMode: (active: boolean) => void;
   /** Register / unregister the Tiptap editor instance (called by WysiwygEditor) */
@@ -449,9 +453,8 @@ export interface EditorActions {
   /** Insert text at the current cursor position in the active editor */
   insertAtCursor: (text: string) => void;
   /**
-   * Replace all editor content with the given text. Undoable as one step in
-   * Write and Source views (Document layout); elsewhere it replaces the
-   * source directly.
+   * Replace all editor content with the given text. One undo step where
+   * `applySourceEdits` can apply it; elsewhere it replaces the source directly.
    */
   replaceAll: (text: string) => void;
   /**
@@ -459,10 +462,11 @@ export interface EditorActions {
    * undoable step. Offsets refer to `markdownSource` (frontmatter included).
    *
    * Source view edits Monaco's model in place, so the cursor, scroll and undo
-   * history survive. Write view loads the result as a minimal change.
-   * Returns false, applying nothing, in Preview, outside the Document layout,
-   * when the edits overlap or fall outside the source, or when the source no
-   * longer matches `options.baseSource`.
+   * history survive. Write view loads the result as a minimal change. In
+   * Preview the editor mounted behind it takes the edit. Returns false,
+   * applying nothing, while `blockScoped`, with no editor mounted, when the
+   * edits overlap or fall outside the source, or when the source no longer
+   * matches `options.baseSource`.
    */
   applySourceEdits: (
     edits: readonly MarkdownSourceEdit[],
@@ -747,7 +751,7 @@ export interface EditorProviderProps {
    * basename of the container's primary document path. */
   versionBasename?: string;
   /**
-   * Prune policy applied after each successful auto-save. Defaults to
+   * Prune policy applied after each saved version. Defaults to
    * keeping the last 50 snapshots so the count doesn't grow unbounded.
    */
   versioningPrunePolicy?: PrunePolicy;
@@ -821,7 +825,12 @@ export interface EditorProviderProps {
    */
   linkSchemes?: readonly string[];
   /**
-   * Whether the in-editor media recorder is available in the toolbar.
+   * The document cannot be edited: controls that write to it are left out or
+   * disabled. `setMarkdownSource` and `replaceAll` still work for the host.
+   */
+  readOnly?: boolean;
+  /**
+   * Whether the in-editor media recorder is available.
    * Defaults to true. Set to false to suppress the recorder affordance
    * even when a `mediaProvider` is wired (e.g. read-only embeds,
    * surfaces where camera/screen prompts would be jarring).
@@ -895,8 +904,8 @@ export interface EditorProviderProps {
   /**
    * Initial value for how much of the active Squisq theme the WYSIWYG
    * editing surface should mirror. Defaults to `'fonts'` — the
-   * historical behavior of inheriting body / heading fonts only. The
-   * toolbar's View menu can change it at runtime.
+   * historical behavior of inheriting body / heading fonts only.
+   * Document settings can change it at runtime.
    */
   themeInheritance?: ThemeInheritance;
   /**
@@ -909,9 +918,10 @@ export interface EditorProviderProps {
    * Bundled view preferences — a serializable JSON blob covering all
    * runtime-toggleable view options. When provided, individual values
    * here override the matching individual props (`inlinePreview`,
-   * `showStatusBar`, `outline`, `blockTagVisibility`, `blockTags`). Hosts
-   * wiring this up typically load the blob from their own preferences storage
-   * and pair it with {@link onViewPreferencesChange}.
+   * `showStatusBar`, `outline`, `blockTagVisibility`, `blockTags`,
+   * `themeInheritance`, `layoutMode`). Hosts wiring this up typically load the
+   * blob from their own preferences storage and pair it with
+   * {@link onViewPreferencesChange}.
    */
   viewPreferences?: ViewPreferences;
   /**
@@ -943,14 +953,10 @@ export interface ViewPreferences {
   blockTagVisibility?: BlockTagVisibility;
   /** How much of the active Squisq theme the WYSIWYG surface mirrors. */
   themeInheritance?: ThemeInheritance;
-  /** Document vs. block-at-a-time layout. */
+  /** Write layout mode. */
   layoutMode?: LayoutMode;
 }
 
-/**
- * Provides shared editor state to all child components.
- * Automatically parses markdown and generates a Doc whenever the source changes.
- */
 const DEFAULT_PRUNE_POLICY: PrunePolicy = { type: 'keep-last-n', n: 50 };
 const DEFAULT_AUTOSAVE_IDLE_MS = 5_000;
 
@@ -962,6 +968,10 @@ function normalizeBlockTagVisibility(
   return 'always';
 }
 
+/**
+ * Provides shared editor state to all child components.
+ * Automatically parses markdown and generates a Doc whenever the source changes.
+ */
 export function EditorProvider({
   initialMarkdown = '',
   initialView = 'raw',
@@ -990,6 +1000,7 @@ export function EditorProvider({
   fenceRenderers = null,
   onCopyCode,
   linkSchemes,
+  readOnly = false,
   allowRecording = true,
   allowNarrate = true,
   allowNarratePopOut = true,
@@ -1033,8 +1044,6 @@ export function EditorProvider({
   );
   const effectiveThemeInheritance = viewPreferences?.themeInheritance ?? themeInheritance;
   const effectiveLayoutMode = viewPreferences?.layoutMode ?? layoutMode;
-  // Resolve once per provider mount. Changing fileName/language after mount
-  // would require recreating the Monaco model anyway, so treat it as static.
   const { mode: fileMode, language: resolvedLanguage } = useMemo(
     () => resolveFileKind(fileName, language),
     [fileName, language],
@@ -1043,22 +1052,25 @@ export function EditorProvider({
   // as a plaintext Monaco view — the sidecar-document synthesis for data
   // files happens at the host boundary (see resolveFileKind), never here.
   const editorMode: EditorMode = fileMode === 'data' ? 'code' : fileMode;
-  // In code mode, WYSIWYG and Preview aren't rendered — force the starting
-  // view to 'raw' so we don't boot into an unmounted surface. Image mode
-  // has no text-editing surface at all; keep the same fallback so that any
-  // host that switches into image mode doesn't end up in a stale view id.
   const [markdownSource, setMarkdownSourceRaw] = useState(initialMarkdown);
   // Latest committed source, for actions that must not act on a stale closure.
   const markdownSourceRef = useRef(markdownSource);
   markdownSourceRef.current = markdownSource;
+  const getMarkdownSource = useCallback(() => markdownSourceRef.current, []);
   const [markdownDoc, setMarkdownDocState] = useState<MarkdownDocument | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
-  const [activeView, setActiveViewRaw] = useState<EditorView>(
-    editorMode === 'markdown' ? initialView : 'raw',
+  // In code mode, WYSIWYG and Preview aren't rendered — force the starting
+  // view to 'raw' so we don't boot into an unmounted surface. Image mode
+  // has no text-editing surface at all; keep the same fallback so that any
+  // host that switches into image mode doesn't end up in a stale view id.
+  // Derived, so a file renamed to another kind while it is open follows.
+  const rawOnly = editorMode !== 'markdown';
+  const [chosenView, setActiveViewRaw] = useState<EditorView>(rawOnly ? 'raw' : initialView);
+  const activeView = rawOnly ? 'raw' : chosenView;
+  const [chosenEditingView, setEditingView] = useState<EditingView>(
+    activeView === 'raw' ? 'raw' : 'wysiwyg',
   );
-  const [editingView, setEditingView] = useState<EditingView>(
-    editorMode === 'markdown' && initialView !== 'raw' ? 'wysiwyg' : 'raw',
-  );
+  const editingView = rawOnly ? 'raw' : chosenEditingView;
   const [uncontrolledFindMode, setUncontrolledFindMode] = useState(false);
   const findMode = editorMode !== 'image' && (controlledFindMode ?? uncontrolledFindMode);
   const setFindMode = useCallback(
@@ -1082,7 +1094,7 @@ export function EditorProvider({
     goToBlockByLine: (() => undefined) as (line: number) => void,
   });
   const setActiveView = useCallback(
-    (view: EditorView) => {
+    (view: EditorView, options?: { line?: number }) => {
       // In code mode only the raw view is valid. In image mode no text view
       // is valid at all — ignore any switch attempt.
       if (editorMode === 'code' && view !== 'raw') return;
@@ -1120,6 +1132,9 @@ export function EditorProvider({
           if (ratio !== null) pending = { view: 'raw', ratio };
         }
       }
+      if (view === 'raw' && options?.line !== undefined) {
+        pending = { view: 'raw', line: options.line };
+      }
       pendingEditorScrollRef.current = pending;
       if (view !== 'preview') setEditingView(view);
       setActiveViewRaw(view);
@@ -1154,7 +1169,12 @@ export function EditorProvider({
     ) {
       setBlockTagVisibilityRaw(normalizeBlockTagVisibility(initialBlockTagVisibility ?? blockTags));
     }
-  }, [blockTags, initialBlockTagVisibility, viewPreferences]);
+  }, [
+    blockTags,
+    initialBlockTagVisibility,
+    viewPreferences?.blockTagVisibility,
+    viewPreferences?.blockTags,
+  ]);
   const [themeInheritanceState, setThemeInheritanceRaw] =
     useState<ThemeInheritance>(effectiveThemeInheritance);
   useEffect(() => {
@@ -1213,100 +1233,75 @@ export function EditorProvider({
   }, [viewPreferences]);
 
   // Wrap the view setters so user-driven changes emit a snapshot via
-  // `onViewPreferencesChange`. Refs hold the latest values + callback so
-  // each wrapper can build a current snapshot without re-creating itself
-  // on every state change (the setters are kept referentially stable for
-  // the context value's memoization).
+  // `onViewPreferencesChange`. Refs hold the latest values + callback, so the
+  // setters stay referentially stable for the context value's memoization, and
+  // the second of two calls in one handler reports the first change too.
   const onViewPreferencesChangeRef = useRef(onViewPreferencesChange);
   onViewPreferencesChangeRef.current = onViewPreferencesChange;
-  const inlinePreviewRef = useRef(inlinePreviewVisible);
-  inlinePreviewRef.current = inlinePreviewVisible;
-  const statusBarRef = useRef(statusBarVisible);
-  statusBarRef.current = statusBarVisible;
-  const outlineRef = useRef(outlineVisible);
-  outlineRef.current = outlineVisible;
-  const blockTagVisibilityRef = useRef(blockTagVisibilityState);
-  blockTagVisibilityRef.current = blockTagVisibilityState;
-  const themeInheritanceRef = useRef(themeInheritanceState);
-  themeInheritanceRef.current = themeInheritanceState;
-  const layoutModeRef = useRef(layoutModeState);
-  layoutModeRef.current = layoutModeState;
-  const setInlinePreviewVisible = useCallback((visible: boolean) => {
-    setInlinePreviewVisibleRaw(visible);
+  const viewState = {
+    inlinePreview: inlinePreviewVisible,
+    showStatusBar: statusBarVisible,
+    outline: outlineVisible,
+    blockTagVisibility: blockTagVisibilityState,
+    themeInheritance: themeInheritanceState,
+    layoutMode: layoutModeState,
+  };
+  const viewStateRef = useRef(viewState);
+  viewStateRef.current = viewState;
+  const reportView = useCallback((change: ViewPreferences) => {
+    const view = { ...viewStateRef.current, ...change };
+    viewStateRef.current = view;
     onViewPreferencesChangeRef.current?.({
-      inlinePreview: visible,
-      showStatusBar: statusBarRef.current,
-      outline: outlineRef.current,
-      blockTags: blockTagVisibilityRef.current !== 'none',
-      blockTagVisibility: blockTagVisibilityRef.current,
-      themeInheritance: themeInheritanceRef.current,
-      layoutMode: layoutModeRef.current,
+      ...view,
+      blockTags: view.blockTagVisibility !== 'none',
     });
   }, []);
-  const setStatusBarVisible = useCallback((visible: boolean) => {
-    setStatusBarVisibleRaw(visible);
-    onViewPreferencesChangeRef.current?.({
-      inlinePreview: inlinePreviewRef.current,
-      showStatusBar: visible,
-      outline: outlineRef.current,
-      blockTags: blockTagVisibilityRef.current !== 'none',
-      blockTagVisibility: blockTagVisibilityRef.current,
-      themeInheritance: themeInheritanceRef.current,
-      layoutMode: layoutModeRef.current,
-    });
-  }, []);
-  const setOutlineVisible = useCallback((visible: boolean) => {
-    setOutlineVisibleRaw(visible);
-    onViewPreferencesChangeRef.current?.({
-      inlinePreview: inlinePreviewRef.current,
-      showStatusBar: statusBarRef.current,
-      outline: visible,
-      blockTags: blockTagVisibilityRef.current !== 'none',
-      blockTagVisibility: blockTagVisibilityRef.current,
-      themeInheritance: themeInheritanceRef.current,
-      layoutMode: layoutModeRef.current,
-    });
-  }, []);
-  const setBlockTagVisibility = useCallback((visibility: BlockTagVisibility) => {
-    setBlockTagVisibilityRaw(visibility);
-    onViewPreferencesChangeRef.current?.({
-      inlinePreview: inlinePreviewRef.current,
-      showStatusBar: statusBarRef.current,
-      outline: outlineRef.current,
-      blockTags: visibility !== 'none',
-      blockTagVisibility: visibility,
-      themeInheritance: themeInheritanceRef.current,
-      layoutMode: layoutModeRef.current,
-    });
-  }, []);
+  const setInlinePreviewVisible = useCallback(
+    (visible: boolean) => {
+      setInlinePreviewVisibleRaw(visible);
+      reportView({ inlinePreview: visible });
+    },
+    [reportView],
+  );
+  const setStatusBarVisible = useCallback(
+    (visible: boolean) => {
+      setStatusBarVisibleRaw(visible);
+      reportView({ showStatusBar: visible });
+    },
+    [reportView],
+  );
+  const setOutlineVisible = useCallback(
+    (visible: boolean) => {
+      setOutlineVisibleRaw(visible);
+      reportView({ outline: visible });
+    },
+    [reportView],
+  );
+  const setBlockTagVisibility = useCallback(
+    (visibility: BlockTagVisibility) => {
+      setBlockTagVisibilityRaw(visibility);
+      reportView({ blockTagVisibility: visibility });
+    },
+    [reportView],
+  );
   const setBlockTagsVisible = useCallback(
     (visible: boolean) => setBlockTagVisibility(visible ? 'always' : 'none'),
     [setBlockTagVisibility],
   );
-  const setThemeInheritance = useCallback((mode: ThemeInheritance) => {
-    setThemeInheritanceRaw(mode);
-    onViewPreferencesChangeRef.current?.({
-      inlinePreview: inlinePreviewRef.current,
-      showStatusBar: statusBarRef.current,
-      outline: outlineRef.current,
-      blockTags: blockTagVisibilityRef.current !== 'none',
-      blockTagVisibility: blockTagVisibilityRef.current,
-      themeInheritance: mode,
-      layoutMode: layoutModeRef.current,
-    });
-  }, []);
-  const setLayoutMode = useCallback((mode: LayoutMode) => {
-    setLayoutModeRaw(mode);
-    onViewPreferencesChangeRef.current?.({
-      inlinePreview: inlinePreviewRef.current,
-      showStatusBar: statusBarRef.current,
-      outline: outlineRef.current,
-      blockTags: blockTagVisibilityRef.current !== 'none',
-      blockTagVisibility: blockTagVisibilityRef.current,
-      themeInheritance: themeInheritanceRef.current,
-      layoutMode: mode,
-    });
-  }, []);
+  const setThemeInheritance = useCallback(
+    (mode: ThemeInheritance) => {
+      setThemeInheritanceRaw(mode);
+      reportView({ themeInheritance: mode });
+    },
+    [reportView],
+  );
+  const setLayoutMode = useCallback(
+    (mode: LayoutMode) => {
+      setLayoutModeRaw(mode);
+      reportView({ layoutMode: mode });
+    },
+    [reportView],
+  );
   const [tiptapEditor, setTiptapEditorRaw] = useState<TiptapEditor | null>(null);
   const [monacoEditor, setMonacoEditorRaw] = useState<MonacoEditor | null>(null);
   const setTiptapEditor = useCallback((editor: TiptapEditor | null) => {
@@ -1367,8 +1362,8 @@ export function EditorProvider({
     };
   }, [activeView, monacoEditor, tiptapEditor]);
   // Mirror the focused canvas textbox editor (published by the inline
-  // SceneTextOverlay through a module channel, since the canvas renders in
-  // a detached React root outside this provider) so the toolbar can target it.
+  // SceneTextOverlay through this provider's channel, since the canvas renders
+  // in a detached React root outside it) so the toolbar can target it.
   const [activeSceneText, setActiveSceneText] = useState<SceneTextHandle | null>(null);
   const sceneTextChannel = useMemo(createSceneTextChannel, []);
   useEffect(() => sceneTextChannel.subscribe(setActiveSceneText), [sceneTextChannel]);
@@ -1381,12 +1376,10 @@ export function EditorProvider({
   const fileNameRef = useRef(fileName);
   fileNameRef.current = fileName;
 
-  // Sync color scheme when prop changes
   useEffect(() => {
     setColorScheme(initialColorScheme);
   }, [initialColorScheme]);
 
-  // Debounced parse on markdown source change
   const parseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipInitialDebouncedParseRef = useRef(Boolean(initialMarkdown));
   const backgroundParserRef = useRef<BackgroundMarkdownParser | null>(null);
@@ -1460,9 +1453,7 @@ export function EditorProvider({
   useEffect(() => {
     if (!markdownDoc || !wikiLinks) return;
     let cancelled = false;
-    void resolveWikiLinks(markdownDoc, (target) =>
-      wikiLinks.resolve ? wikiLinks.resolve(target) : wikiLinks.exists(target),
-    ).then(
+    void resolveReadableWikiLinks(markdownDoc, wikiLinks).then(
       (resolved) => {
         if (!cancelled && resolved !== markdownDoc)
           setWikiProjection({
@@ -1475,7 +1466,7 @@ export function EditorProvider({
           });
       },
       () => {
-        /* An unreadable target remains unlinked; Write shows the lookup error. */
+        /* Every wiki link remains plain text. */
       },
     );
     return () => {
@@ -1528,7 +1519,6 @@ export function EditorProvider({
     };
   }, [markdownSource, doParse, editorMode, articleId, fileName]);
 
-  // Initial parse
   useEffect(() => {
     if (editorMode !== 'markdown') return;
     if (initialMarkdown) {
@@ -1716,9 +1706,9 @@ export function EditorProvider({
         // Edit the model in place between undo stops — never setValue, which
         // would clear Monaco's undo stack and reset the cursor.
         monacoEditor.pushUndoStop();
-        monacoEditor.executeEdits('squisq-source-edits', ops);
+        const applied = monacoEditor.executeEdits('squisq-source-edits', ops);
         monacoEditor.pushUndoStop();
-        return true;
+        return applied !== false; // A read-only editor refuses.
       }
       if ((activeView === 'wysiwyg' || activeView === 'preview') && tiptapEditor) {
         const base = markdownSourceRef.current;
@@ -1739,7 +1729,7 @@ export function EditorProvider({
    * Replace the whole document (file drop, version revert, host reset).
    *
    * With a live editing surface bound to the whole document (Source, or Write
-   * in Document layout) this goes through `applySourceEdits` as the smallest
+   * while not block-scoped) this goes through `applySourceEdits` as the smallest
    * edit that produces `text`, so it is one undo step that keeps the caret:
    * Monaco is edited in place (a `setValue` would wipe its undo history) and
    * the Write view loads a minimal change.
@@ -1747,10 +1737,9 @@ export function EditorProvider({
    * Otherwise it only writes `markdownSource`: both editing surfaces sync
    * themselves from `editorSource`, each applying the transform its view
    * needs — Tiptap strips frontmatter and holds it aside, Monaco keeps the raw
-   * text, and a block-scoped Write view loads the active block's slice. (This
-   * used to also push `text` straight into the editors, which bypassed those
-   * transforms: YAML flashed as an `<hr>` plus literal paragraphs, and in
-   * block mode the whole document briefly loaded into a block editor.)
+   * text, and a block-scoped Write view loads the active block's slice. Never
+   * push `text` straight into an editor: without its transform, YAML shows as
+   * an `<hr>` plus literal paragraphs.
    */
   const replaceAll = useCallback(
     (text: string) => {
@@ -1759,7 +1748,9 @@ export function EditorProvider({
           ? (monacoEditor.getModel()?.getValue() ?? null)
           : markdownSourceRef.current;
       const edit = base === null ? null : minimalReplaceEdit(base, text);
-      if (edit && applySourceEdits([edit])) return;
+      // In Preview, Monaco may still hold the text as it normalizes it (one line
+      // ending, no byte order mark), where these offsets mean other characters.
+      if (base !== null && edit && applySourceEdits([edit], { baseSource: base })) return;
       setMarkdownSourceRaw(text);
     },
     [activeView, monacoEditor, applySourceEdits],
@@ -1818,7 +1809,7 @@ export function EditorProvider({
         const start = model.getPositionAt(edit.start);
         const end = model.getPositionAt(edit.end);
         monacoEditor.pushUndoStop();
-        monacoEditor.executeEdits('squisq-insert-block', [
+        const inserted = monacoEditor.executeEdits('squisq-insert-block', [
           {
             range: {
               startLineNumber: start.lineNumber,
@@ -1830,6 +1821,7 @@ export function EditorProvider({
           },
         ]);
         monacoEditor.pushUndoStop();
+        if (inserted === false) return false; // A read-only editor refuses.
         const firstLine = model.getPositionAt(Math.min(edit.start + 1, model.getValueLength()));
         monacoEditor.revealLineInCenterIfOutsideViewport?.(firstLine.lineNumber);
         return true;
@@ -1889,53 +1881,43 @@ export function EditorProvider({
     [versioning],
   );
 
-  // Auto-save: stamp a new snapshot after `versioningAutoSaveIdleMs` of
-  // idle. The "only save if different" check inside `saveVersion` makes
-  // most ticks no-ops, so this is cheap. Disabled when the idle delay is
-  // 0 or versioning isn't active.
+  // Auto-save a snapshot after `versioningAutoSaveIdleMs` of idle; 0 disables
+  // it. `saveVersion` skips content equal to the last snapshot.
   //
-  // We pass the live `markdownSource` explicitly so saveVersion never has
-  // to fall back to `container.readDocument()`. That fallback would fail
-  // in setups where the markdown file lives outside the versioning
-  // container's scope (e.g. DocBlocks, where the container points at
-  // `<basename>_files/` while the doc itself lives in the parent
-  // directory). Using the editor's live state also ensures the snapshot
-  // captures the most recent edit even if the host's autosave to the
-  // container hasn't flushed yet.
+  // Pass the live `markdownSource`: `container.readDocument()` fails when the
+  // document lives outside the container (which may be scoped to
+  // `<basename>_files/`) and can lag the editor.
   //
-  // The timer DOES arm on mount, deliberately: that first tick captures the
-  // document as-opened, which is the baseline a user reverts to. It is not
-  // churn — `saveVersion` dedupes a byte-identical repeat, so a document whose
-  // stored form already matches stamps nothing, and one whose live form
-  // differs (a host that normalizes line endings on load, say) stamps exactly
-  // ONCE: the next open compares against that new snapshot and dedupes.
-  // Measured: three opens of a CRLF document normalized to LF produce
-  // reasons ['saved', 'unchanged', 'unchanged'] — one snapshot, not one
-  // per open.
-  const autoSaveSourceRef = useRef<string | null>(null);
+  // Arming on mount is deliberate: that tick captures the document as opened,
+  // the baseline a user reverts to.
+  const autoSaveRef = useRef<{ source: string; since: number; done: boolean } | null>(null);
   useEffect(() => {
     if (!versioning) return;
     if (versioningAutoSaveIdleMs <= 0) return;
-    const previous = autoSaveSourceRef.current;
-    autoSaveSourceRef.current = markdownSource;
-    // Identical source means the effect re-ran for a non-edit reason
-    // (container/prop identity), so re-arming would just restart the idle
-    // clock for nothing. `previous === null` (mount) still arms — see above.
-    if (previous !== null && previous === markdownSource) return;
+    const previous = autoSaveRef.current;
+    const entry =
+      previous?.source === markdownSource
+        ? previous
+        : { source: markdownSource, since: Date.now(), done: false };
+    autoSaveRef.current = entry;
+    // The effect also re-runs for a non-edit reason (container/prop identity).
+    // The idle clock then goes on from where it was, or stays stopped.
+    if (entry.done) return;
+    const wait = entry.since + versioningAutoSaveIdleMs - Date.now();
     const timer = setTimeout(() => {
+      entry.done = true;
       saveVersion({ content: markdownSource }).catch((err: unknown) => {
         console.warn(
           '[squisq-editor] auto-save version failed:',
           err instanceof Error ? err.message : err,
         );
       });
-    }, versioningAutoSaveIdleMs);
+    }, wait);
     return () => clearTimeout(timer);
   }, [markdownSource, versioning, versioningAutoSaveIdleMs, saveVersion]);
 
   const setMarkdownDoc = useCallback((newDoc: MarkdownDocument) => {
     setMarkdownDocState(newDoc);
-    // Stringify to update the raw source
     try {
       const newSource = stringifyMarkdown(newDoc);
       setMarkdownSourceRaw(newSource);
@@ -1979,6 +1961,7 @@ export function EditorProvider({
   const dictationController = useDictationController({
     capability: speechInput,
     activeView,
+    layoutMode: layoutModeState,
     editorMode,
     tiptapEditor,
     monacoEditor,
@@ -2017,6 +2000,7 @@ export function EditorProvider({
       imageEditTarget,
       mediaEditTarget,
       mediaRevision,
+      readOnly,
       allowRecording,
       allowNarrate,
       allowNarratePopOut,
@@ -2052,6 +2036,7 @@ export function EditorProvider({
       saveDashboardImageOutput,
       saveMediaEditOutput,
       setMarkdownSource,
+      getMarkdownSource,
       setEditorSource,
       setLayoutMode,
       goToBlock,
@@ -2142,6 +2127,7 @@ export function EditorProvider({
       saveDashboardImageOutput,
       saveMediaEditOutput,
       setMarkdownSource,
+      getMarkdownSource,
       setEditorSource,
       setLayoutMode,
       goToBlock,
@@ -2171,6 +2157,7 @@ export function EditorProvider({
       imageEditTarget,
       mediaEditTarget,
       mediaRevision,
+      readOnly,
       allowRecording,
       allowNarrate,
       allowNarratePopOut,

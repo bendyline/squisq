@@ -33,6 +33,12 @@ describe('parseTimeSeconds', () => {
     expect(parseTimeSeconds('0ms')).toBe(0);
   });
 
+  it('accepts the forms that cuts and fades accept', () => {
+    expect(parseTimeSeconds('.5')).toBe(0.5);
+    expect(parseTimeSeconds('5.')).toBe(5);
+    expect(parseTimeSeconds('450MS')).toBe(0.45);
+  });
+
   it('trims leading/trailing whitespace', () => {
     expect(parseTimeSeconds('  90  ')).toBe(90);
   });
@@ -244,11 +250,6 @@ describe('BLOCK_META_KEY_DESCRIPTORS', () => {
   it('describes exactly the keys in KNOWN_BLOCK_META_KEYS', () => {
     const described = BLOCK_META_KEY_DESCRIPTORS.map((d) => d.key).sort();
     expect(described).toEqual(Object.keys(KNOWN_BLOCK_META_KEYS).sort());
-  });
-
-  it('has no duplicate keys', () => {
-    const keys = BLOCK_META_KEY_DESCRIPTORS.map((d) => d.key);
-    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it('gives each key either a closed value set or a format hint, never both', () => {

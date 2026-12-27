@@ -26,6 +26,10 @@
  * the committed layout matches the timeline editor's drag preview,
  * which re-flows following blocks live. The narration AUDIO keeps its
  * own absolute schedule; the diagnostic records that drift.
+ *
+ * A section added after the take has no words in it. It is shown at the start
+ * of the time of the next narrated section, which still ends with its own
+ * words, so every later section keeps its place in the voice.
  */
 
 import type { AudioBookmark, Block, CaptionTrack, Doc, DocDiagnostic } from '../schemas/Doc.js';
@@ -41,12 +45,14 @@ import {
   type NarrationTimingJsonV3,
 } from '../narration/sidecar.js';
 import { flattenRenderableBlocks, getBlockBodyText, getPinnedBlockMeta } from './markdownToDoc.js';
+import { isAccessoryBlock } from './accessoryBlocks.js';
+import { isContainerTemplate } from './templates/templateNames.js';
 import { scoreTextSimilarity } from './audioMapping.js';
 import { createMediaTimeMap, type MediaTimeMap } from '../mediaEdit/timeMap.js';
 
 export interface NarrationResolution {
   doc: Doc;
-  /** False → the doc is returned unchanged (no clip / no sidecar / no match). */
+  /** False → the blocks keep their times (no clip / no readable sidecar / no match). */
   applied: boolean;
   /** The narration media path, for callers that bundle assets. */
   clipSrc?: string;
@@ -166,6 +172,10 @@ interface RetimeContext {
   diagnostics: DocDiagnostic[];
   /** Timeline cursor (doc seconds) for unmatched blocks. */
   cursor: number;
+  /** Lengths of the unmatched blocks (`addedSectionLengths`), by id. */
+  added: Map<string, number>;
+  /** Where the unmatched blocks since the last narrated one end, if any. */
+  addedEnd: number | null;
   /**
    * Ripple (seconds) applied to later narration anchors after a pin moved a
    * block's end away from the take's range boundary. Stays 0 while every pin
@@ -258,19 +268,62 @@ function narrationCaptions(
   return track.phrases.length > 0 ? track : null;
 }
 
-/** Recursively clone blocks, re-timing matched blocks from their narration ranges. */
-function retimeBlocks(blocks: Block[], ctx: RetimeContext): Block[] {
+/**
+ * How long each section without words in the take is shown: its own length,
+ * shortened (unless the author pinned it) when the sections added before a
+ * narrated one ask for more than half of that one's time. Sections after the
+ * last narrated one follow the voice and need no room in it.
+ */
+function addedSectionLengths(
+  flat: Block[],
+  ranges: Map<string, BlockRangeSec>,
+  clipStart: number,
+): Map<string, number> {
+  const lengths = new Map(
+    flat.filter(({ id }) => !ranges.has(id)).map(({ id, duration }) => [id, duration]),
+  );
+  let from = -clipStart;
+  let added: Block[] = [];
+  for (const block of flat) {
+    const range = ranges.get(block.id);
+    if (!range) {
+      added.push(block);
+      continue;
+    }
+    const asked = added.reduce((sum, { duration }) => sum + duration, 0);
+    const room = Math.max(range.startSec - from, (range.endSec - from) / 2);
+    if (room > 0 && asked > room) {
+      for (const { id, duration } of added.filter((b) => getPinnedBlockMeta(b).duration == null)) {
+        lengths.set(id, duration * (room / asked));
+      }
+    }
+    from = range.endSec;
+    added = [];
+  }
+  return lengths;
+}
+
+/**
+ * Recursively clone blocks, re-timing matched blocks from their narration
+ * ranges. `container` is the block that draws these ones, if any: they are on
+ * screen with it.
+ */
+function retimeBlocks(blocks: Block[], ctx: RetimeContext, container?: Block): Block[] {
   return blocks.map((block) => {
     const range = ctx.ranges.get(block.id);
     const pinned = getPinnedBlockMeta(block);
     const next: Block = { ...block };
 
-    if (range) {
-      const narrStart = ctx.clipStart + range.startSec + ctx.shift;
-      const narrDuration = Math.max(0, range.endSec - range.startSec);
-      // Per-field precedence: a pin overrides only the field it names. A
-      // dragged `duration=` keeps the narration's (rippled) start; a
-      // `startTime=` pin keeps the narration's length.
+    if (container && !isAccessoryBlock(block)) {
+      next.startTime = container.startTime;
+      next.duration = container.duration;
+    } else if (range) {
+      const anchor = ctx.clipStart + range.startSec + ctx.shift;
+      const anchorEnd = ctx.clipStart + range.endSec + ctx.shift;
+      const narrStart = Math.max(anchor, ctx.addedEnd ?? anchor);
+      const narrDuration =
+        anchorEnd > narrStart ? anchorEnd - narrStart : Math.max(0, range.endSec - range.startSec);
+      ctx.addedEnd = null;
       next.startTime = pinned.startTime ?? narrStart;
       next.duration = pinned.duration ?? narrDuration;
       const end = next.startTime + next.duration;
@@ -300,14 +353,16 @@ function retimeBlocks(blocks: Block[], ctx: RetimeContext): Block[] {
       ctx.cursor = Math.max(ctx.cursor, end);
     } else {
       // No narration range (block added after the take, or unmatched):
-      // keep its duration but place it at the running cursor so the
-      // timeline stays monotonic.
+      // place it at the running cursor so the timeline stays monotonic.
       next.startTime = ctx.cursor;
+      next.duration = ctx.added.get(block.id) ?? next.duration;
       ctx.cursor += next.duration;
+      if (next.duration > 0) ctx.addedEnd = ctx.cursor;
     }
 
     if (block.children && block.children.length > 0) {
-      next.children = retimeBlocks(block.children, ctx);
+      const drawnBy = container ?? (isContainerTemplate(block.template) ? next : undefined);
+      next.children = retimeBlocks(block.children, ctx, drawnBy);
     }
     return next;
   });
@@ -324,12 +379,20 @@ export async function applyNarrationTiming(
   container: ContentContainer,
 ): Promise<NarrationResolution> {
   const clips: MediaClip[] = (doc.documentMedia ?? []).filter((c) => c.anchor === 'document');
+  const unreadable: DocDiagnostic[] = [];
   for (const clip of clips) {
     if (!clip.src) continue;
-    const sidecarData = await container.readFile(`${clip.src}.timing.json`);
+    const sidecarPath = `${clip.src}.timing.json`;
+    const sidecarData = await container.readFile(sidecarPath);
     if (!sidecarData) continue;
     const timing = parseNarrationTimingJson(sidecarData);
-    if (!timing) continue;
+    if (!timing) {
+      const message = `Narration timing "${sidecarPath}" cannot be read, so the slides keep their estimated times and may drift from the voice. Time the recording again to repair it.`;
+      if (!doc.diagnostics?.some((known) => known.message === message)) {
+        unreadable.push({ severity: 'warning', code: 'narration-timing-unreadable', message });
+      }
+      continue;
+    }
 
     const flat = flattenRenderableBlocks(doc.blocks);
     const takeRanges =
@@ -344,6 +407,8 @@ export async function applyNarrationTiming(
       ranges,
       diagnostics: [],
       cursor: 0,
+      added: addedSectionLengths(flat, ranges, clip.startAt),
+      addedEnd: null,
       shift: 0,
     };
     const blocks = retimeBlocks(doc.blocks, ctx);
@@ -394,5 +459,10 @@ export async function applyNarrationTiming(
     };
     return { doc: retimed, applied: true, clipSrc: clip.src };
   }
-  return { doc, applied: false };
+  return {
+    doc: unreadable.length
+      ? { ...doc, diagnostics: [...(doc.diagnostics ?? []), ...unreadable] }
+      : doc,
+    applied: false,
+  };
 }

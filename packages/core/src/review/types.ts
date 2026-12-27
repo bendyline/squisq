@@ -8,9 +8,8 @@
  * rather than one flat string, and its suggestion is often a rewritten
  * paragraph rather than a replaced word.
  *
- * `@bendyline/squisq/proof` is untouched and keeps working. A
- * {@link ProofingProvider} is adapted into this pipeline by the editor, so
- * there is one renderer rather than two.
+ * The editor draws `@bendyline/squisq/proof` findings in their own layer. A host
+ * that wants them here adapts its provider with `createProofingReviewProvider`.
  */
 
 import type { ProofCategory, ProofFinding } from '../proof/types.js';

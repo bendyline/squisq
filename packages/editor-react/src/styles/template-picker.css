@@ -120,43 +120,19 @@
   border-radius: 999px;
 }
 
-.squisq-mermaid-type-menu[data-theme='dark'] .squisq-mermaid-type-menu-heading {
-  color: var(--squisq-text-strong);
-  background: var(--squisq-surface-overlay);
-  border-bottom-color: var(--squisq-border-subtle);
-}
 .squisq-mermaid-type-menu[data-theme='dark'] .squisq-mermaid-type-card {
-  color: var(--squisq-text);
   background: var(--squisq-surface-sunken);
-  border-color: var(--squisq-border-subtle);
 }
 
 .squisq-mermaid-type-menu[data-theme='dark'] .squisq-mermaid-type-card:hover,
 .squisq-mermaid-type-menu[data-theme='dark'] .squisq-mermaid-type-card:focus-visible {
-  color: var(--squisq-accent-strong);
   background: var(--squisq-accent-soft);
-  border-color: var(--squisq-accent-border);
 }
 
 @media (max-width: 620px) {
   .squisq-mermaid-type-grid {
     grid-template-columns: 1fr;
   }
-}
-
-.squisq-template-picker {
-  display: flex;
-  align-items: center;
-}
-
-.squisq-template-picker-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--squisq-text-muted);
-  font-weight: 500;
-  white-space: nowrap;
 }
 
 /* Keep for overflow-menu compact=true usage */

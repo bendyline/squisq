@@ -79,6 +79,11 @@ export interface ProofingProvider {
   clearIgnored(): Promise<void>;
   /** Switch English dialect. The caller re-lints afterwards. */
   setDialect(dialect: ProofDialect): Promise<void>;
+  /**
+   * The dialect for a document that names none, which the editor returns to
+   * after another document's. `undefined` is treated as American.
+   */
+  readonly defaultDialect?: ProofDialect;
   /** Release engine resources. Further calls reject. */
   dispose(): void;
 }

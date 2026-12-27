@@ -2,7 +2,7 @@
  * Syllable-nuclei detection: vowel nuclei show up as peaks in a
  * low-passed amplitude envelope of the speech-band signal.
  *
- * Envelope = one-pole low-pass (≈10 Hz) over √bandEnergy (amplitude
+ * Envelope = one-pole low-pass (`envelopeHz`) over √bandEnergy (amplitude
  * domain, so peaks are nuclei rather than energy spikes). A peak is
  * emitted one frame late (local-max needs one frame of lookahead —
  * ~20 ms live latency) and accepted only when: VAD says speaking, it

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '../markdown/parse.js';
+import { stringifyMarkdown } from '../markdown/stringify.js';
+import { docToMarkdown } from '../doc/docToMarkdown.js';
 import { markdownToDoc } from '../doc/markdownToDoc.js';
+import { isStandaloneHtmlVideo } from '../doc/mediaAnnotations.js';
 import { resolveMediaSchedule } from '../schemas/Media.js';
 
 function toDoc(md: string) {
@@ -90,6 +93,46 @@ describe('markdownToDoc media annotations', () => {
       anchor: 'block',
     });
     expect(JSON.stringify(pip.blocks[0].contents)).not.toContain('presenter.mp4');
+  });
+
+  it.each([
+    ['one line', ''],
+    ['several lines', '\n'],
+  ])('places an HTML video whose file is on a nested source, on %s', (_form, eol) => {
+    const tag = [
+      '<video data-squisq-video-placement="overlay" controls>',
+      '<source type="video/mp4">',
+      '<source src="presenter.mp4" type="video/mp4">',
+      '<source src="presenter.webm" type="video/webm">',
+      '</video>',
+    ].join(eol);
+    const source = `# B {duration=12}\n\n${tag}\n`;
+    const doc = toDoc(source);
+    expect(doc.blocks[0].media).toMatchObject([{ src: 'presenter.mp4', placement: 'overlay' }]);
+    expect(stringifyMarkdown(docToMarkdown(doc))).toBe(source);
+  });
+
+  it('places an HTML video that has words for browsers without a player', () => {
+    const words = 'Tom & Jerry, 2 \\* 3 minutes, or <a href="presenter.mp4">the *file*</a>.';
+    const tag = `<video src="presenter.mp4" data-squisq-video-placement="overlay">${words}</video>`;
+    const source = `# B {duration=12}\n\n${tag}\n`;
+    const doc = toDoc(source);
+    expect(doc.blocks[0].media).toMatchObject([{ src: 'presenter.mp4', placement: 'overlay' }]);
+    expect(doc.blocks[0].contents).toEqual([]);
+    expect(stringifyMarkdown(docToMarkdown(doc))).toBe(source);
+  });
+
+  it('knows a paragraph that is one HTML video from one that holds more', () => {
+    const video = '<video src="a.mp4">Words</video>';
+    const standalone = (md: string) => isStandaloneHtmlVideo(parseMarkdown(md).children[0]);
+    expect(standalone(video)).toBe(true);
+    for (const more of [
+      `Before ${video}`,
+      `${video} after`,
+      `${video} between ${video}`,
+      `${video}${video}`,
+    ])
+      expect(standalone(more), more).toBe(false);
   });
 
   it('reads per-video PIP size, shape, and position from HTML video attributes', () => {

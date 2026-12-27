@@ -79,8 +79,9 @@
    scrolls rather than being cut off. */
 .squisq-ascii-timeline-canvas {
   --squisq-ascii-timeline-line-min: 420px;
+  --squisq-ascii-timeline-end-gap: 18px;
   position: relative;
-  padding: 8px 18px 8px 10px;
+  padding: 8px var(--squisq-ascii-timeline-end-gap) 8px 10px;
   overflow-x: auto;
 }
 
@@ -103,7 +104,7 @@
 
   .squisq-ascii-timeline-canvas {
     --squisq-ascii-timeline-line-min: 200px;
-    padding-right: 12px;
+    --squisq-ascii-timeline-end-gap: 12px;
   }
 }
 
@@ -223,10 +224,6 @@ button.squisq-ascii-timeline-track-name:focus-visible {
 
 .squisq-ascii-timeline-rail--adding {
   cursor: crosshair;
-}
-
-.squisq-ascii-timeline-rail--readonly {
-  cursor: default;
 }
 
 .squisq-ascii-timeline-rail-line {
@@ -362,7 +359,9 @@ button.squisq-ascii-timeline-track-name:focus-visible {
   transform: rotate(45deg);
 }
 
-.squisq-ascii-timeline-marker:hover::before {
+/* `:where` keeps the hover halo below the selected and dragging rings, which
+   also show while the pointer is on the marker. */
+.squisq-ascii-timeline-marker:where(:hover)::before {
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--squisq-ascii-timeline-accent) 18%, transparent);
 }
 
@@ -431,14 +430,18 @@ button.squisq-ascii-timeline-track-name:focus-visible {
   pointer-events: none;
 }
 
+/* Exactly the rail column of the tracks below it, whose minimum width can be
+   wider than the canvas shows. */
 .squisq-ascii-timeline-branches {
   position: absolute;
   z-index: 2;
   top: 8px;
-  right: 18px;
   bottom: 8px;
   left: calc(10px + var(--squisq-ascii-timeline-label-width) + 12px);
-  width: calc(100% - var(--squisq-ascii-timeline-label-width) - 40px);
+  width: max(
+    var(--squisq-ascii-timeline-line-min),
+    100% - var(--squisq-ascii-timeline-label-width) - 22px - var(--squisq-ascii-timeline-end-gap)
+  );
   height: calc(var(--squisq-ascii-timeline-track-count) * 96px);
   overflow: visible;
   pointer-events: none;

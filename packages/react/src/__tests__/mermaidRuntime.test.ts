@@ -46,19 +46,38 @@ describe('Mermaid theme CSS', () => {
   });
 
   it('keeps edge labels readable on pages and slides', async () => {
-    await renderMermaidSvg('labels-page', source, undefined, THEMES.standard);
-    expect(themeCSS).toContain('.edgeLabel span');
-    expect(themeCSS).toContain(`color: ${THEMES.standard.colors.text};`);
+    await renderMermaidSvg('labels-page', source, THEMES.standard);
     expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ themeCSS }));
   });
 
   it('keeps edge labels readable in exported pictures, which draw SVG text', async () => {
     await renderMermaidSvgForExport('labels-export', source, THEMES.standard, 'Arial');
-    expect(themeCSS).toContain('.edgeLabel text');
-    expect(themeCSS).toContain(`fill: ${THEMES.standard.colors.text};`);
     expect(mocks.initialize).toHaveBeenLastCalledWith(
       expect.objectContaining({ themeCSS, htmlLabels: false }),
     );
+  });
+});
+
+describe('Mermaid drawing settings', () => {
+  beforeEach(() => {
+    mocks.initialize.mockClear();
+    mocks.render.mockReset();
+    mocks.render.mockResolvedValue({ svg: '<svg></svg>', diagramType: 'flowchart-v2' });
+  });
+
+  // The editor package holds the same settings, with the same test.
+  it("keeps Mermaid 11's layout and node widths on pages and in exports", async () => {
+    const drawing = expect.objectContaining({
+      layout: 'dagre',
+      look: 'classic',
+      flowchart: { wrappingWidth: 200, minNodeWidth: 0 },
+      state: { wrappingWidth: 200, minNodeWidth: 0 },
+      mindmap: { layout: 'cose-bilkent' },
+    });
+    await renderMermaidSvg('drawing-page', 'flowchart TD\n  A --> B');
+    expect(mocks.initialize).toHaveBeenLastCalledWith(drawing);
+    await renderMermaidSvgForExport('drawing-export', 'flowchart TD\n  A --> B');
+    expect(mocks.initialize).toHaveBeenLastCalledWith(drawing);
   });
 });
 

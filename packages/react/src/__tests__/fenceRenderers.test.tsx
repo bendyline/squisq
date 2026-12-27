@@ -9,16 +9,6 @@ import { parseMarkdown } from '@bendyline/squisq/markdown';
 import type { FenceRendererMap } from '@bendyline/squisq/fence';
 import type { MarkdownBlockNode } from '@bendyline/squisq/markdown';
 
-vi.mock('mermaid', () => ({
-  default: {
-    initialize: vi.fn(),
-    render: vi.fn(async (id: string) => ({
-      svg: `<svg id="${id}"><text>mermaid</text></svg>`,
-      diagramType: 'flowchart-v2',
-    })),
-  },
-}));
-
 function parseNodes(markdown: string): MarkdownBlockNode[] {
   return parseMarkdown(markdown).children;
 }
@@ -96,6 +86,27 @@ describe('MarkdownRenderer fenceRenderers', () => {
     expect(container.querySelector('code.language-gezel-action')?.textContent).toContain(
       'kind: fire-craftbook',
     );
+    spy.mockRestore();
+  });
+
+  it('draws the widget again once its source no longer fails', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const renderers: FenceRendererMap = {
+      record: (ctx) => <b>{String((JSON.parse(ctx.value) as { a: number }).a)}</b>,
+    };
+    const view = (body: string) => (
+      <MarkdownRenderer
+        nodes={parseNodes(`\`\`\`record\n${body}\n\`\`\``)}
+        fenceRenderers={renderers}
+      />
+    );
+    const { container, rerender } = render(view('{"a":'));
+    expect(container.querySelector('code')?.textContent).toBe('{"a":');
+    rerender(view('{"a":1'));
+    expect(container.querySelector('code')?.textContent).toBe('{"a":1');
+    rerender(view('{"a":1}'));
+    expect(container.querySelector('b')?.textContent).toBe('1');
+    expect(container.querySelector('code')).toBeNull();
     spy.mockRestore();
   });
 

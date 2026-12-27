@@ -33,6 +33,8 @@ export interface KernelColumnPayload {
   /** number/boolean: values; string/date: dictionary codes (−1 = blank). */
   data: Float64Array | Int32Array | Uint8Array;
   valid?: Uint8Array;
+  /** number/boolean: text by row where `data` does not reproduce the cell. */
+  text?: Map<number, string>;
   dict?: string[];
 }
 
@@ -112,12 +114,16 @@ export function tableKernel(scope: KernelScope): void {
 
   function ensureRank(column: Column): Int32Array {
     if (!column.rank || column.rank.length !== (column.dict?.length ?? 0)) {
-      const dict = column.dict ?? [];
+      const dict = (column.dict ?? []).map((value) => value.trim());
       const order = dict.map((_, index) => index);
       order.sort((a, b) => collator.compare(dict[a]!, dict[b]!));
       const rank = new Int32Array(dict.length);
-      for (let position = 0; position < order.length; position++) {
-        rank[order[position]!] = position;
+      for (let position = 1; position < order.length; position++) {
+        const code = order[position]!;
+        const before = order[position - 1]!;
+        // Values that collate equal ("7", "007") share a rank, so that the
+        // next sort term decides between them.
+        rank[code] = collator.compare(dict[before]!, dict[code]!) === 0 ? rank[before]! : position;
       }
       column.rank = rank;
     }
@@ -131,22 +137,24 @@ export function tableKernel(scope: KernelScope): void {
     return column.lower;
   }
 
-  function isBlank(column: Column, row: number): boolean {
+  /** Whether the cell has no value of its column's kind: blank, or stray text. */
+  function hasNoValue(column: Column, row: number): boolean {
     if (column.kind === 'number' || column.kind === 'boolean') {
       return !column.valid || column.valid[row] === 0;
     }
     return (column.data as Int32Array)[row]! < 0;
   }
 
+  function isBlank(column: Column, row: number): boolean {
+    return hasNoValue(column, row) && !column.text?.has(row);
+  }
+
   function cellText(column: Column, row: number): string {
-    if (isBlank(column, row)) return '';
-    if (column.kind === 'number') return String((column.data as Float64Array)[row]);
-    if (column.kind === 'boolean') return (column.data as Uint8Array)[row] === 1 ? 'true' : 'false';
-    return column.dict![(column.data as Int32Array)[row]!]!;
+    return column.text?.get(row) ?? String(cellValue(column, row) ?? '');
   }
 
   function cellValue(column: Column, row: number): KernelCell {
-    if (isBlank(column, row)) return null;
+    if (hasNoValue(column, row)) return column.text?.get(row) ?? null;
     if (column.kind === 'number') return (column.data as Float64Array)[row]!;
     if (column.kind === 'boolean') return (column.data as Uint8Array)[row] === 1;
     return column.dict![(column.data as Int32Array)[row]!]!;
@@ -174,7 +182,9 @@ export function tableKernel(scope: KernelScope): void {
         if (valueTrim === '') return blank;
         if (blank) return false;
         if (column.kind === 'number' && isNumericText(valueTrim)) {
-          return (column.data as Float64Array)[row] === Number(valueTrim);
+          return (
+            !hasNoValue(column, row) && (column.data as Float64Array)[row] === Number(valueTrim)
+          );
         }
         return textFor() === fold(valueTrim);
       }
@@ -195,6 +205,7 @@ export function tableKernel(scope: KernelScope): void {
         if (blank) return false;
         let comparison: number;
         if (column.kind === 'number' && isNumericText(valueTrim)) {
+          if (hasNoValue(column, row)) return false;
           comparison = (column.data as Float64Array)[row]! - Number(valueTrim);
         } else {
           comparison = collator.compare(cellText(column, row).trim(), valueTrim);
@@ -229,11 +240,11 @@ export function tableKernel(scope: KernelScope): void {
         for (const term of activeSort) {
           const column = columns[term.col];
           if (!column) continue;
-          const aBlank = isBlank(column, a);
-          const bBlank = isBlank(column, b);
-          if (aBlank || bBlank) {
-            if (aBlank && bBlank) continue;
-            return aBlank ? 1 : -1; // blanks last, direction-independent
+          const aLast = hasNoValue(column, a);
+          const bLast = hasNoValue(column, b);
+          if (aLast || bLast) {
+            if (aLast && bLast) continue;
+            return aLast ? 1 : -1; // blanks last, direction-independent
           }
           let comparison: number;
           if (column.kind === 'number') {
@@ -257,16 +268,25 @@ export function tableKernel(scope: KernelScope): void {
   function applyEdit(edit: KernelCellEdit): void {
     const column = columns[edit.col];
     if (!column || edit.rowId < 0 || edit.rowId >= rowCount) return;
-    if (column.kind === 'number') {
-      const blank = edit.value === null || edit.value === '';
-      column.valid![edit.rowId] = blank ? 0 : 1;
-      (column.data as Float64Array)[edit.rowId] = blank ? 0 : Number(edit.value);
-      return;
-    }
-    if (column.kind === 'boolean') {
-      const blank = edit.value === null || edit.value === '';
-      column.valid![edit.rowId] = blank ? 0 : 1;
-      (column.data as Uint8Array)[edit.rowId] = edit.value === true ? 1 : 0;
+    if (column.kind === 'number' || column.kind === 'boolean') {
+      // A formula can give an error or a text here: that stays text.
+      const text = String(edit.value ?? '').trim();
+      const value =
+        column.kind === 'number'
+          ? Number(text)
+          : text.toLowerCase() === 'true'
+            ? 1
+            : text.toLowerCase() === 'false'
+              ? 0
+              : NaN;
+      const valid = text !== '' && Number.isFinite(value);
+      column.valid![edit.rowId] = valid ? 1 : 0;
+      (column.data as Float64Array | Uint8Array)[edit.rowId] = valid ? value : 0;
+      column.text?.delete(edit.rowId);
+      if (text !== '' && !valid) {
+        column.text ??= new Map<number, string>();
+        column.text.set(edit.rowId, text);
+      }
       return;
     }
     if (edit.value === null || edit.value === '') {
@@ -365,29 +385,23 @@ export function tableKernel(scope: KernelScope): void {
           present.sort((a, b) => rank[a]! - rank[b]!);
           totalDistinct = present.length;
           values = present.slice(0, limit).map((code) => dict[code]!);
-        } else if (column && column.kind === 'number') {
-          const data = column.data as Float64Array;
-          const seen = new Set<number>();
-          for (let row = 0; row < rowCount; row++) {
-            if (!column.valid || column.valid[row] === 0) hasBlank = true;
-            else seen.add(data[row]!);
-          }
-          const sorted = [...seen].sort((a, b) => a - b);
-          totalDistinct = sorted.length;
-          values = sorted.slice(0, limit).map((value) => String(value));
         } else if (column) {
-          let sawTrue = false;
-          let sawFalse = false;
-          const data = column.data as Uint8Array;
+          // Every other kind: its values in order, then the stray texts.
+          const seen = new Set<number>();
+          const stray = new Set<string>();
           for (let row = 0; row < rowCount; row++) {
-            if (!column.valid || column.valid[row] === 0) hasBlank = true;
-            else if (data[row] === 1) sawTrue = true;
-            else sawFalse = true;
+            if (!hasNoValue(column, row)) {
+              seen.add((column.data as Float64Array | Uint8Array)[row]!);
+            } else if (isBlank(column, row)) hasBlank = true;
+            else stray.add(cellText(column, row));
           }
-          if (sawFalse) values.push('false');
-          if (sawTrue) values.push('true');
-          totalDistinct = values.length;
-          values = values.slice(0, limit);
+          const isBoolean = column.kind === 'boolean';
+          const all = [...seen]
+            .sort((a, b) => a - b)
+            .map((value) => String(isBoolean ? value === 1 : value))
+            .concat([...stray]);
+          totalDistinct = all.length;
+          values = all.slice(0, limit);
         }
         scope.postMessage({
           type: 'distinctResult',

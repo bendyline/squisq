@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * FillAvailableExtension: a height-capable widget host that ends the document
  * is handed the page's spare height (`data-fill-height`); anything that is not
@@ -23,6 +21,7 @@ import {
   fillHeightFor,
   terminalFillHost,
 } from '../fillAvailable/FillAvailableExtension';
+import { trackEditor } from './testEditors';
 
 describe('fillHeightFor', () => {
   it('gives the room between the host top and the page bottom, less what sits below', () => {
@@ -82,7 +81,6 @@ interface Rect {
 }
 
 describe('FillAvailableExtension', () => {
-  const editors: Editor[] = [];
   const rects = new Map<Element, Rect>();
 
   beforeEach(() => {
@@ -90,23 +88,11 @@ describe('FillAvailableExtension', () => {
       this: HTMLElement,
     ) {
       const rect = rects.get(this) ?? { top: 0, bottom: 0 };
-      return {
-        top: rect.top,
-        bottom: rect.bottom,
-        left: 0,
-        right: 800,
-        width: 800,
-        height: rect.bottom - rect.top,
-        x: 0,
-        y: rect.top,
-        toJSON: () => ({}),
-      } as DOMRect;
+      return new DOMRect(0, rect.top, 800, rect.bottom - rect.top);
     });
   });
 
   afterEach(() => {
-    for (const editor of editors) editor.destroy();
-    editors.length = 0;
     rects.clear();
     vi.restoreAllMocks();
     document.body.innerHTML = '';
@@ -120,16 +106,17 @@ describe('FillAvailableExtension', () => {
     document.body.appendChild(wrap ? wrap(container) : container);
     rects.set(container, { top: 0, bottom: 900 });
 
-    const editor = new Editor({
-      extensions: [
-        StarterKit,
-        LinkWithTitle.configure({ openOnClick: false, autolink: false }),
-        DataCardExtension.configure({ mediaProvider: () => null, mediaRevision: () => 0 }),
-        FillAvailableExtension,
-      ],
-      content: markdownToTiptap(markdown),
-    });
-    editors.push(editor);
+    const editor = trackEditor(
+      new Editor({
+        extensions: [
+          StarterKit,
+          LinkWithTitle.configure({ openOnClick: false, autolink: false }),
+          DataCardExtension.configure({ mediaProvider: () => null, mediaRevision: () => 0 }),
+          FillAvailableExtension,
+        ],
+        content: markdownToTiptap(markdown),
+      }),
+    );
     const dom = editor.view.dom as HTMLElement;
     dom.style.paddingBottom = '16px';
     container.appendChild(dom);
@@ -192,7 +179,6 @@ describe('FillAvailableExtension', () => {
     expect(stamped.hasAttribute(FILL_HEIGHT_ATTR)).toBe(true);
 
     editor.destroy();
-    editors.length = 0;
 
     expect(stamped.hasAttribute(FILL_HEIGHT_ATTR)).toBe(false);
   });

@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -61,6 +59,7 @@ vi.mock('@bendyline/squisq-react', async (importOriginal) => {
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { PreviewSettingsProvider } from '../PreviewControls';
 import { PreviewPanel } from '../PreviewPanel';
+import { fakePopup } from './fakePopup';
 import {
   PresentationModeControl,
   PresentationModeProvider,
@@ -105,24 +104,11 @@ describe('PreviewPanel presentation audience', () => {
 
   it('renders a clockless, controlled audience follower in the popup', async () => {
     const popupDocument = document.implementation.createHTMLDocument('');
-    const popupEvents = new EventTarget();
-    let closed = false;
-    const popup = {
-      document: popupDocument,
-      get closed() {
-        return closed;
-      },
-      close: vi.fn(() => {
-        closed = true;
-      }),
-      focus: vi.fn(),
-      addEventListener: popupEvents.addEventListener.bind(popupEvents),
-      removeEventListener: popupEvents.removeEventListener.bind(popupEvents),
-    } as unknown as Window;
+    const { popup } = fakePopup(popupDocument);
     vi.spyOn(window, 'open').mockReturnValue(popup);
 
     render(
-      <EditorProvider initialMarkdown="# Audience mirror\n\nBody" initialView="preview">
+      <EditorProvider initialMarkdown={'# Audience mirror\n\nBody'} initialView="preview">
         <Harness />
       </EditorProvider>,
     );

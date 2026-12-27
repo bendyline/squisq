@@ -8,8 +8,7 @@
  * the same tree. Peer to the ASCII diagram codec.
  */
 
-export { parseTree, parseTreeWithStats } from './parse.js';
-export type { TreeLineStats } from './parse.js';
+export { parseTree } from './parse.js';
 export { renderTree } from './render.js';
 export type { RenderTreeOptions } from './render.js';
 export {

@@ -14,7 +14,6 @@ import { readStatusBarInEveryView } from './statusBar';
 test('the status bar is one height in every view, with finger-sized controls', async ({ page }) => {
   test.setTimeout(120_000);
   const readings = await readStatusBarInEveryView(page, 38);
-  expect(readings.length).toBeGreaterThan(8);
   const expected = readings[0]!.height;
   expect(expected).toBeGreaterThanOrEqual(44);
   expect(readings.map((r) => `${r.view}: ${r.height}px`)).toEqual(

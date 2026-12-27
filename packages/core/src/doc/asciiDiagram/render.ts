@@ -18,12 +18,16 @@
 import {
   ASCII_VOCAB,
   UNICODE_VOCAB,
+  arrowDirection,
+  asciiArrowDirection,
   cellWidth,
+  isHoriz,
   isLineChar,
+  isVert,
   toCells,
   type StyleVocab,
 } from './chars.js';
-import { MAX_BRIDGE_GAP } from './parse.js';
+import { isSideLabelText, MAX_BRIDGE_GAP, type Rect } from './parse.js';
 import type { AsciiDiagram, AsciiDiagramEdge, AsciiDiagramNode } from './types.js';
 
 /**
@@ -73,13 +77,6 @@ export interface RenderAsciiDiagramOptions {
   style?: 'unicode' | 'ascii';
 }
 
-interface Rect {
-  r0: number;
-  c0: number;
-  r1: number;
-  c1: number;
-}
-
 interface PlacedNode {
   node: AsciiDiagramNode;
   rect: Rect;
@@ -95,12 +92,12 @@ export function renderAsciiDiagram(
   options: RenderAsciiDiagramOptions = {},
 ): string {
   const vocab = (options.style ?? diagram.style) === 'ascii' ? ASCII_VOCAB : UNICODE_VOCAB;
-  if (diagram.nodes.length === 0) return '';
+  if (diagram.nodes.length === 0) return (diagram.notes ?? []).join('\n');
 
-  const placed = layoutNodes(diagram.nodes, diagram.edges);
+  const { placed, nested } = layoutNodes(diagram.nodes, diagram.edges, vocab);
   // Routing can need more free rows/cols than the authored layout leaves;
   // that room has to exist before any box is drawn.
-  const routes = planRoutesWithRoom(diagram.edges, placed);
+  const routes = planRoutesWithRoom(diagram.edges, placed, nested, vocab);
   const canvas = new Canvas();
 
   // Boxes: outermost containers first so children draw over their interior.
@@ -111,12 +108,33 @@ export function renderAsciiDiagram(
 
   drawEdges(canvas, routes, placed, vocab);
 
-  return canvas.emit();
+  return [canvas.emit(), ...renderNotes(diagram.notes)].join('\n');
+}
+
+/** Notes stand two blank rows clear of the art, out of any box's or line's reach. */
+function renderNotes(notes: readonly string[] = []): string[] {
+  const lines = notes.map((note) => note.replace(/\s+/gu, ' ').trim()).filter(Boolean);
+  return lines.length > 0 ? ['', '', ...lines] : [];
 }
 
 // ---------------------------------------------------------------------------
 // Layout
 // ---------------------------------------------------------------------------
+
+/** Is `node` inside the container `containerId`, at any depth? */
+function isInside(
+  node: AsciiDiagramNode | undefined,
+  containerId: string,
+  byId: ReadonlyMap<string, AsciiDiagramNode>,
+): boolean {
+  const seen = new Set<string>();
+  let at = node?.containerId;
+  while (at !== undefined && at !== containerId && !seen.has(at)) {
+    seen.add(at);
+    at = byId.get(at)?.containerId;
+  }
+  return at === containerId;
+}
 
 /**
  * Approximate per-side edge degree from the nodes' authored grid
@@ -142,7 +160,12 @@ export function computeSideDegrees(
     const s = byId.get(e.source);
     const t = byId.get(e.target);
     if (!s || !t || s === t) continue;
-    const { exit, enter } = pickSides(rectOf(s), rectOf(t));
+    // The side of a run inside a container is settled in the layout
+    // (`nestedRuns`); any one side here leaves room for it on the box.
+    const inside = isInside(s, t.id, byId) || isInside(t, s.id, byId);
+    const { exit, enter } = inside
+      ? ({ exit: 'top', enter: 'top' } as const)
+      : pickSides(rectOf(s), rectOf(t));
     deg.get(e.source)![exit]++;
     deg.get(e.target)![enter]++;
   }
@@ -190,10 +213,113 @@ export function containerBoxMargins(label: string): {
   };
 }
 
+/**
+ * The side each edge between `box` and one of its descendants runs along, and
+ * what the box needs beyond its usual size to hold the runs: lines on each
+ * side, and the column its right border must reach. A run takes the side where
+ * it is shortest once it has its lines, the top one of several, and where no
+ * other box is in its way when there is such a side. Text above a
+ * container's children is the container's own label, so a run with a label, an
+ * ASCII arrowhead (a letter), or no column beside that label never goes there.
+ */
+function nestedRuns(
+  id: string,
+  box: Rect,
+  labelLines: readonly string[],
+  edges: readonly AsciiDiagramEdge[],
+  inner: ReadonlyMap<string, Rect>,
+  vocab: StyleVocab,
+): { sides: Map<AsciiDiagramEdge, Side>; extra: Record<Side, number>; reach: number } {
+  const sides = new Map<AsciiDiagramEdge, Side>();
+  const extra: Record<Side, number> = { top: 0, bottom: 0, left: 0, right: 0 };
+  let reach = 0;
+  for (const edge of edges) {
+    if ((edge.source === id) === (edge.target === id)) continue;
+    const child = inner.get(edge.source === id ? edge.target : edge.source);
+    if (!child) continue;
+    const label = normalizeEdgeLabel(edge.label);
+    const readsAsLabel = label !== undefined || (vocab === ASCII_VOCAB && edge.directed);
+    const topIsFree =
+      !readsAsLabel &&
+      labelLines.length < 2 &&
+      nestedColumn(box, child, titleColumns(box, labelLines)) !== undefined;
+    const biDir =
+      edge.directed &&
+      edges.some(
+        (other) =>
+          other.directed &&
+          other.source === edge.target &&
+          other.target === edge.source &&
+          (other.label ?? '') === (edge.label ?? ''),
+      );
+    const heads = (edge.directed ? 1 : 0) + (biDir ? 1 : 0);
+    const width = label === undefined ? 0 : cellWidth(label);
+    // A label stands beside a plain line, not beside an arrowhead.
+    const labelLinesOn = (side: Side): number => (side === 'bottom' ? 1 : width + 4);
+    const distance = (side: Side): number =>
+      1 +
+      Math.max(
+        straightRunLines(edge.directed, biDir, vocab),
+        label === undefined ? 0 : heads + labelLinesOn(side),
+        borderGap(box, child, side) - 1,
+      );
+    const candidates: Side[] = [
+      ...(topIsFree ? (['top'] as const) : []),
+      'bottom',
+      'left',
+      'right',
+    ];
+    const clear = candidates.filter((side) => !isRunBlocked(child, side, inner.values()));
+    const side = (clear.length > 0 ? clear : candidates).reduce((best, next) =>
+      distance(next) < distance(best) ? next : best,
+    );
+    sides.set(edge, side);
+    extra[side] = Math.max(extra[side], distance(side) - borderGap(box, child, side));
+    if (label !== undefined && side === 'bottom') {
+      reach = Math.max(reach, (nestedColumn(box, child, new Set()) ?? 0) + width + 3);
+    }
+  }
+  return { sides, extra, reach };
+}
+
+/** Is one of `boxes` beyond `side` of `box`, where a run from its middle would cross it? */
+function isRunBlocked(box: Rect, side: Side, boxes: Iterable<Rect>): boolean {
+  const row = Math.floor((box.r0 + box.r1) / 2);
+  const col = Math.floor((box.c0 + box.c1) / 2);
+  return [...boxes].some((other) => {
+    if (side === 'top' || side === 'bottom') {
+      if (col < other.c0 || col > other.c1) return false;
+      return side === 'top' ? other.r1 < box.r0 : other.r0 > box.r1;
+    }
+    if (row < other.r0 || row > other.r1) return false;
+    return side === 'left' ? other.c1 < box.c0 : other.c0 > box.c1;
+  });
+}
+
+/** The columns of a container's top border that hold its title, spaces included. */
+function titleColumns(rect: Rect, labelLines: readonly string[]): Set<number> {
+  const innerW = rect.c1 - rect.c0 - 1;
+  const width = labelLines.length > 0 ? cellWidth(labelLines[0]) + 2 : 0;
+  if (width === 0 || width > innerW - 2) return new Set();
+  const first = rect.c0 + 1 + Math.floor((innerW - width) / 2);
+  return new Set(Array.from({ length: width }, (_, i) => first + i));
+}
+
+/**
+ * The column of a run between the top or bottom borders of a container and a
+ * box in it: the middle of what they share, or the closest one not `blocked`.
+ */
+function nestedColumn(a: Rect, b: Rect, blocked: ReadonlySet<number>): number | undefined {
+  const lo = Math.max(a.c0, b.c0) + 1;
+  const hi = Math.min(a.c1, b.c1) - 1;
+  return lo > hi ? undefined : middleOut(lo, hi).find((column) => !blocked.has(column));
+}
+
 function layoutNodes(
   nodes: readonly AsciiDiagramNode[],
   edges: readonly AsciiDiagramEdge[],
-): Map<string, PlacedNode> {
+  vocab: StyleVocab,
+): { placed: Map<string, PlacedNode>; nested: Map<AsciiDiagramEdge, Side> } {
   const byId = new Map<string, AsciiDiagramNode>();
   for (const node of nodes) byId.set(node.id, node);
   const sideDeg = computeSideDegrees(nodes, edges);
@@ -211,6 +337,7 @@ function layoutNodes(
   }
 
   const placed = new Map<string, PlacedNode>();
+  const nested = new Map<AsciiDiagramEdge, Side>();
 
   const translateSubtree = (id: string, dRows: number, dCols: number): void => {
     const p = placed.get(id);
@@ -272,7 +399,7 @@ function layoutNodes(
     const childRects = placeSiblings(children, (childId) => layoutSubtree(childId, depth + 1));
     const bbox = unionRects(childRects);
     const margins = containerBoxMargins(node.label);
-    const rect: Rect = {
+    let rect: Rect = {
       r0: bbox.r0 - margins.top,
       c0: bbox.c0 - margins.side,
       r1: bbox.r1 + margins.side,
@@ -280,10 +407,30 @@ function layoutNodes(
     };
     // Top border must host `── Title ──` with ≥1 line char each side; the
     // remaining label lines sit inside and need ≥1 blank cell each side
-    // (a truncated interior line would silently lose label text).
-    if (rect.c1 - rect.c0 + 1 < margins.minWidth) rect.c1 = rect.c0 + margins.minWidth - 1;
-    // Never shrink below the parsed size (visual stability for wide containers).
-    if (rect.c1 - rect.c0 + 1 < node.wCols) rect.c1 = rect.c0 + node.wCols - 1;
+    // (a truncated interior line would silently lose label text). And never
+    // shrink below the parsed size (visual stability for wide containers).
+    const minWidth = Math.max(margins.minWidth, node.wCols);
+    const widen = (box: Rect): Rect => ({ ...box, c1: Math.max(box.c1, box.c0 + minWidth - 1) });
+    const { sides, extra, reach } = nestedRuns(
+      id,
+      widen(rect),
+      labelLines,
+      edges,
+      new Map(
+        [...placed.values()]
+          .filter((p) => isInside(p.node, id, byId))
+          .map((p) => [p.node.id, p.rect]),
+      ),
+      vocab,
+    );
+    for (const [edge, side] of sides) nested.set(edge, side);
+    if (extra.right > 0) rect = widen(rect);
+    rect = widen({
+      r0: rect.r0 - extra.top,
+      c0: rect.c0 - extra.left,
+      r1: rect.r1 + extra.bottom,
+      c1: Math.max(rect.c1 + extra.right, reach),
+    });
     placed.set(id, { node, rect, labelLines, isContainer: true, depth });
     return rect;
   };
@@ -302,7 +449,7 @@ function layoutNodes(
   if (dR > 0 || dC > 0) {
     for (const p of placed.values()) p.rect = shiftRect(p.rect, dR, dC);
   }
-  return placed;
+  return { placed, nested };
 }
 
 function overlapsWithMargin(a: Rect, b: Rect, margin: number): boolean {
@@ -349,6 +496,10 @@ class Canvas {
 
   kindAt(r: number, c: number): CellKind {
     return this.kinds[r]?.[c] ?? 'empty';
+  }
+
+  charAt(r: number, c: number): string {
+    return this.rows[r]?.[c] ?? ' ';
   }
 
   /** Unconditional write (boxes, labels, junction upgrades). */
@@ -403,16 +554,12 @@ function drawBox(canvas: Canvas, p: PlacedNode, vocab: StyleVocab): void {
   // Top border (containers embed their first label line as a title).
   canvas.set(rect.r0, rect.c0, vocab.tl, 'border');
   canvas.set(rect.r0, rect.c1, vocab.tr, 'border');
-  const title = isContainer && labelLines.length > 0 ? toCells(` ${labelLines[0]} `) : null;
-  if (title && title.length <= innerW - 2) {
-    const left = Math.floor((innerW - title.length) / 2);
-    for (let i = 0; i < innerW; i++) {
-      const inTitle = i >= left && i < left + title.length;
-      const ch = inTitle ? title[i - left] : vocab.h;
-      canvas.set(rect.r0, rect.c0 + 1 + i, ch, inTitle ? 'label' : 'border');
-    }
-  } else {
-    for (let c = rect.c0 + 1; c <= rect.c1 - 1; c++) canvas.set(rect.r0, c, vocab.h, 'border');
+  for (let c = rect.c0 + 1; c <= rect.c1 - 1; c++) canvas.set(rect.r0, c, vocab.h, 'border');
+  if (isContainer) {
+    const title = toCells(` ${labelLines[0] ?? ''} `);
+    [...titleColumns(rect, labelLines)].forEach((c, i) => {
+      canvas.set(rect.r0, c, title[i], 'label');
+    });
   }
 
   // Bottom border + sides.
@@ -482,20 +629,23 @@ interface RoomRequest {
 /**
  * Plan every route, inserting free rows/cols into the layout until each one
  * has room: a jog needs two free lines between its borders, a straight run
- * one, and sibling jogs one line each (plus a spare line at each end on a
- * fan-in — see `assignJogStaggers`). Cramped routes otherwise lose their
- * line or merge with a sibling, and the re-parse drops edges. An inserted
- * line moves everything past it along, so every route keeps its sides; the
- * re-parsed art then already has the room, keeping render → parse → render
- * byte-stable.
+ * one or more (`straightRunLines`), and sibling jogs one line each (plus a
+ * spare line at each end on a fan-in — see `assignJogStaggers`). Cramped
+ * routes otherwise lose their line or merge with a sibling, and the re-parse
+ * drops edges. An inserted line moves everything past it along, so every
+ * route keeps its sides; the re-parsed art then already has the room, keeping
+ * render → parse → render byte-stable. Runs between a container and a box in
+ * it have theirs from the layout (`nestedRuns`).
  */
 function planRoutesWithRoom(
   edges: readonly AsciiDiagramEdge[],
   placed: Map<string, PlacedNode>,
+  nested: ReadonlyMap<AsciiDiagramEdge, Side>,
+  vocab: StyleVocab,
 ): Routes {
   const maxInserts = 4 * edges.length + 8;
   for (let inserted = 0; ; inserted++) {
-    const { routes, room } = planRoutes(edges, placed);
+    const { routes, room } = planRoutes(edges, placed, nested, vocab);
     if (!room || inserted >= maxInserts) return routes;
     insertLine(placed, room);
   }
@@ -531,10 +681,19 @@ function roomBeside(side: Side, rect: Rect): RoomRequest {
   }
 }
 
+/** Free lines a straight run needs to show its arrowheads. */
+function straightRunLines(directed: boolean, biDir: boolean, vocab: StyleVocab): number {
+  const heads = (directed ? 1 : 0) + (biDir ? 1 : 0);
+  // An ASCII `v` is only an arrowhead with a line behind it (`asciiArrowGate`).
+  return Math.max(1, vocab === ASCII_VOCAB && heads > 0 ? heads + 1 : heads);
+}
+
 /** Route every edge against the current layout; `room` names the first shortfall. */
 function planRoutes(
   edges: readonly AsciiDiagramEdge[],
   placed: Map<string, PlacedNode>,
+  nested: ReadonlyMap<AsciiDiagramEdge, Side>,
+  vocab: StyleVocab,
 ): { routes: Routes; room: RoomRequest | null } {
   // Merge reciprocal directed pairs into single double-arrow lines.
   const sorted = [...edges].sort(
@@ -565,16 +724,19 @@ function planRoutes(
         biDir = true;
       }
     }
-    const sides = pickSides(
-      (placed.get(e.source) as PlacedNode).rect,
-      (placed.get(e.target) as PlacedNode).rect,
-    );
+    const within = nested.get(e);
+    const { exit, enter } = within
+      ? { exit: within, enter: within }
+      : pickSides(
+          (placed.get(e.source) as PlacedNode).rect,
+          (placed.get(e.target) as PlacedNode).rect,
+        );
     plans.push({
       edge: e,
       sourceId: e.source,
       targetId: e.target,
-      exitSide: sides.exit,
-      enterSide: sides.enter,
+      exitSide: exit,
+      enterSide: enter,
       biDir,
     });
   }
@@ -583,14 +745,12 @@ function planRoutes(
   const straight = resolveStraightRuns(plans, placed, attachment);
   const jogs = assignJogStaggers(plans, placed, attachment, straight);
   let room = jogs.room;
-  // A straight run needs one free line (two with a back arrow); a jog two.
   plans.forEach((plan, i) => {
     if (room || routeAxis(plan) === null) return;
     const s = (placed.get(plan.sourceId) as PlacedNode).rect;
     const t = (placed.get(plan.targetId) as PlacedNode).rect;
-    const lane = jogLane(plan, s, t);
-    const needed = straight[i] ? (plan.biDir ? 2 : 1) : 2;
-    if (freeLines(lane) < needed) room = roomBeside(plan.exitSide, s);
+    const needed = straight[i] ? straightRunLines(plan.edge.directed, plan.biDir, vocab) : 2;
+    if (freeLines(jogLane(plan, s, t)) < needed) room = roomBeside(plan.exitSide, s);
   });
   return { routes: { plans, attachment, straight, staggers: jogs.staggers }, room };
 }
@@ -620,6 +780,7 @@ function drawEdges(
   // vertical and whose neighboring cells are all free — right side
   // (`│ label`) preferred, left side (`label │`) as fallback.
   for (const req of sideLabelRequests) {
+    if (!isSideLabelText(req.label)) continue;
     const cells = toCells(req.label);
     let done = false;
     for (const side of ['right', 'left'] as const) {
@@ -637,7 +798,7 @@ function drawEdges(
         if (free && side === 'left' && startCol > 0) {
           free = canvas.kindAt(row, startCol - 1) === 'empty';
         }
-        if (!free) continue;
+        if (!free || !sideLabelStaysText(canvas, row, startCol, cells)) continue;
         for (let i = 0; i < cells.length; i++) {
           canvas.set(row, startCol + i, cells[i], 'label');
         }
@@ -646,6 +807,52 @@ function drawEdges(
       }
     }
   }
+}
+
+/**
+ * Would the line chars in a side label (`stdin | out`) read back as text at
+ * this spot? The parser takes them for drawing when they continue a line above
+ * or below, span the gap between two borders, or end against a box
+ * (`isLineBesideText` in `parse.ts`).
+ */
+function sideLabelStaysText(
+  canvas: Canvas,
+  row: number,
+  startCol: number,
+  cells: readonly string[],
+): boolean {
+  const isBox = (r: number, c: number): boolean =>
+    canvas.kindAt(r, c) === 'border' || canvas.kindAt(r, c) === 'junction';
+  const drawn = (ch: string): boolean => isLineChar(ch) || arrowDirection(ch) !== null;
+  const inside = cells.every((ch, i) => {
+    const c = startCol + i;
+    const dir = arrowDirection(ch) ?? asciiArrowDirection(ch);
+    if (!drawn(ch) && dir === null) return true;
+    const near = [row - 1, row + 1];
+    const lines = near.filter((r) => !isBox(r, c) && drawn(canvas.charAt(r, c)));
+    if (isHoriz(ch) || dir === 'left' || dir === 'right') {
+      return lines.every((r) => canvas.kindAt(r, c) !== 'label');
+    }
+    if (lines.length > 0) return false;
+    if (!isVert(ch) && arrowDirection(ch) === null) return true;
+    const ahead = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+    if (ahead !== 0 && (isBox(row + ahead, c) || isBox(row + 2 * ahead, c))) return false;
+    return !near.every((r) => isBox(r, c));
+  });
+  const last = startCol + cells.length - 1;
+  return (
+    inside &&
+    (
+      [
+        [startCol, -1],
+        [last, 1],
+      ] as const
+    ).every(
+      ([end, dir]) =>
+        (!drawn(cells[end - startCol]) && !/[<>]/.test(cells[end - startCol])) ||
+        (canvas.kindAt(row, end + dir) === 'empty' && !isBox(row, end + 2 * dir)),
+    )
+  );
 }
 
 interface SideLabelRequest {
@@ -660,14 +867,19 @@ function pickSides(s: Rect, t: Rect): { exit: Side; enter: Side } {
   if (t.c0 > s.c1) return { exit: 'right', enter: 'left' };
   if (t.c1 < s.c0) return { exit: 'left', enter: 'right' };
   // Overlapping / containment: connect the closest pair of parallel borders.
-  const gaps: Array<{ side: Side; gap: number }> = [
-    { side: 'top', gap: Math.abs(s.r0 - t.r0) },
-    { side: 'bottom', gap: Math.abs(t.r1 - s.r1) },
-    { side: 'left', gap: Math.abs(s.c0 - t.c0) },
-    { side: 'right', gap: Math.abs(t.c1 - s.c1) },
-  ];
-  gaps.sort((a, b) => a.gap - b.gap);
-  return { exit: gaps[0].side, enter: gaps[0].side };
+  const side = closestBorders(s, t, ['top', 'bottom', 'left', 'right']);
+  return { exit: side, enter: side };
+}
+
+/** Of `sides`, the one where the borders of `a` and `b` are closest; the first on a tie. */
+function closestBorders(a: Rect, b: Rect, sides: readonly Side[]): Side {
+  return [...sides].sort((x, y) => borderGap(a, b, x) - borderGap(a, b, y))[0];
+}
+
+/** How many lines apart two boxes' `side` borders are. */
+function borderGap(a: Rect, b: Rect, side: Side): number {
+  const line = ({ top: 'r0', bottom: 'r1', left: 'c0', right: 'c1' } as const)[side];
+  return Math.abs(a[line] - b[line]);
 }
 
 interface AttachmentSlot {
@@ -686,10 +898,12 @@ interface AttachmentSlot {
  * text by CONTINUITY, so a stem parked directly above a label's `+` hands it
  * a corner with a wall under it and the box splits in two — `terrain mesh +
  * layer objects` re-parses as two nodes. The label is never rewritten to
- * avoid this (see `normalizeLabelLines`); the stem moves instead.
+ * avoid this (see `normalizeLabelLines`); the stem moves instead. So does one
+ * that would land on the title in a container's top border.
  */
-function blockedAttachmentColumns(p: PlacedNode): Set<number> {
-  const blocked = new Set<number>();
+function blockedAttachmentColumns(p: PlacedNode, side: Side): Set<number> {
+  const blocked =
+    p.isContainer && side === 'top' ? titleColumns(p.rect, p.labelLines) : new Set<number>();
   const innerW = p.rect.c1 - p.rect.c0 - 1;
   const lines = p.isContainer ? p.labelLines.slice(1) : p.labelLines;
   for (const line of lines) {
@@ -726,8 +940,10 @@ function assignAttachments(
   });
   const result = new Map<string, AttachmentSlot>();
   for (const [sideKey, list] of [...bySide.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const [nodeId, side] = sideKey.split('|') as [string, Side];
-    const node = placed.get(nodeId) as PlacedNode;
+    // The side is the last part: a caller's node id may hold a `|` itself.
+    const cut = sideKey.lastIndexOf('|');
+    const side = sideKey.slice(cut + 1) as Side;
+    const node = placed.get(sideKey.slice(0, cut)) as PlacedNode;
     const horizontal = side === 'top' || side === 'bottom';
     // Order by the far end's center ALONG this side (cols for top/bottom,
     // rows for left/right), so routes fan out without crossing. Ordering a
@@ -749,7 +965,7 @@ function assignAttachments(
     // Nearest free cell to the ideal position: never on a label line char,
     // and never adjacent to a sibling attachment (touching stems merge into
     // one component on re-parse). Ties break low so the choice is stable.
-    const blocked = horizontal ? blockedAttachmentColumns(node) : new Set<number>();
+    const blocked = horizontal ? blockedAttachmentColumns(node, side) : new Set<number>();
     const taken: number[] = [];
     const place = (want: number): number => {
       const free = (pos: number): boolean =>
@@ -837,7 +1053,8 @@ function straightRunFits(s: Rect, t: Rect, exitPos: number, vertical: boolean): 
  * lies inside the target's side, but it then meets the target at that cell
  * rather than at its own attachment — and if another route meets that side
  * within a cell of it, the two touch and merge on re-parse (a fan-in whose
- * nearest source sits under a sibling's attachment). A blocked run first
+ * nearest source sits under a sibling's attachment). Nor may it end on the
+ * target's label (`blockedAttachmentColumns`). A blocked run first
  * tries moving its exit to line up with its own attachment, staying
  * straight; failing that it jogs to it. Either can unblock or block another
  * run, hence the loop. Mutates exit slots it realigns.
@@ -885,10 +1102,15 @@ function resolveStraightRuns(
     plans.forEach((plan, i) => {
       if (!straight[i]) return;
       const targetSide = `${plan.targetId}|${plan.enterSide}`;
-      if (!clashes(targetSide, slot(i, 'exit').pos, i)) return;
+      const { pos } = slot(i, 'exit');
+      const port = slot(i, 'enter').pos;
+      const onLabel =
+        axes[i] === 'vertical' &&
+        pos !== port &&
+        blockedAttachmentColumns(placed.get(plan.targetId) as PlacedNode, plan.enterSide).has(pos);
+      if (!onLabel && !clashes(targetSide, pos, i)) return;
       const s = rectOf(plan.sourceId);
       const t = rectOf(plan.targetId);
-      const port = slot(i, 'enter').pos;
       const realign =
         straightRunFits(s, t, port, axes[i] === 'vertical') &&
         !clashes(`${plan.sourceId}|${plan.exitSide}`, port, i) &&
@@ -1060,7 +1282,9 @@ function routeEdge(
   } else if (plan.exitSide === 'left' && plan.enterSide === 'right') {
     drawHorizontal(args, s, t, exitPos, enterPos, -1);
   } else {
-    drawNested(args, s, t, plan.exitSide);
+    const ends = [plan.sourceId, plan.targetId].map((id) => placed.get(id) as PlacedNode);
+    const blocked = ends.flatMap((p) => [...blockedAttachmentColumns(p, plan.exitSide)]);
+    drawNested(args, s, t, plan.exitSide, new Set(blocked));
   }
 }
 
@@ -1249,6 +1473,47 @@ function drawVertical(
   }
 }
 
+/**
+ * Draw a horizontal run, optionally embedding ` label ` in it.
+ *
+ * `reserveLo`/`reserveHi` are cells at each end that an arrowhead will
+ * later OVERWRITE. They must be excluded from the label's room: the
+ * re-parse bridge needs a horizontal char to survive on each side of the
+ * label text to glue the run back into one component, and an arrowhead
+ * landing on that char splits the run into two one-attachment fragments
+ * that are both dropped as `dangling-edge`. Budget on the cells that
+ * remain, not on the raw gap.
+ */
+function drawRow(
+  { canvas, label, vocab }: EdgeDrawArgs,
+  row: number,
+  cA: number,
+  cB: number,
+  hostLabel: boolean,
+  reserveLo = 0,
+  reserveHi = 0,
+): void {
+  const lo = Math.min(cA, cB);
+  const hi = Math.max(cA, cB);
+  let segment: string[] = [];
+  for (let c = lo; c <= hi; c++) segment.push(vocab.h);
+  const text = hostLabel && label ? toCells(` ${label} `) : null;
+  if (text && edgeLabelFitsBridge(text)) {
+    const from = reserveLo;
+    const to = segment.length - 1 - reserveHi;
+    const room = to - from + 1;
+    // `+ 2` on the arrow-free room = the documented `label.length + 4`
+    // total: ` label ` plus ≥1 surviving line char on each side.
+    if (room >= text.length + 2) {
+      const left = from + Math.floor((room - text.length) / 2);
+      segment = segment.map((ch, i) => (i >= left && i < left + text.length ? text[i - left] : ch));
+    }
+  }
+  segment.forEach((ch, i) => {
+    canvas.drawEdgeCell(row, lo + i, ch, ch === vocab.h ? 'line-h' : 'label', vocab);
+  });
+}
+
 function drawHorizontal(
   args: EdgeDrawArgs,
   s: Rect,
@@ -1257,57 +1522,13 @@ function drawHorizontal(
   enterRow: number,
   dir: 1 | -1,
 ): void {
-  const { canvas, directed, biDir, label, vocab, junction } = args;
+  const { canvas, directed, biDir, vocab, junction } = args;
   // dir 1: exit right of s, enter left of t (t to the right); dir -1 mirrored.
   const exitCol = dir === 1 ? s.c1 : s.c0;
   const enterCol = dir === 1 ? t.c0 : t.c1;
   const firstFree = exitCol + dir;
   const lastFree = enterCol - dir;
   const gap = (lastFree - firstFree) * dir + 1;
-
-  /**
-   * Draw a horizontal run, optionally embedding ` label ` in it.
-   *
-   * `reserveLo`/`reserveHi` are cells at each end that an arrowhead will
-   * later OVERWRITE. They must be excluded from the label's room: the
-   * re-parse bridge needs a horizontal char to survive on each side of the
-   * label text to glue the run back into one component, and an arrowhead
-   * landing on that char splits the run into two one-attachment fragments
-   * that are both dropped as `dangling-edge`. Budgeting for the arrows here
-   * (rather than testing the raw gap) keeps the `+ 4` invariant true of the
-   * cells that actually remain — for every gap, not just the one that
-   * happened to fail.
-   */
-  const drawH = (
-    row: number,
-    cA: number,
-    cB: number,
-    hostLabel: boolean,
-    reserveLo = 0,
-    reserveHi = 0,
-  ): void => {
-    const lo = Math.min(cA, cB);
-    const hi = Math.max(cA, cB);
-    let segment: string[] = [];
-    for (let c = lo; c <= hi; c++) segment.push(vocab.h);
-    const text = hostLabel && label ? toCells(` ${label} `) : null;
-    if (text && edgeLabelFitsBridge(text)) {
-      const from = reserveLo;
-      const to = segment.length - 1 - reserveHi;
-      const room = to - from + 1;
-      // `+ 2` on the arrow-free room = the documented `label.length + 4`
-      // total: ` label ` plus ≥1 surviving line char on each side.
-      if (room >= text.length + 2) {
-        const left = from + Math.floor((room - text.length) / 2);
-        segment = segment.map((ch, i) =>
-          i >= left && i < left + text.length ? text[i - left] : ch,
-        );
-      }
-    }
-    segment.forEach((ch, i) => {
-      canvas.drawEdgeCell(row, lo + i, ch, ch === vocab.h ? 'line-h' : 'label', vocab);
-    });
-  };
 
   if (args.straight || gap < 2) {
     const sRow = clamp(exitRow, s.r0 + 1, s.r1 - 1);
@@ -1317,7 +1538,8 @@ function drawHorizontal(
     if (sRow === tRow && gap >= 1) {
       // The directed arrowhead lands on `lastFree`, the bidirectional one on
       // `firstFree`; which end of the [lo, hi] span those are flips with `dir`.
-      drawH(
+      drawRow(
+        args,
         sRow,
         firstFree,
         lastFree,
@@ -1358,7 +1580,8 @@ function drawHorizontal(
   // Only the bidirectional arrowhead shares the label-hosting exit leg; the
   // forward one lands on the enter leg, a different row.
   if (Math.abs(midCol - exitCol) >= 2) {
-    drawH(
+    drawRow(
+      args,
       exitRow,
       firstFree,
       midCol - dir,
@@ -1367,7 +1590,7 @@ function drawHorizontal(
       dir === -1 && biDir ? 1 : 0,
     );
   }
-  if (Math.abs(enterCol - midCol) >= 2) drawH(enterRow, midCol + dir, lastFree, false);
+  if (Math.abs(enterCol - midCol) >= 2) drawRow(args, enterRow, midCol + dir, lastFree, false);
   if (exitRow === enterRow) {
     canvas.drawEdgeCell(exitRow, midCol, vocab.h, 'line-h', vocab);
   } else {
@@ -1417,29 +1640,40 @@ function drawHorizontal(
 }
 
 /** Containment / overlap: a short straight run between the closest parallel borders. */
-function drawNested(args: EdgeDrawArgs, s: Rect, t: Rect, side: Side): void {
-  const { canvas, directed, vocab, junction } = args;
+function drawNested(
+  args: EdgeDrawArgs,
+  s: Rect,
+  t: Rect,
+  side: Side,
+  blocked: ReadonlySet<number>,
+): void {
+  const { canvas, directed, biDir, label, vocab, junction } = args;
   if (side === 'top' || side === 'bottom') {
-    const overlapLo = Math.max(s.c0 + 1, t.c0 + 1);
-    const overlapHi = Math.min(s.c1 - 1, t.c1 - 1);
-    if (overlapLo > overlapHi) return;
-    const col = Math.floor((overlapLo + overlapHi) / 2);
+    const col = nestedColumn(s, t, blocked) ?? nestedColumn(s, t, new Set());
+    if (col === undefined) return;
     const sRow = side === 'top' ? s.r0 : s.r1;
     const tRow = side === 'top' ? t.r0 : t.r1;
     if (sRow === tRow) return;
     junction(sRow, col, side);
     junction(tRow, col, side);
+    const dir = tRow > sRow ? 1 : -1;
+    const gap = Math.abs(tRow - sRow) - 1;
     const lo = Math.min(sRow, tRow);
     const hi = Math.max(sRow, tRow);
     for (let r = lo + 1; r <= hi - 1; r++) canvas.drawEdgeCell(r, col, vocab.v, 'line-v', vocab);
-    if (directed && hi - lo >= 2) {
-      const arrowRow = tRow > sRow ? tRow - 1 : tRow + 1;
-      canvas.drawEdgeCell(
-        arrowRow,
-        col,
-        tRow > sRow ? vocab.arrowDown : vocab.arrowUp,
-        'arrow',
-        vocab,
+    if (directed && gap >= 1) {
+      const glyph = dir === 1 ? vocab.arrowDown : vocab.arrowUp;
+      canvas.drawEdgeCell(tRow - dir, col, glyph, 'arrow', vocab);
+    }
+    if (biDir && gap >= 2) {
+      const glyph = dir === 1 ? vocab.arrowUp : vocab.arrowDown;
+      canvas.drawEdgeCell(sRow + dir, col, glyph, 'arrow', vocab);
+    }
+    // Above a container's children the label would read back as the container's.
+    if (label && side === 'bottom') {
+      args.deferSideLabel(
+        middleOut(lo + 1, hi - 1).map((row) => ({ row, col })),
+        label,
       );
     }
   } else {
@@ -1452,18 +1686,26 @@ function drawNested(args: EdgeDrawArgs, s: Rect, t: Rect, side: Side): void {
     if (sCol === tCol) return;
     junction(row, sCol, side);
     junction(row, tCol, side);
-    const lo = Math.min(sCol, tCol);
-    const hi = Math.max(sCol, tCol);
-    for (let c = lo + 1; c <= hi - 1; c++) canvas.drawEdgeCell(row, c, vocab.h, 'line-h', vocab);
-    if (directed && hi - lo >= 2) {
-      const arrowCol = tCol > sCol ? tCol - 1 : tCol + 1;
-      canvas.drawEdgeCell(
-        row,
-        arrowCol,
-        tCol > sCol ? vocab.arrowRight : vocab.arrowLeft,
-        'arrow',
-        vocab,
-      );
+    const dir = tCol > sCol ? 1 : -1;
+    const gap = Math.abs(tCol - sCol) - 1;
+    if (gap < 1) return;
+    const twoWay = biDir && gap >= 2;
+    drawRow(
+      args,
+      row,
+      sCol + dir,
+      tCol - dir,
+      true,
+      (dir === 1 ? twoWay : directed) ? 1 : 0,
+      (dir === 1 ? directed : twoWay) ? 1 : 0,
+    );
+    if (directed) {
+      const glyph = dir === 1 ? vocab.arrowRight : vocab.arrowLeft;
+      canvas.drawEdgeCell(row, tCol - dir, glyph, 'arrow', vocab);
+    }
+    if (twoWay) {
+      const glyph = dir === 1 ? vocab.arrowLeft : vocab.arrowRight;
+      canvas.drawEdgeCell(row, sCol + dir, glyph, 'arrow', vocab);
     }
   }
 }

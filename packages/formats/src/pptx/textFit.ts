@@ -14,8 +14,8 @@
  * - HTML text (rich `html`, or text carrying icon markers) reflows inside a
  *   fixed box at the larger font.
  *
- * {@link estimateFlowHeight} is also what the per-shape shrink in
- * `export.ts` measures, so a scale chosen here is not undone there.
+ * {@link estimateTextHeight} is also what the per-shape shrink in
+ * `layerText.ts` measures, so a scale chosen here is not undone there.
  */
 
 import type { Layer, TextLayer, TextParagraph, TextStyle } from '@bendyline/squisq/schemas';

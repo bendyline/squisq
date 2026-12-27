@@ -9,17 +9,6 @@ import type { BuildSpec, BuildTiming } from './Build.js';
  *
  * Templates are expanded into full Block structures at render time,
  * ensuring consistent styling and reducing generation errors.
- *
- * Template Types:
- * - title: Doc intro with title + subtitle
- * - sectionHeader: Colored section divider
- * - content: Heading with the complete Markdown body
- * - statHighlight: Big number/stat with description
- * - quote: Large centered quote
- * - factCard: Key fact with explanation
- * - twoColumn: Side-by-side comparison
- * - dateEvent: Timeline-style date + description
- * - imageWithCaption: Image with text overlay
  */
 
 import type { Layer, Block, Transition, MapTileStyle, MapMarker, MarkerStyle } from './Doc.js';
@@ -29,7 +18,11 @@ import type { LayoutHints } from './LayoutStrategy.js';
 import type { Theme } from './Theme.js';
 import { resolveMotionForDoc, type MotionProfile, type MotionSpec } from './Motion.js';
 import { VIEWPORT_PRESETS, getViewportOrientation, calculateFontScale } from './Viewport.js';
-import { getLayoutHints, scaledFontSize as scaleFontSize } from './LayoutStrategy.js';
+import {
+  getLayoutHints,
+  scaledFontSize as scaleFontSize,
+  themeTextMarginPct,
+} from './LayoutStrategy.js';
 
 /**
  * Name of a color scheme defined in the active theme's `colorSchemes` map.
@@ -40,14 +33,10 @@ export type ColorScheme = string;
 
 /**
  * Default font family for doc text.
- * PT Serif provides a classic, readable appearance for documentary-style content.
  * Used as a fallback in TextLayer when no font is specified.
  */
 export const DEFAULT_DOC_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
-/**
- * Default font family for titles.
- */
 export const DEFAULT_TITLE_FONT = 'Georgia, "Times New Roman", serif';
 
 // ============================================
@@ -87,9 +76,6 @@ export interface AccentImage {
 // Template Input Types
 // ============================================
 
-/**
- * Base properties shared by all template blocks.
- */
 interface BaseTemplateBlock {
   /**
    * Words and marks drawn over the slide's picture (a badge, pins, arrows, rings;
@@ -103,7 +89,11 @@ interface BaseTemplateBlock {
   buildTiming?: BuildTiming;
   /** Projection-only source range for exact narration alignment. */
   buildSource?: { text: string; charStart: number };
-  /** Compiled presentation timing is authoritative; pacing must not merge or split it. */
+  /**
+   * The block's own `startTime` and `duration` are authoritative, as in a compiled
+   * presentation or a transform's slides over recordings: pacing must not merge, split or
+   * move it.
+   */
   timelineLocked?: boolean;
   /** Unique block ID */
   id: string;
@@ -489,7 +479,6 @@ export interface MediaOnlyInput extends MediaLedInputBase {
  *
  * Displays a map centered on given coordinates with optional title,
  * caption, and markers. Great for establishing geographic context.
- * See docs/MAP_TILES.md for available tile styles and attribution.
  */
 export interface MapBlockInput extends BaseTemplateBlock {
   template: 'map';
@@ -912,7 +901,7 @@ export interface PullQuoteInput extends BaseTemplateBlock {
 
 /**
  * Video with caption - background video clip with text overlay.
- * Plays a short clip from a source video, always muted (narration is the audio track).
+ * Plays a short clip from a source video, with its own sound unless the host mutes it.
  * Mirrors ImageWithCaptionInput but with video-specific fields.
  */
 export interface VideoWithCaptionInput extends BaseTemplateBlock {
@@ -1113,9 +1102,8 @@ export interface RawLayersInput extends BaseTemplateBlock {
  * of all shapes to the viewport (same scaling as `diagram`), so authors
  * don't have to think in absolute pixels.
  *
- * Legacy drawings authored visually persist their `Layer[]` as a base64
- * `layers="…"` Pandoc param instead of children; the template decodes and
- * returns those directly when no children are present (see `drawingBlock`).
+ * (Legacy documents stored layers as a base64-JSON `layers=` param on the
+ * heading; the editor auto-migrates those to child sub-blocks on first edit.)
  */
 export interface DrawingBlockInput extends BaseTemplateBlock {
   template: 'drawing';
@@ -1226,9 +1214,6 @@ export type ChartTemplateInput =
   | AreaChartInput
   | ScatterChartInput;
 
-/**
- * Union of all template block types.
- */
 export type TemplateBlock =
   | TitleBlockInput
   | SectionHeaderInput
@@ -1272,27 +1257,15 @@ export type TemplateBlock =
   | VideoWithCaptionInput
   | VideoPullQuoteInput
   | DataTableInput
-  | BarChartInput
-  | ColumnChartInput
-  | PieChartInput
-  | DonutChartInput
-  | LineChartInput
-  | AreaChartInput
-  | ScatterChartInput
+  | ChartTemplateInput
   | DiagramBlockInput
   | TreeBlockInput
   | TimelineBlockInput
   | DrawingBlockInput
   | RawLayersInput;
 
-/**
- * A block can be either a raw Block or a TemplateBlock.
- */
 export type DocBlock = Block | TemplateBlock;
 
-/**
- * Check if a block is a template block.
- */
 export function isTemplateBlock(block: DocBlock): block is TemplateBlock {
   return 'template' in block && typeof block.template === 'string';
 }
@@ -1366,7 +1339,13 @@ export function createTemplateContext(
   // Theme renderStyle may override individual layout hints (e.g. a theme
   // that wants a lower primaryY across every template).
   const overrides = theme.renderStyle.layoutOverrides;
-  const baseLayout = getLayoutHints(orientation);
+  const margin = themeTextMarginPct(theme);
+  const baseLayout: LayoutHints = {
+    ...getLayoutHints(orientation),
+    ...(margin === undefined
+      ? {}
+      : { maxTextWidth: `${100 - margin * 2}%`, horizontalPadding: `${margin}%` }),
+  };
   return {
     theme,
     blockIndex,
@@ -1374,7 +1353,7 @@ export function createTemplateContext(
     viewport,
     fontScale: calculateFontScale(viewport),
     orientation,
-    layout: overrides ? { ...baseLayout, ...overrides } : baseLayout,
+    layout: { ...baseLayout, ...overrides },
     motion: resolveMotionForDoc(null, theme, options.motion),
   };
 }
@@ -1395,18 +1374,11 @@ export function scaledFontSize(
   return scaleFontSize(basePx, context.viewport, context.orientation, isTitle);
 }
 
-/**
- * Template function signature.
- * Takes template input and returns layers array.
- */
 export type TemplateFunction<T extends TemplateBlock> = (
   input: T,
   context: TemplateContext,
 ) => Layer[];
 
-/**
- * Registry of all template functions.
- */
 export type TemplateRegistry = {
   [K in TemplateBlock['template']]: TemplateFunction<Extract<TemplateBlock, { template: K }>>;
 };
@@ -1426,14 +1398,8 @@ export interface PersistentLayerConfig {
   topLayers?: PersistentLayer[];
 }
 
-/**
- * A persistent layer - either a template or raw Layer.
- */
 export type PersistentLayer = PersistentLayerTemplate | Layer;
 
-/**
- * Check if a persistent layer is a template.
- */
 export function isPersistentLayerTemplate(
   layer: PersistentLayer,
 ): layer is PersistentLayerTemplate {
@@ -1448,9 +1414,6 @@ export interface PersistentLayerTemplate {
   config: PersistentLayerTemplateConfig;
 }
 
-/**
- * Available persistent layer template types.
- */
 export type PersistentLayerTemplateType =
   | 'solidBackground' // Solid color fill
   | 'gradientBackground' // CSS gradient or preset
@@ -1462,9 +1425,6 @@ export type PersistentLayerTemplateType =
   | 'cornerBranding' // Logo or text badge
   | 'progressIndicator'; // Bar/dots showing position
 
-/**
- * Union of all persistent layer template configs.
- */
 export type PersistentLayerTemplateConfig =
   | SolidBackgroundConfig
   | GradientBackgroundConfig
@@ -1480,9 +1440,6 @@ export type PersistentLayerTemplateConfig =
 // Background Layer Configs
 // ============================================
 
-/**
- * Solid color background.
- */
 export interface SolidBackgroundConfig {
   type: 'solidBackground';
   /** CSS color value */

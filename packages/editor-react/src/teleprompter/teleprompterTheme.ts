@@ -168,9 +168,8 @@ export const TELEPROMPTER_CSS = `
   box-shadow: 0 0 0 3px color-mix(in srgb, #e5484d 30%, transparent);
   animation: squisq-prompter-pulse 1.4s ease-in-out infinite;
 }
-/* Counter-flip overlays so they stay readable in mirror mode. */
-.squisq-teleprompter-surface--mirrored .squisq-teleprompter-countdown,
-.squisq-teleprompter-surface--mirrored .squisq-teleprompter-recdot {
+/* The countdown is flipped with the text, to read right in a beam-splitter's glass. */
+.squisq-teleprompter-surface--mirrored .squisq-teleprompter-countdown {
   transform: scaleX(-1);
 }
 

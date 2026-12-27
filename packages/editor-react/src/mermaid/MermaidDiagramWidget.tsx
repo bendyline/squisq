@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
 } from 'react';
 import type { Editor } from '@tiptap/react';
 import { Icon } from '../Icon';
@@ -16,7 +15,7 @@ import { SceneBlockToolbar, type SceneBlockAction } from '../scene/SceneBlockToo
 import { SceneSideToolbar } from '../scene/SceneSideToolbar';
 import { isMermaidSourceVisible, toggleMermaidSource } from './MermaidDiagramExtension';
 import { MermaidDiagramCanvas, type MermaidNodeCanvasAction } from './MermaidDiagramCanvas';
-import { MermaidShapePalette } from './MermaidShapePalette';
+import { MermaidShapePalette, type MermaidPopoverPosition } from './MermaidShapePalette';
 import { applyMermaidSourceEdit } from './mermaidCommands';
 import { useMermaidDiagramData } from './mermaidData';
 import type {
@@ -72,15 +71,6 @@ const DIRECTION_PICKER_GAP = 6;
 const VIEWPORT_GUTTER = 8;
 const subscribeToDefaultTheme = () => () => undefined;
 const getDefaultTheme = () => DEFAULT_THEME;
-
-interface DirectionPickerPosition extends CSSProperties {
-  position: 'fixed';
-  top: number;
-  left: number;
-  right: 'auto';
-  width: number;
-  maxHeight: number;
-}
 
 export interface MermaidDiagramWidgetProps {
   editor: Editor;
@@ -423,16 +413,19 @@ export function MermaidDiagramWidget({
       document.body.style.cursor = 'ns-resize';
       document.body.style.userSelect = 'none';
       const onMove = (moveEvent: PointerEvent) => setDragHeight(heightAt(moveEvent.clientY));
-      const onUp = (upEvent: PointerEvent) => {
+      const onEnd = (endEvent: PointerEvent) => {
         window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
         document.body.style.cursor = previousCursor;
         document.body.style.userSelect = previousSelect;
         setDragHeight(null);
-        setHeight(heightAt(upEvent.clientY));
+        // A cancelled pointer reports no usable position.
+        if (endEvent.type === 'pointerup') setHeight(heightAt(endEvent.clientY));
       };
       window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
     },
     [effectiveHeight],
   );
@@ -445,6 +438,7 @@ export function MermaidDiagramWidget({
 
   if (!data) return null;
   const sourceVisible = isMermaidSourceVisible(editor, blockId);
+  const sourceShown = sourceVisible && !maximized;
   const structured = model !== null;
   const nodeNoun = model && model.kind !== 'flowchart' ? model.nodeNoun : 'Node';
   const hasNonDirectionProperties = diagramProperties.some(
@@ -621,8 +615,12 @@ export function MermaidDiagramWidget({
       id: 'mermaid-source',
       label: 'Source',
       icon: <Icon icon="fa-solid fa-code" />,
-      title: sourceVisible ? 'Hide Mermaid source' : 'Edit Mermaid source',
-      onClick: () => toggleMermaidSource(editor, blockId),
+      title: sourceShown ? 'Hide Mermaid source' : 'Edit Mermaid source',
+      onClick: () => {
+        // The source opens in the page, behind the larger view.
+        setMaximized(false);
+        if (!maximized || !sourceVisible) toggleMermaidSource(editor, blockId);
+      },
     },
   ];
   const toolbar = <SceneBlockToolbar actions={actions} />;
@@ -658,6 +656,12 @@ export function MermaidDiagramWidget({
     />
   );
 
+  const notice = editNotice && (
+    <div className="squisq-mermaid-edit-notice" role="status">
+      {editNotice} Open Source for the full Mermaid syntax.
+    </div>
+  );
+
   if (maximized) {
     return (
       <div
@@ -668,6 +672,7 @@ export function MermaidDiagramWidget({
           <div className="squisq-scene-block-max">
             {canvas}
             <div className="squisq-scene-side-toolbar">{toolbar}</div>
+            {notice}
           </div>
         </DiagramMaximizedOverlay>
       </div>
@@ -697,11 +702,7 @@ export function MermaidDiagramWidget({
           title="Drag to resize · double-click to reset"
         />
       </div>
-      {editNotice && (
-        <div className="squisq-mermaid-edit-notice" role="status">
-          {editNotice} Open Source for the full Mermaid syntax.
-        </div>
-      )}
+      {notice}
     </div>
   );
 }
@@ -717,13 +718,17 @@ function useDismissibleMermaidPopover(
       if (ref.current && !ref.current.contains(target)) onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      // The topmost surface is the one that closes, not a maximized canvas too.
+      event.stopPropagation();
+      onClose();
     };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    // Capture phase: a canvas inside the document keeps these events to itself.
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [onClose, ref]);
 }
@@ -732,8 +737,8 @@ function useClampedMermaidPopoverPosition(
   ref: { readonly current: HTMLElement | null },
   preferredWidth: number,
   preferredMaxHeight: number,
-): DirectionPickerPosition | null {
-  const [position, setPosition] = useState<DirectionPickerPosition | null>(null);
+): MermaidPopoverPosition | null {
+  const [position, setPosition] = useState<MermaidPopoverPosition | null>(null);
   useLayoutEffect(() => {
     const picker = ref.current;
     const anchor = picker?.parentElement;
@@ -752,7 +757,8 @@ function useClampedMermaidPopoverPosition(
         Math.min(viewportHeight, statusRect?.top ?? viewportHeight) - VIEWPORT_GUTTER;
       const targetHeight = Math.min(
         preferredMaxHeight,
-        picker.scrollHeight,
+        // The 1px borders count towards the box, not towards scrollHeight.
+        picker.scrollHeight + 2,
         Math.floor(viewportHeight * 0.7),
       );
       const belowTop = anchorRect.bottom + DIRECTION_PICKER_GAP;
@@ -773,7 +779,7 @@ function useClampedMermaidPopoverPosition(
         VIEWPORT_GUTTER,
         Math.min(preferredLeft, viewportWidth - width - VIEWPORT_GUTTER),
       );
-      const next: DirectionPickerPosition = {
+      const next: MermaidPopoverPosition = {
         position: 'fixed',
         top: Math.round(top),
         left: Math.round(left),
@@ -820,6 +826,8 @@ function MermaidPropertiesPalette({
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(properties.map((property) => [property.id, property.value])),
   );
+  const setValue = (id: string, value: string | boolean) =>
+    setValues((current) => ({ ...current, [id]: value }));
   const ref = useRef<HTMLFormElement>(null);
   useDismissibleMermaidPopover(ref, onClose);
   const position = useClampedMermaidPopoverPosition(
@@ -854,12 +862,7 @@ function MermaidPropertiesPalette({
                 <input
                   type="checkbox"
                   checked={values[property.id] === true}
-                  onChange={(event) =>
-                    setValues((current) => ({
-                      ...current,
-                      [property.id]: event.currentTarget.checked,
-                    }))
-                  }
+                  onChange={(event) => setValue(property.id, event.currentTarget.checked)}
                 />
                 <span>{property.label}</span>
               </span>
@@ -869,12 +872,7 @@ function MermaidPropertiesPalette({
                 {property.type === 'select' ? (
                   <select
                     value={String(values[property.id] ?? '')}
-                    onChange={(event) =>
-                      setValues((current) => ({
-                        ...current,
-                        [property.id]: event.currentTarget.value,
-                      }))
-                    }
+                    onChange={(event) => setValue(property.id, event.currentTarget.value)}
                   >
                     {property.options?.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -887,12 +885,7 @@ function MermaidPropertiesPalette({
                     type="text"
                     value={String(values[property.id] ?? '')}
                     placeholder={property.placeholder}
-                    onChange={(event) =>
-                      setValues((current) => ({
-                        ...current,
-                        [property.id]: event.currentTarget.value,
-                      }))
-                    }
+                    onChange={(event) => setValue(property.id, event.currentTarget.value)}
                   />
                 )}
               </>
@@ -1012,5 +1005,3 @@ function MermaidDirectionThumbnail({
     </svg>
   );
 }
-
-export default MermaidDiagramWidget;

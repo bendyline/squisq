@@ -4,9 +4,12 @@
  * stays focused on the image-editing vocabulary.
  */
 
-import type { ImageEditDoc, ImageEditLayer } from '@bendyline/squisq/schemas';
-import type { ImageEditorAction } from './state.js';
+import type { ImageEditCanvas, ImageEditDoc, ImageEditLayer } from '@bendyline/squisq/schemas';
+import { layerBox, moveLayerTo } from './layerGeometry.js';
+import { colorInputValue } from '../utils/colorInputValue.js';
+import type { CanvasRect, ImageEditorAction } from './state.js';
 import { NoneIcon } from './icons.js';
+import { NumberInput } from './NumberInput.js';
 
 export interface PropertiesPanelProps {
   doc: ImageEditDoc;
@@ -24,7 +27,7 @@ export function PropertiesPanel({ doc, selectedLayerId, dispatch }: PropertiesPa
       <div className="squisq-image-editor-panel-header">Properties</div>
       <CanvasSection doc={doc} dispatch={dispatch} />
       {selected ? (
-        <LayerSection key={selected.id} layer={selected} dispatch={dispatch} />
+        <LayerSection key={selected.id} layer={selected} canvas={doc.canvas} dispatch={dispatch} />
       ) : (
         <div className="squisq-image-editor-properties-empty">No layer selected</div>
       )}
@@ -77,9 +80,11 @@ function CanvasSection({
 
 function LayerSection({
   layer,
+  canvas,
   dispatch,
 }: {
   layer: ImageEditLayer;
+  canvas: ImageEditCanvas;
   dispatch: (a: ImageEditorAction) => void;
 }) {
   const update = (patch: Partial<ImageEditLayer>) =>
@@ -100,11 +105,11 @@ function LayerSection({
         />
       </fieldset>
 
-      <PositionFields layer={layer} update={update} />
+      <PositionFields layer={layer} canvas={canvas} update={update} />
 
       {layer.type === 'image' && <ImageFields layer={layer} update={update} />}
       {layer.type === 'text' && <TextFields layer={layer} update={update} />}
-      {layer.type === 'shape' && <ShapeFields layer={layer} update={update} />}
+      {layer.type === 'shape' && <ShapeFields layer={layer} canvas={canvas} update={update} />}
       {layer.type === 'path' && <PathFields layer={layer} update={update} />}
     </>
   );
@@ -112,35 +117,31 @@ function LayerSection({
 
 function PositionFields({
   layer,
+  canvas,
   update,
 }: {
   layer: ImageEditLayer;
+  canvas: ImageEditCanvas;
   update: (patch: Partial<ImageEditLayer>) => void;
 }) {
-  const p = layer.position;
-  const setPos = (patch: Partial<typeof p>) =>
-    update({ position: { ...p, ...patch } } as Partial<ImageEditLayer>);
+  const box = layerBox(layer, canvas);
+  const setPos = (patch: Partial<CanvasRect>) =>
+    update(moveLayerTo(layer, canvas, { ...box, ...patch }));
   return (
     <fieldset className="squisq-image-editor-fieldset">
       <legend>Position</legend>
-      <NumberField
-        label="X"
-        value={typeof p.x === 'number' ? p.x : 0}
-        onChange={(x) => setPos({ x: Math.round(x) })}
-      />
-      <NumberField
-        label="Y"
-        value={typeof p.y === 'number' ? p.y : 0}
-        onChange={(y) => setPos({ y: Math.round(y) })}
-      />
+      <NumberField label="X" value={box.x} onChange={(x) => setPos({ x: Math.round(x) })} />
+      <NumberField label="Y" value={box.y} onChange={(y) => setPos({ y: Math.round(y) })} />
       <NumberField
         label="Width"
-        value={typeof p.width === 'number' ? p.width : 0}
+        value={box.width}
+        min={0}
         onChange={(width) => setPos({ width: Math.round(width) })}
       />
       <NumberField
         label="Height"
-        value={typeof p.height === 'number' ? p.height : 0}
+        value={box.height}
+        min={0}
         onChange={(height) => setPos({ height: Math.round(height) })}
       />
     </fieldset>
@@ -223,9 +224,11 @@ function TextFields({
 
 function ShapeFields({
   layer,
+  canvas,
   update,
 }: {
   layer: ImageEditLayer & { type: 'shape' };
+  canvas: ImageEditCanvas;
   update: (patch: Partial<ImageEditLayer>) => void;
 }) {
   const c = layer.content;
@@ -242,23 +245,28 @@ function ShapeFields({
           ['circle', 'Circle'],
           ['line', 'Line'],
         ]}
-        onChange={(shape) => setContent({ shape: shape as 'rect' | 'circle' | 'line' })}
+        onChange={(shape) => {
+          const content = { ...c, shape: shape as 'rect' | 'circle' | 'line' };
+          // Only a line's box may have a negative size: its direction.
+          const placed = moveLayerTo({ ...layer, content }, canvas, layerBox(layer, canvas));
+          update({ ...placed, content } as Partial<ImageEditLayer>);
+        }}
       />
       <ColorField
         label="Fill"
-        value={c.fill ?? '#000000'}
+        value={c.fill ?? 'none'}
         allowTransparent
         onChange={(fill) => setContent({ fill })}
       />
       <ColorField
         label="Stroke"
-        value={c.stroke ?? '#000000'}
+        value={c.stroke ?? (c.shape === 'line' ? '#000' : 'none')}
         allowTransparent
         onChange={(stroke) => setContent({ stroke })}
       />
       <NumberField
         label="Stroke width"
-        value={c.strokeWidth ?? 0}
+        value={c.strokeWidth ?? 1}
         min={0}
         onChange={(strokeWidth) => setContent({ strokeWidth })}
       />
@@ -305,13 +313,13 @@ function PathFields({
       />
       <ColorField
         label="Stroke"
-        value={c.stroke ?? '#000000'}
+        value={c.stroke ?? '#1e293b'}
         allowTransparent
         onChange={(stroke) => setContent({ stroke })}
       />
       <NumberField
         label="Stroke width"
-        value={c.strokeWidth ?? 0}
+        value={c.strokeWidth ?? 2}
         min={0}
         onChange={(strokeWidth) => setContent({ strokeWidth })}
       />
@@ -341,16 +349,12 @@ function NumberField({
   return (
     <label className="squisq-image-editor-field">
       <span>{label}</span>
-      <input
-        type="number"
+      <NumberInput
         value={Number.isFinite(value) ? value : 0}
         min={min}
         max={max}
         step={step ?? 1}
-        onChange={(e) => {
-          const n = Number(e.target.value);
-          if (Number.isFinite(n)) onChange(n);
-        }}
+        onChange={onChange}
       />
     </label>
   );
@@ -426,14 +430,13 @@ function ColorField({
   allowTransparent?: boolean;
   onChange: (v: string) => void;
 }) {
-  const isTransparent = value === 'transparent' || value === 'none';
   return (
     <label className="squisq-image-editor-field">
       <span>{label}</span>
       <span className="squisq-image-editor-color-row">
         <input
           type="color"
-          value={isTransparent ? '#000000' : normalizeColor(value)}
+          value={colorInputValue(value)}
           onChange={(e) => onChange(e.target.value)}
         />
         <input
@@ -456,19 +459,4 @@ function ColorField({
       </span>
     </label>
   );
-}
-
-function normalizeColor(v: string): string {
-  if (/^#[0-9a-f]{6}$/i.test(v)) return v;
-  if (/^#[0-9a-f]{3}$/i.test(v)) {
-    return (
-      '#' +
-      v
-        .slice(1)
-        .split('')
-        .map((c) => c + c)
-        .join('')
-    );
-  }
-  return '#000000';
 }

@@ -149,10 +149,30 @@ export function studyCardTarget(section: Pick<StudySection, 'text'>, kind: Study
     : Math.min(8, Math.max(1, Math.round(length / 400)));
 }
 
+/** A sentence with its closing quotes and spaces, or the last words without a full stop. */
+const SENTENCE_RE = /[^.!?。！？।॥؟۔]*[.!?。！？।॥؟۔]+["'”’»」』）)\]]*\s*|[^.!?。！？।॥؟۔]+$/gu;
+
+/** A sentence longer than `limit`, cut between words, or anywhere in text without spaces. */
+function cutSentence(sentence: string, limit: number): string[] {
+  const pieces: string[] = [];
+  let rest = sentence;
+  while (rest.length > limit) {
+    const lastSpace = rest.slice(0, limit).search(/\s\S*$/u);
+    let end = lastSpace > 0 ? lastSpace + 1 : limit;
+    // Never between the halves of a character outside the basic plane.
+    if (end > 1 && /[\uD800-\uDBFF]/.test(rest[end - 1]!)) end--;
+    pieces.push(rest.slice(0, end));
+    rest = rest.slice(end);
+  }
+  return [...pieces, rest];
+}
+
 /** A section's text in parts no longer than `limit`, split between sentences. */
 function passageParts(text: string, limit: number): string[] {
   if (text.length <= limit) return [text];
-  const sentences = text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/gu) ?? [text];
+  const sentences = (text.match(SENTENCE_RE) ?? [text]).flatMap((sentence) =>
+    cutSentence(sentence, limit),
+  );
   const parts: string[] = [];
   let current = '';
   for (const sentence of sentences) {
@@ -160,7 +180,7 @@ function passageParts(text: string, limit: number): string[] {
       parts.push(current.trim());
       current = '';
     }
-    current += sentence.length > limit ? sentence.slice(0, limit) : sentence;
+    current += sentence;
   }
   if (current.trim()) parts.push(current.trim());
   return parts;
@@ -207,7 +227,7 @@ export async function generateStudyCards(
       while (wanted > 0) {
         const count = Math.min(wanted, budget.cardsPerRequest[kind]);
         outcome.asked += count;
-        const accepted = await requestCards({
+        const { accepted, count: answered } = await requestCards({
           kind,
           count,
           passage,
@@ -216,9 +236,11 @@ export async function generateStudyCards(
         });
         if (!accepted) break;
         outcome.accepted += accepted;
-        wanted -= count;
+        // A repair may have asked for fewer cards; the rest are asked for next.
+        outcome.asked -= count - answered;
+        wanted -= answered;
         // A reply with fewer cards than asked means the passage has no more.
-        if (accepted < count) break;
+        if (accepted < answered) break;
       }
     }
     result.sections.push(outcome);
@@ -227,14 +249,14 @@ export async function generateStudyCards(
   options.onProgress?.(steps.length, steps.length, null);
   return result;
 
-  /** One request and at most one repair; returns the cards accepted. */
+  /** One request and at most one repair; returns the cards accepted, and asked for last. */
   async function requestCards(request: {
     kind: StudyCardKind;
     count: number;
     passage: string;
     section: StudySection;
     asked: string[];
-  }): Promise<number> {
+  }): Promise<{ accepted: number; count: number }> {
     const { kind, section, passage } = request;
     let count = request.count;
     let correction: string | undefined;
@@ -285,7 +307,7 @@ export async function generateStudyCards(
         accepted++;
       }
       options.onAttempt?.(section.blockId, kind, attempt, { text: reply.text, problems, notes });
-      if (accepted > 0) return accepted;
+      if (accepted > 0) return { accepted, count };
       // Nothing usable: repair once.
       if (reply.truncated && !read.items.length) {
         count = Math.max(1, Math.floor(count / 2));
@@ -294,6 +316,6 @@ export async function generateStudyCards(
         correction = studyCardCorrection(problems[0] ?? 'It held no cards.', kind);
       }
     }
-    return 0;
+    return { accepted: 0, count };
   }
 }

@@ -8,7 +8,6 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('MediaClipLayer', () => {
   it('mutes scheduled audio when the player muted contract is enabled', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'narration',
       kind: 'audio',
@@ -25,7 +24,6 @@ describe('MediaClipLayer', () => {
   });
 
   it('lets a scheduled video carry audio unless the player is muted', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'presenter',
       kind: 'video',
@@ -46,7 +44,6 @@ describe('MediaClipLayer', () => {
   });
 
   it('restores a paused clip position after an async media URL resolves', async () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     let resolveUrl!: (url: string) => void;
     const provider = {
       resolveUrl: vi.fn(
@@ -90,7 +87,6 @@ describe('MediaClipLayer', () => {
   });
 
   it('tracks small paused scrubber movements exactly', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'scrubbed-video',
       kind: 'video',
@@ -158,7 +154,6 @@ describe('MediaClipLayer', () => {
   );
 
   it('does not re-seek a render-mode clip when the schedule re-derives an equal clip', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'camera',
       kind: 'video',
@@ -198,7 +193,6 @@ describe('MediaClipLayer', () => {
   });
 
   it('groups authored PIP and overlay clips independently of the player default', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const base: ScheduledClip = {
       id: 'base',
       kind: 'video',
@@ -236,7 +230,6 @@ describe('MediaClipLayer', () => {
   });
 
   it('applies per-video PIP size, shape, and position overrides', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'pip',
       kind: 'video',
@@ -270,7 +263,6 @@ describe('MediaClipLayer', () => {
   });
 
   it('inlines capture-safe PIP geometry, crop, and theme frame', () => {
-    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     const clip: ScheduledClip = {
       id: 'pip',
       kind: 'video',

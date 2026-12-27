@@ -44,6 +44,13 @@ describe('FlashcardView renderControls', () => {
     });
   });
 
+  it('stays on the deck when the host retries with no missed card', () => {
+    const { controls } = renderWithHostControls();
+    act(() => controls().next());
+    act(() => controls().retryMissed());
+    expect(controls()).toMatchObject({ cardCount: 2, revealed: true, missedCount: 0 });
+  });
+
   it('drives the deck through the actions it hands the host', () => {
     const { controls } = renderWithHostControls();
 

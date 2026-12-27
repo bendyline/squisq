@@ -1,6 +1,12 @@
-import { act, renderHook } from '@testing-library/react';
+import { createElement, useState } from 'react';
+import { act, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useMediaRecorder } from '../recorder/hooks/useMediaRecorder.js';
+import {
+  useMediaRecorder,
+  type RecorderSource,
+  type UseMediaRecorderOptions,
+  type UseMediaRecorderResult,
+} from '../recorder/hooks/useMediaRecorder.js';
 
 /**
  * Lifecycle test for the recorder hook with stubbed browser APIs.
@@ -47,12 +53,16 @@ class FakeMediaStream {
   }
 }
 
+/** Every track wired into the system-audio mixer this test. */
+let mixedTracks: FakeMediaStreamTrack[] = [];
+
 /** Minimal AudioContext for the system-audio mixer path. */
 class FakeAudioContext {
   createMediaStreamDestination() {
     return { stream: new FakeMediaStream([new FakeMediaStreamTrack('audio')]) };
   }
-  createMediaStreamSource() {
+  createMediaStreamSource(stream: FakeMediaStream) {
+    mixedTracks.push(...stream.getAudioTracks());
     return { connect: () => {} };
   }
   close() {
@@ -60,25 +70,12 @@ class FakeAudioContext {
   }
 }
 
-interface FakeRecorderHandle {
-  state: 'recording' | 'inactive';
-  mimeType: string;
-  stream: FakeMediaStream;
-  ondataavailable: ((event: { data: Blob }) => void) | null;
-  onstart: (() => void) | null;
-  onstop: (() => void) | null;
-  onerror: ((event: unknown) => void) | null;
-  start(): void;
-  stop(): void;
-}
-
-let lastRecorder: FakeRecorderHandle | null = null;
 let lastStream: FakeMediaStream | null = null;
 /** Every FakeMediaRecorder constructed this test, in order (0 = primary lane). */
-let recorders: FakeRecorderHandle[] = [];
+let recorders: FakeMediaRecorder[] = [];
 let recorderConstructionOptions: Array<Record<string, unknown>> = [];
 
-class FakeMediaRecorder implements FakeRecorderHandle {
+class FakeMediaRecorder {
   state: 'recording' | 'inactive' = 'inactive';
   mimeType: string;
   stream: FakeMediaStream;
@@ -89,12 +86,6 @@ class FakeMediaRecorder implements FakeRecorderHandle {
   constructor(stream: FakeMediaStream, options?: { mimeType?: string }) {
     this.stream = stream;
     this.mimeType = options?.mimeType ?? 'audio/webm';
-    // Expose the most recent instance to the test body so assertions can
-    // poke at its state/event handlers. Not a `const self = this` alias
-    // pattern — `lastRecorder` is a module-level slot, not a workaround
-    // for arrow-function-vs-method `this` confusion.
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    lastRecorder = this;
     recorders.push(this);
     recorderConstructionOptions.push({ ...(options ?? {}) });
   }
@@ -127,25 +118,25 @@ function restore(name: 'MediaRecorder' | 'MediaStream' | 'AudioContext', origina
   }
 }
 
+/** `afterEach` puts the real navigator back. */
+function stubMediaDevices(mediaDevices: Partial<Record<keyof MediaDevices, unknown>>) {
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices } });
+}
+
 beforeEach(() => {
-  lastRecorder = null;
   recorders = [];
+  mixedTracks = [];
   recorderConstructionOptions = [];
   (globalThis as { MediaRecorder?: unknown }).MediaRecorder = FakeMediaRecorder;
   (globalThis as { MediaStream?: unknown }).MediaStream = FakeMediaStream;
   (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
   const fakeStream = new FakeMediaStream([new FakeMediaStreamTrack('audio')]);
   lastStream = fakeStream;
-  Object.defineProperty(globalThis, 'navigator', {
-    value: {
-      mediaDevices: {
-        getUserMedia: vi.fn().mockResolvedValue(fakeStream),
-        getDisplayMedia: vi
-          .fn()
-          .mockResolvedValue(new FakeMediaStream([new FakeMediaStreamTrack('video')])),
-      },
-    },
-    configurable: true,
+  stubMediaDevices({
+    getUserMedia: vi.fn().mockResolvedValue(fakeStream),
+    getDisplayMedia: vi
+      .fn()
+      .mockResolvedValue(new FakeMediaStream([new FakeMediaStreamTrack('video')])),
   });
 });
 
@@ -178,7 +169,7 @@ describe('useMediaRecorder lifecycle', () => {
       result.current.start();
     });
     expect(result.current.state).toBe('recording');
-    expect(lastRecorder?.state).toBe('recording');
+    expect(recorders[0].state).toBe('recording');
 
     let blob: Blob | null = null;
     await act(async () => {
@@ -328,10 +319,7 @@ describe('useMediaRecorder lifecycle', () => {
     const displayTrack = new FakeMediaStreamTrack('video');
     const displayStream = new FakeMediaStream([displayTrack]);
     const getDisplayMedia = vi.fn().mockResolvedValue(displayStream);
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getDisplayMedia, getUserMedia: vi.fn() } },
-    });
+    stubMediaDevices({ getDisplayMedia, getUserMedia: vi.fn() });
     const { result } = renderHook(() => useMediaRecorder({ source: 'screen' }));
 
     await act(async () => result.current.request());
@@ -353,10 +341,7 @@ describe('useMediaRecorder lifecycle', () => {
       resolve = res;
     });
     const getUserMedia = vi.fn().mockReturnValue(pending);
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getUserMedia } },
-    });
+    stubMediaDevices({ getUserMedia });
     const stream = new FakeMediaStream([new FakeMediaStreamTrack('audio')]);
     const { result } = renderHook(() => useMediaRecorder({ source: 'mic' }));
     let first!: Promise<void>;
@@ -392,7 +377,7 @@ describe('useMediaRecorder lifecycle', () => {
     const { result } = renderHook(() => useMediaRecorder({ source: 'mic' }));
     await act(async () => result.current.request());
     act(() => result.current.start());
-    const lateOnStop = lastRecorder?.onstop;
+    const lateOnStop = recorders[0].onstop;
     act(() => result.current.cancel());
     act(() => lateOnStop?.());
     expect(result.current.state).toBe('idle');
@@ -403,7 +388,7 @@ describe('useMediaRecorder lifecycle', () => {
     const { result } = renderHook(() => useMediaRecorder({ source: 'mic' }));
     await act(async () => result.current.request());
     act(() => result.current.start());
-    const recorder = lastRecorder!;
+    const recorder = recorders[0];
     const complete = recorder.onstop!;
     recorder.stop = vi.fn(() => {
       recorder.state = 'inactive';
@@ -421,21 +406,16 @@ describe('useMediaRecorder lifecycle', () => {
   });
 
   it('leaves the camera lane null for a single-stream source', async () => {
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: {
-        mediaDevices: {
-          getUserMedia: vi
-            .fn()
-            .mockResolvedValue(
-              new FakeMediaStream([
-                new FakeMediaStreamTrack('video'),
-                new FakeMediaStreamTrack('audio'),
-              ]),
-            ),
-          getDisplayMedia: vi.fn(),
-        },
-      },
+    stubMediaDevices({
+      getUserMedia: vi
+        .fn()
+        .mockResolvedValue(
+          new FakeMediaStream([
+            new FakeMediaStreamTrack('video'),
+            new FakeMediaStreamTrack('audio'),
+          ]),
+        ),
+      getDisplayMedia: vi.fn(),
     });
     const { result } = renderHook(() => useMediaRecorder({ source: 'camera' }));
     await act(async () => {
@@ -452,10 +432,7 @@ describe('useMediaRecorder lifecycle', () => {
 function stubDualStreams(screen: FakeMediaStream, camera: FakeMediaStream) {
   const getDisplayMedia = vi.fn().mockResolvedValue(screen);
   const getUserMedia = vi.fn().mockResolvedValue(camera);
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: { mediaDevices: { getUserMedia, getDisplayMedia } },
-  });
+  stubMediaDevices({ getUserMedia, getDisplayMedia });
   return { getDisplayMedia, getUserMedia };
 }
 
@@ -529,10 +506,7 @@ describe('useMediaRecorder — screen + camera (dual lane)', () => {
     const screen = new FakeMediaStream([screenTrack]);
     const getDisplayMedia = vi.fn().mockResolvedValue(screen);
     const getUserMedia = vi.fn().mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getUserMedia, getDisplayMedia } },
-    });
+    stubMediaDevices({ getUserMedia, getDisplayMedia });
 
     const { result } = renderHook(() => useMediaRecorder({ source: 'screen+camera' }));
     await act(async () => {
@@ -564,6 +538,11 @@ describe('useMediaRecorder — screen + camera (dual lane)', () => {
     });
     expect(recorders[0].state).toBe('recording');
     expect(recorders[1].state).toBe('recording');
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    recorders[0].onstart?.();
+    clock.mockReturnValue(1250);
+    recorders[1].onstart?.();
+    clock.mockRestore();
 
     let blob: Blob | null = null;
     await act(async () => {
@@ -573,7 +552,8 @@ describe('useMediaRecorder — screen + camera (dual lane)', () => {
     expect(blob).toBeInstanceOf(Blob);
     expect(result.current.blob).toBeInstanceOf(Blob);
     expect(result.current.camera?.blob).toBeInstanceOf(Blob);
-    expect(result.current.cameraOffsetSec).not.toBeNull();
+    // The camera started a quarter of a second after the screen.
+    expect(result.current.cameraOffsetSec).toBe(0.25);
     expect(screen.active).toBe(false);
     expect(camera.active).toBe(false);
   });
@@ -651,10 +631,7 @@ describe('useMediaRecorder — system audio mixed into mic / camera', () => {
     const sysVideo = new FakeMediaStreamTrack('video');
     const getUserMedia = vi.fn().mockResolvedValue(new FakeMediaStream([micTrack]));
     const getDisplayMedia = vi.fn().mockResolvedValue(new FakeMediaStream([sysVideo, sysAudio]));
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getUserMedia, getDisplayMedia } },
-    });
+    stubMediaDevices({ getUserMedia, getDisplayMedia });
 
     const { result } = renderHook(() => useMediaRecorder({ source: 'mic', systemAudio: true }));
     await act(async () => {
@@ -686,10 +663,7 @@ describe('useMediaRecorder — system audio mixed into mic / camera', () => {
     const sysVideo = new FakeMediaStreamTrack('video');
     const getUserMedia = vi.fn().mockResolvedValue(new FakeMediaStream([camVideo, camAudio]));
     const getDisplayMedia = vi.fn().mockResolvedValue(new FakeMediaStream([sysVideo, sysAudio]));
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getUserMedia, getDisplayMedia } },
-    });
+    stubMediaDevices({ getUserMedia, getDisplayMedia });
 
     const { result } = renderHook(() => useMediaRecorder({ source: 'camera', systemAudio: true }));
     await act(async () => {
@@ -700,6 +674,14 @@ describe('useMediaRecorder — system audio mixed into mic / camera', () => {
     expect(result.current.directory).toBe('video');
     expect(getDisplayMedia).toHaveBeenCalled();
     expect(sysVideo.stop).toHaveBeenCalled();
+    // The recorder gets the camera's picture and one track mixed from both sounds.
+    const recorded = recorders[0].stream;
+    expect(recorded.getVideoTracks()).toEqual([camVideo]);
+    expect(recorded.getAudioTracks()).toHaveLength(1);
+    expect(recorded.getAudioTracks()[0]).not.toBe(camAudio);
+    expect(mixedTracks).toHaveLength(2);
+    expect(mixedTracks[0]).toBe(camAudio);
+    expect(mixedTracks[1]).toBe(sysAudio);
   });
 
   it('errors when the system-audio picker is denied, without acquiring the camera', async () => {
@@ -709,10 +691,7 @@ describe('useMediaRecorder — system audio mixed into mic / camera', () => {
     const getUserMedia = vi
       .fn()
       .mockResolvedValue(new FakeMediaStream([new FakeMediaStreamTrack('video')]));
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getUserMedia, getDisplayMedia } },
-    });
+    stubMediaDevices({ getUserMedia, getDisplayMedia });
 
     const { result } = renderHook(() => useMediaRecorder({ source: 'camera', systemAudio: true }));
     await act(async () => {
@@ -730,10 +709,7 @@ describe('useMediaRecorder — system audio mixed into mic / camera', () => {
     const sysVideo = new FakeMediaStreamTrack('video');
     const getDisplayMedia = vi.fn().mockResolvedValue(new FakeMediaStream([sysVideo, sysAudio]));
     const getUserMedia = vi.fn().mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getUserMedia, getDisplayMedia } },
-    });
+    stubMediaDevices({ getUserMedia, getDisplayMedia });
 
     const { result } = renderHook(() => useMediaRecorder({ source: 'camera', systemAudio: true }));
     await act(async () => {
@@ -750,10 +726,7 @@ describe('useMediaRecorder — system audio mixed into mic / camera', () => {
     const sysVideo = new FakeMediaStreamTrack('video'); // user didn't tick "share audio"
     const getUserMedia = vi.fn().mockResolvedValue(new FakeMediaStream([camVideo]));
     const getDisplayMedia = vi.fn().mockResolvedValue(new FakeMediaStream([sysVideo]));
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { mediaDevices: { getUserMedia, getDisplayMedia } },
-    });
+    stubMediaDevices({ getUserMedia, getDisplayMedia });
 
     const { result } = renderHook(() => useMediaRecorder({ source: 'camera', systemAudio: true }));
     await act(async () => {
@@ -766,6 +739,227 @@ describe('useMediaRecorder — system audio mixed into mic / camera', () => {
   });
 });
 
+/** The browser ends a recorder on its own: final data, then `stop`, with no call to stop(). */
+function endByItself(recorder: FakeMediaRecorder, error?: DOMException) {
+  recorder.state = 'inactive';
+  if (error) recorder.onerror?.({ error });
+  recorder.ondataavailable?.({ data: new Blob(['kept'], { type: recorder.mimeType }) });
+  recorder.onstop?.();
+}
+
+describe('useMediaRecorder — closing the dialog that captures', () => {
+  /** The dialog cancels and goes away in one update, as RecorderModal's close does. */
+  function openDialog(source: RecorderSource) {
+    let recorder!: UseMediaRecorderResult;
+    let close!: () => void;
+    function Dialog() {
+      recorder = useMediaRecorder({ source });
+      return null;
+    }
+    function Host() {
+      const [open, setOpen] = useState(true);
+      close = () => {
+        recorder.cancel();
+        setOpen(false);
+      };
+      return open ? createElement(Dialog) : null;
+    }
+    render(createElement(Host));
+    return { recorder: () => recorder, close: () => act(() => close()) };
+  }
+
+  /** Every capture the browser grants, in order. */
+  function stubGrants(getUserMedia?: () => Promise<FakeMediaStream>) {
+    const granted: FakeMediaStreamTrack[] = [];
+    const grant = async (...kinds: ('audio' | 'video')[]) => {
+      const tracks = kinds.map((kind) => new FakeMediaStreamTrack(kind));
+      granted.push(...tracks);
+      return new FakeMediaStream(tracks);
+    };
+    stubMediaDevices({
+      getUserMedia:
+        getUserMedia ??
+        (({ video }: MediaStreamConstraints) => (video ? grant('video', 'audio') : grant('audio'))),
+      getDisplayMedia: () => grant('video', 'audio'),
+    });
+    return granted;
+  }
+
+  const live = (tracks: FakeMediaStreamTrack[]) => tracks.filter((t) => t.readyState === 'live');
+
+  it.each(
+    (['mic', 'camera', 'screen', 'screen+mic', 'screen+camera'] as const).flatMap((source) => [
+      [source, 'previewing'] as const,
+      [source, 'recording'] as const,
+    ]),
+  )('releases every %s capture while %s', async (source, phase) => {
+    const granted = stubGrants();
+    const dialog = openDialog(source);
+    await act(async () => dialog.recorder().request());
+    if (phase === 'recording') {
+      act(() => dialog.recorder().start());
+      act(() => recorders[0].ondataavailable?.({ data: new Blob(['chunk']) }));
+    }
+    expect(live(granted).length).toBeGreaterThan(0);
+
+    dialog.close();
+    expect(live(granted)).toEqual([]);
+  });
+
+  it.each(['screen+mic', 'screen+camera'] as const)(
+    'releases the shared screen of a %s take while the other permission is still asked for',
+    async (source) => {
+      let answer!: (stream: FakeMediaStream) => void;
+      const granted = stubGrants(() => new Promise((resolve) => (answer = resolve)));
+      const dialog = openDialog(source);
+      await act(async () => {
+        void dialog.recorder().request();
+      });
+      expect(live(granted)).toHaveLength(2);
+
+      dialog.close();
+      expect(live(granted)).toEqual([]);
+
+      const late = new FakeMediaStreamTrack('audio');
+      await act(async () => answer(new FakeMediaStream([late])));
+      expect(late.readyState).toBe('ended');
+    },
+  );
+});
+
+describe('useMediaRecorder — a take the browser ends by itself', () => {
+  async function record(source: 'mic' | 'camera' | 'screen+camera') {
+    const { result } = renderHook(() => useMediaRecorder({ source }));
+    await act(async () => result.current.request());
+    act(() => result.current.start());
+    return result;
+  }
+
+  it.each(['mic', 'camera'] as const)(
+    'finishes the %s take when the device disappears',
+    async (source) => {
+      const result = await record(source);
+      await act(async () => endByItself(recorders[0]));
+
+      expect(result.current.state).toBe('stopped');
+      expect(result.current.blob?.size).toBe(4);
+      await expect(result.current.stop()).resolves.toBe(result.current.blob);
+    },
+  );
+
+  it('ends the take when its only track ends while the recorder keeps running', async () => {
+    const result = await record('mic');
+    await act(async () => lastStream!.tracks[0].end());
+
+    expect(result.current.state).toBe('stopped');
+    expect(result.current.blob?.size).toBe(5);
+  });
+
+  it('keeps what was recorded before a recorder error, and still reports the error', async () => {
+    const result = await record('mic');
+    const failure = new DOMException('Encoder failed', 'UnknownError');
+    await act(async () => endByItself(recorders[0], failure));
+
+    expect(result.current.state).toBe('stopped');
+    expect(result.current.blob?.size).toBe(4);
+    expect(result.current.error).not.toBeNull();
+  });
+
+  it('ends in the error state when the recorder fails before recording anything', async () => {
+    const result = await record('mic');
+    vi.useFakeTimers();
+    try {
+      // WebKit sends no `stop` event after a failed start.
+      recorders[0].state = 'inactive';
+      act(() => {
+        recorders[0].onerror?.({ error: new DOMException('Encoder failed', 'UnknownError') });
+      });
+      act(() => vi.advanceTimersByTime(5000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(result.current.state).toBe('error');
+    expect(result.current.blob).toBeNull();
+  });
+
+  it('keeps recording the screen, and keeps the camera part, when the camera disappears', async () => {
+    const result = await record('screen+camera');
+    await act(async () => endByItself(recorders[1]));
+    expect(result.current.state).toBe('recording');
+
+    await act(async () => result.current.stop());
+    expect(result.current.state).toBe('stopped');
+    expect(result.current.blob?.size).toBe(5);
+    expect(result.current.camera?.blob?.size).toBe(4);
+  });
+
+  it('keeps both files of a screen and camera take when the screen recorder fails', async () => {
+    const result = await record('screen+camera');
+    await act(async () => endByItself(recorders[0], new DOMException('failed', 'UnknownError')));
+
+    expect(result.current.state).toBe('stopped');
+    expect(result.current.blob?.size).toBe(4);
+    expect(result.current.camera?.blob?.size).toBe(5);
+  });
+
+  it('names the format the browser chose when none of the known ones is supported', async () => {
+    const isTypeSupported = vi.spyOn(FakeMediaRecorder, 'isTypeSupported').mockReturnValue(false);
+    try {
+      const result = await record('mic');
+      await act(async () => result.current.stop());
+      expect(result.current.mimeType).toBe('audio/webm');
+    } finally {
+      isTypeSupported.mockRestore();
+    }
+  });
+});
+
+describe('useMediaRecorder — starting over', () => {
+  it('drops a take that is reset while its recorder is still stopping', async () => {
+    const { result } = renderHook(() => useMediaRecorder({ source: 'mic' }));
+    await act(async () => result.current.request());
+    act(() => result.current.start());
+    const [recorder] = recorders;
+    // A browser delivers the last chunk and the stop event later.
+    recorder.stop = () => {
+      recorder.state = 'inactive';
+    };
+    let taken: Promise<Blob | null> | undefined;
+    act(() => {
+      taken = result.current.stop();
+      result.current.reset();
+    });
+    await act(async () => {
+      recorder.ondataavailable?.({ data: new Blob(['tail']) });
+      recorder.onstop?.();
+    });
+
+    await expect(taken).resolves.toBeNull();
+    expect(result.current.state).toBe('idle');
+    expect(result.current.blob).toBeNull();
+    expect(lastStream!.active).toBe(false);
+  });
+
+  it('forgets the camera of a finished take when the next one has a single source', async () => {
+    const { result, rerender } = renderHook(useMediaRecorder, {
+      initialProps: { source: 'screen+camera' } as UseMediaRecorderOptions,
+    });
+    await act(async () => result.current.request());
+    act(() => result.current.start());
+    await act(async () => void (await result.current.stop()));
+    expect(result.current.camera?.blob).toBeTruthy();
+
+    rerender({ source: 'mic' });
+    await act(async () => result.current.request());
+    expect(result.current.camera).toBeNull();
+    recorders[1].start = () => {
+      throw new DOMException('No live tracks', 'NotSupportedError');
+    };
+    act(() => result.current.start());
+    expect(result.current.state).toBe('recording');
+  });
+});
+
 describe('useMediaRecorder recording size limits', () => {
   it('stops at the byte threshold and retains the complete final encoder flush', async () => {
     const { result } = renderHook(() => useMediaRecorder({ maxRecordingBytes: 8 }));
@@ -774,7 +968,7 @@ describe('useMediaRecorder recording size limits', () => {
     });
     act(() => result.current.start());
     await act(async () => {
-      lastRecorder!.ondataavailable?.({ data: new Blob(['12345678']) });
+      recorders[0].ondataavailable?.({ data: new Blob(['12345678']) });
     });
     expect(result.current.state).toBe('stopped');
     expect(result.current.limitReached).toBe(true);
@@ -814,7 +1008,7 @@ describe('useMediaRecorder recording size limits', () => {
       await result.current.request();
     });
     act(() => result.current.start());
-    const recorder = lastRecorder!;
+    const recorder = recorders[0];
     recorder.stop = vi.fn(() => {
       recorder.state = 'inactive';
     });
@@ -837,7 +1031,7 @@ describe('useMediaRecorder recording size limits', () => {
       await result.current.request();
     });
     act(() => result.current.start());
-    const staleData = lastRecorder!.ondataavailable!;
+    const staleData = recorders[0].ondataavailable!;
     act(() => result.current.cancel());
     act(() => staleData({ data: new Blob(['123456789']) }));
     expect(result.current.recordedBytes).toBe(0);

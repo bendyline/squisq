@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * View-state ↔ heading binding: the grid's sort/filter persist onto the
  * OWNING heading's `{[dataTable …]}` params — and ONLY when that heading
@@ -8,35 +6,19 @@
  * emit, since every grid interaction routes through this path.
  */
 
-import { Editor } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { Editor } from '@tiptap/core';
+import { describe, expect, it } from 'vitest';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
-import { LinkWithTitle } from '../WysiwygEditor';
-import { HeadingWithTemplate } from '../TemplateAnnotation';
-import { DATA_CARD_KEY, DataCardExtension } from '../dataCard/DataCardExtension';
+import { DATA_CARD_KEY } from '../dataCard/DataCardExtension';
 import {
   readHeadingViewBinding,
   viewStateFromBinding,
   writeHeadingViewState,
 } from '../dataCard/viewStateBinding';
 import { EMPTY_TABLE_VIEW_STATE, type TableViewState } from '@bendyline/squisq/table';
+import { dataCardEditor } from './dataCardEditor';
 
-const editors: Editor[] = [];
-
-function makeEditor(markdown: string): Editor {
-  const editor = new Editor({
-    extensions: [
-      StarterKit.configure({ heading: false }),
-      HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      LinkWithTitle.configure({ openOnClick: false, autolink: false }),
-      DataCardExtension.configure({ mediaProvider: () => null, mediaRevision: () => 0 }),
-    ],
-    content: markdownToTiptap(markdown),
-  });
-  editors.push(editor);
-  return editor;
-}
+const makeEditor = (markdown: string) => dataCardEditor(markdownToTiptap(markdown));
 
 function cardPosOf(editor: Editor): number {
   const entries = DATA_CARD_KEY.getState(editor.state)?.entries ?? [];
@@ -47,10 +29,6 @@ function cardPosOf(editor: Editor): number {
 function emit(editor: Editor): string {
   return tiptapToMarkdown(editor.getHTML());
 }
-
-afterEach(() => {
-  for (const editor of editors.splice(0)) editor.destroy();
-});
 
 const HREF = 'report_files/data/q3.csv';
 const OWNED_DOC = [`## Q3 Transactions {[dataTable src=${HREF}]}`, '', `[q3.csv](${HREF})`].join(
@@ -205,6 +183,18 @@ describe('writeHeadingViewState', () => {
     const binding = readHeadingViewBinding(reparsed, cardPosOf(reparsed), HREF);
     const roundTripped = viewStateFromBinding(binding, ['Region', 'Revenue']);
     expect(roundTripped.filter).toEqual(view.filter);
+  });
+
+  it('round-trips a sort and a filter whose whole value is quoted', () => {
+    const view: TableViewState = {
+      sort: [{ column: 'Revenue, EUR', dir: 'asc' }],
+      filter: [{ column: 'a;b', op: '=', value: 'c;d' }],
+    };
+    const editor = makeEditor(OWNED_DOC);
+    writeHeadingViewState(editor, cardPosOf(editor), HREF, view);
+    const reopened = makeEditor(emit(editor));
+    const binding = readHeadingViewBinding(reopened, cardPosOf(reopened), HREF);
+    expect(viewStateFromBinding(binding, ['Revenue, EUR', 'a;b'])).toEqual(view);
   });
 
   it('round-trips a blankness filter (Is empty) through the document', () => {

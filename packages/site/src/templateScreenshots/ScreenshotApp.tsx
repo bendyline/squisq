@@ -37,7 +37,6 @@ export interface TemplateScreenshotManifest {
     description: string;
   }>;
   missingFixtureIds: string[];
-  extraFixtureIds: string[];
 }
 
 /**
@@ -93,18 +92,14 @@ declare global {
 
 const MANIFEST = buildManifest();
 
-if (typeof window !== 'undefined') {
-  window.__SQUISQ_TEMPLATE_SCREENSHOT__ = {
-    ready: false,
-    manifest: MANIFEST,
-  };
-}
+window.__SQUISQ_TEMPLATE_SCREENSHOT__ = {
+  ready: false,
+  manifest: MANIFEST,
+};
 
 function buildManifest(): TemplateScreenshotManifest {
   const templateIds = Object.keys(templateRegistry);
-  const fixtureIds = Object.keys(TEMPLATE_SCREENSHOT_FIXTURES);
-  const fixtureIdSet = new Set(fixtureIds);
-  const templateIdSet = new Set(templateIds);
+  const fixtureIdSet = new Set(Object.keys(TEMPLATE_SCREENSHOT_FIXTURES));
 
   return {
     viewport: {
@@ -122,12 +117,10 @@ function buildManifest(): TemplateScreenshotManifest {
       };
     }),
     missingFixtureIds: templateIds.filter((id) => !fixtureIdSet.has(id)),
-    extraFixtureIds: fixtureIds.filter((id) => !templateIdSet.has(id)),
   };
 }
 
 function getQueryParam(name: string, fallback: string): string {
-  if (typeof window === 'undefined') return fallback;
   return new URLSearchParams(window.location.search).get(name) ?? fallback;
 }
 
@@ -147,7 +140,7 @@ function resolveExpandedBlock(
   }
 
   const theme = resolveTheme(themeId);
-  const [block] = expandDocBlocks([fixture.block], {
+  const [block] = expandDocBlocks([fixture], {
     theme,
     viewport: TEMPLATE_SCREENSHOT_VIEWPORT,
   });
@@ -170,12 +163,6 @@ export function ScreenshotApp() {
   const result = useMemo(() => resolveExpandedBlock(templateId, themeId), [templateId, themeId]);
 
   useEffect(() => {
-    window.__SQUISQ_TEMPLATE_SCREENSHOT__ = {
-      ready: false,
-      manifest: MANIFEST,
-      ...(result.error ? { error: result.error } : {}),
-    };
-
     // Load the theme's web fonts before signaling readiness — otherwise
     // every screenshot renders fallback faces (e.g. Oswald → Impact) and
     // the review judges typography the player never actually ships.

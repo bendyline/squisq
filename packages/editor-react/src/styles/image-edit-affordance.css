@@ -15,18 +15,13 @@
   gap: 4px;
   padding: 4px 10px;
   font: 500 12px/1.2 var(--squisq-ux-font, system-ui, -apple-system, sans-serif);
-  /* Theme-tied colors. The shell sets `--squisq-editor-*` tokens (or
-     equivalents via [data-theme]) on the WYSIWYG root; we fall back to
-     a neutral light surface so the button is legible on photographic
-     content even when no theme variables are set. The dark-theme block
-     below overrides for [data-theme='dark']. */
   color: var(--squisq-editor-text);
   background: var(--squisq-editor-control-bg);
   border: 1px solid var(--squisq-editor-control-border);
   border-radius: 4px;
   cursor: pointer;
   z-index: 4;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 2px 6px rgb(var(--squisq-shadow-rgb) / 15%);
   user-select: none;
   backdrop-filter: blur(4px);
 }
@@ -40,12 +35,8 @@
   outline-offset: 2px;
 }
 
-[data-theme='dark'] .squisq-image-edit-affordance,
-.squisq-editor-shell[data-theme='dark'] .squisq-image-edit-affordance {
-  color: var(--squisq-editor-text);
-  background: var(--squisq-editor-control-bg);
-  border-color: var(--squisq-editor-control-border);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+[data-theme='dark'] .squisq-image-edit-affordance {
+  box-shadow: 0 2px 6px rgb(var(--squisq-shadow-rgb) / 35%);
 }
 /* ── Resize handle ──────────────────────────────────────────────
    Small grip at the bottom-right corner of a hovered/selected image.
@@ -64,7 +55,7 @@
   border-radius: 2px;
   cursor: nwse-resize;
   z-index: 5;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgb(var(--squisq-shadow-rgb) / 25%);
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -96,19 +87,14 @@
   background: var(--squisq-editor-accent);
 }
 
-[data-theme='dark'] .squisq-image-resize-handle,
-.squisq-editor-shell[data-theme='dark'] .squisq-image-resize-handle {
-  background: var(--squisq-editor-control-bg);
-}
-
 .squisq-image-resize-readout {
   position: absolute;
   left: 8px;
   bottom: 8px;
   padding: 2px 6px;
   font: 500 11px/1.2 var(--squisq-ux-font, system-ui, -apple-system, sans-serif);
-  color: var(--squisq-editor-text);
-  background: rgba(0, 0, 0, 0.7);
+  color: var(--squisq-inverse-text);
+  background: var(--squisq-inverse-surface);
   border-radius: 3px;
   pointer-events: none;
   z-index: 5;
@@ -132,12 +118,11 @@
   height: 100%;
   background: var(--squisq-surface-overlay);
   border-radius: 6px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 40px rgb(var(--squisq-shadow-rgb) / 40%);
   overflow: hidden;
 }
 
-[data-theme='dark'] .squisq-image-edit-modal__surface,
-.squisq-editor-shell[data-theme='dark'] .squisq-image-edit-modal__surface {
+[data-theme='dark'] .squisq-image-edit-modal__surface {
   background: var(--squisq-surface-sunken);
   color: var(--squisq-editor-text);
 }

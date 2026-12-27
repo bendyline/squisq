@@ -119,7 +119,9 @@ honors it as a `#t=` fragment. A manifest (`MediaBakeManifest`) records the
 spec and the source size; a baked clip is stale when the source changed size.
 Baked clips a document's recipes no longer ask for are removed at once
 (`selectSupersededMediaBakes`) — a baked video is large and is made again on
-demand, and playback never depends on it.
+demand, and playback never depends on it. A file `manager.bake` returned stays
+for ten minutes after the last bake, whatever is edited or opened meanwhile, so
+an exporter can bake several clips and then read them.
 
 The output is the most widely playable file the browser can encode: audio as
 M4A (AAC), else Opus in WebM, else WAV; video as MP4 (H.264 + AAC), else WebM
@@ -127,7 +129,8 @@ M4A (AAC), else Opus in WebM, else WAV; video as MP4 (H.264 + AAC), else WebM
 real time and the result is a second large file. The sound is taken from the
 clip's processed-audio render when the recipe has a signal chain, so the chain
 is never run twice; the audio stage (`createMediaBakeAudioStage`) applies the
-same gain, fades and 10 ms cut-edge fades the player and the export mix do.
+same gain, fades and 10 ms cut-edge fades as the export mix. The player applies
+the gain and the fades, but does not fade the cut edges.
 
 - `renderer.bake(request)` runs the bake in the media-edit worker (main
   thread as a fallback). It rejects where the browser cannot encode video.
@@ -135,7 +138,9 @@ same gain, fades and 10 ms cut-edge fades the player and the export mix do.
   baked clip or makes one — first waiting for the processed-audio render the
   recipe needs, queued there if missing — and writes file and manifest
   through the provider. `manager.bakedMedia(clip)` answers only with a
-  current baked clip. `sync` and `whenReady` never bake.
+  current baked clip. `sync` and `whenReady` never bake. A `bake` or
+  `whenReady` still waiting rejects with an `AbortError` when its signal is
+  aborted or the manager is disposed.
 - `bakeMarkdownMedia(markdown, manager, options)` (from
   `@bendyline/squisq-editor-react`) is the one call an exporter needs: it bakes
   every clip that needs it and returns the source with those clips pointing
@@ -201,8 +206,10 @@ Host wiring:
   flow; `null` → media edits off. The editor syncs body-embedded
   `<audio>`/`<video>` tags as `extraClips` (the document model does not
   schedule them).
-- `VideoExportModal` `mediaEditRenders` prop: export waits for pending renders
-  ("Processing audio edits…") and mixes processed audio.
+- `VideoExportModal` `mediaEditRenders` prop: an MP4 export waits for pending
+  renders ("Processing audio edits…") and mixes processed audio. When an edit
+  could not be rendered, the dialog names the file and the reason, and the user
+  tries again or exports with the original audio.
 - `EditorShell` `saveMediaEditOutput` prop: where "Save edited copy" puts its
   file — the same contract as `saveCoverImageOutput` (`(blob, filename)`,
   `false` when the user cancels). Omitted, the copy is downloaded.

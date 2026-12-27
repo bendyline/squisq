@@ -48,13 +48,14 @@ export function SvgIslandImage({
   const still = isStatic ?? reducedMotion;
   const result = useMemo(() => parseSvgIsland(source, { static: still }), [source, still]);
 
-  // Read the surrounding text color once the figure is laid out (and again
-  // for a new source); it only changes the URL when the color differs.
+  // Read on every render, since a new theme or surface changes the color without
+  // changing any prop here; the URL only changes when the color differs.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the same color again ends the updates
   useLayoutEffect(() => {
     if (color !== undefined || !figureRef.current) return;
     const computed = getComputedStyle(figureRef.current).color;
     if (computed) setSurroundingColor(computed);
-  }, [color, result]);
+  });
 
   const effectiveColor = color ?? surroundingColor;
   const src = useMemo(

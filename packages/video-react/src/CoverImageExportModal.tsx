@@ -49,8 +49,6 @@ export const COVER_IMAGE_SIZE_PRESETS: readonly {
   height: number;
 }[] = [{ label: 'YouTube cover', width: 1280, height: 720 }];
 
-const FORMAT_DETAILS = IMAGE_FORMAT_DETAILS;
-
 export function validateCoverImageDimensions(width: number, height: number): string | null {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)) {
     return 'Width and height must be whole numbers.';
@@ -287,7 +285,7 @@ export function CoverImageExportModal({
             onChange={(event) => setFormat(event.target.value as CoverImageExportFormat)}
             style={fieldStyle}
           >
-            {Object.entries(FORMAT_DETAILS).map(([value, details]) => (
+            {Object.entries(IMAGE_FORMAT_DETAILS).map(([value, details]) => (
               <option key={value} value={value}>
                 {details.label}
               </option>

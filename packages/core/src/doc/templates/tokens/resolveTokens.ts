@@ -49,7 +49,6 @@
 
 import type { Block, Layer, ImageLayer } from '../../../schemas/Doc.js';
 import type { CustomTemplateLayer } from '../../../schemas/CustomTemplates.js';
-import type { MarkdownBlockNode } from '../../../markdown/types.js';
 import { extractPlainText, walkMarkdownTree } from '../../../markdown/utils.js';
 import { extractImages, isPictureFence } from '../../templateInputs.js';
 
@@ -113,7 +112,7 @@ function collectImages(block: Block): ImageRef[] {
 export function collectListItems(block: Block): string[] {
   if (!block.contents) return [];
   const out: string[] = [];
-  for (const node of block.contents as MarkdownBlockNode[]) {
+  for (const node of block.contents) {
     walkMarkdownTree(node, (n) => {
       if (n.type === 'listItem') {
         const text = extractPlainText(n).replace(/\s+/g, ' ').trim();
@@ -135,7 +134,7 @@ export function collectListItems(block: Block): string[] {
  */
 function getBlockBodyText(block: Block): string {
   if (!block.contents) return '';
-  return (block.contents as MarkdownBlockNode[])
+  return block.contents
     .filter((node) => !isPictureFence(node))
     .map((node) => extractPlainText(node).trim())
     .filter((s) => s.length > 0)
@@ -353,7 +352,9 @@ function expandRepeat(layer: CustomTemplateLayer, block: Block, images: ImageRef
 
   const items = collectRepeatItems(repeat.source, block, images);
   const direction = repeat.direction ?? 'column';
-  const gap = repeat.gap ?? 24;
+  const size = direction === 'row' ? layer.position.width : layer.position.height;
+  // The gap is in the size's own unit: 24 pixels, but only 2 percent of the slide.
+  const gap = repeat.gap ?? (String(size).trim().endsWith('%') ? 2 : 24);
   const limit =
     repeat.max != null && repeat.max >= 0 ? Math.min(repeat.max, items.length) : items.length;
 
@@ -373,8 +374,7 @@ function expandRepeat(layer: CustomTemplateLayer, block: Block, images: ImageRef
     const resolved = resolveLayer(clone, block, images, items[i]);
     if (resolved) out.push(resolved);
 
-    const dim = direction === 'row' ? layer.position.width : layer.position.height;
-    cursor += parseMagnitude(dim) + gap;
+    cursor += parseMagnitude(size) + gap;
   }
   return out;
 }

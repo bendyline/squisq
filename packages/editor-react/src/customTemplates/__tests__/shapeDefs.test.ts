@@ -31,9 +31,7 @@ describe('buildShapeLayer', () => {
     const layer = buildShapeLayer(def, point);
     expect(layer.type).toBe('path');
     if (layer.type === 'path') {
-      expect(layer.content.d.length).toBeGreaterThan(0);
-      // Diamond path should reference the drop origin region.
-      expect(layer.content.d).toMatch(/^M /);
+      expect(layer.content.d).toBe('M 210 200 L 320 290 L 210 380 L 100 290 Z');
       // The kind is recorded so the renderer can re-derive geometry on
       // move/resize and adapt to the viewport.
       expect(layer.content.shapeKind).toBe('diamond');

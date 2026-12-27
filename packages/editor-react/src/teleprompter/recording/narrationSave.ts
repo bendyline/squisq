@@ -5,10 +5,10 @@
  * audio at `audio/<narration-…>` via `MediaProvider.addMedia` (the
  * RETURNED path is authoritative — providers may rename), the timing
  * sidecar at `<audio>.timing.json` via `container.writeFile` (falling
- * back to `addMedia` with a warning), and ONE `setMarkdownSource` write
- * composing every markdown edit from a single snapshot (the single-write
- * rule — successive writes each derive from stale source and clobber
- * each other).
+ * back to `addMedia`, warning if the provider stores it elsewhere), and
+ * ONE `setMarkdownSource` write composing every markdown edit from a
+ * single snapshot (the single-write rule — successive writes each derive
+ * from stale source and clobber each other).
  *
  * Block timings deliberately do NOT get baked into heading `duration=`
  * pins: pins outrank narration in `applyNarrationTiming`, so baking
@@ -147,13 +147,14 @@ export async function executeNarrationSave(
     (await deps.mediaProvider.addMedia(plan.audioRelativeName, take.audioBlob, take.audioMime));
   progress.audioPath = audioPath;
 
-  const sidecarPath = progress.sidecarPath ?? plan.sidecarPathFor(audioPath);
+  const sidecarPath = plan.sidecarPathFor(audioPath);
   if (progress.sidecarPath === undefined) {
     const encoded = encodeTimingJson(plan.sidecarPayload);
+    let storedAt = sidecarPath;
     if (deps.container) {
       await deps.container.writeFile(sidecarPath, encoded, 'application/json');
     } else {
-      const storedAt = await deps.mediaProvider.addMedia(sidecarPath, encoded, 'application/json');
+      storedAt = await deps.mediaProvider.addMedia(sidecarPath, encoded, 'application/json');
       if (storedAt !== sidecarPath) {
         console.warn(
           `Narration timing sidecar stored at "${storedAt}" instead of "${sidecarPath}"; ` +
@@ -161,7 +162,7 @@ export async function executeNarrationSave(
         );
       }
     }
-    progress.sidecarPath = sidecarPath;
+    progress.sidecarPath = storedAt;
   }
 
   let cameraPath: string | null = progress.cameraPath ?? null;
@@ -184,15 +185,17 @@ export async function executeNarrationSave(
 /**
  * Best-effort removal of media a failed/abandoned save left behind. Called
  * when the user retakes or discards after a save error — at that point the
- * written audio is unreferenced (no markdown ever pointed at it) and would
- * otherwise sit in the container forever.
+ * written audio is usually unreferenced and would otherwise sit in the
+ * container forever. Files the document does play stay: a chosen filename can
+ * be that of an earlier take, which this one then overwrote.
  */
 export async function discardNarrationSaveProgress(
   progress: NarrationSaveProgress,
-  deps: Pick<ExecuteNarrationSaveDeps, 'mediaProvider' | 'container'>,
+  deps: Pick<ExecuteNarrationSaveDeps, 'mediaProvider' | 'container' | 'getMarkdownSource'>,
 ): Promise<void> {
-  const paths = [progress.audioPath, progress.cameraPath ?? undefined].filter(
-    (p): p is string => typeof p === 'string',
+  const source = deps.getMarkdownSource();
+  const paths = [progress.audioPath, progress.cameraPath].filter(
+    (path): path is string => typeof path === 'string' && !source.includes(path),
   );
   for (const path of paths) {
     try {
@@ -204,9 +207,11 @@ export async function discardNarrationSaveProgress(
       );
     }
   }
-  if (progress.sidecarPath !== undefined && deps.container) {
+  const audioRemoved = progress.audioPath !== undefined && paths.includes(progress.audioPath);
+  if (progress.sidecarPath !== undefined && audioRemoved) {
     try {
-      await deps.container.removeFile(progress.sidecarPath);
+      if (deps.container) await deps.container.removeFile(progress.sidecarPath);
+      else await deps.mediaProvider.removeMedia(progress.sidecarPath);
     } catch (err: unknown) {
       console.warn(
         `Could not remove orphaned narration sidecar "${progress.sidecarPath}": ` +

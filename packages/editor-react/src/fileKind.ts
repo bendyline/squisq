@@ -11,6 +11,8 @@
  * existing UX remains the default for anything we don't recognize.
  */
 
+import { lookUp } from './lookUp';
+
 export interface FileKind {
   /**
    * 'markdown' keeps the full editor (WYSIWYG + Preview tabs); 'code' is
@@ -93,16 +95,9 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
 
 /**
  * Languages that keep the full markdown shell (WYSIWYG + Preview). Anything
- * outside this set is treated as code, except for languages in
- * `IMAGE_MODE_LANGUAGES`.
+ * outside this set is treated as code, except the `image` marker above.
  */
 const MARKDOWN_MODE_LANGUAGES = new Set(['markdown', 'plaintext']);
-
-/**
- * Languages that switch the shell into image-viewer mode — no text editing
- * surface, no markdown chrome.
- */
-const IMAGE_MODE_LANGUAGES = new Set(['image']);
 
 /**
  * Friendly language names accepted by the shell that are not standalone
@@ -151,7 +146,7 @@ function extractExtension(fileName: string): string | null {
 export function detectLanguageFromFileName(fileName: string): string | null {
   const ext = extractExtension(fileName);
   if (!ext) return null;
-  return EXT_TO_LANGUAGE[ext] ?? null;
+  return lookUp(EXT_TO_LANGUAGE, ext) ?? null;
 }
 
 /**
@@ -171,7 +166,7 @@ export function resolveFileKind(fileName?: string, language?: string): FileKind 
 
   const requestedLanguage = language ?? (fileName ? detectLanguageFromFileName(fileName) : null);
   const resolvedLanguage = requestedLanguage
-    ? (MONACO_LANGUAGE_ALIASES[requestedLanguage.toLowerCase()] ?? requestedLanguage)
+    ? (lookUp(MONACO_LANGUAGE_ALIASES, requestedLanguage.toLowerCase()) ?? requestedLanguage)
     : null;
 
   if (!resolvedLanguage) {
@@ -179,7 +174,7 @@ export function resolveFileKind(fileName?: string, language?: string): FileKind 
   }
 
   let mode: FileKind['mode'];
-  if (IMAGE_MODE_LANGUAGES.has(resolvedLanguage)) {
+  if (resolvedLanguage === 'image') {
     mode = 'image';
   } else if (MARKDOWN_MODE_LANGUAGES.has(resolvedLanguage)) {
     mode = 'markdown';

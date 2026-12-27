@@ -46,8 +46,6 @@ export function collectTextblockRuns(doc: ProseMirrorNode): TextblockRun[] {
   const runs: TextblockRun[] = [];
 
   doc.descendants((node, pos) => {
-    // One rule covers every fence family: they are all `codeBlock`
-    // nodes under the hood (snippet/diagram/tree/timeline/mermaid).
     if (node.type.name === 'codeBlock') return false;
     if (!node.isTextblock) return true;
 

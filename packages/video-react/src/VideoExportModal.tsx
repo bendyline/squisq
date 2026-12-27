@@ -9,8 +9,8 @@
  */
 
 import { useState, useCallback, useEffect, useId, useRef, type ReactNode } from 'react';
-import type { Doc } from '@bendyline/squisq/schemas';
-import type { MediaProvider } from '@bendyline/squisq/schemas';
+import { collectDocMediaClips } from '@bendyline/squisq/mediaEdit';
+import type { Doc, MediaClip, MediaProvider } from '@bendyline/squisq/schemas';
 import type { MediaEditRenderManager } from './mediaEdit/mediaEditRenderManager.js';
 import type { VideoQuality, VideoOrientation } from '@bendyline/squisq-video';
 import { useModalDialog, type CaptionMode } from '@bendyline/squisq-react';
@@ -28,11 +28,7 @@ import {
 export interface VideoExportModalProps {
   /** The document to export */
   doc: Doc;
-  /**
-   * Player IIFE bundle source. Unused by the browser export path (frames
-   * are captured from a live in-page DocPlayer); only forwarded for
-   * CLI/Playwright-style pipelines that render standalone HTML.
-   */
+  /** @deprecated Has no effect: frames are captured from a live in-page DocPlayer. */
   playerScript?: string;
   /** Optional media provider for resolving images/audio */
   mediaProvider?: MediaProvider;
@@ -49,8 +45,8 @@ export interface VideoExportModalProps {
    * Seeds the modal's initial format, motion, quality, FPS, orientation, and
    * caption selections. It is merged (as a base) into the config passed to the
    * export hook, so a host can share one config shape with `useVideoExport`.
-   * The individual `images`/`audio`/`mediaProvider`/`playerScript` props still
-   * take precedence over any matching key here.
+   * The individual `images`/`audio`/`mediaProvider` props still take precedence
+   * over any matching key here.
    */
   defaultConfig?: Partial<VideoExportConfig>;
   /** Visual color scheme for the portaled dialog. Defaults to light. */
@@ -116,6 +112,32 @@ export function videoExportFilename(
     'document';
   return `${base}.${format}`;
 }
+
+interface FailedAudioEdits {
+  clips: MediaClip[];
+  message: string;
+}
+
+/** The doc's clips whose audio edits could not be rendered, or null when there are none. */
+function findFailedAudioEdits(doc: Doc, renders: MediaEditRenderManager): FailedAudioEdits | null {
+  const clips = collectDocMediaClips(doc).filter(
+    (clip) => renders.status(clip)?.state === 'failed',
+  );
+  if (clips.length === 0) return null;
+  const files = [...new Set(clips.map((clip) => clip.src))].join(', ');
+  const reason = renders.status(clips[0])?.error?.replace(/\.$/, '');
+  return {
+    clips,
+    message: `The audio edits of ${files} could not be applied${reason ? ` (${reason})` : ''}.`,
+  };
+}
+
+const FRAME_RATES = [
+  { fps: 10, label: '10 fps — recommended for GIF' },
+  { fps: 15, label: '15 fps — fast export' },
+  { fps: 24, label: '24 fps — cinematic' },
+  { fps: 30, label: '30 fps — smooth' },
+];
 
 const VIDEO_PRESETS = [
   {
@@ -204,7 +226,7 @@ const VIDEO_EXPORT_PALETTES: Record<'light' | 'dark', VideoExportPalette> = {
     text: '#4a3c1f',
     heading: '#2d2310',
     label: '#5a4a2a',
-    muted: '#8a7a5a',
+    muted: '#6f6044',
     secondary: '#E8DFC6',
     primary: '#8B6914',
     primaryBorder: '#7a5c10',
@@ -222,7 +244,7 @@ const VIDEO_EXPORT_PALETTES: Record<'light' | 'dark', VideoExportPalette> = {
     label: '#cbd5e1',
     muted: '#94a3b8',
     secondary: '#1e293b',
-    primary: '#9a7416',
+    primary: '#8B6914',
     primaryBorder: '#d1a73b',
     primaryText: '#ffffff',
     success: '#86efac',
@@ -296,16 +318,7 @@ const selectStyle: React.CSSProperties = {
   marginBottom: 12,
 };
 
-const btnPrimary: React.CSSProperties = {
-  padding: '8px 20px',
-  fontSize: 14,
-  fontFamily: 'inherit',
-  fontWeight: 500,
-  cursor: 'pointer',
-  borderRadius: 0,
-};
-
-const btnSecondary: React.CSSProperties = {
+const buttonStyle: React.CSSProperties = {
   padding: '8px 20px',
   fontSize: 14,
   fontFamily: 'inherit',
@@ -334,7 +347,6 @@ const footerStyle: React.CSSProperties = {
 
 export function VideoExportModal({
   doc,
-  playerScript,
   mediaProvider,
   images,
   audio,
@@ -408,13 +420,13 @@ export function VideoExportModal({
     colorScheme,
   };
   const themedPrimaryButtonStyle: React.CSSProperties = {
-    ...btnPrimary,
+    ...buttonStyle,
     background: palette.primary,
     border: `1px solid ${palette.primaryBorder}`,
     color: palette.primaryText,
   };
   const themedSecondaryButtonStyle: React.CSSProperties = {
-    ...btnSecondary,
+    ...buttonStyle,
     background: palette.secondary,
     color: palette.text,
     border: `1px solid ${palette.border}`,
@@ -461,30 +473,39 @@ export function VideoExportModal({
     }
   }, []);
 
+  // A GIF carries no sound.
+  const mixesAudio = includeAudio && outputFormat === 'mp4';
   const [preparingEdits, setPreparingEdits] = useState(false);
+  const [failedEdits, setFailedEdits] = useState<FailedAudioEdits | null>(null);
+  /** The user chose to export clips with failed edits as they were recorded. */
+  const originalAudioRef = useRef(false);
   const editsWaitRef = useRef<AbortController | null>(null);
   useEffect(() => () => editsWaitRef.current?.abort(), []);
 
   const handleExport = useCallback(async () => {
+    setFailedEdits(null);
     // Edited clips mix their processed renders; wait for any still rendering.
-    if (includeAudio && mediaEditRenders) {
+    if (mixesAudio && mediaEditRenders) {
       const controller = new AbortController();
       editsWaitRef.current = controller;
       setPreparingEdits(true);
+      let failed: FailedAudioEdits | null;
       try {
         await mediaEditRenders.whenReady(doc, controller.signal);
+        failed = findFailedAudioEdits(doc, mediaEditRenders);
       } catch {
-        return; // closed while waiting
+        if (controller.signal.aborted) return; // closed while waiting
+        failed = { clips: [], message: 'The audio edits could not be applied.' };
       } finally {
         editsWaitRef.current = null;
         setPreparingEdits(false);
       }
-    }
-    const previewCanvas = previewCanvasRef.current;
-    const previewContext = previewCanvas?.getContext('2d');
-    if (previewCanvas && previewContext) {
-      previewContext.fillStyle = '#000000';
-      previewContext.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+      // The mix would use the original sound, so the user decides.
+      if (failed && !originalAudioRef.current) {
+        resetExport();
+        setFailedEdits(failed);
+        return;
+      }
     }
     const config: VideoExportConfig = {
       // defaultConfig is the base; explicit props/selections win over it.
@@ -496,12 +517,11 @@ export function VideoExportModal({
       orientation,
       captionMode,
       audioPolicy: includeAudio ? 'require' : 'omit',
-      images,
-      audio,
-      mediaProvider,
+      // A prop the host left out must not hide the value in defaultConfig.
+      ...(images !== undefined ? { images } : {}),
+      ...(audio !== undefined ? { audio } : {}),
+      ...(mediaProvider !== undefined ? { mediaProvider } : {}),
       ...(mediaEditRenders ? { processedAudio: mediaEditRenders.processedAudio } : {}),
-      // Only thread the bundle through when the host actually supplied one.
-      ...(playerScript !== undefined ? { playerScript } : {}),
     };
     await startExport(doc, config);
   }, [
@@ -513,14 +533,25 @@ export function VideoExportModal({
     orientation,
     captionMode,
     includeAudio,
+    mixesAudio,
     images,
     audio,
     mediaProvider,
     mediaEditRenders,
-    playerScript,
     defaultConfig,
     startExport,
+    resetExport,
   ]);
+
+  const exportOriginalAudio = () => {
+    originalAudioRef.current = true;
+    void handleExport();
+  };
+  const retryFailedEdits = () => {
+    for (const clip of failedEdits?.clips ?? []) mediaEditRenders?.retry(clip);
+    void handleExport();
+  };
+  const showFailedEdits = failedEdits !== null && mixesAudio;
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -595,7 +626,6 @@ export function VideoExportModal({
         tabIndex={-1}
         style={themedModalStyle}
         data-squisq-video-export-modal
-        onClick={(e) => e.stopPropagation()}
       >
         <h2 id={titleId} style={themedTitleStyle}>
           {outputFormat === 'gif' ? 'Export Animated GIF' : 'Export Video'}
@@ -685,10 +715,14 @@ export function VideoExportModal({
                   value={fps}
                   onChange={(e) => setFps(Number(e.target.value))}
                 >
-                  <option value={10}>10 fps — recommended for GIF</option>
-                  <option value={15}>15 fps — fast export</option>
-                  <option value={24}>24 fps — cinematic</option>
-                  <option value={30}>30 fps — smooth</option>
+                  {FRAME_RATES.map((rate) => (
+                    <option key={rate.fps} value={rate.fps}>
+                      {rate.label}
+                    </option>
+                  ))}
+                  {!FRAME_RATES.some((rate) => rate.fps === fps) && (
+                    <option value={fps}>{fps} fps</option>
+                  )}
                 </select>
               </div>
 
@@ -776,16 +810,30 @@ export function VideoExportModal({
                 Processing audio edits…
               </p>
             )}
+            {showFailedEdits && (
+              <p role="alert" style={{ fontSize: 13, color: palette.danger, margin: '0 0 12px' }}>
+                {failedEdits.message} Try again, or export with the original audio.
+              </p>
+            )}
             <div style={footerStyle}>
               <button style={themedSecondaryButtonStyle} onClick={handleClose}>
                 Cancel
               </button>
+              {showFailedEdits && (
+                <button style={themedSecondaryButtonStyle} onClick={exportOriginalAudio}>
+                  Export with original audio
+                </button>
+              )}
               <button
                 style={themedPrimaryButtonStyle}
-                onClick={handleExport}
+                onClick={showFailedEdits ? retryFailedEdits : handleExport}
                 disabled={preparingEdits}
               >
-                {outputFormat === 'gif' ? 'Export GIF' : 'Export Video'}
+                {showFailedEdits
+                  ? 'Try again'
+                  : outputFormat === 'gif'
+                    ? 'Export GIF'
+                    : 'Export Video'}
               </button>
             </div>
           </>

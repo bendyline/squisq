@@ -86,13 +86,14 @@ function Motion({
   const run = animate && keyframes !== null;
   const ref = useRef<SVGGElement>(null);
   const startedAt = useRef(blockTime);
-  startedAt.current = run ? startedAt.current : blockTime;
+  startedAt.current = animate ? startedAt.current : blockTime;
   useLayoutEffect(() => {
-    // Playing (again): start where the block's clock is, as the player's seek does.
-    if (!run) return;
-    for (const animation of ref.current?.getAnimations?.() ?? [])
+    // Playing (again): start where the block's clock is, as the player's seek
+    // does. An arrow animates inside its group, which may have no motion itself.
+    if (!animate) return;
+    for (const animation of ref.current?.getAnimations?.({ subtree: true }) ?? [])
       animation.currentTime = startedAt.current * 1000;
-  }, [run]);
+  }, [animate]);
   const first = frames[0] ?? { x: 0, y: 0, opacity: 1 };
   if (run && keyframes) {
     return (
@@ -111,6 +112,7 @@ function Motion({
   const dy = state.y - first.y;
   return (
     <g
+      ref={ref}
       key="still"
       transform={dx || dy ? `translate(${dx} ${dy})` : undefined}
       opacity={state.opacity < 1 ? Math.max(0, state.opacity) : undefined}

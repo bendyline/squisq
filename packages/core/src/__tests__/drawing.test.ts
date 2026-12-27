@@ -89,7 +89,7 @@ describe('drawing validation', () => {
 });
 
 describe('container-template suppression', () => {
-  it('isContainerTemplate covers diagram and drawing only', () => {
+  it('isContainerTemplate covers diagram and drawing, not ordinary templates', () => {
     expect(isContainerTemplate('drawing')).toBe(true);
     expect(isContainerTemplate('diagram')).toBe(true);
     expect(isContainerTemplate('sectionHeader')).toBe(false);

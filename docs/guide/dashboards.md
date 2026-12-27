@@ -43,8 +43,7 @@ The short pause between tides, when the current stops.
 > Busiest May in a decade, and not one missed sailing. — Ines Duarte
 ```
 
-To see a document as a dashboard in the editor, open the **Use** view and choose **Dashboard**
-from the mode menu, or set `display-mode: dashboard` in its frontmatter. See
+To see a document as a dashboard in the editor, choose **Dashboard** in the **View** menu, or set `display-mode: dashboard` in its frontmatter. See
 [Display modes](display-modes.md#dashboard).
 
 ## How a dashboard is built
@@ -303,7 +302,7 @@ remaining blocks in order.
 | `x`, `y`, `width`, `height` | A cell's position and size, as percentages (`"64%"`)                                                                                                                        |
 | `block`                     | Pin a block to this cell by its position in the document, starting at 1. A block can be pinned to more than one cell.                                                       |
 | `zoom`                      | Pin the cell's type size: `1`, `1.5`, or `2` (or `100`, `150`, `200`). Pinned cells skip automatic zoom, and automatic zoom matches their size.                             |
-| `titleSlot`                 | Move or resize the title band: `{ "placement": "bottom", "height": "12%" }` (height up to 40%)                                                                              |
+| `titleSlot`                 | Move or resize the title band: `{ "placement": "bottom", "height": "12%" }` (height up to 40%, 9% when left out)                                                            |
 | `auto`                      | `false` keeps the layout out of automatic choice                                                                                                                            |
 
 A layout can have up to 32 cells. Custom layouts are listed under **Custom** in the Layout

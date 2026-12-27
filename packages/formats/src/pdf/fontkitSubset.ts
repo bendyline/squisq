@@ -14,7 +14,7 @@
  */
 
 import fontkit from '@pdf-lib/fontkit';
-import type { PDFDocument } from 'pdf-lib';
+import { CustomFontSubsetEmbedder, PDFFont, type PDFDocument } from 'pdf-lib';
 
 type Fontkit = Parameters<PDFDocument['registerFontkit']>[0];
 
@@ -51,7 +51,7 @@ function padGlyphsToEvenLength(subset: object): void {
   };
 }
 
-export const subsetSafeFontkit: Fontkit = {
+const subsetSafeFontkit: Fontkit = {
   create(buffer, postscriptName) {
     const font = fontkit.create(buffer, postscriptName);
     if (typeof font.createSubset === 'function') {
@@ -65,3 +65,14 @@ export const subsetSafeFontkit: Fontkit = {
     return font;
   },
 };
+
+/**
+ * A face to draw with. The caller adds it to the file, with `embed()`, once it
+ * has drawn something: `pdfDoc.embedFont` would add it in any case, and
+ * fontkit cannot encode a CFF subset without a glyph. It throws from a stream
+ * callback, where no caller can catch it.
+ */
+export async function subsetFont(pdfDoc: PDFDocument, bytes: Uint8Array): Promise<PDFFont> {
+  const embedder = await CustomFontSubsetEmbedder.for(subsetSafeFontkit, bytes);
+  return PDFFont.of(pdfDoc.context.nextRef(), pdfDoc, embedder);
+}

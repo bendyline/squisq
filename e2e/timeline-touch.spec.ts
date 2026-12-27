@@ -1,5 +1,6 @@
-import { test, expect, type CDPSession, type Locator, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { loadSample } from './appReady';
+import { Finger } from './finger';
 import { selectWriteMode } from './view-tabs';
 
 /**
@@ -17,43 +18,9 @@ import { selectWriteMode } from './view-tabs';
 
 /** A 30-second, three-block document whose first block embeds a video. */
 async function openTimeline(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('timeline-media');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'timeline-media');
   await selectWriteMode(page, 'Timeline');
   await page.getByTestId('timeline-track').waitFor({ state: 'visible' });
-}
-
-class Finger {
-  private constructor(private readonly cdp: CDPSession) {}
-
-  static async on(page: Page): Promise<Finger> {
-    return new Finger(await page.context().newCDPSession(page));
-  }
-
-  async down(x: number, y: number): Promise<void> {
-    await this.cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x, y, id: 1 }],
-    });
-  }
-
-  /** Glide in even steps, as a finger reports its way across the glass. */
-  async move(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
-    const STEPS = 10;
-    for (let step = 1; step <= STEPS; step++) {
-      const t = step / STEPS;
-      await this.cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, id: 1 }],
-      });
-    }
-  }
-
-  async up(): Promise<void> {
-    await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  }
 }
 
 async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {

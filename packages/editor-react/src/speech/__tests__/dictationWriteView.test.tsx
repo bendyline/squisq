@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * Dictation through the REAL Write view: `EditorProvider` + `WysiwygEditor`
  * (the full extension set, the markdown sync back into the context) + the
@@ -24,30 +22,16 @@ import { DEFAULT_LONG_PAUSE_MS, DEFAULT_SEGMENT_MS } from '../progressiveSpeechT
 import type { SpeechInputProvider } from '../types';
 // Warm the lazily-imported session module so its dynamic import resolves promptly.
 import '../dictationSession';
+import '../../__tests__/resizeObserverStub';
 
 const PHRASE = 'Dictated by voice.';
 const DOCUMENT = '# Field notes\n\nThe first paragraph is already here.\n';
 
 beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
   // ProseMirror measures ranges when it scrolls a focused selection into view.
   const range = Range.prototype as unknown as Record<string, unknown>;
   range.getClientRects ??= () => [];
-  range.getBoundingClientRect ??= () => ({
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: 0,
-    height: 0,
-  });
+  range.getBoundingClientRect ??= () => new DOMRect();
 });
 
 class FakeTrack {
@@ -184,7 +168,7 @@ async function mountWriteView(speech: SpeechInputProvider, extra?: JSX.Element) 
     () => Boolean(ctx?.tiptapEditor) && screen.queryByTestId('squisq-dictation-button') !== null,
     'the Write view',
   );
-  // As the DocBlocks repro does: end of the paragraph, Enter, pause.
+  // As DocBlocks' packages/desktop/e2e/speech.spec.ts does: end of the paragraph, Enter, pause.
   const ed = editor();
   const endOfParagraph = ed.state.doc.child(0).nodeSize + ed.state.doc.child(1).nodeSize - 1;
   act(() => {
@@ -223,12 +207,12 @@ describe('dictation in the real Write view', () => {
     expect(phraseCount(ctx?.markdownSource ?? '')).toBe(3);
     expect(undoDepth(ed.state)).toBe(depthBefore + 3);
 
-    // Bug 2: focus is back in the editor, caret after the last phrase.
+    // Focus is back in the editor, caret after the last phrase.
     await advance(20);
     expect(ed.view.hasFocus()).toBe(true);
     expect(ed.state.selection.from).toBe(ed.state.doc.content.size - 1);
 
-    // Bug 1: no invisible step — every undo removes exactly one phrase, and
+    // No invisible step — every undo removes exactly one phrase, and
     // the markdown source follows.
     await advance(600);
     for (const remaining of [2, 1, 0]) {

@@ -10,10 +10,12 @@ import type { Block } from '../schemas/Doc.js';
 import type { MarkdownBlockNode } from '../markdown/types.js';
 import type { ExtractedElement, ExtractionOptions } from '../generate/contentExtractor.js';
 import type { TransformImage } from './types.js';
-import { extractContent, stripMarkdown } from '../generate/contentExtractor.js';
+import { extractContent } from '../generate/contentExtractor.js';
 import { extractPlainText } from '../markdown/utils.js';
 import { extractImages } from '../doc/templateInputs.js';
 import { isAccessoryBlock } from '../doc/accessoryBlocks.js';
+import { hasTemplate } from '../doc/templates/index.js';
+import { isContainerTemplate } from '../doc/templates/templateNames.js';
 
 /** An image found in a block's markdown contents. */
 export interface BlockImage {
@@ -41,39 +43,23 @@ export interface AnalyzedBlock {
   images: BlockImage[];
 }
 
-/**
- * Extract plain text from an array of MarkdownBlockNodes.
- */
-function contentsToPlainText(contents: MarkdownBlockNode[]): string {
-  return contents.map((node) => extractPlainText(node)).join('\n');
-}
-
 /** Content nodes the extractors read. Everything else is not a sentence. */
 const PROSE_NODE_TYPES = new Set(['paragraph', 'blockquote', 'heading']);
 
 /**
- * `stripped` with every non-prose node -- a list, table, code block -- blanked
- * to spaces: same length and offsets, so positions still index `stripped`,
- * but nothing there can be read as a sentence. Extraction used to stitch a
- * list's items and a table's cells into one "fact" ("First item Second item
- * A B 1 2") and turn the whole section into a fact card without its heading.
- *
- * Each node's text is located in document order; one that cannot be found
- * (stripMarkdown can rewrite text across node boundaries) is left as is.
+ * The text of a block's contents, and the same text with every non-prose node -- a
+ * list, table, code block -- blanked to spaces: same length and offsets, so positions
+ * index both, but nothing there can be read as a sentence. Unmasked, a list's items and
+ * a table's cells run together and read as one fact ("First item Second item A B").
  */
-function maskNonProse(stripped: string, contents: MarkdownBlockNode[]): string {
-  let masked = stripped;
-  let cursor = 0;
-  for (const node of contents) {
-    const text = stripMarkdown(extractPlainText(node));
-    if (!text) continue;
-    const at = stripped.indexOf(text, cursor);
-    if (at < 0) continue;
-    cursor = at + text.length;
-    if (PROSE_NODE_TYPES.has(node.type)) continue;
-    masked = masked.slice(0, at) + text.replace(/\S/g, ' ') + masked.slice(cursor);
-  }
-  return masked;
+function readContents(contents: MarkdownBlockNode[]): { text: string; prose: string } {
+  const texts = contents.map((node) => extractPlainText(node));
+  return {
+    text: texts.join('\n'),
+    prose: texts
+      .map((text, i) => (PROSE_NODE_TYPES.has(contents[i].type) ? text : text.replace(/\S/g, ' ')))
+      .join('\n'),
+  };
 }
 
 /**
@@ -117,29 +103,29 @@ export function extractDocImages(blocks: Block[]): TransformImage[] {
 }
 
 /**
- * Collect leaf blocks from a nested block tree.
- * Only returns blocks that have their own `contents` but no children,
- * preventing parent blocks from duplicating text that also appears
- * in their children. Parent-only blocks (with a title but no body
- * content) are included as structural placeholders.
+ * True for a block that draws its sub-headings itself: a container (a diagram's
+ * shapes) or a custom template. It is kept or left out as a whole. Any other
+ * block's sub-headings are sections of their own.
  */
-function collectLeafBlocks(blocks: Block[]): Block[] {
-  const result: Block[] = [];
-  for (const block of blocks) {
-    if (block.children && block.children.length > 0) {
-      // Parent block — only include it as a structural marker
-      // (title only, no body extraction) if it has no contents of its own.
-      // Then recurse into children for the actual content.
-      if (!block.contents || block.contents.length === 0) {
-        result.push(block);
-      }
-      result.push(...collectLeafBlocks(block.children));
-    } else {
-      // Leaf block — include for content analysis
-      result.push(block);
-    }
-  }
-  return result;
+export function drawsOwnChildren(block: Block): boolean {
+  return (
+    !!block.template &&
+    !!block.children?.length &&
+    (isContainerTemplate(block.template) || !hasTemplate(block.template))
+  );
+}
+
+/**
+ * Every section of a nested block tree, in document order. A block's
+ * `contents` end at the next heading, so a parent and its children never
+ * repeat each other's text.
+ */
+function collectSections(blocks: Block[]): Block[] {
+  return blocks.flatMap((block) =>
+    block.children && !drawsOwnChildren(block)
+      ? [block, ...collectSections(block.children)]
+      : [block],
+  );
 }
 
 /**
@@ -150,7 +136,7 @@ function collectLeafBlocks(blocks: Block[]): Block[] {
  * @returns Analyzed blocks with extractions, in flattened order.
  */
 export function analyzeBlocks(blocks: Block[], options?: ExtractionOptions): AnalyzedBlock[] {
-  return analyzeFlatBlocks(collectLeafBlocks(blocks), options);
+  return analyzeFlatBlocks(collectSections(blocks), options);
 }
 
 /** Internal flat analysis for compact modes, which retain every heading's own scope. */
@@ -158,32 +144,17 @@ export function analyzeFlatBlocks(flat: Block[], options?: ExtractionOptions): A
   const results: AnalyzedBlock[] = [];
 
   for (const block of flat) {
-    let plainText = '';
+    const { text, prose } = block.contents?.length
+      ? readContents(block.contents)
+      : { text: block.title ?? '', prose: block.title ?? '' };
+    const bodyWordCount = text.split(/\s+/).filter((w) => w.length > 0).length;
+    const extraction = extractContent(prose, options);
 
-    if (block.contents && block.contents.length > 0) {
-      plainText = contentsToPlainText(block.contents);
-    } else if (block.title) {
-      plainText = block.title;
-    }
-
-    // Strip any remaining markdown syntax
-    const stripped = stripMarkdown(plainText);
-    const bodyWordCount = stripped.split(/\s+/).filter((w) => w.length > 0).length;
-
-    // Run content extraction over the prose only.
-    const extraction = extractContent(
-      block.contents && block.contents.length > 0
-        ? maskNonProse(stripped, block.contents)
-        : stripped,
-      options,
-    );
-
-    // Extract images from markdown contents
     const images = extractBlockImages(block, results.length);
 
     results.push({
       block,
-      plainText: stripped,
+      plainText: text,
       extractions: extraction.elements,
       hasChildren: !!(block.children && block.children.length > 0),
       bodyWordCount,

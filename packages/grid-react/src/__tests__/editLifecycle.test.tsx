@@ -2,9 +2,12 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { beforeAll, expect, it, vi } from 'vitest';
 import type { TableCellEdit } from '@bendyline/squisq/table';
-import { DataGrid, type FormulaSupport } from '../DataGrid';
+import { DataGrid, type DataGridProps, type FormulaSupport } from '../DataGrid';
 import { TableStoreClient } from '../store/client';
 import { EditJournal } from '../store/journal';
+
+type OutsideEditListener = Parameters<NonNullable<DataGridProps['onOutsideEdits']>>[0];
+
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
@@ -27,7 +30,6 @@ it('replays a surviving journal into the freshly mounted grid store', async () =
     await waitFor(() =>
       expect(ui.container.querySelector('[role="gridcell"]')?.textContent).toBe('150'),
     );
-    expect(ui.container.querySelector('[role="gridcell"]')?.textContent).toBe('150');
   } finally {
     ui.unmount();
     store.dispose();
@@ -279,4 +281,170 @@ it('discards every value-edit batch and refetches after the host discards formul
     ui.unmount();
     store.dispose();
   }
+});
+
+/** A formula cell ("Total" = the input doubled) over a host session that tracks its formula. */
+function formulaHarness(store: TableStoreClient, journal: EditJournal) {
+  const formulas = new Map([['0:1', 'A1*2']]);
+  const commitFormula = vi.fn<FormulaSupport['commitFormula']>(async (rowId, col, formula) => {
+    formulas.set(`${rowId}:${col}`, formula);
+    return { ok: true, updates: [{ rowId, col, value: 200 }] };
+  });
+  const onCellEdited = vi.fn((edit: TableCellEdit) => {
+    formulas.delete(`${edit.rowId}:${edit.col}`);
+  });
+  const ui = render(
+    <DataGrid
+      provider={store}
+      journal={journal}
+      view={{ sort: [], filter: [] }}
+      formulaSupport={{ getFormula: (row, col) => formulas.get(`${row}:${col}`), commitFormula }}
+      onCellEdited={onCellEdited}
+    />,
+  );
+  return { ui, formulas, commitFormula, onCellEdited };
+}
+
+it.each(['typing', 'paste'] as const)(
+  'undo brings back the formula that %s replaced with a value',
+  async (method) => {
+    const store = new TableStoreClient(
+      { headers: ['Input', 'Total'], cells: [[100, 200]] },
+      { forceLocal: true },
+    );
+    const journal = new EditJournal();
+    const { ui, formulas } = formulaHarness(store, journal);
+    try {
+      const cell = await ui.findByRole('gridcell', { name: '200' });
+      fireEvent.mouseDown(cell);
+      if (method === 'typing') {
+        fireEvent.doubleClick(cell);
+        const input = ui.getByRole('textbox', { name: 'Edit Total, row 1' });
+        fireEvent.change(input, { target: { value: '5' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      } else {
+        fireEvent.paste(cell, {
+          clipboardData: { getData: (type: string) => (type === 'text/plain' ? '5' : '') },
+        });
+      }
+      await waitFor(() => expect(formulas.size).toBe(0));
+      expect((await store.rows(0, 1)).cells).toEqual([[100, 5]]);
+
+      fireEvent.keyDown(ui.getAllByRole('gridcell')[0]!, { key: 'z', ctrlKey: true });
+      await waitFor(() => expect(formulas.get('0:1')).toBe('A1*2'));
+      await waitFor(async () => expect((await store.rows(0, 1)).cells).toEqual([[100, 200]]));
+      expect(journal.dirtyCount).toBe(0);
+
+      fireEvent.keyDown(ui.getAllByRole('gridcell')[0]!, {
+        key: 'Z',
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      await waitFor(() => expect(formulas.size).toBe(0));
+      expect(journal.dirtyCount).toBe(1);
+    } finally {
+      ui.unmount();
+      store.dispose();
+    }
+  },
+);
+
+it('undo and redo go through the formulas typed into a cell', async () => {
+  const store = new TableStoreClient(
+    { headers: ['Input', 'Total'], cells: [[100, 200]] },
+    { forceLocal: true },
+  );
+  const journal = new EditJournal();
+  const { ui, formulas } = formulaHarness(store, journal);
+  const press = (key: string, shiftKey = false) =>
+    fireEvent.keyDown(ui.getAllByRole('gridcell')[0]!, { key, shiftKey, ctrlKey: true });
+  const type = async (col: number, draft: string) => {
+    const cell = ui.getAllByRole('gridcell')[col]!;
+    fireEvent.mouseDown(cell);
+    fireEvent.doubleClick(cell);
+    const input = ui.getByRole('textbox', { name: /^Edit/ });
+    fireEvent.change(input, { target: { value: draft } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(ui.queryByRole('textbox', { name: /^Edit/ })).toBeNull());
+  };
+  try {
+    await ui.findByRole('gridcell', { name: '200' });
+    await type(1, '=A1*3');
+    await type(0, '=B9'); // a formula over a plain value
+    expect(formulas).toEqual(
+      new Map([
+        ['0:1', 'A1*3'],
+        ['0:0', 'B9'],
+      ]),
+    );
+    expect(journal.entries()).toEqual([]);
+
+    press('z');
+    await waitFor(() => expect(formulas.has('0:0')).toBe(false));
+    await waitFor(async () => expect((await store.rows(0, 1)).cells[0]![0]).toBe(100));
+    press('z');
+    await waitFor(() => expect(formulas.get('0:1')).toBe('A1*2'));
+    press('Z', true);
+    await waitFor(() => expect(formulas.get('0:1')).toBe('A1*3'));
+  } finally {
+    ui.unmount();
+    store.dispose();
+  }
+});
+
+it('closing the editor of an unchanged formula records nothing', async () => {
+  const store = new TableStoreClient(
+    { headers: ['Input', 'Total'], cells: [[100, 200]] },
+    { forceLocal: true },
+  );
+  const journal = new EditJournal();
+  const { ui, commitFormula, onCellEdited } = formulaHarness(store, journal);
+  try {
+    const cell = await ui.findByRole('gridcell', { name: '200' });
+    fireEvent.mouseDown(cell);
+    fireEvent.doubleClick(cell);
+    const input = ui.getByRole('textbox', { name: 'Edit Total, row 1' }) as HTMLInputElement;
+    expect(input.value).toBe('=A1*2');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(ui.queryByRole('textbox', { name: /^Edit/ })).toBeNull());
+    expect(commitFormula).not.toHaveBeenCalled();
+    expect(onCellEdited).not.toHaveBeenCalled();
+  } finally {
+    ui.unmount();
+    store.dispose();
+  }
+});
+
+it('shows an edit that another grid made, and offers a refresh when it changes the order', async () => {
+  const store = new TableStoreClient(
+    { headers: ['Value'], cells: [[100], [200]] },
+    { forceLocal: true },
+  );
+  const listeners = new Set<OutsideEditListener>();
+  const onOutsideEdits = (listener: OutsideEditListener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const ui = render(
+    <DataGrid
+      provider={store}
+      journal={new EditJournal()}
+      view={{ sort: [{ column: 'Value', dir: 'asc' }], filter: [] }}
+      onOutsideEdits={onOutsideEdits}
+    />,
+  );
+  try {
+    await ui.findByRole('gridcell', { name: '100' });
+    expect(ui.container.querySelector('.squisq-grid-refresh')).toBeNull();
+    const edits = [{ rowId: 0, col: 0, value: 300 }];
+    const result = await store.applyEdits(edits);
+    act(() => listeners.forEach((listener) => listener(edits, result)));
+    expect(ui.getByRole('gridcell', { name: '300' })).toBeTruthy();
+    expect(ui.queryByRole('gridcell', { name: '100' })).toBeNull();
+    expect(ui.container.querySelector('.squisq-grid-refresh')).not.toBeNull();
+  } finally {
+    ui.unmount();
+    store.dispose();
+  }
+  expect(listeners.size).toBe(0);
 });

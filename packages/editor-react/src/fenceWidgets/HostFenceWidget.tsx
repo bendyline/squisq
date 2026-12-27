@@ -11,14 +11,14 @@
  * taking down the editor.
  */
 
-import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Component, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/react';
 import type { Theme } from '@bendyline/squisq/schemas';
 import type { FenceRendererMap } from '@bendyline/squisq/fence';
 import { fenceLangToken, findHostFenceBlockPos, replaceHostFenceText } from './HostFenceExtension';
 
 class HostFenceErrorBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
+  { source: string; fallback: ReactNode; children: ReactNode },
   { failed: boolean }
 > {
   state = { failed: false };
@@ -27,9 +27,19 @@ class HostFenceErrorBoundary extends Component<
     return { failed: true };
   }
 
+  /** An edit may have mended the fence, so the renderer gets another try. */
+  override componentDidUpdate({ source }: { source: string }): void {
+    if (this.state.failed && source !== this.props.source) this.setState({ failed: false });
+  }
+
   override render(): ReactNode {
     return this.state.failed ? this.props.fallback : this.props.children;
   }
+}
+
+/** Calls the host's renderer below the boundary, which then catches a throw of the call too. */
+function HostFence({ render }: { render: () => ReactNode }): ReactElement {
+  return <>{render()}</>;
 }
 
 export interface HostFenceWidgetProps {
@@ -69,18 +79,20 @@ export function HostFenceWidget({ editor, blockId, getRenderers, getTheme }: Hos
 
   const theme = getTheme();
   return (
-    <HostFenceErrorBoundary fallback={rawFallback}>
-      {
-        renderer({
-          lang: current.lang,
-          value: current.value,
-          ...(theme ? { theme } : {}),
-          mode: 'edit',
-          replaceValue: (next: string) => {
-            replaceHostFenceText(editor, blockId, next);
-          },
-        }) as ReactNode
-      }
+    <HostFenceErrorBoundary source={current.value} fallback={rawFallback}>
+      <HostFence
+        render={() =>
+          renderer({
+            lang: current.lang,
+            value: current.value,
+            ...(theme ? { theme } : {}),
+            mode: 'edit',
+            replaceValue: (next: string) => {
+              replaceHostFenceText(editor, blockId, next);
+            },
+          }) as ReactNode
+        }
+      />
     </HostFenceErrorBoundary>
   );
 }

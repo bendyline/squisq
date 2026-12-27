@@ -14,26 +14,23 @@ use [Left Feature](leftFeature.md) or [Right Feature](rightFeature.md); for medi
 with a full body beneath, [Top Feature](topFeature.md).
 
 ```markdown preview
-## The harbor at first light {[imageWithCaption imageSrc=images/harbor.svg caption="Boats return to the north pier before dawn"]}
+## Boats return to the north pier before dawn {[imageWithCaption]}
+
+![The harbor at first light](images/harbor.svg)
 ```
 
 ## How it reads your section
 
-On a slide, everything this block shows comes from the tag:
-
-- **`imageSrc=`** — the photo. It fills the slide, cropped to cover it.
-- **`caption=`** — the text, on the theme's caption backdrop so it stays readable on any photo:
+- **The first image** in the body — the photo. It fills the slide, cropped to cover it.
+  `imageSrc=` names one in the tag instead. More images in the body are drawn in a small frame
+  over it.
+- **Heading** — the caption, on the theme's caption backdrop so it stays readable on any photo:
   frosted glass, a label in the theme's colors, or a fade toward the frame edge (see
   [captions over pictures](../developers/concepts/themes.md#captions-over-pictures)). A long
-  caption wraps to two lines. Without a caption, the photo stands alone.
+  caption wraps to two lines. `caption=` sets other words than the heading, and a photo named with
+  `imageSrc=` has no caption without it.
 - **`captionPosition=`** — where the caption sits: `bottom` (the default), `top`, or `center`.
-- **Body** — not drawn. It stays in your Markdown, and it counts toward the slide's timing.
-
-> [!IMPORTANT]
-> Set the photo with `imageSrc=` and the words with `caption=`. A slideshow doesn't take them from
-> the body or the heading, so an image written in the body ends up in a small framed box instead of
-> filling the slide. ([Page view](../guide/display-modes.md#page) does fall back to the first image
-> in the body, and to the heading as the caption.)
+- **Other text** — not drawn. It stays in your Markdown, and it counts toward the slide's timing.
 
 You don't need this tag for a quick photo slide. An untagged heading with one picture and a little
 prose below it automatically becomes a [Left Feature](leftFeature.md) or

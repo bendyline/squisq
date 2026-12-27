@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 import { selectUseMode, switchView } from './view-tabs';
 
 /**
@@ -22,10 +22,7 @@ function pngSize(bytes: Uint8Array): { width: number; height: number } {
 }
 
 async function loadDiagrams(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('e2e-diagrams');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'e2e-diagrams');
   await expect(page.locator('.tiptap.ProseMirror')).toContainText('Closing paragraph.');
 }
 

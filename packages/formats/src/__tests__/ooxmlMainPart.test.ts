@@ -36,10 +36,6 @@ import { docxToMarkdownDoc, docxToContainer } from '../docx/import';
 import { xlsxToMarkdownDoc } from '../xlsx/import';
 import { pptxToMarkdownDoc } from '../pptx/import';
 
-// ============================================
-// Fixtures — main part path is parameterized
-// ============================================
-
 /** A spec-valid .docx whose main part lives at `mainPart`. */
 async function buildDocx(mainPart: string, opts: { rootRel?: boolean } = {}): Promise<ArrayBuffer> {
   const pkg = createPackage();
@@ -119,10 +115,6 @@ async function buildPptx(mainPart: string): Promise<ArrayBuffer> {
   return pkg.toArrayBuffer();
 }
 
-// ============================================
-// DOCX
-// ============================================
-
 describe('DOCX main-part resolution', () => {
   it('imports content from the conventional path (control)', async () => {
     const doc = await docxToMarkdownDoc(await buildDocx('word/document.xml'));
@@ -173,10 +165,6 @@ describe('DOCX main-part resolution', () => {
   });
 });
 
-// ============================================
-// XLSX
-// ============================================
-
 describe('XLSX main-part resolution', () => {
   it('imports the workbook from the conventional path (control)', async () => {
     const doc = await xlsxToMarkdownDoc(await buildXlsx('xl/workbook.xml'));
@@ -202,10 +190,6 @@ describe('XLSX main-part resolution', () => {
     );
   });
 });
-
-// ============================================
-// PPTX
-// ============================================
 
 describe('PPTX main-part resolution', () => {
   it('imports slides from the conventional path (control)', async () => {

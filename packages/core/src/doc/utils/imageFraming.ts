@@ -1,11 +1,9 @@
 /**
  * imageFraming
  *
- * How a photo fills the box an image layer gives it, once the photo's own
- * shape is known. A cover fit used to crop every photo about its centre, which
- * is right for a photo close to the box's shape and wrong for one that is not:
- * a standing portrait (2:3) in a 16:9 frame keeps only the middle 38% of its
- * height, the subject's chest, and loses the head.
+ * How a photo fills the box an image layer gives it, once its shape is known.
+ * A centred cover crop keeps only the middle 38% of a 2:3 portrait's height in
+ * a 16:9 frame, and loses the head.
  *
  * Three framings, chosen per photo by `resolveImageFraming`:
  * - **focus**: the layer says where the subject is (`content.focus`). The crop

@@ -3,33 +3,8 @@ import { render } from '@testing-library/react';
 import { DocControlsBottom } from '../DocControlsBottom';
 import { DocControlsOverlay } from '../DocControlsOverlay';
 import { DocControlsSidebar } from '../DocControlsSidebar';
-import type { PlaybackActions, PlaybackState } from '../types';
-
-function makeState(overrides: Partial<PlaybackState> = {}): PlaybackState {
-  return {
-    isPlaying: false,
-    currentTime: 0,
-    totalDuration: 60,
-    currentBlockIndex: 0,
-    totalBlocks: 4,
-    docProgress: 0,
-    hasCaptions: false,
-    captionsEnabled: false,
-    captionMode: 'off',
-    currentSegmentIndex: 0,
-    currentSegmentName: null,
-    currentBlock: null,
-    ...overrides,
-  };
-}
-
-const actions: PlaybackActions = {
-  toggle: () => {},
-  restart: () => {},
-  seekTo: () => {},
-  setCaptionsEnabled: () => {},
-  cycleCaptionMode: () => {},
-};
+import type { PlaybackState } from '../types';
+import { makeState, noopActions as actions } from './playbackFixtures';
 
 const layouts = [
   [

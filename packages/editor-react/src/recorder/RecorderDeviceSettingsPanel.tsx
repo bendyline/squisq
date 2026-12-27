@@ -6,7 +6,7 @@
  * first permission grant, so the default-device choices always remain usable.
  */
 
-import { useEffect, useId, type CSSProperties } from 'react';
+import { useEffect, useId, useState, type CSSProperties } from 'react';
 import type {
   RecorderAudioDeviceSettings,
   RecorderCameraDeviceSettings,
@@ -155,27 +155,31 @@ function NumericField({
   value,
   onChange,
   disabled,
-  min,
   step,
 }: {
   label: string;
   value: number | undefined;
   onChange: (value: number | undefined) => void;
   disabled: boolean;
-  min?: number;
   step?: number;
 }) {
+  // What is typed stays in the field: "0" is no value yet, but begins 0.02.
+  const [typed, setTyped] = useState('');
   return (
     <label style={fieldStyle}>
       {label}
       <input
         type="number"
-        min={min ?? 0}
+        min={0}
         step={step ?? 1}
-        value={value ?? ''}
+        value={numberFromInput(typed) === value ? typed : (value ?? '')}
         disabled={disabled}
         style={inputStyle}
-        onChange={(event) => onChange(numberFromInput(event.target.value))}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          onChange(numberFromInput(event.target.value));
+        }}
+        onBlur={() => setTyped('')}
       />
     </label>
   );
@@ -667,14 +671,12 @@ export function RecorderDeviceSettingsPanel({
               </label>
             )}
             {hasAudioTrack && (
-              <>
-                <NumericField
-                  label="Audio bitrate (kbps)"
-                  value={value.encoding.audioBitsPerSecond}
-                  onChange={(audioBitsPerSecond) => patchEncoding({ audioBitsPerSecond })}
-                  disabled={disabled}
-                />
-              </>
+              <NumericField
+                label="Audio bitrate (kbps)"
+                value={value.encoding.audioBitsPerSecond}
+                onChange={(audioBitsPerSecond) => patchEncoding({ audioBitsPerSecond })}
+                disabled={disabled}
+              />
             )}
             {(cameraEnabled || screenEnabled) && (
               <>

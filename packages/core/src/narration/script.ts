@@ -156,15 +156,7 @@ function stripBoundaryPunct(token: string): string {
 
 /** Clause/sentence punctuation at the token's end (closing quotes/brackets tolerated). */
 function endsWithClausePunctuation(token: string): boolean {
-  const bare = token.replace(TRAILING_CLOSERS, '');
-  const last = bare.charAt(bare.length - 1);
-  if (!last) return false;
-  if (last === ',') {
-    // Digit-grouping commas never end a token (a trailing comma has no
-    // following digit), so any terminal comma is a real pause.
-    return true;
-  }
-  return last === '.' || last === ';' || last === ':' || last === '!' || last === '?';
+  return /[.,;:!?]$/.test(token.replace(TRAILING_CLOSERS, ''));
 }
 
 /** Clamp helper shared by the query functions. */

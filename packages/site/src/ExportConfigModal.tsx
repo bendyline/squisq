@@ -1,42 +1,48 @@
 /**
  * ExportConfigModal — Modal for configuring theme, transform, format,
- * rendering mode, and aspect ratio before exporting a document.
+ * and rendering mode before exporting a document.
  *
  * The host supplies its resolved color scheme so this portaled dialog stays
  * visually consistent with the page that opened it.
  */
 
-import { useState, useEffect, useCallback, useRef, useId } from 'react';
-import { resolveVideoDurations, useModalDialog } from '@bendyline/squisq-react';
+import { useState, useEffect, useMemo, useRef, useId } from 'react';
+import { useModalDialog } from '@bendyline/squisq-react';
 import { createPortal } from 'react-dom';
 import { stringifyMarkdown, inferDocumentTitle } from '@bendyline/squisq/markdown';
-import { markdownToDoc, resolveAudioMapping } from '@bendyline/squisq/doc';
 import { getThemeSummaries, resolveTheme } from '@bendyline/squisq/schemas';
 import { getTransformStyleSummaries } from '@bendyline/squisq/transform';
-import type { Doc, MediaProvider, Theme } from '@bendyline/squisq/schemas';
+import type { Doc, MediaProvider } from '@bendyline/squisq/schemas';
 import type { MarkdownDocument } from '@bendyline/squisq/markdown';
-import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import type { ContentContainer } from '@bendyline/squisq/storage';
-import type { PreparedPlainHtmlDocument } from '@bendyline/squisq-formats/html-prepare';
 import { buildPreviewDoc, PlainHtmlPreview } from '@bendyline/squisq-editor-react';
-import { collectAudioForHtmlExport, collectImagesForHtmlExport } from './exportHelpers';
+import {
+  collectAudioForHtmlExport,
+  collectContentContainer,
+  collectImagesForHtmlExport,
+  collectMediaBytes,
+} from './exportHelpers';
 import { LazyVideoExportModal } from './LazyVideoExportModal';
 import {
   attachmentImages,
+  documentTheme,
+  paperPictureOptions,
   pictureDiagrams,
   pictureSvgAttachments,
   prepareForPlainHtml,
   withDataPreviews,
   withDataTables,
 } from './exportDiagrams';
-import { slugifyTitle } from './exportFilename';
+import { DIALOG_PALETTES } from './dialogPalette';
+import { downloadBlob, slugifyTitle } from './exportFilename';
 import { SITE_FFMPEG_WASM_CONFIG } from './ffmpegWasmConfig';
 import {
-  createEntryAwareDocumentReader,
   prepareExportDoc,
   prepareExportMarkdown,
+  prepareRenderedDoc,
   prepareVideoExportDoc,
 } from './exportPreparation';
+import { buildLinkedHtmlZip, buildPlainHtmlPage, buildPlainHtmlZip } from './plainHtmlExport';
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -59,56 +65,10 @@ export interface ExportConfigModalProps {
 type ExportFormat = 'docx' | 'pptx' | 'pdf' | 'html' | 'htmlzip' | 'zip' | 'video';
 type RenderMode = 'document' | 'slideshow';
 /** HTML output flavor: 'rendered' uses SquisqPlayer + SVG cards; 'plain'
- *  produces semantic HTML matching the "Page" preview. */
+ *  produces the semantic HTML of the Document preview. */
 type HtmlStyle = 'rendered' | 'plain';
 
 // ── Styles ─────────────────────────────────────────────────────────
-
-interface ExportDialogPalette {
-  overlay: string;
-  surface: string;
-  control: string;
-  border: string;
-  text: string;
-  heading: string;
-  label: string;
-  muted: string;
-  secondary: string;
-  primary: string;
-  primaryBorder: string;
-  danger: string;
-}
-
-const EXPORT_DIALOG_PALETTES: Record<'light' | 'dark', ExportDialogPalette> = {
-  light: {
-    overlay: 'rgba(0, 0, 0, 0.5)',
-    surface: '#FFFDF7',
-    control: '#ffffff',
-    border: '#c9b98a',
-    text: '#4a3c1f',
-    heading: '#2d2310',
-    label: '#5a4a2a',
-    muted: '#6f6044',
-    secondary: '#E8DFC6',
-    primary: '#8B6914',
-    primaryBorder: '#7a5c10',
-    danger: '#c53030',
-  },
-  dark: {
-    overlay: 'rgba(2, 6, 23, 0.72)',
-    surface: '#111827',
-    control: '#0f172a',
-    border: '#475569',
-    text: '#e5e7eb',
-    heading: '#f8fafc',
-    label: '#cbd5e1',
-    muted: '#94a3b8',
-    secondary: '#1e293b',
-    primary: '#8B6914',
-    primaryBorder: '#d1a73b',
-    danger: '#fca5a5',
-  },
-};
 
 const overlayStyle: React.CSSProperties = {
   position: 'fixed',
@@ -186,198 +146,6 @@ const hintStyle: React.CSSProperties = {
 
 // ── Helpers ────────────────────────────────────────────────────────
 
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-/**
- * Collect images referenced from a parsed markdown document and return a
- * map of `original-url → data-URI`. Used by the single-file plain HTML
- * export so the .html is self-contained. Both markdown `![]()` images
- * and raw `<img src>` (from resized WYSIWYG images) are picked up.
- */
-async function collectInlineImages(
-  mdDoc: MarkdownDocument,
-  mediaProvider: MediaProvider | null,
-): Promise<Map<string, string> | undefined> {
-  if (!mediaProvider) return undefined;
-  const refs = collectMarkdownImageRefs(mdDoc);
-  if (refs.size === 0) return undefined;
-  const map = new Map<string, string>();
-  await Promise.all(
-    Array.from(refs).map(async (ref) => {
-      if (isExternalRef(ref)) return;
-      try {
-        const url = await mediaProvider.resolveUrl(ref);
-        const res = await fetch(url);
-        if (!res.ok) return;
-        const buf = await res.arrayBuffer();
-        const mime = res.headers.get('content-type') || guessMimeFromPath(ref);
-        map.set(ref, arrayBufferToDataUri(buf, mime));
-      } catch {
-        // Best-effort — leave the ref unresolved and the <img> will 404.
-      }
-    }),
-  );
-  return map.size > 0 ? map : undefined;
-}
-
-/**
- * Build a zip with `index.html` + image assets at their original
- * relative paths, mirroring the `<img src>` references in the source.
- * Mirrors what `docToHtmlZip` does for the rendered path, but produces
- * a plain semantic page.
- */
-/**
- * Recursive plain-HTML bundle export. Delegates to the formats package's
- * `markdownDocsToPlainHtmlBundle`, supplying it with `ContentContainer.readFile`
- * as both the document and binary loader. The container abstracts the
- * storage layer (FileSystem in docblocks, in-memory in the site's
- * sample picker), so the bundler can't know the difference.
- *
- * The container's "primary document" (whatever `getDocumentPath()`
- * resolves to, falling back to `index.md`) is the entry point.
- */
-async function downloadLinkedHtmlBundle(
-  container: ContentContainer,
-  currentMarkdown: string,
-  title: string,
-  filename: string,
-  theme?: Theme,
-): Promise<void> {
-  const { markdownDocsToPlainHtmlBundle } = await import('@bendyline/squisq-formats/html');
-  const entryPath = (await container.getDocumentPath()) ?? 'index.md';
-  const readDocument = createEntryAwareDocumentReader(container, entryPath, currentMarkdown);
-  const blob = await markdownDocsToPlainHtmlBundle({
-    entryPath,
-    readDocument,
-    readBinary: (p) => container.readFile(p),
-    title,
-    theme,
-  });
-  downloadBlob(blob, filename);
-}
-
-async function downloadPlainHtmlZip(
-  prepared: PreparedPlainHtmlDocument,
-  title: string,
-  mediaProvider: MediaProvider | null,
-  filename: string,
-  theme?: Theme,
-): Promise<void> {
-  const [{ markdownDocToPlainHtml }, { default: JSZip }] = await Promise.all([
-    import('@bendyline/squisq-formats/html'),
-    import('jszip'),
-  ]);
-  const mdDoc = prepared.markdownDoc;
-  const html = markdownDocToPlainHtml(mdDoc, { title, theme, images: prepared.images });
-  const zip = new JSZip();
-  zip.file('index.html', html);
-  if (mediaProvider) {
-    const refs = collectMarkdownImageRefs(mdDoc);
-    await Promise.all(
-      Array.from(refs).map(async (ref) => {
-        if (isExternalRef(ref) || prepared.images.has(ref)) return;
-        try {
-          const url = await mediaProvider.resolveUrl(ref);
-          const res = await fetch(url);
-          if (!res.ok) return;
-          const data = new Uint8Array(await res.arrayBuffer());
-          const cleanPath = ref.replace(/^\/+/, '').replace(/\\/g, '/');
-          if (cleanPath.split('/').some((seg) => seg === '..')) return;
-          zip.file(cleanPath, data);
-        } catch {
-          // skip
-        }
-      }),
-    );
-  }
-  const blob = await zip.generateAsync({
-    type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-  });
-  downloadBlob(blob, filename);
-}
-
-function isExternalRef(url: string): boolean {
-  return (
-    !url ||
-    url.startsWith('data:') ||
-    url.startsWith('blob:') ||
-    url.startsWith('http://') ||
-    url.startsWith('https://') ||
-    url.startsWith('//')
-  );
-}
-
-const MIME_BY_EXT: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  svg: 'image/svg+xml',
-};
-
-function guessMimeFromPath(path: string): string {
-  const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
-  return MIME_BY_EXT[ext] ?? 'application/octet-stream';
-}
-
-function arrayBufferToDataUri(buf: ArrayBuffer, mime: string): string {
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-  }
-  return `data:${mime};base64,${btoa(binary)}`;
-}
-
-/**
- * Walk a markdown document for every image reference — both `![]()`
- * (type `image`, `url` field) and raw HTML `<img src>` (parsed into
- * `htmlChildren`). The WYSIWYG editor serializes resized images via
- * the HTML form, so missing it would silently drop them from the
- * export.
- */
-function collectMarkdownImageRefs(doc: MarkdownDocument): Set<string> {
-  const refs = new Set<string>();
-  function visitHtml(nodes: unknown[]): void {
-    for (const n of nodes) {
-      if (!n || typeof n !== 'object') continue;
-      const node = n as Record<string, unknown>;
-      if (node.type !== 'htmlElement') continue;
-      if ((node.tagName as string).toLowerCase() === 'img') {
-        const attrs = node.attributes as Record<string, string> | undefined;
-        const src = attrs?.src;
-        if (typeof src === 'string' && src) refs.add(src);
-      }
-      if (Array.isArray(node.children)) visitHtml(node.children);
-    }
-  }
-  function visit(node: unknown): void {
-    if (!node || typeof node !== 'object') return;
-    const n = node as Record<string, unknown>;
-    if (n.type === 'image' && typeof n.url === 'string' && n.url) refs.add(n.url);
-    if ((n.type === 'htmlBlock' || n.type === 'htmlInline') && Array.isArray(n.htmlChildren)) {
-      visitHtml(n.htmlChildren);
-    }
-    if (Array.isArray(n.children)) for (const c of n.children) visit(c);
-  }
-  for (const child of doc.children) visit(child);
-  return refs;
-}
-
 const FORMAT_LABELS: Record<ExportFormat, string> = {
   docx: 'Word (.docx)',
   pptx: 'PowerPoint (.pptx)',
@@ -405,18 +173,17 @@ export function ExportConfigModal({
   const [htmlStyle, setHtmlStyle] = useState<HtmlStyle>('rendered');
   const [followLinks, setFollowLinks] = useState<boolean>(false);
   // Whether the workspace actually holds documents this one could link TO.
-  // Every workspace is now a container — a storage slot's media, an empty
-  // in-memory one — so the container's mere existence no longer distinguishes
-  // "loaded from a zip of linked documents" from "nothing to follow".
+  // Every workspace has a container, even an empty one, so its presence proves nothing.
   const [hasLinkableDocuments, setHasLinkableDocuments] = useState(false);
   const [themeId, setThemeId] = useState<string>('');
   const [transformStyle, setTransformStyle] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** What the file just saved leaves out. */
+  const [warnings, setWarnings] = useState<readonly string[]>([]);
   const [showVideoModal, setShowVideoModal] = useState(false);
   const [videoExportDoc, setVideoExportDoc] = useState<Doc | null>(null);
 
-  const playerScriptRef = useRef<string | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -444,7 +211,7 @@ export function ExportConfigModal({
 
   const themes = getThemeSummaries();
   const transforms = getTransformStyleSummaries();
-  const palette = EXPORT_DIALOG_PALETTES[colorScheme];
+  const palette = DIALOG_PALETTES[colorScheme];
   const modalColorStyle: React.CSSProperties = {
     background: palette.surface,
     border: `1px solid ${palette.border}`,
@@ -480,51 +247,37 @@ export function ExportConfigModal({
   const showModeSelector = isHtmlFormat && htmlStyle !== 'plain';
   const showStyleSelector = isHtmlFormat;
   const showPreview = isHtmlFormat && htmlStyle === 'plain';
-  /** Collect raw images by mediaProvider name (for pptx and other formats). */
-  const collectImagesByName = useCallback(async () => {
-    const images = new Map<string, ArrayBuffer>();
-    if (!mediaProvider) return images;
-    const entries = await mediaProvider.listMedia();
-    const fetched = await Promise.all(
-      entries.map(async (entry) => {
-        const url = await mediaProvider.resolveUrl(entry.name);
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        return { name: entry.name, data: await res.arrayBuffer() };
-      }),
-    );
-    for (const f of fetched) {
-      if (f) images.set(f.name, f.data);
-    }
-    return images;
-  }, [mediaProvider]);
-
   /** Apply transform and return final MarkdownDocument */
-  const prepareMarkdown = useCallback((): MarkdownDocument => {
-    return prepareExportMarkdown(currentSource, {
+  const prepareMarkdown = (): MarkdownDocument =>
+    prepareExportMarkdown(currentSource, {
       transformStyle,
       themeId,
       applyTransform: !(isHtmlFormat && htmlStyle === 'plain'),
     });
-  }, [currentSource, transformStyle, themeId, isHtmlFormat, htmlStyle]);
 
-  const handleExport = useCallback(async () => {
+  // As the plain export themes the page: the chosen theme, or the document's own.
+  const previewTheme = useMemo(
+    () =>
+      showPreview
+        ? documentTheme(prepareExportMarkdown(currentSource, { themeId, applyTransform: false }))
+        : undefined,
+    [showPreview, currentSource, themeId],
+  );
+
+  const handleExport = async () => {
     // Video format delegates to VideoExportModal
     if (format === 'video') {
       setBusy(true);
       setError(null);
       try {
-        const docPromise = prepareVideoExportDoc(
-          currentSource,
-          { transformStyle, themeId },
-          workspaceContainer,
-          mediaProvider,
+        setVideoExportDoc(
+          await prepareVideoExportDoc(
+            currentSource,
+            { transformStyle, themeId },
+            workspaceContainer,
+            mediaProvider,
+          ),
         );
-        if (!playerScriptRef.current) {
-          const { PLAYER_BUNDLE } = await import('@bendyline/squisq-react/standalone-source');
-          playerScriptRef.current = PLAYER_BUNDLE;
-        }
-        setVideoExportDoc(await docPromise);
         setShowVideoModal(true);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -537,26 +290,27 @@ export function ExportConfigModal({
 
     setBusy(true);
     setError(null);
+    setWarnings([]);
+    const found = new Set<string>();
+    const onWarning = (message: string) => void found.add(message);
     try {
       const mdDoc = prepareMarkdown();
       const ts = new Date().toISOString().slice(0, 10);
-      // Filename stem: title slug + ISO date. Falls back to "document"
-      // when no title can be inferred, preserving the historical
-      // download name for untitled drafts. The per-format ext is
-      // appended at each downloadBlob call below.
+      // The title slug (or "document") plus the ISO date; each format adds its extension.
       const filenameStem = `${slugifyTitle(inferDocumentTitle(mdDoc) ?? 'document')}-${ts}`;
       const exportThemeId = themeId || undefined;
 
       switch (format) {
         case 'docx': {
           const { markdownDocToDocx } = await import('@bendyline/squisq-formats/docx');
-          const dataDoc = await withDataTables(mdDoc, workspaceContainer);
-          const pictured = await pictureDiagrams(dataDoc);
+          const dataDoc = await withDataTables(mdDoc, workspaceContainer, onWarning);
+          const look = paperPictureOptions(mdDoc, 'docx');
+          const pictured = await pictureDiagrams(dataDoc, undefined, onWarning, look);
           // SVG islands and attached SVGs go in as vector art; their pictures
           // are only the PNG fallback Word stores beside it.
-          const { svg } = await pictureDiagrams(dataDoc, ['svg']);
-          const attachments = await collectImagesByName();
-          const svgAttachments = await pictureSvgAttachments(attachments);
+          const { svg } = await pictureDiagrams(dataDoc, ['svg'], onWarning, look);
+          const attachments = await collectMediaBytes(mediaProvider, onWarning);
+          const svgAttachments = await pictureSvgAttachments(attachments, onWarning);
           const buf = await markdownDocToDocx(pictured.markdownDoc, {
             themeId: exportThemeId,
             images: new Map([...(await attachmentImages(attachments)), ...pictured.images]),
@@ -577,20 +331,22 @@ export function ExportConfigModal({
           // markdown path segmented on H1/H2 headings only, so `###` slides
           // were folded into their parent section.
           const { docToPptx } = await import('@bendyline/squisq-formats/pptx');
-          const images = await collectImagesByName();
+          const images = await collectMediaBytes(mediaProvider, onWarning);
           const exportDoc = await withDataPreviews(
             prepareExportDoc(currentSource, { transformStyle, themeId }),
             workspaceContainer,
+            onWarning,
           );
           // Drawings, timelines and ASCII diagrams export as native shapes;
           // Mermaid needs a picture, and an SVG island's picture is the PNG
           // fallback stored beside its vector art.
-          const { mermaid, svg } = await pictureDiagrams(mdDoc, ['mermaid', 'svg']);
-          const svgAttachments = await pictureSvgAttachments(images);
+          const { mermaid, svg } = await pictureDiagrams(mdDoc, ['mermaid', 'svg'], onWarning);
+          const svgAttachments = await pictureSvgAttachments(images, onWarning);
           const buf = await docToPptx(exportDoc, {
             themeId: exportThemeId,
             images,
             diagramImages: new Map([...mermaid, ...svg, ...svgAttachments]),
+            onWarning,
           });
           downloadBlob(
             new Blob([buf], {
@@ -605,17 +361,20 @@ export function ExportConfigModal({
           // PDF has no vector picture of its own: SVG islands are pictured
           // too, and attached SVGs are replaced by their PNG.
           const pictured = await pictureDiagrams(
-            await withDataTables(mdDoc, workspaceContainer),
+            await withDataTables(mdDoc, workspaceContainer, onWarning),
             'all',
+            onWarning,
+            paperPictureOptions(mdDoc, 'pdf'),
           );
-          const attachments = await collectImagesByName();
+          const attachments = await collectMediaBytes(mediaProvider, onWarning);
           const pdfAttachments = await attachmentImages(
             attachments,
-            await pictureSvgAttachments(attachments),
+            await pictureSvgAttachments(attachments, onWarning),
           );
           const buf = await markdownDocToPdf(pictured.markdownDoc, {
             themeId: exportThemeId,
             images: new Map([...pdfAttachments, ...pictured.images]),
+            onWarning,
           });
           downloadBlob(new Blob([buf], { type: 'application/pdf' }), `${filenameStem}.pdf`);
           break;
@@ -623,46 +382,38 @@ export function ExportConfigModal({
         case 'html':
         case 'htmlzip': {
           if (htmlStyle === 'plain') {
-            // Plain semantic HTML — no SquisqPlayer, no SVG cards. The
-            // shared `markdownDocToPlainHtml` is also what the Page
-            // preview renders, so the downloaded file matches the
-            // preview byte-for-byte.
-            const { markdownDocToPlainHtml } = await import('@bendyline/squisq-formats/html');
-            const docTitle = inferDocumentTitle(mdDoc) ?? 'Document';
-            const themeForExport = exportThemeId ? resolveTheme(exportThemeId) : undefined;
+            // Plain semantic HTML — no SquisqPlayer, no SVG cards — from
+            // `markdownDocToPlainHtml`, which the Document preview uses too.
+            const plainOptions = {
+              title: inferDocumentTitle(mdDoc) ?? 'Document',
+              theme: exportThemeId ? resolveTheme(exportThemeId) : undefined,
+              mediaProvider,
+              onWarning,
+            };
             // No script runs in the page: fill data tables and picture the
             // diagrams and charts the player would draw.
-            const prepared = await prepareForPlainHtml(mdDoc, workspaceContainer);
+            const prepare = (doc: MarkdownDocument, container = workspaceContainer) =>
+              prepareForPlainHtml(doc, container, onWarning, plainOptions.theme);
             if (format === 'html') {
-              const inlineImages = await collectInlineImages(prepared.markdownDoc, mediaProvider);
-              const html = markdownDocToPlainHtml(prepared.markdownDoc, {
-                title: docTitle,
-                images: new Map([...(inlineImages ?? []), ...prepared.images]),
-                theme: themeForExport,
-              });
+              const html = await buildPlainHtmlPage(await prepare(mdDoc), plainOptions);
               downloadBlob(
                 new Blob([html], { type: 'text/html;charset=utf-8' }),
                 `${filenameStem}.html`,
               );
-            } else if (followLinks && workspaceContainer) {
-              // Recursive multi-doc export: pull every linked sibling
-              // / child .md file via the workspace container, render
-              // them all, rewrite `.md` → `.html` cross-doc references.
-              await downloadLinkedHtmlBundle(
-                workspaceContainer,
-                stringifyMarkdown(mdDoc),
-                docTitle,
-                `${filenameStem}.html.zip`,
-                themeForExport,
-              );
             } else {
-              await downloadPlainHtmlZip(
-                prepared,
-                docTitle,
-                mediaProvider,
-                `${filenameStem}.html.zip`,
-                themeForExport,
-              );
+              // With linked documents: every sibling / child .md file the
+              // document links to becomes a page, and links between them
+              // point at the pages.
+              const zip =
+                followLinks && workspaceContainer
+                  ? await buildLinkedHtmlZip(
+                      workspaceContainer,
+                      stringifyMarkdown(mdDoc),
+                      prepare,
+                      plainOptions,
+                    )
+                  : await buildPlainHtmlZip(await prepare(mdDoc), plainOptions);
+              downloadBlob(zip, `${filenameStem}.html.zip`);
             }
             break;
           }
@@ -671,21 +422,16 @@ export function ExportConfigModal({
             import('@bendyline/squisq-formats/html'),
             import('@bendyline/squisq-react/standalone-source'),
           ]);
-          // Narration timing + audio mapping ride the workspace container;
-          // without this the exported player paces on reading-time estimates.
-          // Blocks are held open for their videos first, so narration wins.
-          const parsedDoc = await resolveVideoDurations(markdownToDoc(mdDoc), {
-            provider: mediaProvider,
+          const rawDoc = await prepareRenderedDoc(mdDoc, {
+            workspaceContainer,
+            mediaProvider,
+            onWarning,
           });
-          const rawDoc = workspaceContainer
-            ? await withDataPreviews(
-                await resolveAudioMapping(parsedDoc, workspaceContainer),
-                workspaceContainer,
-              )
-            : parsedDoc;
           const doc = renderMode === 'slideshow' ? buildPreviewDoc(rawDoc) : rawDoc;
-          const images = await collectImagesForHtmlExport(doc, mediaProvider);
-          const audio = await collectAudioForHtmlExport(doc, workspaceContainer);
+          const invalid = doc.diagnostics?.find((item) => item.code === 'presentation-invalid');
+          if (invalid) onWarning(`The slides show the sections as written. ${invalid.message}`);
+          const images = await collectImagesForHtmlExport(doc, mediaProvider, onWarning);
+          const audio = await collectAudioForHtmlExport(doc, workspaceContainer, onWarning);
           const options = {
             playerScript: PLAYER_BUNDLE,
             images,
@@ -708,46 +454,29 @@ export function ExportConfigModal({
         }
         case 'zip': {
           const { containerToZip } = await import('@bendyline/squisq-formats/container');
-          const container = new MemoryContentContainer();
-          await container.writeDocument(stringifyMarkdown(mdDoc));
-          if (mediaProvider) {
-            const entries = await mediaProvider.listMedia();
-            for (const entry of entries) {
-              const url = await mediaProvider.resolveUrl(entry.name);
-              const res = await fetch(url);
-              if (res.ok) {
-                const data = await res.arrayBuffer();
-                await container.writeFile(entry.name, data, entry.mimeType);
-              }
-            }
-          }
-          const blob = await containerToZip(container);
+          const blob = await containerToZip(
+            await collectContentContainer(
+              stringifyMarkdown(mdDoc),
+              workspaceContainer,
+              mediaProvider,
+              onWarning,
+            ),
+          );
           downloadBlob(blob, `${filenameStem}.zip`);
           break;
         }
       }
 
-      onClose();
+      // Stay open when something was left out, so the author reads what.
+      if (found.size > 0) setWarnings([...found]);
+      else onClose();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
     } finally {
       setBusy(false);
     }
-  }, [
-    format,
-    renderMode,
-    htmlStyle,
-    followLinks,
-    workspaceContainer,
-    themeId,
-    transformStyle,
-    currentSource,
-    mediaProvider,
-    onClose,
-    collectImagesByName,
-    prepareMarkdown,
-  ]);
+  };
 
   return (
     <>
@@ -780,7 +509,6 @@ export function ExportConfigModal({
             }}
           >
             <div style={{ flex: showPreview ? '1 1 280px' : '1 1 auto', minWidth: 0 }}>
-              {/* Format */}
               <label htmlFor={`${id}-format`} style={themedLabelStyle}>
                 Format
               </label>
@@ -870,7 +598,7 @@ export function ExportConfigModal({
                 </>
               )}
 
-              {/* Render Mode — for HTML and Video formats (rendered only) */}
+              {/* Render Mode — for rendered HTML only */}
               {showModeSelector && (
                 <>
                   <label htmlFor={`${id}-mode`} style={themedLabelStyle}>
@@ -936,17 +664,29 @@ export function ExportConfigModal({
                 </>
               ) : null}
 
-              {/* Error */}
               {error && (
                 <div role="alert" style={{ color: palette.danger, fontSize: 13, marginBottom: 12 }}>
                   Export failed: {error}
                 </div>
               )}
 
-              {/* Buttons */}
+              {/* What the saved file leaves out */}
+              {warnings.length > 0 && (
+                <div role="status" style={{ fontSize: 13, marginBottom: 12 }}>
+                  The file was saved, with something to check:
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                    {warnings.map((warning) => (
+                      <li key={warning} style={{ overflowWrap: 'anywhere' }}>
+                        {warning}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
                 <button style={themedSecondaryButtonStyle} onClick={onClose} disabled={busy}>
-                  Cancel
+                  {warnings.length > 0 ? 'Close' : 'Cancel'}
                 </button>
                 <button style={themedPrimaryButtonStyle} onClick={handleExport} disabled={busy}>
                   {busy ? 'Exporting...' : 'Export'}
@@ -981,7 +721,8 @@ export function ExportConfigModal({
                   <PlainHtmlPreview
                     markdown={currentSource}
                     mediaProvider={mediaProvider}
-                    theme={themeId ? resolveTheme(themeId) : undefined}
+                    container={workspaceContainer}
+                    theme={previewTheme}
                   />
                 </div>
               </div>
@@ -993,11 +734,9 @@ export function ExportConfigModal({
       {/* Video export modal — opened when format is 'video' */}
       {showVideoModal &&
         videoExportDoc &&
-        playerScriptRef.current &&
         createPortal(
           <LazyVideoExportModal
             doc={videoExportDoc}
-            playerScript={playerScriptRef.current}
             mediaProvider={mediaProvider ?? undefined}
             defaultConfig={{ ffmpegWasm: SITE_FFMPEG_WASM_CONFIG }}
             colorScheme={colorScheme}

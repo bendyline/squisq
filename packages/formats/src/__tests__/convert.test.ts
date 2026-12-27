@@ -6,21 +6,48 @@
 
 import { describe, it, expect } from 'vitest';
 import JSZip from 'jszip';
-import { parseMarkdown } from '@bendyline/squisq/markdown';
-import { flattenRenderableBlocks, markdownToDoc } from '@bendyline/squisq/doc';
+import { isResourceUrlAllowed, parseMarkdown } from '@bendyline/squisq/markdown';
+import {
+  docToMarkdown,
+  flattenRenderableBlocks,
+  markdownToDoc,
+  readableDoc,
+} from '@bendyline/squisq/doc';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { createTransformStyleRegistry, resolveTransformStyle } from '@bendyline/squisq/transform';
-import { convert, ConversionError, defaultRegistry, prepareConversion } from '../registry/index';
+import { convert, defaultRegistry, prepareConversion } from '../registry/index';
+import type { BuiltinFormatOptions, NormalizedInput } from '../registry/index';
 import { zipToContainer } from '../container/index';
 import { markdownDocToPptx } from '../pptx/export';
 import { buildThemedPptx } from './pptxInferFixtures';
+import { zipText } from './zipFixtures';
 
 const SAMPLE_MD = `# Round Trip
 
 This is a paragraph that should survive a docx round trip.
 `;
 
-// ── unknown-format / unsupported-output ─────────────────────────────
+/** A registry with a format 'capture' that records the NormalizedInput it receives. */
+function captureRegistry() {
+  const seen: { input?: NormalizedInput } = {};
+  const registry = defaultRegistry();
+  registry.register({
+    id: 'capture',
+    label: 'Capture',
+    mimeType: 'application/x-capture',
+    extensions: ['.cap'],
+    async exportDoc(input) {
+      seen.input = input;
+      return {
+        bytes: new Uint8Array(),
+        mimeType: 'application/x-capture',
+        suggestedFilename: '',
+        warnings: [],
+      };
+    },
+  });
+  return { registry, seen };
+}
 
 describe('convert error paths', () => {
   it('rejects raw input above the caller limit before format detection', async () => {
@@ -104,34 +131,19 @@ describe('format option threading', () => {
   });
 
   it('honors Markdown parse options for direct Markdown sources', async () => {
-    let captured: import('../registry/index').NormalizedInput | undefined;
-    const registry = defaultRegistry();
-    registry.register({
-      id: 'capture-md-options',
-      label: 'Capture Markdown Options',
-      mimeType: 'application/x-capture',
-      extensions: ['.capture'],
-      async exportDoc(input) {
-        captured = input;
-        return {
-          bytes: new Uint8Array(),
-          mimeType: 'application/x-capture',
-          suggestedFilename: '',
-          warnings: [],
-        };
-      },
-    });
+    const { registry, seen } = captureRegistry();
 
     await convert(
       { kind: 'markdown', markdown: '---\ntitle: Hidden metadata\n---\n\n# Body' },
-      'capture-md-options',
+      'capture',
       {
         registry,
         formatOptions: { md: { parse: { frontmatter: false } } },
       },
     );
 
-    expect(captured?.markdownDoc?.frontmatter).toBeUndefined();
+    expect(seen.input?.markdownDoc).toBeDefined();
+    expect(seen.input?.markdownDoc?.frontmatter).toBeUndefined();
   });
 
   it('threads archive safety limits into OOXML importers', async () => {
@@ -155,8 +167,6 @@ describe('format option threading', () => {
   });
 });
 
-// ── round trip: md → docx → md ──────────────────────────────────────
-
 describe('md → docx → md round trip', () => {
   it('preserves paragraph text through a docx round trip', async () => {
     const toDocx = await convert(
@@ -178,9 +188,14 @@ describe('md → docx → md round trip', () => {
   });
 });
 
-// ── byte sniffing ───────────────────────────────────────────────────
-
 describe('byte sniffing', () => {
+  it('honors the limits of the conversion when it writes a DBK', async () => {
+    const markdown = `${'>'.repeat(140)} x`;
+    const { bytes } = await convert({ kind: 'markdown', markdown }, 'dbk', { limits: false });
+    const zip = await JSZip.loadAsync(bytes);
+    expect(await zip.file('index.md')!.async('string')).toMatch(/^(?:> ?){140}x/);
+  });
+
   it('sniffs a PDF by its %PDF magic', async () => {
     // Stub the pdf importer so the test exercises the sniff, not pdfjs (which
     // can't run under jsdom). Any %PDF-prefixed bytes must route to 'pdf'.
@@ -231,7 +246,27 @@ describe('byte sniffing', () => {
   });
 });
 
-// ── transform threading ─────────────────────────────────────────────
+describe('sniffing an Office file that holds another', () => {
+  const WORD_FILE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const DECK_FILE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+
+  it.each([
+    ['pptx', WORD_FILE],
+    ['xlsx', WORD_FILE],
+    ['xlsx', DECK_FILE],
+  ])('reads a %s with an embedded %s by its own parts', async (to, embedded) => {
+    const markdown = '# Sheet\n\n| Item |\n| --- |\n| Kept |\n';
+    const zip = await JSZip.loadAsync((await convert({ kind: 'markdown', markdown }, to)).bytes);
+    const types = await zip.file('[Content_Types].xml')!.async('string');
+    zip.file(
+      '[Content_Types].xml',
+      types.replace(/<Default /, `<Default Extension="bin" ContentType="${embedded}"/><Default `),
+    );
+    const data = await zip.generateAsync({ type: 'uint8array' });
+    const { bytes } = await convert({ kind: 'bytes', data }, 'md');
+    expect(new TextDecoder().decode(bytes)).toContain('Kept');
+  });
+});
 
 describe('transform threading', () => {
   it('normalizes and transforms once before exporting multiple targets', async () => {
@@ -342,58 +377,22 @@ describe('transform threading', () => {
   });
 
   it('applies a transform style before handing off to the exporter', async () => {
-    // A capture format records the NormalizedInput it receives, letting us
-    // observe that the transform ran without depending on any converter.
-    let captured: import('../registry/index').NormalizedInput | undefined;
-    const registry = defaultRegistry();
-    registry.register({
-      id: 'capture',
-      label: 'Capture',
-      mimeType: 'application/x-capture',
-      extensions: ['.cap'],
-      async exportDoc(input) {
-        captured = input;
-        return {
-          bytes: new Uint8Array([1]),
-          mimeType: 'application/x-capture',
-          suggestedFilename: '',
-          warnings: [],
-        };
-      },
-    });
+    const { registry, seen } = captureRegistry();
 
-    const plainDoc = markdownToDoc(parseMarkdown(SAMPLE_MD));
-    await convert({ kind: 'markdown', markdown: SAMPLE_MD }, 'capture', {
+    const markdown = '# Harbor\n\nFreight grew by 45% last year across every quay in the region.\n';
+    await convert({ kind: 'markdown', markdown }, 'capture', {
       registry,
       transformStyle: 'magazine',
     });
 
-    expect(captured).toBeDefined();
-    // The transform promotes/reshapes blocks, so the exporter sees a different
-    // Doc than a plain markdownToDoc of the same source.
-    expect(captured!.doc.blocks.length).not.toBe(plainDoc.blocks.length);
-    // markdownDoc is re-derived from the transformed Doc.
-    expect(captured!.markdownDoc).toBeDefined();
+    const { doc, markdownDoc } = seen.input!;
+    // The statistic is a slide of its own, and the text says what the slides say.
+    expect(doc.blocks).toContainEqual(expect.objectContaining({ stat: '45%' }));
+    expect(markdownDoc).toEqual(docToMarkdown(readableDoc(doc)));
   });
 
   it('resolves transform ids only from the explicitly supplied registry', async () => {
-    let captured: import('../registry/index').NormalizedInput | undefined;
-    const formats = defaultRegistry();
-    formats.register({
-      id: 'capture-custom-transform',
-      label: 'Capture Custom Transform',
-      mimeType: 'application/x-capture',
-      extensions: ['.cap'],
-      async exportDoc(input) {
-        captured = input;
-        return {
-          bytes: new Uint8Array([1]),
-          mimeType: 'application/x-capture',
-          suggestedFilename: '',
-          warnings: [],
-        };
-      },
-    });
+    const { registry, seen } = captureRegistry();
     const custom = {
       ...resolveTransformStyle('minimal'),
       id: 'tenant-transform',
@@ -401,17 +400,15 @@ describe('transform threading', () => {
     };
     const transformRegistry = createTransformStyleRegistry([custom]);
 
-    await convert({ kind: 'markdown', markdown: SAMPLE_MD }, 'capture-custom-transform', {
-      registry: formats,
+    await convert({ kind: 'markdown', markdown: SAMPLE_MD }, 'capture', {
+      registry,
       transformStyle: 'tenant-transform',
       transformRegistry,
     });
 
-    expect(captured?.doc.themeId).toBe('cinematic');
+    expect(seen.input?.doc.themeId).toBe('cinematic');
   });
 });
-
-// ── doc-kind source ─────────────────────────────────────────────────
 
 describe('doc-kind source', () => {
   it('exports a Doc source', async () => {
@@ -423,7 +420,48 @@ describe('doc-kind source', () => {
   });
 });
 
-// ── suggested filename ──────────────────────────────────────────────
+describe('the title of an exported book or page', () => {
+  const text = async (
+    to: string,
+    title?: string,
+    formatOptions?: Partial<BuiltinFormatOptions>,
+    markdown = '---\ntitle: My Book\n---\n\n# One\n',
+  ) => {
+    const { bytes } = await convert({ kind: 'markdown', markdown, baseName: 'draft-3' }, to, {
+      ...(title ? { title } : {}),
+      formatOptions,
+      resolvePlayerScript: async () => '/* player */',
+    });
+    if (to === 'epub') return /<dc:title>(.*)<\/dc:title>/.exec(await zipText(bytes, /\.opf$/))![1];
+    const page = to === 'html' ? new TextDecoder().decode(bytes) : await zipText(bytes, /\.html$/);
+    return /<title>(.*)<\/title>/.exec(page)![1];
+  };
+
+  it.each(['epub', 'html', 'htmlzip'] as const)(
+    '%s: the caller’s, else the document’s, else the file name',
+    async (to) => {
+      expect(await text(to, 'Asked for')).toBe('Asked for');
+      expect(await text(to, undefined, { [to]: { title: 'By format' } })).toBe('By format');
+      expect(await text(to)).toBe('My Book');
+      expect(await text(to, undefined, undefined, '# One\n')).toBe('draft-3');
+    },
+  );
+});
+
+describe('onWarning of a format', () => {
+  it.each([
+    ['pdf', 'snow \u2603'],
+    ['xlsx', '# S {[dataTable sheet=S anchor=!!]}\n\n| A |\n| - |\n| 1 |\n'],
+  ] as const)('%s calls it for each warning it returns', async (to, markdown) => {
+    const seen: string[] = [];
+    const onWarning = (message: string) => seen.push(message);
+    const { warnings } = await convert({ kind: 'markdown', markdown }, to, {
+      formatOptions: { [to]: { unicodeFonts: false, onWarning } },
+    });
+    expect(seen).toHaveLength(1);
+    expect(warnings).toContain(seen[0]);
+  });
+});
 
 describe('suggestedFilename', () => {
   it('uses the primary extension per format', async () => {
@@ -461,9 +499,6 @@ describe('suggestedFilename', () => {
   });
 });
 
-// sanity: ConversionError is exported and usable
-// ── pptx theme/layout inference threading ───────────────────────────
-
 describe('pptx import inference threading (default ON)', () => {
   it('carries an inferred theme through convert() by default', async () => {
     const deck = await markdownDocToPptx(parseMarkdown('# Hi\n\nBody.\n'), {});
@@ -489,11 +524,7 @@ describe('pptx import inference threading (default ON)', () => {
       { kind: 'bytes', data: await buildThemedPptx(), filename: 'deck.pptx' },
       'docx',
     );
-    const zip = await JSZip.loadAsync(result.bytes);
-    let text = '';
-    for (const name of Object.keys(zip.files)) {
-      if (/\.(xml|rels)$/i.test(name)) text += await zip.files[name]!.async('string');
-    }
+    const text = await zipText(result.bytes, /\.(xml|rels)$/i);
     expect(text.toLowerCase()).toContain('1a1a2e');
   });
 });
@@ -543,11 +574,7 @@ describe('pptx export through convert()', () => {
 
   it('materializes template layers rather than plain title/body text', async () => {
     const result = await convert({ kind: 'markdown', markdown: DEEP_DECK }, 'pptx');
-    const zip = await JSZip.loadAsync(result.bytes);
-    let xml = '';
-    for (const name of Object.keys(zip.files)) {
-      if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) xml += await zip.files[name]!.async('string');
-    }
+    const xml = await zipText(result.bytes, /^ppt\/slides\/slide\d+\.xml$/);
     // `statHighlight` draws the stat as its own oversized text layer; the
     // semantic path only ever emitted a title placeholder plus body bullets.
     expect(xml).toContain('42%');
@@ -555,6 +582,135 @@ describe('pptx export through convert()', () => {
   });
 });
 
-it('exports ConversionError', () => {
-  expect(new ConversionError('conversion-failed', 'x')).toBeInstanceOf(Error);
+describe('container files in an export', () => {
+  const SCRIPT = { resolvePlayerScript: async () => '/* player */' };
+  const RED = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 1, 1]);
+  const BLUE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 2, 2, 2]);
+
+  async function containerWith(files: Record<string, Uint8Array>): Promise<MemoryContentContainer> {
+    const container = new MemoryContentContainer();
+    for (const [path, data] of Object.entries(files)) await container.writeFile(path, data);
+    return container;
+  }
+
+  /** The bytes of every picture in an exported ZIP package. */
+  async function pictures(bytes: Uint8Array): Promise<Uint8Array[]> {
+    const zip = await JSZip.loadAsync(bytes);
+    const names = Object.keys(zip.files).filter((name) => /\.png$/.test(name));
+    return Promise.all(names.map((name) => zip.file(name)!.async('uint8array')));
+  }
+
+  it.each(['docx', 'epub', 'pptx'])(
+    '%s finds a picture however its path is written',
+    async (to) => {
+      const container = await containerWith({ 'images/my a.png': RED });
+      for (const url of ['./images/my%20a.png', 'images/my%20a.png', './my%20a.png?v=2']) {
+        const markdown = `# T\n\nText.\n\n![dot](${url})\n`;
+        const result = await convert({ kind: 'markdown', markdown, container }, to);
+        // A deck can hold the picture twice: its cover shows it too.
+        expect((await pictures(result.bytes))[0], url).toEqual(RED);
+      }
+    },
+  );
+
+  it('pdf finds a picture however its path is written, and by reference', async () => {
+    const png = Uint8Array.from(
+      atob(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      ),
+      (character) => character.charCodeAt(0),
+    );
+    const container = await containerWith({ 'images/my a.png': png });
+    for (const markdown of ['![d](./images/my%20a.png)', '![d][p]\n\n[p]: images/my%20a.png']) {
+      const { bytes } = await convert({ kind: 'markdown', markdown, container }, 'pdf');
+      expect(new TextDecoder('latin1').decode(bytes), markdown).toContain('/Subtype /Image');
+    }
+  });
+
+  it.each(['emf', 'wmf', 'tiff', 'tif', 'ico'])(
+    'Word and PowerPoint keep a .%s picture, and other formats name what they leave out',
+    async (extension) => {
+      const path = `images/chart.${extension}`;
+      const container = await containerWith({ [path]: RED });
+      const source = {
+        kind: 'markdown',
+        markdown: `# T\n\n![Chart](${path})\n`,
+        container,
+      } as const;
+      for (const to of ['docx', 'pptx']) {
+        const { bytes, warnings } = await convert(source, to);
+        const zip = await JSZip.loadAsync(bytes);
+        const [name] = Object.keys(zip.files).filter((entry) => /\/media\/.+/.test(entry));
+        expect(name, to).toMatch(/\.(?:emf|wmf|tiff?|ico)$/);
+        expect(await zip.file(name!)!.async('uint8array')).toEqual(RED);
+        expect(warnings).toEqual([]);
+      }
+      for (const to of ['pdf', 'epub', 'html', 'htmlzip']) {
+        const { warnings } = await convert(source, to, SCRIPT);
+        const shown = extension === 'ico' && to !== 'pdf';
+        expect(warnings, to).toEqual(shown ? [] : [expect.stringContaining(path)]);
+      }
+    },
+  );
+
+  it('does not name a picture the PDF draws from bytes the caller gave for it', async () => {
+    const container = await containerWith({ 'logo.svg': RED });
+    const source = { kind: 'markdown', markdown: '![Logo](logo.svg)', container } as const;
+    const images = new Map([['logo.svg', { data: RED.slice(), contentType: 'image/png' }]]);
+    expect((await convert(source, 'pdf')).warnings).toEqual([expect.stringContaining('logo.svg')]);
+    expect((await convert(source, 'pdf', { formatOptions: { pdf: { images } } })).warnings).toEqual(
+      [],
+    );
+  });
+
+  it('prefers the file a path names over a nested file with the same name', async () => {
+    const container = await containerWith({ 'logo.png': RED, 'old/logo.png': BLUE });
+    const markdown = '# T\n\n![Logo](logo.png)\n';
+    const docx = await convert({ kind: 'markdown', markdown, container }, 'docx');
+    expect(await pictures(docx.bytes)).toEqual([RED]);
+    const zip = await JSZip.loadAsync(
+      (await convert({ kind: 'markdown', markdown, container }, 'htmlzip', SCRIPT)).bytes,
+    );
+    expect(await zip.file('logo.png')!.async('uint8array')).toEqual(RED);
+    expect(await zip.file('old/logo.png')!.async('uint8array')).toEqual(BLUE);
+  });
+
+  it('carries every media type the player plays into an HTML export', async () => {
+    const extensions = 'mp3 wav ogg oga opus m4a aac flac mp4 m4v webm ogv mov'.split(' ');
+    for (const extension of extensions) {
+      const path = `n/clip.${extension}`;
+      const container = await containerWith({ [path]: RED });
+      const markdown = `# T\n\n![v](${path})\n`;
+      const zip = await convert({ kind: 'markdown', markdown, container }, 'htmlzip', SCRIPT);
+      expect((await JSZip.loadAsync(zip.bytes)).file(path), extension).toBeTruthy();
+      const html = await convert({ kind: 'markdown', markdown, container }, 'html', SCRIPT);
+      const [url] = /data:[^"\\]*;base64,[A-Za-z0-9+/=]*/.exec(
+        new TextDecoder().decode(html.bytes),
+      )!;
+      expect(isResourceUrlAllowed(url), url).toBe(true);
+    }
+  });
+});
+
+describe('the images option of the html format', () => {
+  const data = new TextEncoder().encode('<h1>T</h1><p>Text <img src="a.png" alt="Alt"></p>');
+  const source = { kind: 'bytes', data, filename: 'a.html' } as const;
+  const text = async (images: NonNullable<BuiltinFormatOptions['html']['images']>, to = 'html') =>
+    new TextDecoder().decode(
+      (
+        await convert(source, to, {
+          resolvePlayerScript: async () => '/* player */',
+          formatOptions: { html: { images } },
+        })
+      ).bytes,
+    );
+
+  it('is an import policy when reading and image bytes when writing', async () => {
+    expect(await text('drop')).not.toContain('a.png');
+    expect(await text(() => ({ action: 'drop' }))).not.toContain('a.png');
+    expect(await text(new Map([['a.png', new Uint8Array([7]).buffer]]))).toContain(
+      'data:image/png;base64,Bw==',
+    );
+    expect(await text(new Map(), 'md')).toContain('![Alt](a.png)');
+  });
 });

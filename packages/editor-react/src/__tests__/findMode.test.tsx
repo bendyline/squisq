@@ -1,6 +1,4 @@
-/** @vitest-environment jsdom */
-
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('../RawEditor', () => ({
@@ -14,33 +12,7 @@ vi.mock('../PreviewPanel', () => ({
 }));
 
 import { EditorShell } from '../EditorShell';
-
-beforeEach(() => {
-  if (typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: (query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(() => false),
-      }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
-});
+import './resizeObserverStub';
 
 describe('<EditorShell> Find mode', () => {
   it('does not render a Find trigger or textbox by default', () => {
@@ -69,7 +41,7 @@ describe('<EditorShell> Find mode', () => {
     expect(screen.queryByTestId('left-slot')).toBeNull();
     expect(screen.queryByTestId('middle-slot')).toBeNull();
     expect(screen.getByTestId('right-slot')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Bold' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Bold/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Document settings' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close find' }));

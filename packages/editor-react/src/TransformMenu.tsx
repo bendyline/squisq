@@ -67,7 +67,9 @@ export function TransformMenu() {
     saveVersion,
   } = useEditorContext();
   const [open, setOpen] = useState(false);
-  const [width, setWidth] = useState(DEFAULT_WRAP_WIDTH);
+  const [widthField, setWidthField] = useState(String(DEFAULT_WRAP_WIDTH));
+  // An empty field wraps at the default width, which its preset then shows.
+  const width = Number(widthField) || DEFAULT_WRAP_WIDTH;
   const [status, setStatus] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -75,16 +77,16 @@ export function TransformMenu() {
 
   useEscapeDismissal(open, close, triggerRef);
 
-  // Click-outside to close, mirroring VersionHistoryPanel.
+  // Click-outside to close (see the toolbar overflow menu for the event).
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
+    const handler = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    document.addEventListener('pointerdown', handler, true);
+    return () => document.removeEventListener('pointerdown', handler, true);
   }, [open]);
 
   // Fresh status per open; the readout below recomputes live via memo.
@@ -240,7 +242,7 @@ export function TransformMenu() {
                           width === preset ? ' squisq-transform-menu-width--active' : ''
                         }`}
                         disabled={disabled}
-                        onClick={() => setWidth(preset)}
+                        onClick={() => setWidthField(String(preset))}
                       >
                         {preset}
                       </button>
@@ -251,12 +253,9 @@ export function TransformMenu() {
                       aria-label="Custom wrap width"
                       min={20}
                       max={500}
-                      value={width}
+                      value={widthField}
                       disabled={disabled}
-                      onChange={(e) => {
-                        const next = Number(e.target.value);
-                        if (!Number.isNaN(next)) setWidth(next);
-                      }}
+                      onChange={(e) => setWidthField(e.target.value)}
                     />
                   </div>
                 )}

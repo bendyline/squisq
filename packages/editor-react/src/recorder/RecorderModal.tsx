@@ -5,7 +5,7 @@ import { recordBuildAdvance, type BuildAdvance } from '@bendyline/squisq/schemas
  *
  * States: configure (pick mode + optional script) → previewing (acquired
  * stream, not yet recording) → recording → review (blob in hand) → saved
- * | error. The user can cancel from any state.
+ * | error. The user can cancel unless a request, a stop or a save is running.
  *
  * Selecting BOTH Camera and Screen records them as two files at once
  * (`'screen+camera'`): the microphone rides the camera file, system audio
@@ -163,15 +163,15 @@ export interface RecorderSlidesOptions {
 }
 
 export interface RecorderModalProps {
-  /** Combined recording byte threshold. Defaults to 90 MiB; final chunks are retained. */
+  /** Combined recording byte threshold. Defaults to 900 MiB; final chunks are retained. */
   maxRecordingBytes?: number;
   /** Required — recordings are written here. */
   mediaProvider: MediaProvider;
   /**
-   * Optional — when provided, narration-mode recordings drop a
-   * `.timing.json` sidecar at the matching container path so
-   * `resolveAudioMapping()` can auto-link them. Without it, only the
-   * raw recording is saved.
+   * Optional — where the `.timing.json` sidecar of a microphone take is
+   * written, so `resolveAudioMapping()` can auto-link the take. Without it
+   * the sidecar goes through `mediaProvider`, and is not linked when the
+   * provider stores it under another name.
    */
   container?: ContentContainer | null;
   /** Initial capture source. Defaults to `'mic'` (narration). */
@@ -228,7 +228,7 @@ export interface RecorderSaveResult {
   /** Path returned by `mediaProvider.addMedia()` — what the doc should reference.
    * For `'screen+camera'` this is the SCREEN file (see {@link RecorderSaveResult.camera}). */
   relativePath: string;
-  /** Filename the modal chose (e.g. `narration-20260516-091200.webm`). */
+  /** Filename the modal chose (e.g. `audio-20260516-091200.webm`). */
   filename: string;
   /** Capture source the user picked. */
   source: RecorderSource;
@@ -289,7 +289,7 @@ function recorderThemeStyle(colorScheme: RecorderColorScheme): CSSProperties {
   return {
     colorScheme,
     '--squisq-recorder-surface': 'var(--squisq-bg)',
-    '--squisq-recorder-surface-muted': 'var(--squisq-surface-sunken)',
+    '--squisq-recorder-surface-muted': 'var(--squisq-panel-bg)',
     '--squisq-recorder-input': 'var(--squisq-input-bg)',
     '--squisq-recorder-border': 'var(--squisq-border)',
     '--squisq-recorder-text': 'var(--squisq-text)',
@@ -297,6 +297,7 @@ function recorderThemeStyle(colorScheme: RecorderColorScheme): CSSProperties {
     '--squisq-recorder-accent': 'var(--squisq-accent)',
     '--squisq-recorder-accent-text': 'var(--squisq-text-on-accent)',
     '--squisq-recorder-danger': 'var(--squisq-danger)',
+    '--squisq-recorder-danger-text': 'var(--squisq-text-on-danger)',
     '--squisq-recorder-danger-border': 'var(--squisq-danger-border)',
     '--squisq-recorder-error-bg': 'var(--squisq-danger-soft)',
     '--squisq-recorder-error-border': 'var(--squisq-danger-border)',
@@ -381,6 +382,7 @@ const btnSecondary: CSSProperties = {
 const btnDanger: CSSProperties = {
   ...btnPrimary,
   background: 'var(--squisq-recorder-danger)',
+  color: 'var(--squisq-recorder-danger-text)',
   borderColor: 'var(--squisq-recorder-danger-border)',
 };
 
@@ -675,6 +677,7 @@ export function RecorderModal({
   // Reading-aid takes wait for the prompter's countdown before capturing.
   const [countingIn, setCountingIn] = useState(false);
   const [narrationPreview, setNarrationPreview] = useState<MediaStream | null>(null);
+  const [narrationPreviewError, setNarrationPreviewError] = useState<unknown>(null);
   const [deviceSettings, setDeviceSettings] = useState<RecorderDeviceSettings>(() => ({
     ...DEFAULT_RECORDER_DEVICE_SETTINGS,
     audio: { ...DEFAULT_RECORDER_DEVICE_SETTINGS.audio },
@@ -912,17 +915,18 @@ export function RecorderModal({
     }
   }, [narrationOn, narrationRecording, recorder]);
 
-  // While the prompter rolls, Escape means "pause", not "close". useModalDialog
-  // swallows Escape via stopPropagation during the DOCUMENT CAPTURE phase, so a
-  // bubble listener would never see it — this must be a capture listener on the
-  // same node (same-node listeners still run after stopPropagation; only
-  // stopImmediatePropagation — which the hook doesn't use — would block us).
+  // While the prompter rolls, Escape means "pause", not "close". The stage's
+  // own handler skips keys typed in a field, such as the prompter's sliders,
+  // so the dialog listens too. `preventDefault` tells the dialog's own handler,
+  // which runs after this pause has rendered, that the key is used up.
   useEffect(() => {
     if (!narrationOn) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       const c = stageRef.current.controller;
-      if (c.transport === 'rolling' || c.transport === 'countdown') c.pause();
+      if (c.transport !== 'rolling' && c.transport !== 'countdown') return;
+      event.preventDefault();
+      c.pause();
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
@@ -950,6 +954,7 @@ export function RecorderModal({
       narrationPreviewRef.current = null;
       setNarrationPreview(null);
     }
+    setNarrationPreviewError(null);
     if (!narrationPreviewWanted) return;
 
     let cancelled = false;
@@ -967,9 +972,8 @@ export function RecorderModal({
         }
         narrationPreviewRef.current = stream;
         setNarrationPreview(stream);
-      } catch {
-        // Denied / no camera: the recorder surfaces its own error at start();
-        // until then the mic meter fallback still renders.
+      } catch (err: unknown) {
+        if (!cancelled) setNarrationPreviewError(err);
       }
     })();
     return () => {
@@ -1071,17 +1075,18 @@ export function RecorderModal({
   // unmount; cancel() here covers in-place changes.
   const captureKey = `${source}:${cameraOn ? micOn : ''}:${includeSystemAudio}:${JSON.stringify(deviceSettings)}`;
   const previousKeyRef = useRef(captureKey);
-  // Retry-safe record of which dual files have already been written this save,
-  // so a second `addMedia` that fails doesn't re-upload (and orphan) the first.
-  const dualSaveProgressRef = useRef<{
-    screenPath?: string;
-    cameraPath?: string;
+  // What a save has already written, so trying a failed save again doesn't
+  // upload those files a second time and orphan the first copies. `main` is
+  // the recording, or the screen file of a screen and camera take.
+  const saveProgressRef = useRef<{
+    main?: { path: string; filename: string };
+    camera?: { path: string; filename: string };
     slideTiming?: SlideTimingSaveResult | null;
   }>({});
   useEffect(() => {
     if (previousKeyRef.current !== captureKey) {
       previousKeyRef.current = captureKey;
-      dualSaveProgressRef.current = {};
+      saveProgressRef.current = {};
       setAdvanceLog(EMPTY_ADVANCE_LOG);
       setSlideMarks(EMPTY_SLIDE_MARK_LOG);
       recorder.cancel();
@@ -1095,6 +1100,8 @@ export function RecorderModal({
   // take in flight (or unsaved in review) must be confirmed away first —
   // unmounting mid-take silently drops it.
   const handleClose = useCallback(() => {
+    // A save that is already writing would still link the take into the document.
+    if (stageRef.current.recorder.state === 'saving') return;
     if (!narrationRecording) {
       if (isSaving || recorder.state === 'stopping' || recorder.state === 'requesting') return;
       if (
@@ -1141,7 +1148,7 @@ export function RecorderModal({
 
   const handleStart = useCallback(async () => {
     setSaveError(null);
-    dualSaveProgressRef.current = {};
+    saveProgressRef.current = {};
     if (narrationOn) {
       // Capture from "go", not "3": the reading aid counts in first, and a
       // cancelled countdown (Stop, Escape, close) records nothing.
@@ -1260,23 +1267,23 @@ export function RecorderModal({
           trimmed ? `${trimmed}-camera` : undefined,
           seeds.camera,
         );
-        const progress = dualSaveProgressRef.current;
-        const screenPath =
-          progress.screenPath ??
-          (await mediaProvider.addMedia(
+        const progress = saveProgressRef.current;
+        progress.main ??= {
+          filename: screenFilename,
+          path: await mediaProvider.addMedia(
             `${recorder.directory}/${screenFilename}`,
             recorder.blob,
             recorder.mimeType,
-          ));
-        progress.screenPath = screenPath;
-        const cameraPath =
-          progress.cameraPath ??
-          (await mediaProvider.addMedia(
+          ),
+        };
+        progress.camera ??= {
+          filename: cameraFilename,
+          path: await mediaProvider.addMedia(
             `${recorder.directory}/${cameraFilename}`,
             cam.blob,
             cam.mimeType,
-          ));
-        progress.cameraPath = cameraPath;
+          ),
+        };
 
         const duration = recorder.durationMs / 1000;
         // The sidecar belongs to the SCREEN file: `buildDocumentNarrationTags`
@@ -1285,13 +1292,13 @@ export function RecorderModal({
         // clip has `startAt: 0` while the camera clip carries the skew (which
         // would then be added to every block's time).
         const slideTiming =
-          progress.slideTiming ?? (await writeSlideTimingSidecar(screenPath, duration));
+          progress.slideTiming ?? (await writeSlideTimingSidecar(progress.main.path, duration));
         progress.slideTiming = slideTiming;
 
         const offsetSec = recorder.cameraOffsetSec ?? 0;
         const result: RecorderSaveResult = {
-          relativePath: screenPath,
-          filename: screenFilename,
+          relativePath: progress.main.path,
+          filename: progress.main.filename,
           source,
           mediaKind: 'video',
           mimeType: recorder.mimeType,
@@ -1299,14 +1306,13 @@ export function RecorderModal({
           hasTimingSidecar: slideTiming !== null,
           ...(slideTiming ? { slideTiming } : {}),
           camera: {
-            relativePath: cameraPath,
-            filename: cameraFilename,
+            relativePath: progress.camera.path,
+            filename: progress.camera.filename,
             mimeType: cam.mimeType,
             duration: Math.max(0, duration - offsetSec),
             offsetSec,
           },
         };
-        dualSaveProgressRef.current = {};
         onSave?.(result);
         recorder.cancel();
         onClose();
@@ -1322,14 +1328,18 @@ export function RecorderModal({
     setSaveError(null);
     try {
       const mediaKind = recordedMediaKind(source, recorder.stream, recorder.mimeType);
-      const filename = buildFilename(mediaKind, recorder.extension, basename, filenameSeed);
+      const name = buildFilename(mediaKind, recorder.extension, basename, filenameSeed);
       const directory = mediaKind === 'audio' ? 'audio' : recorder.directory;
-      const relativeName = `${directory}/${filename}`;
-      const relativePath = await mediaProvider.addMedia(
-        relativeName,
-        recorder.blob,
-        recorder.mimeType,
-      );
+      const progress = saveProgressRef.current;
+      progress.main ??= {
+        filename: name,
+        path: await mediaProvider.addMedia(
+          `${directory}/${name}`,
+          recorder.blob,
+          recorder.mimeType,
+        ),
+      };
+      const { path: relativePath, filename } = progress.main;
 
       const duration = recorder.durationMs / 1000;
       // Precedence, not a choice: v3 and v1 share `<media>.timing.json`, and
@@ -1400,7 +1410,7 @@ export function RecorderModal({
   ]);
 
   const handleDiscard = useCallback(() => {
-    dualSaveProgressRef.current = {};
+    saveProgressRef.current = {};
     setAdvanceLog(EMPTY_ADVANCE_LOG);
     setSlideMarks(EMPTY_SLIDE_MARK_LOG);
     recorder.reset();
@@ -1515,7 +1525,6 @@ export function RecorderModal({
   // when the platform can't honor it. When Screen is on it rides the screen
   // capture; otherwise it's mixed into the mic/camera file via a separate
   // display capture (the browser still prompts for a screen/tab to share).
-  // Camera and Screen are no longer mutually exclusive — both on = dual capture.
   const systemAudioHasCompanion = micOn || cameraOn || screenOn;
   const simpleToggleProps = (key: ToggleKey) => {
     const active =
@@ -1582,6 +1591,11 @@ export function RecorderModal({
     devices: mediaDevices,
   };
   const narrationError = stage.recorder.error ?? stage.controller.mic.error;
+  const narrationErrorText = narrationError
+    ? describeCaptureError(narrationError, captureErrorContext)
+    : narrationPreviewError
+      ? describeCaptureError(narrationPreviewError, { ...captureErrorContext, microphone: false })
+      : null;
   const narrationToggleFor = (key: ToggleKey) => {
     switch (key) {
       case 'mic':
@@ -1740,9 +1754,6 @@ export function RecorderModal({
               )}
             </div>
 
-            {/* Promoted out of Advanced settings: which mic / which camera is
-            an everyday choice, but only on a machine that actually has more
-            than one of them. Same settings object, same option list. */}
             <RecorderDeviceQuickPicks
               devices={mediaDevices}
               microphoneEnabled={microphoneEnabled}
@@ -1804,30 +1815,26 @@ export function RecorderModal({
                 </p>
               </div>
             )}
-            {
-              <p style={summaryStyle}>
-                Recording size:{' '}
-                {formatRecordingBytes(
-                  narrationRecording ? stage.recorder.recordedBytes : recorder.recordedBytes,
-                )}
-                . Automatically stops at{' '}
-                {formatRecordingBytes(
-                  narrationRecording
-                    ? stage.recorder.maxRecordingBytes
-                    : recorder.maxRecordingBytes,
-                )}{' '}
-                total. Final encoding may add more data.
-              </p>
-            }
+            <p style={summaryStyle}>
+              Recording size:{' '}
+              {formatRecordingBytes(
+                narrationRecording ? stage.recorder.recordedBytes : recorder.recordedBytes,
+              )}
+              . Automatically stops at{' '}
+              {formatRecordingBytes(
+                narrationRecording ? stage.recorder.maxRecordingBytes : recorder.maxRecordingBytes,
+              )}{' '}
+              total. Final encoding may add more data.
+            </p>
             {!narrationRecording && recorder.limitReached && (
               <p role="status" style={recordingStatusStyle}>
                 Recording stopped at the size limit. Your complete recording is retained; download a
                 copy or save it to the document.
               </p>
             )}
-            {narrationOn && narrationError && (
+            {narrationOn && narrationErrorText && (
               <div role="alert" style={errorStyle} data-testid="recorder-narration-error">
-                {describeCaptureError(narrationError, captureErrorContext)}
+                {narrationErrorText}
               </div>
             )}
 
@@ -1859,9 +1866,11 @@ export function RecorderModal({
               stage.recorder.withCamera && (
                 <div style={previewBoxStyle}>
                   <span>
-                    {narrationPreviewWanted
-                      ? 'Camera starting…'
-                      : 'Click Start preview to turn on your camera.'}
+                    {narrationPreviewError
+                      ? 'No camera preview'
+                      : narrationPreviewWanted
+                        ? 'Camera starting…'
+                        : 'Click Start preview to turn on your camera.'}
                   </span>
                 </div>
               )}
@@ -1939,8 +1948,12 @@ export function RecorderModal({
               <div style={audioMeterStyle}>
                 {recorder.state === 'recording' ? (
                   <>● Recording {formatDurationMs(recorder.durationMs)}</>
-                ) : (
+                ) : recorder.state === 'ready' ? (
                   <>Microphone ready</>
+                ) : recorder.state === 'stopping' ? (
+                  <>Finishing the recording…</>
+                ) : (
+                  <>Waiting for access…</>
                 )}
               </div>
             )}
@@ -2096,14 +2109,14 @@ export function RecorderModal({
 
             {/* Action buttons. Layout depends on state. Narration mode keeps
             the classic Start preview → Record flow here as the source of
-            truth (recording start = prompter start); review save/retake/
-            discard live in the stage's review bar on the right. */}
+            truth (recording start = prompter start), and its save and
+            discard; the stage's review bar plays the take back. */}
             <div style={stacked ? { ...buttonRowStyle, ...stickyButtonRowStyle } : buttonRowStyle}>
               <button
                 type="button"
                 style={btnSecondary}
                 onClick={handleClose}
-                disabled={!narrationRecording && isBusy}
+                disabled={narrationRecording ? stage.recorder.state === 'saving' : isBusy}
               >
                 Close
               </button>
@@ -2276,6 +2289,7 @@ export function RecorderModal({
                     ? stage.recorder.state === 'recording'
                     : recorder.state === 'recording'
                 }
+                captureTimings={slidesCaptureTimings}
                 shownBlockIds={shownBlockIds}
               />
             </div>

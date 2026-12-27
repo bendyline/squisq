@@ -4,11 +4,14 @@ import { formatGeneral, numberFromText, wildcardToRegExp } from '../coerce.js';
 import { NUM_ERROR, VALUE_ERROR, isCalcError } from '../errors.js';
 import type { CalcFunctionDef } from '../evaluate.js';
 import { formatNumberWithPattern } from '../numfmt.js';
-import { argNumber, argScalar, argText, isMissing, visitAggregate } from './helpers.js';
+import { argLogical, argNumber, argScalar, argText, isMissing, visitAggregate } from './helpers.js';
 
-type Def = CalcFunctionDef;
+/** Characters 128 to 159 of Windows-1252, which CHAR and CODE count in. */
+const WINDOWS_1252 =
+  '\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f' +
+  '\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178';
 
-export const textFunctions: Record<string, Def> = {
+export const textFunctions: Record<string, CalcFunctionDef> = {
   CONCATENATE: {
     minArgs: 1,
     maxArgs: Number.POSITIVE_INFINITY,
@@ -55,7 +58,8 @@ export const textFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const delimiter = argText(args[0]!, ctx);
       if (isCalcError(delimiter)) return delimiter;
-      const ignoreEmpty = argScalar(args[1]!, ctx) !== false;
+      const ignoreEmpty = isMissing(args[1]) ? true : argLogical(args[1]!, ctx);
+      if (isCalcError(ignoreEmpty)) return ignoreEmpty;
       const pieces: string[] = [];
       let error: ReturnType<typeof argText> | null = null;
       visitAggregate(args.slice(2), ctx, ({ value }) => {
@@ -87,7 +91,7 @@ export const textFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const text = argText(args[0]!, ctx);
       if (isCalcError(text)) return text;
-      const count = isMissing(args[1]) ? 1 : argNumber(args[1]!, ctx);
+      const count = args[1] ? argNumber(args[1], ctx) : 1;
       if (isCalcError(count)) return count;
       if (count < 0) return VALUE_ERROR;
       return text.slice(0, Math.trunc(count));
@@ -99,7 +103,7 @@ export const textFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const text = argText(args[0]!, ctx);
       if (isCalcError(text)) return text;
-      const count = isMissing(args[1]) ? 1 : argNumber(args[1]!, ctx);
+      const count = args[1] ? argNumber(args[1], ctx) : 1;
       if (isCalcError(count)) return count;
       if (count < 0) return VALUE_ERROR;
       const n = Math.trunc(count);
@@ -150,10 +154,11 @@ export const textFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const text = argText(args[0]!, ctx);
       if (isCalcError(text)) return text;
-      return text.replace(
-        /([A-Za-z])([A-Za-z]*)/g,
-        (_, head: string, tail: string) => head.toUpperCase() + tail.toLowerCase(),
-      );
+      return text.replace(/(\p{L})([\p{L}\p{M}]*)/gu, (_, head: string, tail: string) => {
+        const upper = head.toUpperCase();
+        // "ß" has no single capital letter, and Excel leaves it.
+        return (upper.length === head.length ? upper : head) + tail.toLowerCase();
+      });
     },
   },
   TRIM: {
@@ -162,8 +167,9 @@ export const textFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const text = argText(args[0]!, ctx);
       if (isCalcError(text)) return text;
-      // Excel TRIM also collapses interior runs of spaces.
-      return text.replace(/ +/g, ' ').trim();
+      // Excel TRIM also collapses interior runs. It only knows the ordinary
+      // space: tabs, line breaks and non-breaking spaces stay.
+      return text.replace(/ +/g, ' ').replace(/^ | $/g, '');
     },
   },
   SUBSTITUTE: {
@@ -177,8 +183,8 @@ export const textFunctions: Record<string, Def> = {
       const newText = argText(args[2]!, ctx);
       if (isCalcError(newText)) return newText;
       if (oldText === '') return text;
-      if (isMissing(args[3])) return text.split(oldText).join(newText);
-      const instance = argNumber(args[3]!, ctx);
+      if (!args[3]) return text.split(oldText).join(newText);
+      const instance = argNumber(args[3], ctx);
       if (isCalcError(instance)) return instance;
       const nth = Math.trunc(instance);
       if (nth < 1) return VALUE_ERROR;
@@ -215,7 +221,7 @@ export const textFunctions: Record<string, Def> = {
       if (isCalcError(needle)) return needle;
       const haystack = argText(args[1]!, ctx);
       if (isCalcError(haystack)) return haystack;
-      const start = isMissing(args[2]) ? 1 : argNumber(args[2]!, ctx);
+      const start = args[2] ? argNumber(args[2], ctx) : 1;
       if (isCalcError(start)) return start;
       if (start < 1 || start > haystack.length + 1) return VALUE_ERROR;
       const index = haystack.indexOf(needle, Math.trunc(start) - 1);
@@ -230,14 +236,13 @@ export const textFunctions: Record<string, Def> = {
       if (isCalcError(needle)) return needle;
       const haystack = argText(args[1]!, ctx);
       if (isCalcError(haystack)) return haystack;
-      const start = isMissing(args[2]) ? 1 : argNumber(args[2]!, ctx);
+      const start = args[2] ? argNumber(args[2], ctx) : 1;
       if (isCalcError(start)) return start;
       if (start < 1 || start > haystack.length + 1) return VALUE_ERROR;
       const from = Math.trunc(start) - 1;
-      const re = wildcardToRegExp(`*${needle}*`);
       // Wildcard-aware scan: find the earliest index where the pattern
       // matches the remainder anchored at that index.
-      const anchored = new RegExp(re.source.replace(/^\^\.\*/, '^').replace(/\.\*\$$/, ''), 'i');
+      const anchored = new RegExp(wildcardToRegExp(needle).source.slice(0, -1), 'is');
       for (let i = from; i <= haystack.length; i++) {
         if (anchored.test(haystack.slice(i))) return i + 1;
       }
@@ -310,7 +315,7 @@ export const textFunctions: Record<string, Def> = {
       if (isCalcError(code)) return code;
       const n = Math.trunc(code);
       if (n < 1 || n > 255) return VALUE_ERROR;
-      return String.fromCharCode(n);
+      return n >= 128 && n <= 159 ? WINDOWS_1252[n - 128]! : String.fromCharCode(n);
     },
   },
   CODE: {
@@ -320,7 +325,10 @@ export const textFunctions: Record<string, Def> = {
       const text = argText(args[0]!, ctx);
       if (isCalcError(text)) return text;
       if (text.length === 0) return VALUE_ERROR;
-      return text.charCodeAt(0);
+      const special = WINDOWS_1252.indexOf(text[0]!);
+      if (special >= 0) return 128 + special;
+      const code = text.charCodeAt(0);
+      return code <= 255 ? code : 63; // "?", as for every character the code page has not
     },
   },
   TEXT: {
@@ -331,11 +339,10 @@ export const textFunctions: Record<string, Def> = {
       if (isCalcError(value)) return value;
       const pattern = argText(args[1]!, ctx);
       if (isCalcError(pattern)) return pattern;
-      if (typeof value === 'string') return value;
       if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-      if (value === null) return formatNumberWithPattern(0, pattern, ctx.date1904) ?? '';
-      const formatted = formatNumberWithPattern(value, pattern, ctx.date1904);
-      return formatted ?? NUM_ERROR;
+      const number = typeof value === 'string' ? numberFromText(value) : (value ?? 0);
+      if (number === null) return value;
+      return formatNumberWithPattern(number, pattern, ctx.date1904) ?? NUM_ERROR;
     },
   },
 };

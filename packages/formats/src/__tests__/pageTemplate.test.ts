@@ -302,6 +302,34 @@ describe('applyHtmlPageTemplate', () => {
     expect(page).toContain('href="../templates/post.html?q=1#c"');
   });
 
+  it('links to a page whose name is also the folder the generated page is in', () => {
+    const template =
+      '<a href="blog">a</a><a href="blog?x=1">b</a><a href="blog/">c</a><a href="about">d</a><slot/>';
+    const page = fill(template, {}, { templatePath: '_t.html', outputPath: 'blog/x.html' });
+    expect([...page.matchAll(/href="([^"]*)"/g)].map((match) => match[1])).toEqual([
+      '../blog',
+      '../blog?x=1',
+      './',
+      '../about',
+    ]);
+  });
+
+  it('rewrites URLs inside <noscript>, whose markup is not page structure', () => {
+    const template =
+      '<head><noscript><link rel="stylesheet" href="plain.css"></noscript><style>p{}</style></head>' +
+      '<noscript><img src="px.png"><slot name="title">Fallback</slot></noscript><slot/>';
+    const page = fill(
+      template,
+      { headHtml: '<!-- added -->' },
+      { templatePath: 'tpl/a.html', outputPath: 'out/b.html' },
+    );
+    expect(page).toContain('<noscript><link rel="stylesheet" href="../tpl/plain.css"></noscript>');
+    expect(page).toContain(
+      '<noscript><img src="../tpl/px.png"><slot name="title">Fallback</slot></noscript>',
+    );
+    expect(page.indexOf('<!-- added -->')).toBeGreaterThan(page.indexOf('</noscript>'));
+  });
+
   it('does not rewrite URLs when the template and page share a folder', () => {
     const page = fill(
       BLOG_TEMPLATE,

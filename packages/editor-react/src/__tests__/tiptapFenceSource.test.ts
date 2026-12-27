@@ -1,10 +1,10 @@
-import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
 import { CodeFenceSource } from '../tiptap/codeFenceSource';
+import { throughEditor } from './testEditors';
 
 /**
  * Code fences and linked images whose source the Write view used to rewrite
@@ -16,22 +16,15 @@ import { CodeFenceSource } from '../tiptap/codeFenceSource';
 const bridge = (md: string): string => tiptapToMarkdown(markdownToTiptap(md));
 
 /** Through a real editor with the production code-block configuration. */
-function throughEditor(md: string): string {
-  const editor = new Editor({
-    extensions: [
-      StarterKit.configure({
-        heading: false,
-        codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
-      }),
-      HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      CodeFenceSource,
-    ],
-    content: markdownToTiptap(md),
-  });
-  const html = editor.getHTML();
-  editor.destroy();
-  return tiptapToMarkdown(html);
-}
+const throughWrite = (md: string) =>
+  throughEditor(md, [
+    StarterKit.configure({
+      heading: false,
+      codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
+    }),
+    HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
+    CodeFenceSource,
+  ]);
 
 const FENCES: Record<string, string> = {
   tilde: '~~~bash\nnpm install --save my-package\n~~~\n',
@@ -50,14 +43,15 @@ describe('code fences keep the opener their author wrote', () => {
       expect(bridge(md)).toBe(md);
     });
     it(`round-trips the ${name} fence through a real editor`, () => {
-      expect(throughEditor(md)).toBe(md);
+      expect(throughWrite(md)).toBe(md);
     });
     it(`agrees with core's parser about the ${name} fence's code`, () => {
       const core = parseMarkdown(md).children[0] as { type: string; value?: string };
       expect(core.type).toBe('code');
       const html = markdownToTiptap(md);
-      expect(html.startsWith('<pre')).toBe(true);
-      expect(throughEditor(md)).toContain(core.value!);
+      const pre = new DOMParser().parseFromString(html, 'text/html').body.firstElementChild;
+      expect(pre?.tagName).toBe('PRE');
+      expect(pre?.textContent).toBe(core.value);
     });
   }
 
@@ -84,7 +78,7 @@ describe('code fences keep the opener their author wrote', () => {
 
   it('keeps code with blank lines and HTML-significant characters intact', () => {
     const md = '~~~html\n<div class="a">&amp;</div>\n\n<p>two</p>\n~~~\n';
-    expect(throughEditor(md)).toBe(md);
+    expect(throughWrite(md)).toBe(md);
   });
 });
 

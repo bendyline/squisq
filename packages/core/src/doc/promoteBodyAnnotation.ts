@@ -26,8 +26,6 @@ import type { PromotedBodyAnnotation } from '../schemas/Doc.js';
 import { matchTrailingTemplateAnnotation } from '../markdown/attrTokens.js';
 import { parseAnnotationInner, parseStandaloneAnnotation } from './standaloneAnnotation.js';
 
-export type { PromotedBodyAnnotation };
-
 /** A successful detection: the annotation + the body with the tag removed. */
 export interface PromotableDetection {
   data: PromotedBodyAnnotation;
@@ -53,10 +51,14 @@ function isBodyAnnotationNode(node: MarkdownBlockNode): boolean {
   const value = lastTextChildValue(node);
   if (value == null) return false;
   const match = matchTrailingTemplateAnnotation(value);
-  return !!match && match.index > 0 && !!parseAnnotationInner(match.inner).template;
+  return !!match && !!parseAnnotationInner(match.inner).template;
 }
 
-/** Body `contents` with the trailing token trimmed off the paragraph at `index`. */
+/**
+ * Body `contents` with the trailing token trimmed off the paragraph at `index`.
+ * The text node stays even when nothing is left of it (`**bold** {[quote]}`):
+ * `docToMarkdown` puts the tag back there.
+ */
 function stripTrailingToken(
   contents: MarkdownBlockNode[],
   index: number,
@@ -69,12 +71,8 @@ function stripTrailingToken(
   const last = children[children.length - 1];
   if (last.type !== 'text') return out; // caller guarantees a trailing text node
   const kept = last.value.slice(0, cut);
-  if (kept.length === 0 && children.length === 1) {
-    out.splice(index, 1); // nothing but the tag survived — drop the paragraph
-  } else {
-    children[children.length - 1] = { ...last, value: kept };
-    out[index] = { ...para, children };
-  }
+  children[children.length - 1] = { ...last, value: kept };
+  out[index] = { ...para, children };
   return out;
 }
 
@@ -111,7 +109,7 @@ export function detectPromotableBodyAnnotation(
     // Trailing-token form: the last paragraph ends with `… {[…]}`.
     const value = lastTextChildValue(last);
     const match = value != null ? matchTrailingTemplateAnnotation(value) : null;
-    if (value != null && match && match.index > 0) {
+    if (value != null && match) {
       const parsed = parseAnnotationInner(match.inner);
       if (parsed.template) {
         data = {

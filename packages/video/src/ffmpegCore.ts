@@ -19,7 +19,7 @@ import type { FfmpegWasmLoadConfig } from './types.js';
 
 /**
  * How a host wires up self-hosted core assets. Referenced by the error thrown
- * from {@link resolveFfmpegWasmLoad} and by the package README.
+ * from {@link resolveFfmpegWasmLoad}.
  */
 export const FFMPEG_WASM_SETUP_HINT =
   'Copy @ffmpeg/core (node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js and ffmpeg-core.wasm) ' +

@@ -13,21 +13,23 @@
  * import { markdownDocToDocx } from '@bendyline/squisq-formats/docx';
  *
  * const md = parseMarkdown('# Hello\n\nWorld **bold** text');
- * const blob = await markdownDocToDocx(md);
+ * const bytes = await markdownDocToDocx(md);
  * ```
  */
 
 import type { Doc, Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
-import { resolveFontFamily } from '@bendyline/squisq/schemas';
 import {
   HEADER_FOOTER_ALIGNS,
   docToMarkdown,
   formatHeaderFooterDate,
+  legacyHeaderFooterDirectives,
   readDocHeaderFooter,
   resolveThemeForDoc,
   splitHeaderFooterPlaceholders,
+  withoutHeaderFooterDirectives,
   type HeaderFooterContent,
   type HeaderFooterDateFormat,
+  type HeaderFooterKind,
   type HeaderFooterPlaceholder,
   type HeaderFooterRow,
 } from '@bendyline/squisq/doc';
@@ -46,7 +48,6 @@ import type {
   MarkdownTableCell,
   MarkdownHtmlBlock,
   MarkdownMathBlock,
-  MarkdownFootnoteDefinition,
   MarkdownLink,
   MarkdownImage,
   MarkdownFootnoteReference,
@@ -66,14 +67,18 @@ import {
 
 import { createPackage } from '../ooxml/writer.js';
 import { RelIdAllocator } from '../ooxml/relIds.js';
+import type { Relationship } from '../ooxml/types.js';
 import { xmlDeclaration, escapeXml } from '../ooxml/xmlUtils.js';
 import { alertPanelColor, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
+import { FootnoteIndex } from '../shared/footnotes.js';
+import { resolveReferences } from '../shared/references.js';
 import { authoredImageSize, fitWithin, readImageDimensions } from '../shared/images.js';
-import { stripHtmlTags } from '../shared/text.js';
+import { containerBlocks, stripHtmlTags } from '../shared/text.js';
 import { normalizeOoxmlHex } from '../shared/ooxmlColor.js';
 import { paperPalette } from '../shared/paperPalette.js';
 import { sanitizeOfficeHyperlink } from '../shared/officeHyperlinks.js';
+import { officeTypeface } from '../pptx/drawingXml.js';
 import { buildWordVideoRun, wordVideoSize } from './videoEmbed.js';
 import { buildWordSvgIslandRun } from './svgIsland.js';
 import {
@@ -94,7 +99,6 @@ import {
 } from '../shared/fontAwesome.js';
 import {
   inlineNodesToRuns,
-  inlineNodeToRuns,
   type InlineRunHandlers,
   type InlineRunFormat,
 } from '../shared/inlineRuns.js';
@@ -128,12 +132,12 @@ import {
   DEPTH_TO_STYLE_ID,
   HEADING_FONT_SIZES,
   DEFAULT_FONT,
-  DEFAULT_HEADING_FONT,
   DEFAULT_FONT_SIZE_HALF_POINTS,
   DEFAULT_CODE_FONT,
   DEFAULT_CODE_FONT_SIZE,
   HYPERLINK_COLOR,
   PARAGRAPH_SPACING_AFTER_TWIPS,
+  UNCITED_NOTES_BOOKMARK,
   pointsToTwips,
 } from './styles.js';
 
@@ -141,9 +145,6 @@ import {
 // Public API
 // ============================================
 
-/**
- * Options for DOCX export.
- */
 export interface DocxExportOptions {
   /** Cancel at bounded export checkpoints. */
   signal?: AbortSignal;
@@ -199,11 +200,7 @@ export interface DocxExportOptions {
 }
 
 /**
- * Convert a MarkdownDocument to a .docx Blob.
- *
- * @param doc - The parsed markdown document
- * @param options - Export options
- * @returns An ArrayBuffer containing the .docx file
+ * Convert a MarkdownDocument to the bytes of a .docx file.
  */
 export async function markdownDocToDocx(
   source: MarkdownDocument,
@@ -211,7 +208,7 @@ export async function markdownDocToDocx(
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
   // `{[…]}` block tags type content for the player; in Word they would print.
-  const doc = withoutBlockTags(source);
+  const doc = withoutBlockTags(resolveReferences(source));
   // Mirror the PPTX export: fall back to the doc's frontmatter themeId
   // when the caller didn't pass one explicitly. Lets the editor's
   // `squisq-theme: …` frontmatter flow straight through without each
@@ -221,7 +218,11 @@ export async function markdownDocToDocx(
       ? options
       : { ...options, themeId: readFrontmatterThemeId(doc.frontmatter) };
   const ctx = new ExportContext(resolvedOptions, doc);
-  const stories = partitionDocumentStories(doc.children);
+  const stories = {
+    body: withoutHeaderFooterDirectives(doc.children),
+    header: legacyStory(doc.children, 'header'),
+    footer: legacyStory(doc.children, 'footer'),
+  };
   // Only a document with a hosted video loads the poster/PNG encoder.
   if ([...stories.body, ...stories.header, ...stories.footer].some(isVideoBlock)) {
     ctx.videoPosters = await import('../shared/videoPoster.js');
@@ -233,7 +234,7 @@ export async function markdownDocToDocx(
     ctx.svgIslandPosters = await import('../shared/svgIslandPoster.js');
   }
   ctx.setRelationshipSource('document');
-  const bodyXml = convertBlocks(stories.body, ctx);
+  let bodyXml = convertBlocks(stories.body, ctx, true);
   // `squisq-header` / `squisq-footer` win; a document an earlier import
   // wrote `:::docx-header` / `:::docx-footer` blocks into keeps those.
   const headerFooter = readDocHeaderFooter(doc.frontmatter);
@@ -241,33 +242,24 @@ export async function markdownDocToDocx(
   ctx.setRelationshipSource('header');
   const headerXml = headerFooter.header
     ? convertHeaderFooter(headerFooter.header, 'Header', ctx, now)
-    : convertBlocks(stories.header, ctx);
+    : convertBlocks(stories.header, ctx, true);
   ctx.setRelationshipSource('footer');
   const footerXml = headerFooter.footer
     ? convertHeaderFooter(headerFooter.footer, 'Footer', ctx, now)
-    : convertBlocks(stories.footer, ctx);
+    : convertBlocks(stories.footer, ctx, true);
+  ctx.setRelationshipSource('footnotes');
+  const footnotesXml = ctx.notes.isEmpty ? '' : buildFootnotesXml(ctx);
+  bodyXml = finishNoteMarks(bodyXml, ctx);
   ctx.setRelationshipSource('document');
-  return buildDocxPackage(bodyXml, headerXml, footerXml, ctx, resolvedOptions);
+  return buildDocxPackage(bodyXml, headerXml, footerXml, footnotesXml, ctx, resolvedOptions);
 }
 
-interface DocumentStories {
-  body: MarkdownBlockNode[];
-  header: MarkdownBlockNode[];
-  footer: MarkdownBlockNode[];
-}
-
-function partitionDocumentStories(nodes: MarkdownBlockNode[]): DocumentStories {
-  const stories: DocumentStories = { body: [], header: [], footer: [] };
-  for (const node of nodes) {
-    if (node.type === 'containerDirective' && node.name === 'docx-header') {
-      stories.header.push(...node.children);
-    } else if (node.type === 'containerDirective' && node.name === 'docx-footer') {
-      stories.footer.push(...node.children);
-    } else {
-      stories.body.push(node);
-    }
-  }
-  return stories;
+/** The header or footer an earlier import wrote as directives: Word's default one, as core reads it. */
+function legacyStory(children: MarkdownBlockNode[], kind: HeaderFooterKind): MarkdownBlockNode[] {
+  const directives = legacyHeaderFooterDirectives(children, kind);
+  const chosen =
+    directives.find((node) => (node.attributes?.type ?? 'default') === 'default') ?? directives[0];
+  return chosen?.children ?? [];
 }
 
 /** Word's DATE field picture for each `{[date]}` form. */
@@ -278,7 +270,7 @@ const DATE_FIELD_PICTURES: Record<HeaderFooterDateFormat, string> = {
 };
 
 /** A header/footer placeholder as a Word field, its value as of `now` cached inside. */
-function makeFieldRun(placeholder: HeaderFooterPlaceholder, format: InlineFormat, now: Date) {
+function makeFieldRun(placeholder: HeaderFooterPlaceholder, format: InlineRunFormat, now: Date) {
   const instruction =
     placeholder.kind === 'page'
       ? 'PAGE'
@@ -303,7 +295,7 @@ function convertHeaderFooter(
   now: Date,
 ): string {
   ctx.usesHeaderFooterStyles = true;
-  const base: InlineFormat = {
+  const base: InlineRunFormat = {
     ...bodyFormat(ctx),
     ...(ctx.mutedColor ? { color: ctx.mutedColor } : {}),
   };
@@ -338,17 +330,16 @@ function convertHeaderFooter(
 }
 
 /**
- * Convert a squisq Doc to a .docx Blob.
+ * Convert a squisq Doc to the bytes of a .docx file.
  *
  * Convenience wrapper that converts Doc → MarkdownDocument → DOCX.
- *
- * @param doc - The squisq Doc
- * @param options - Export options
- * @returns An ArrayBuffer containing the .docx file
  */
 export async function docToDocx(doc: Doc, options: DocxExportOptions = {}): Promise<ArrayBuffer> {
   const markdownDoc = docToMarkdown(doc);
-  return markdownDocToDocx(markdownDoc, options);
+  return markdownDocToDocx(markdownDoc, {
+    ...options,
+    themeId: options.themeId ?? doc.themeId,
+  });
 }
 
 // ============================================
@@ -357,7 +348,7 @@ export async function docToDocx(doc: Doc, options: DocxExportOptions = {}): Prom
 
 /**
  * Tracks state during export: relationship IDs, numbering definitions,
- * footnote bodies, and embedded images.
+ * footnotes, and embedded images.
  */
 class ExportContext {
   /**
@@ -369,31 +360,24 @@ class ExportContext {
    */
   private readonly relIds = new RelIdAllocator();
   private nextNumId = 1;
-  private nextFootnoteId = 1; // 0 is separator, start user footnotes at 1
 
   /** Relationships for word/_rels/document.xml.rels */
-  readonly relationships: Array<{
-    id: string;
-    type: string;
-    target: string;
-    targetMode?: 'External';
-    source: DocxStoryPart;
-  }> = [];
+  readonly relationships: Array<Relationship & { source: DocxStoryPart }> = [];
 
   private relationshipSource: DocxStoryPart = 'document';
 
   /** Numbering definitions (abstract + num) */
   readonly numberingDefs: NumberingDef[] = [];
 
-  /** Footnote XML bodies (keyed by footnote id) */
-  readonly footnotes = new Map<number, string>();
+  /** The document's notes; a note's number is also its `w:id` (0 and below are separators). */
+  readonly notes: FootnoteIndex;
+  /** Notes whose mark is in the body: Word rejects a file that marks a note twice. */
+  readonly markedNotes = new Set<number>();
+  /** Notes cited anywhere else, whose mark the cross-references find by a bookmark. */
+  readonly crossReferencedNotes = new Set<number>();
 
-  /** Footnote identifier → numeric id mapping */
-  readonly footnoteIdMap = new Map<string, number>();
-
-  /** Embedded images: rId → { path, data, contentType } */
+  /** Embedded images */
   readonly images: Array<{
-    relId: string;
     path: string;
     data: ArrayBuffer | Uint8Array;
     contentType: string;
@@ -403,9 +387,6 @@ class ExportContext {
   hasLists = false;
   /** A header or footer was written from `squisq-header` / `squisq-footer`. */
   usesHeaderFooterStyles = false;
-
-  /** Whether we have any footnotes */
-  hasFootnotes = false;
 
   readonly font: string;
   readonly headingFont: string;
@@ -440,7 +421,8 @@ class ExportContext {
 
   private nextDocPrId = 1;
 
-  constructor(options: DocxExportOptions, doc?: MarkdownDocument) {
+  constructor(options: DocxExportOptions, doc: MarkdownDocument) {
+    this.notes = new FootnoteIndex(doc);
     let themeFont: string | undefined;
     let themeTitleFont: string | undefined;
     let themeHeadingColor: string | undefined;
@@ -453,15 +435,11 @@ class ExportContext {
 
     if (options.themeId) {
       const theme: Theme = resolveThemeForDoc(doc, options.themeId, options.themeRegistry);
-      // Theme fonts arrive as CSS stacks (e.g. `"Oswald", Impact,
-      // "Arial Black", sans-serif`). Word's `w:ascii` attribute is a
-      // single font name — passing the whole stack is treated as a
-      // bogus literal name and Word falls through to Calibri. Take the
-      // first concrete name from the stack so Word can resolve it (or
-      // gracefully fall back to its own default if the font isn't
-      // installed on the reader's machine).
-      themeFont = firstFontFromStack(resolveFontFamily(theme.typography?.bodyFont, ''));
-      themeTitleFont = firstFontFromStack(resolveFontFamily(theme.typography?.titleFont, ''));
+      themeFont = officeTypeface(theme.typography?.bodyFont, DEFAULT_FONT);
+      themeTitleFont = officeTypeface(
+        theme.typography?.titleFont,
+        options.defaultFont ?? themeFont,
+      );
       // Word is read on paper, and Word prints no page colour by default: a
       // dark theme turns over onto white paper with its own dark background
       // as the ink (`paperPalette`), so a printed copy is never cream text
@@ -483,7 +461,7 @@ class ExportContext {
     this.font = options.defaultFont ?? themeFont ?? DEFAULT_FONT;
     this.headingFont = themeTitleFont ?? this.font;
     this.fontSize = options.defaultFontSize
-      ? options.defaultFontSize * 2
+      ? Math.round(options.defaultFontSize * 2)
       : DEFAULT_FONT_SIZE_HALF_POINTS;
     this.headingColor = themeHeadingColor;
     this.bodyColor = themeBodyColor;
@@ -507,8 +485,14 @@ class ExportContext {
     return this.relIds.alloc(docxStoryPartPath(source));
   }
 
+  /** Switch the story part being converted. */
   setRelationshipSource(source: DocxStoryPart): void {
     this.relationshipSource = source;
+  }
+
+  /** Whether the document's own text is being converted, not a header, footer or note. */
+  get inBody(): boolean {
+    return this.relationshipSource === 'document';
   }
 
   /** Add a hyperlink relationship and return the rId */
@@ -538,7 +522,7 @@ class ExportContext {
     const docPrId = this.nextDocPrId++;
     const path = `word/media/${filename}`;
 
-    this.images.push({ relId, path, data, contentType });
+    this.images.push({ path, data, contentType });
     this.relationships.push({
       id: relId,
       type: REL_IMAGE,
@@ -549,86 +533,46 @@ class ExportContext {
     return { relId, docPrId };
   }
 
-  /** Allocate a numbering definition for a list */
-  allocNumbering(ordered: boolean): number {
+  /** Allocate a numbering definition for a list, whose items are at `level`. */
+  allocNumbering(ordered: boolean, start: number, level: number): number {
     const numId = this.nextNumId++;
-    this.numberingDefs.push({ numId, ordered });
+    this.numberingDefs.push({ numId, ordered, start, level });
     this.hasLists = true;
     return numId;
   }
-
-  /** Register or look up a footnote by its string identifier */
-  getFootnoteId(identifier: string): number {
-    let id = this.footnoteIdMap.get(identifier);
-    if (id === undefined) {
-      id = this.nextFootnoteId++;
-      this.footnoteIdMap.set(identifier, id);
-      this.hasFootnotes = true;
-    }
-    return id;
-  }
 }
 
-type DocxStoryPart = 'document' | 'header' | 'footer';
+type DocxStoryPart = 'document' | 'header' | 'footer' | 'footnotes';
 
 /** Zip path of the part that owns a story's relationships. */
 function docxStoryPartPath(source: DocxStoryPart): string {
   if (source === 'header') return 'word/header1.xml';
   if (source === 'footer') return 'word/footer1.xml';
+  if (source === 'footnotes') return 'word/footnotes.xml';
   return 'word/document.xml';
 }
 
 interface NumberingDef {
   numId: number;
   ordered: boolean;
-}
-
-/**
- * Pull the first concrete font name out of a CSS-style stack.
- *
- * `resolveFontFamily` returns CSS values like `"Oswald", Impact,
- * "Arial Black", sans-serif`. Word's `w:ascii` / `w:hAnsi` attributes
- * expect a single font name — feeding the whole stack causes Word to
- * fall back to its default font instead of any of the named faces.
- * We pick the first non-generic name (skipping `sans-serif`, `serif`,
- * `monospace`, etc.) and strip the surrounding quotes that CSS lets
- * you wrap multi-word family names in.
- */
-function firstFontFromStack(stack: string): string {
-  if (!stack) return '';
-  const generics = new Set([
-    'sans-serif',
-    'serif',
-    'monospace',
-    'system-ui',
-    'cursive',
-    'fantasy',
-    'ui-serif',
-    'ui-sans-serif',
-    'ui-monospace',
-    'ui-rounded',
-    'inherit',
-    'initial',
-  ]);
-  for (const raw of stack.split(',')) {
-    const name = raw.trim().replace(/^["']|["']$/g, '');
-    if (!name) continue;
-    if (generics.has(name.toLowerCase())) continue;
-    return name;
-  }
-  return '';
+  /** The first item's number, and the nesting level (0-based) it applies to. */
+  start: number;
+  level: number;
 }
 
 // ============================================
 // Block Conversion
 // ============================================
 
-function convertBlocks(nodes: MarkdownBlockNode[], ctx: ExportContext): string {
+/** Only a top-level paragraph (`topLevel`) that is a link to a hosted video becomes the video. */
+function convertBlocks(nodes: MarkdownBlockNode[], ctx: ExportContext, topLevel = false): string {
   const parts: string[] = [];
   for (let index = 0; index < nodes.length; index++) {
     if ((index & 255) === 0) ctx.signal?.throwIfAborted();
     const node = nodes[index]!;
-    const video = ctx.videoPosters ? findBlockVideoEmbed(node) : null;
+    // Word draws touching code paragraphs as one box.
+    if (node.type === 'code' && nodes[index - 1]?.type === 'code') parts.push(SPACER);
+    const video = topLevel ? findBlockVideoEmbed(node) : null;
     parts.push((video && convertVideoEmbed(video, ctx)) || convertBlock(node, ctx, 0));
   }
   return parts.join('');
@@ -707,13 +651,14 @@ function convertBlock(node: MarkdownBlockNode, ctx: ExportContext, listDepth: nu
     case 'math':
       return convertMathBlock(node);
     case 'footnoteDefinition':
-      return convertFootnoteDefinition(node, ctx);
+      // Written to the footnotes part, never where the author put it.
+      return '';
     case 'containerDirective':
       // Non-DOCX directives have no native Word wrapper. Preserve their
       // contents rather than silently dropping the entire subtree.
-      return convertBlocks(node.children, ctx);
+      return convertBlocks(containerBlocks(node), ctx);
     default:
-      // Definition lists, directives, link definitions — skip or emit as plain text
+      // Definition lists, directives, link definitions: nothing is written.
       return '';
   }
 }
@@ -726,7 +671,7 @@ function convertHeading(node: MarkdownHeading, ctx: ExportContext): string {
 
 function convertParagraph(node: MarkdownParagraph, ctx: ExportContext): string {
   // Force body color on every run rather than relying on `Normal` /
-  // `rPrDefault` style inheritance — see InlineFormat.color comment.
+  // `rPrDefault` style inheritance — see InlineRunFormat.color comment.
   // Headings render via `convertHeading` and skip this path so the
   // heading style's own color wins.
   const runs = convertInlines(node.children, ctx, bodyFormat(ctx));
@@ -736,7 +681,7 @@ function convertParagraph(node: MarkdownParagraph, ctx: ExportContext): string {
 /** Default inline format for body-text contexts (paragraphs, list items,
  *  blockquote bodies, table cells). Carries the theme body color so runs
  *  render in the right color regardless of style-resolution quirks. */
-function bodyFormat(ctx: ExportContext): InlineFormat {
+function bodyFormat(ctx: ExportContext): InlineRunFormat {
   return ctx.bodyColor ? { color: ctx.bodyColor } : {};
 }
 
@@ -747,16 +692,16 @@ function convertBlockquote(node: MarkdownBlockquote, ctx: ExportContext): string
     if (child.type === 'paragraph') {
       // Use the theme's muted color when set (Quote style already
       // declares it but explicit run-level color survives Word's
-      // style overrides — see InlineFormat.color comment).
-      const quoteFormat: InlineFormat = ctx.mutedColor
+      // style overrides — see InlineRunFormat.color comment).
+      const quoteFormat: InlineRunFormat = ctx.mutedColor
         ? { color: ctx.mutedColor }
         : bodyFormat(ctx);
       const runs = convertInlines(child.children, ctx, quoteFormat);
       parts.push(
         `<w:p>` +
           `<w:pPr><w:pStyle w:val="Quote"/>` +
-          `<w:ind w:left="${pointsToTwips(36)}"/>` +
           `<w:pBdr><w:left w:val="single" w:sz="12" w:space="4" w:color="CCCCCC"/></w:pBdr>` +
+          `<w:ind w:left="${pointsToTwips(36)}"/>` +
           `</w:pPr>` +
           runs +
           `</w:p>`,
@@ -814,8 +759,12 @@ const SPACER =
   `<w:p><w:pPr><w:spacing w:after="0" w:line="${PARAGRAPH_SPACING_AFTER_TWIPS}" ` +
   `w:lineRule="exact"/></w:pPr></w:p>`;
 
+/** The deepest level a Word numbering definition has; items below it keep their own indent. */
+const DEEPEST_LIST_LEVEL = 8;
+
 function convertList(node: MarkdownList, ctx: ExportContext, depth: number): string {
-  const numId = ctx.allocNumbering(node.ordered ?? false);
+  const level = Math.min(depth, DEEPEST_LIST_LEVEL);
+  const numId = ctx.allocNumbering(node.ordered ?? false, node.start ?? 1, level);
   const parts: string[] = [];
   for (const item of node.children) {
     parts.push(convertListItem(item, ctx, numId, depth));
@@ -833,14 +782,20 @@ function convertListItem(
   // A task item (`- [ ]` / `- [x]`) shows its box, not a bullet: numbering
   // off for its paragraph, the list's indent kept, a ballot box leading.
   const task = typeof item.checked === 'boolean';
+  const left = 720 * (depth + 1);
+  const hanging = `<w:ind w:left="${left}" w:hanging="360"/>`;
   let first = true;
   for (const child of item.children) {
     if (child.type === 'paragraph') {
       const runs = convertInlines(child.children, ctx, bodyFormat(ctx));
-      const numbering = task
-        ? `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>` +
-          `<w:ind w:left="${720 * (depth + 1)}" w:hanging="360"/>`
-        : `<w:numPr><w:ilvl w:val="${depth}"/><w:numId w:val="${numId}"/></w:numPr>`;
+      // Only an item's first paragraph has its number; the rest line up with it.
+      const numbering = !first
+        ? `<w:ind w:left="${left}"/>`
+        : task
+          ? `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>` + hanging
+          : `<w:numPr><w:ilvl w:val="${Math.min(depth, DEEPEST_LIST_LEVEL)}"/>` +
+            `<w:numId w:val="${numId}"/></w:numPr>` +
+            (depth > DEEPEST_LIST_LEVEL ? hanging : '');
       const box =
         task && first
           ? `<w:r><w:rPr><w:rFonts w:ascii="Segoe UI Symbol" w:hAnsi="Segoe UI Symbol" ` +
@@ -993,8 +948,7 @@ function convertTableCell(
   // stands apart on a light page and a dark one alike.
   const format = isHeader ? { ...bodyFormat(ctx), bold: true } : bodyFormat(ctx);
   const runs = convertInlines(cell.children, ctx, format);
-  const jcMap = { left: 'left', center: 'center', right: 'right' };
-  const jc = align ? `<w:jc w:val="${jcMap[align]}"/>` : '';
+  const jc = align ? `<w:jc w:val="${align}"/>` : '';
   // Cells opt out of the document's paragraph gap, which would pad every row.
   const pPr = `<w:pPr><w:spacing w:after="0"/>${jc}</w:pPr>`;
   const tcPr = isHeader
@@ -1048,46 +1002,66 @@ function convertMathBlock(node: MarkdownMathBlock): string {
   );
 }
 
-function convertFootnoteDefinition(node: MarkdownFootnoteDefinition, ctx: ExportContext): string {
-  const fnId = ctx.getFootnoteId(node.identifier);
+/** The number Word draws beside a note's text. */
+const NOTE_NUMBER =
+  `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:vertAlign w:val="superscript"/></w:rPr>` +
+  `<w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>`;
 
-  // Build the footnote body XML
-  const bodyParts: string[] = [];
-  for (const child of node.children) {
-    if (child.type === 'paragraph') {
-      const runs = convertInlines(child.children, ctx, bodyFormat(ctx));
-      bodyParts.push(`<w:p>${runs}</w:p>`);
-    }
+/** One `w:footnote`; a citation without a definition gets an empty one, as Word needs it. */
+function convertNote(number: number, blocks: MarkdownBlockNode[], ctx: ExportContext): string {
+  const content = blocks.map((child) => convertBlock(child, ctx, 0)).join('');
+  const bodyXml =
+    blocks[0]?.type === 'paragraph'
+      ? content.replace('<w:p>', () => `<w:p>${NOTE_NUMBER}`)
+      : `<w:p>${NOTE_NUMBER}</w:p>${content}`;
+  // Word needs a paragraph at the end of every note.
+  const end = bodyXml.endsWith('</w:p>') ? '' : '<w:p/>';
+  return `<w:footnote w:id="${number}">${bodyXml}${end}</w:footnote>`;
+}
+
+/** The mark Word numbers a note by. */
+function noteMark(number: number): string {
+  return (
+    `<w:r>` +
+    `<w:rPr><w:rStyle w:val="FootnoteReference"/><w:vertAlign w:val="superscript"/></w:rPr>` +
+    `<w:footnoteReference w:id="${number}"/>` +
+    `</w:r>`
+  );
+}
+
+/**
+ * The body with a last paragraph marking the notes nothing in it cites, which
+ * Word would otherwise drop, and with the bookmarks that cross-references need.
+ */
+function finishNoteMarks(bodyXml: string, ctx: ExportContext): string {
+  const unmarked = ctx.notes.ordered().filter((note) => !ctx.markedNotes.has(note.number));
+  let result = bodyXml;
+  if (unmarked.length > 0) {
+    const space = '<w:r><w:t xml:space="preserve"> </w:t></w:r>';
+    result +=
+      `<w:p><w:bookmarkStart w:id="0" w:name="${UNCITED_NOTES_BOOKMARK}"/>` +
+      unmarked.map((note) => noteMark(note.number)).join(space) +
+      `<w:bookmarkEnd w:id="0"/></w:p>`;
   }
+  for (const number of ctx.crossReferencedNotes) {
+    const mark = noteMark(number);
+    result = result.replace(
+      mark,
+      () =>
+        `<w:bookmarkStart w:id="${number}" w:name="${noteBookmark(number)}"/>${mark}` +
+        `<w:bookmarkEnd w:id="${number}"/>`,
+    );
+  }
+  return result;
+}
 
-  const footnoteXml =
-    `<w:footnote w:id="${fnId}">` +
-    (bodyParts.length > 0 ? bodyParts.join('') : `<w:p/>`) +
-    `</w:footnote>`;
-
-  ctx.footnotes.set(fnId, footnoteXml);
-
-  // Don't emit anything in the main body for the definition
-  return '';
+function noteBookmark(number: number): string {
+  return `_RefNote${number}`;
 }
 
 // ============================================
 // Inline Conversion
 // ============================================
-
-/**
- * Formatting state passed down through nested inline elements.
- *
- * An alias, not a copy: the shared walker in `shared/inlineRuns.ts` threads
- * this object down the tree, so a second local declaration would silently stop
- * tracking it as inline node types are added.
- *
- * On `color`: when set, every emitted run gets `<w:color>` directly in its
- * `<w:rPr>` — bypassing Word's style inheritance, which some Word
- * configurations silently override. Body paragraphs pass `ctx.bodyColor` here;
- * headings leave it unset so the heading style's own color wins.
- */
-type InlineFormat = InlineRunFormat;
 
 /**
  * DOCX leaf handlers for the shared run-based inline walker. The traversal
@@ -1107,16 +1081,12 @@ function docxRunHandlers(ctx: ExportContext): InlineRunHandlers {
 function convertInlines(
   nodes: MarkdownInlineNode[],
   ctx: ExportContext,
-  format: InlineFormat = {},
+  format: InlineRunFormat = {},
 ): string {
   return inlineNodesToRuns(nodes, docxRunHandlers(ctx), format);
 }
 
-function convertInline(node: MarkdownInlineNode, ctx: ExportContext, format: InlineFormat): string {
-  return inlineNodeToRuns(node, docxRunHandlers(ctx), format);
-}
-
-function makeRun(text: string, format: InlineFormat): string {
+function makeRun(text: string, format: InlineRunFormat, link = false): string {
   if (!text) return '';
 
   // `w:rPr` children must follow the ECMA-376 `EG_RPrBase` sequence:
@@ -1124,14 +1094,17 @@ function makeRun(text: string, format: InlineFormat): string {
   // tolerates other orders, but strict OOXML validators (and other consumers)
   // reject them.
   const rPrParts: string[] = [];
+  const color = link ? HYPERLINK_COLOR : format.color;
+  if (link) rPrParts.push('<w:rStyle w:val="Hyperlink"/>');
   if (format.code) {
     rPrParts.push(`<w:rFonts w:ascii="${DEFAULT_CODE_FONT}" w:hAnsi="${DEFAULT_CODE_FONT}"/>`);
   }
   if (format.bold) rPrParts.push('<w:b/>');
   if (format.italic) rPrParts.push('<w:i/>');
   if (format.strike) rPrParts.push('<w:strike/>');
-  if (format.color) rPrParts.push(`<w:color w:val="${format.color}"/>`);
+  if (color) rPrParts.push(`<w:color w:val="${color}"/>`);
   if (format.code) rPrParts.push(`<w:sz w:val="${DEFAULT_CODE_FONT_SIZE}"/>`);
+  if (link) rPrParts.push('<w:u w:val="single"/>');
   // `vertAlign` sits after `u` in EG_RPrBase, so it goes last.
   if (format.vertAlign) rPrParts.push(`<w:vertAlign w:val="${format.vertAlign}"/>`);
 
@@ -1141,7 +1114,11 @@ function makeRun(text: string, format: InlineFormat): string {
   return `<w:r>${rPr}<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
 }
 
-function makeIconRun(node: MarkdownInlineIcon, format: InlineFormat, ctx: ExportContext): string {
+function makeIconRun(
+  node: MarkdownInlineIcon,
+  format: InlineRunFormat,
+  ctx: ExportContext,
+): string {
   const glyph = fontAwesomeGlyph(node.family, node.name);
   if (!glyph) return makeRun(`{[${node.token}]}`, format);
 
@@ -1160,44 +1137,19 @@ function makeIconRun(node: MarkdownInlineIcon, format: InlineFormat, ctx: Export
   );
 }
 
-function convertLink(node: MarkdownLink, ctx: ExportContext, format: InlineFormat): string {
+function convertLink(node: MarkdownLink, ctx: ExportContext, format: InlineRunFormat): string {
   const rId = ctx.addHyperlink(node.url);
   if (!rId) return convertInlines(node.children, ctx, format);
-  const styledRuns = convertInlinesWithHyperlinkStyle(node.children, ctx, format);
+  const handlers: InlineRunHandlers = {
+    ...docxRunHandlers(ctx),
+    run: (text, runFormat) => makeRun(text, runFormat, true),
+  };
+  const styledRuns = inlineNodesToRuns(node.children, handlers, {
+    ...format,
+    color: HYPERLINK_COLOR,
+  });
 
   return `<w:hyperlink r:id="${rId}">${styledRuns}</w:hyperlink>`;
-}
-
-function convertInlinesWithHyperlinkStyle(
-  nodes: MarkdownInlineNode[],
-  ctx: ExportContext,
-  format: InlineFormat,
-): string {
-  const parts: string[] = [];
-  for (const node of nodes) {
-    if (node.type === 'text') {
-      parts.push(makeHyperlinkRun(node.value, format));
-    } else {
-      // For nested formatting inside links, add hyperlink style
-      parts.push(convertInline(node, ctx, format));
-    }
-  }
-  return parts.join('');
-}
-
-function makeHyperlinkRun(text: string, format: InlineFormat): string {
-  if (!text) return '';
-
-  // ECMA-376 `EG_RPrBase` sequence: rStyle → b → i → color → u.
-  const rPrParts: string[] = ['<w:rStyle w:val="Hyperlink"/>'];
-  if (format.bold) rPrParts.push('<w:b/>');
-  if (format.italic) rPrParts.push('<w:i/>');
-  rPrParts.push(`<w:color w:val="${HYPERLINK_COLOR}"/>`, '<w:u w:val="single"/>');
-
-  return (
-    `<w:r><w:rPr>${rPrParts.join('')}</w:rPr>` +
-    `<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`
-  );
 }
 
 function convertImage(node: MarkdownImage, ctx: ExportContext): string {
@@ -1222,7 +1174,7 @@ function convertImage(node: MarkdownImage, ctx: ExportContext): string {
   }
 
   const { data, contentType } = imageEntry;
-  const ext = contentType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+  const ext = contentType.split('/')[1]?.replace('jpeg', 'jpg').replace('x-icon', 'ico') || 'png';
   const filename = `image${ctx.images.length + 1}.${ext}`;
   const { relId, docPrId } = ctx.addImage(data, contentType, filename);
 
@@ -1297,12 +1249,16 @@ function convertImage(node: MarkdownImage, ctx: ExportContext): string {
 }
 
 function convertFootnoteRef(node: MarkdownFootnoteReference, ctx: ExportContext): string {
-  const fnId = ctx.getFootnoteId(node.identifier);
+  const number = ctx.notes.numberFor(node.identifier);
+  if (ctx.inBody && !ctx.markedNotes.has(number)) {
+    ctx.markedNotes.add(number);
+    return noteMark(number);
+  }
+  ctx.crossReferencedNotes.add(number);
   return (
-    `<w:r>` +
-    `<w:rPr><w:rStyle w:val="FootnoteReference"/><w:vertAlign w:val="superscript"/></w:rPr>` +
-    `<w:footnoteReference w:id="${fnId}"/>` +
-    `</w:r>`
+    `<w:fldSimple w:instr=" NOTEREF ${noteBookmark(number)} \\f \\h ">` +
+    `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:vertAlign w:val="superscript"/></w:rPr>` +
+    `<w:t>${number}</w:t></w:r></w:fldSimple>`
   );
 }
 
@@ -1314,6 +1270,7 @@ async function buildDocxPackage(
   bodyXml: string,
   headerXml: string,
   footerXml: string,
+  footnotesXml: string,
   ctx: ExportContext,
   options: DocxExportOptions,
 ): Promise<ArrayBuffer> {
@@ -1328,14 +1285,11 @@ async function buildDocxPackage(
   // These are allocated from the SAME per-part counter that already handed
   // out the hyperlink/image rels during conversion, so document.xml.rels has
   // exactly one id source and duplicate `Id`s are impossible by construction.
-  // (The previous scheme started fixed rels at a hardcoded rId100, which
-  // collided as soon as a document reached 99 hyperlinks/images — Word then
-  // refuses the file or "repairs" it by dropping content.)
   const stylesRelId = ctx.allocRelIdFor('document');
   const settingsRelId = ctx.allocRelIdFor('document');
   const fontTableRelId = ctx.allocRelIdFor('document');
   const numberingRelId = ctx.hasLists ? ctx.allocRelIdFor('document') : undefined;
-  const footnotesRelId = ctx.hasFootnotes ? ctx.allocRelIdFor('document') : undefined;
+  const footnotesRelId = footnotesXml ? ctx.allocRelIdFor('document') : undefined;
   const headerRelId = hasHeader ? ctx.allocRelIdFor('document') : undefined;
   const footerRelId = hasFooter ? ctx.allocRelIdFor('document') : undefined;
 
@@ -1351,18 +1305,15 @@ async function buildDocxPackage(
   }
 
   // --- word/styles.xml ---
-  const stylesXml = buildStylesXml(options, ctx);
+  const stylesXml = buildStylesXml(ctx);
   pkg.addPart('word/styles.xml', stylesXml, CONTENT_TYPE_DOCX_STYLES);
 
   // --- word/settings.xml ---
-  // `displayBackgroundShape` is what makes Word actually paint the
-  // `<w:background>` element from document.xml on screen + print.
-  // Without it the bg color is in the file but invisible.
   const settingsXml = buildSettingsXml(ctx.backgroundColor !== undefined);
   pkg.addPart('word/settings.xml', settingsXml, CONTENT_TYPE_DOCX_SETTINGS);
 
   // --- word/fontTable.xml ---
-  const fontTableXml = buildFontTableXml(options, embeddedIconFonts);
+  const fontTableXml = buildFontTableXml(ctx, embeddedIconFonts);
   pkg.addPart('word/fontTable.xml', fontTableXml, CONTENT_TYPE_DOCX_FONT_TABLE);
 
   for (let index = 0; index < embeddedIconFonts.length; index++) {
@@ -1387,8 +1338,7 @@ async function buildDocxPackage(
   }
 
   // --- word/footnotes.xml (only if footnotes present) ---
-  if (ctx.hasFootnotes) {
-    const footnotesXml = buildFootnotesXml(ctx);
+  if (footnotesXml) {
     pkg.addPart('word/footnotes.xml', footnotesXml, CONTENT_TYPE_DOCX_FOOTNOTES);
   }
 
@@ -1534,17 +1484,11 @@ function buildStoryXml(kind: 'header' | 'footer', bodyXml: string): string {
   );
 }
 
-function buildStylesXml(options: DocxExportOptions, ctx: ExportContext): string {
+function buildStylesXml(ctx: ExportContext): string {
   const font = ctx.font;
   const headingFont = ctx.headingFont;
-  // Body color from the theme's `text`. We set it on BOTH the
-  // `<w:rPrDefault>` (for any rogue run that doesn't inherit Normal) and
-  // on the `Normal` style itself. Setting it only on rPrDefault was
-  // experimentally insufficient — Word's resolved formatting in Print
-  // Layout view ignored the docDefault color for direct-typed body
-  // paragraphs even though headings (with explicit rPr) honored their
-  // own color. Setting it on Normal puts the color one level higher in
-  // the precedence chain (paragraph-style > docDefaults) so it sticks.
+  // Set on rPrDefault for runs that do not inherit Normal, and on Normal too:
+  // Word's Print Layout ignores the docDefault color for body paragraphs.
   const bodyColorXml = ctx.bodyColor ? `<w:color w:val="${ctx.bodyColor}"/>` : '';
   const quoteColor = ctx.mutedColor ?? '404040';
 
@@ -1556,8 +1500,8 @@ function buildStylesXml(options: DocxExportOptions, ctx: ExportContext): string 
     `<w:rPrDefault><w:rPr>` +
     `<w:rFonts w:ascii="${escapeXml(font)}" w:hAnsi="${escapeXml(font)}" w:eastAsia="${escapeXml(font)}" w:cs="${escapeXml(font)}"/>` +
     bodyColorXml +
-    `<w:sz w:val="${DEFAULT_FONT_SIZE_HALF_POINTS}"/>` +
-    `<w:szCs w:val="${DEFAULT_FONT_SIZE_HALF_POINTS}"/>` +
+    `<w:sz w:val="${ctx.fontSize}"/>` +
+    `<w:szCs w:val="${ctx.fontSize}"/>` +
     `</w:rPr></w:rPrDefault>` +
     // Word's own 8pt gap after each paragraph — Markdown blocks are separated
     // by blank lines, and without it Word stacks every paragraph flush. It
@@ -1565,9 +1509,7 @@ function buildStylesXml(options: DocxExportOptions, ctx: ExportContext): string 
     // and ListParagraph/Code's contextual spacing still win over it.
     `<w:pPrDefault><w:pPr><w:spacing w:after="${PARAGRAPH_SPACING_AFTER_TWIPS}"/></w:pPr></w:pPrDefault>` +
     `</w:docDefaults>` +
-    // Normal style — carries the body color explicitly so direct-typed
-    // body paragraphs render in the theme's text color in every Word
-    // view (not just Web Layout).
+    // Normal style
     `<w:style w:type="paragraph" w:default="1" w:styleId="Normal">` +
     `<w:name w:val="Normal"/>` +
     `<w:qFormat/>` +
@@ -1718,11 +1660,20 @@ function buildSettingsXml(displayBackground: boolean): string {
   );
 }
 
-function buildFontTableXml(
-  options: DocxExportOptions,
-  embeddedIconFonts: FontAwesomeFontFace[],
-): string {
-  const font = options.defaultFont ?? DEFAULT_FONT;
+function buildFontTableXml(ctx: ExportContext, embeddedIconFonts: FontAwesomeFontFace[]): string {
+  // Word picks a substitute for a missing font by these details, so only
+  // Calibri gets Calibri's; of another face nothing is known.
+  const textFontsXml = [...new Set([ctx.font, ctx.headingFont])]
+    .map(
+      (name) =>
+        `<w:font w:name="${escapeXml(name)}">` +
+        (name === DEFAULT_FONT ? `<w:panose1 w:val="020F0502020204030204"/>` : '') +
+        `<w:charset w:val="00"/>` +
+        `<w:family w:val="${name === DEFAULT_FONT ? 'swiss' : 'auto'}"/>` +
+        `<w:pitch w:val="variable"/>` +
+        `</w:font>`,
+    )
+    .join('');
   const embeddedXml = embeddedIconFonts
     .map(
       (face, index) =>
@@ -1737,18 +1688,7 @@ function buildFontTableXml(
   return (
     xmlDeclaration() +
     `<w:fonts xmlns:w="${NS_WML}" xmlns:r="${NS_R}">` +
-    `<w:font w:name="${escapeXml(font)}">` +
-    `<w:panose1 w:val="020F0502020204030204"/>` +
-    `<w:charset w:val="00"/>` +
-    `<w:family w:val="swiss"/>` +
-    `<w:pitch w:val="variable"/>` +
-    `</w:font>` +
-    `<w:font w:name="${DEFAULT_HEADING_FONT}">` +
-    `<w:panose1 w:val="020F0302020204030204"/>` +
-    `<w:charset w:val="00"/>` +
-    `<w:family w:val="swiss"/>` +
-    `<w:pitch w:val="variable"/>` +
-    `</w:font>` +
+    textFontsXml +
     `<w:font w:name="${DEFAULT_CODE_FONT}">` +
     `<w:charset w:val="00"/>` +
     `<w:family w:val="modern"/>` +
@@ -1765,13 +1705,14 @@ function buildNumberingXml(ctx: ExportContext): string {
 
   for (const def of ctx.numberingDefs) {
     const absId = def.numId;
+    const startOf = (lvl: number) => (lvl === def.level ? def.start : 1);
     const levels: string[] = [];
 
-    for (let lvl = 0; lvl < 9; lvl++) {
+    for (let lvl = 0; lvl <= DEEPEST_LIST_LEVEL; lvl++) {
       if (def.ordered) {
         levels.push(
           `<w:lvl w:ilvl="${lvl}">` +
-            `<w:start w:val="1"/>` +
+            `<w:start w:val="${startOf(lvl)}"/>` +
             `<w:numFmt w:val="decimal"/>` +
             `<w:lvlText w:val="%${lvl + 1}."/>` +
             `<w:lvlJc w:val="left"/>` +
@@ -1833,18 +1774,17 @@ function buildFootnotesXml(ctx: ExportContext): string {
   );
 
   // User footnotes
-  for (const [_id, xml] of ctx.footnotes) {
-    footnotes.push(xml);
+  for (const { number, definition } of ctx.notes.ordered()) {
+    footnotes.push(convertNote(number, definition?.children ?? [], ctx));
   }
 
   return (
     xmlDeclaration() +
-    `<w:footnotes xmlns:w="${NS_WML}" xmlns:r="${NS_R}">` +
+    `<w:footnotes` +
+    ` xmlns:w="${NS_WML}"` +
+    ` xmlns:r="${NS_R}"` +
+    ` xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">` +
     footnotes.join('') +
     `</w:footnotes>`
   );
 }
-
-// ============================================
-// Helpers
-// ============================================

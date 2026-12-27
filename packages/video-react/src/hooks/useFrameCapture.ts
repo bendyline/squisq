@@ -940,15 +940,14 @@ function copyCaptureSvgPresentation(svg: SVGSVGElement, canvas: HTMLCanvasElemen
   canvas.dataset.svgCaptureClone = 'true';
 }
 
-function captureImageMimeType(source: string, blob: Blob): string {
-  if (blob.type) return blob.type;
+function captureImageMimeType(source: string): string {
   const path = source.split(/[?#]/, 1)[0];
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   return MIME_MAP[ext] ?? 'application/octet-stream';
 }
 
 function blobToDataUrl(blob: Blob, source: string): Promise<string> {
-  const typedBlob = blob.type ? blob : blob.slice(0, blob.size, captureImageMimeType(source, blob));
+  const typedBlob = blob.type ? blob : blob.slice(0, blob.size, captureImageMimeType(source));
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.addEventListener(
@@ -1060,142 +1059,136 @@ export async function rasterizeCaptureSvgClones(
   clonedRoot: HTMLElement,
   transientCanvases: HTMLCanvasElement[] = [],
   imageDataUrls: CaptureImageDataUrlCache = new Map(),
-  rasterCache?: CaptureSvgRasterCache,
+  cache: CaptureSvgRasterCache = createCaptureSvgRasterCache(),
 ): Promise<HTMLCanvasElement[]> {
-  const cache = rasterCache ?? createCaptureSvgRasterCache();
-  const ownsRasterCache = rasterCache === undefined;
   const originalSvgs = Array.from(
     originalRoot.querySelectorAll<SVGSVGElement>(CAPTURE_SVG_SELECTOR),
   );
   const clonedSvgs = Array.from(clonedRoot.querySelectorAll<SVGSVGElement>(CAPTURE_SVG_SELECTOR));
   const activeCacheKeys = new Set<string>();
 
-  try {
-    for (const [index, svg] of clonedSvgs.entries()) {
-      const originalSvg = originalSvgs[index];
-      // html2canvas has copied computed SVG styles, including the requested
-      // frame's opacity/transforms. Its clone also carries animation classes:
-      // stop them overriding that snapshot or restarting during image decode.
-      for (const element of [svg, ...Array.from(svg.querySelectorAll<SVGElement>('*'))]) {
-        if (!element.style) continue;
-        element.style.setProperty('animation', 'none', 'important');
-        element.style.setProperty('transition', 'none', 'important');
-        // That copy also freezes the host page's inherited text fill (live, it
-        // follows each element's `color`). It overrides `color` when text
-        // paints, so HTML in a foreignObject would draw in the host's color.
-        if (element.namespaceURI === SVG_NAMESPACE) {
-          element.style.removeProperty('-webkit-text-fill-color');
-        }
-      }
-      // A video frame cannot be scrolled: never paint scroll bars into it.
-      const noScrollbars = svg.ownerDocument.createElementNS(SVG_NAMESPACE, 'style');
-      noScrollbars.textContent = '*{scrollbar-width:none!important}';
-      svg.prepend(noScrollbars);
-      const { width, height } = captureSvgRasterSize(svg, originalSvg);
-      const cacheKey = captureSvgRasterCacheKey(originalSvg ?? svg, index);
-      activeCacheKeys.add(cacheKey);
-      svg.setAttribute('xmlns', SVG_NAMESPACE);
-      svg.setAttribute('width', String(width));
-      svg.setAttribute('height', String(height));
-
-      let bitmap: ImageBitmap | null = null;
-      let replacement: HTMLCanvasElement | null = null;
-      let image: HTMLImageElement | null = null;
-      let rasterCanvas: HTMLCanvasElement | null = null;
-      try {
-        await embedCaptureSvgImages(svg, imageDataUrls);
-        // The replacement canvas keeps the slide's transition opacity. Do not
-        // also bake it into the raster: applying it twice darkens crossfades.
-        // Descendant layer opacity stays in the SVG, and a pure slide fade can
-        // reuse the same raster while its outer opacity advances.
-        const opacity = svg.style.getPropertyValue('opacity');
-        const opacityPriority = svg.style.getPropertyPriority('opacity');
-        svg.style.setProperty('opacity', '1', 'important');
-        const serializedSvg = new XMLSerializer().serializeToString(svg);
-        if (opacity) svg.style.setProperty('opacity', opacity, opacityPriority);
-        else svg.style.removeProperty('opacity');
-        let entry = cache.get(cacheKey);
-
-        if (
-          !entry ||
-          entry.serializedSvg !== serializedSvg ||
-          entry.width !== width ||
-          entry.height !== height
-        ) {
-          const containsForeignObject = svg.querySelector('foreignObject') !== null;
-          image = svg.ownerDocument.createElement('img');
-          image.decoding = 'sync';
-          image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serializedSvg)}`;
-          await waitForImageDecode(image);
-
-          // A closeable bitmap gives Chromium an explicit lifetime for its native
-          // decoded surface. Drawing the already-decoded image remains a bounded
-          // fallback for browsers that cannot create a bitmap from it.
-          //
-          // Chromium taints ImageBitmaps created from SVGs containing foreignObject,
-          // even though drawing the decoded HTMLImageElement directly remains
-          // origin-clean.
-          if (!containsForeignObject && typeof createImageBitmap === 'function') {
-            try {
-              bitmap = await createImageBitmap(image);
-            } catch {
-              bitmap = null;
-            }
-          }
-
-          rasterCanvas = entry?.canvas ?? originalRoot.ownerDocument.createElement('canvas');
-          if (rasterCanvas.width !== width || rasterCanvas.height !== height) {
-            rasterCanvas.width = width;
-            rasterCanvas.height = height;
-          }
-          const rasterContext = rasterCanvas.getContext('2d');
-          if (!rasterContext) {
-            throw new Error('Could not create the cached SVG raster canvas context');
-          }
-          rasterContext.clearRect(0, 0, width, height);
-          rasterContext.drawImage(bitmap ?? image, 0, 0, width, height);
-          entry = { serializedSvg, width, height, canvas: rasterCanvas };
-          cache.set(cacheKey, entry);
-        }
-
-        replacement = svg.ownerDocument.createElement('canvas');
-        replacement.width = width;
-        replacement.height = height;
-        copyCaptureSvgPresentation(svg, replacement);
-        const context = replacement.getContext('2d');
-        if (!context) {
-          throw new Error('Could not create the SVG capture canvas context');
-        }
-        context.drawImage(entry.canvas, 0, 0, width, height);
-        svg.replaceWith(replacement);
-        transientCanvases.push(replacement);
-      } catch (error) {
-        if (replacement && !replacement.isConnected) {
-          replacement.width = 0;
-          replacement.height = 0;
-        }
-        if (rasterCanvas && cache.get(cacheKey)?.canvas !== rasterCanvas) {
-          rasterCanvas.width = 0;
-          rasterCanvas.height = 0;
-        }
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new Error(`Could not rasterize a full-slide SVG for frame capture: ${detail}`);
-      } finally {
-        bitmap?.close();
-        image?.removeAttribute('src');
+  for (const [index, svg] of clonedSvgs.entries()) {
+    const originalSvg = originalSvgs[index];
+    // html2canvas has copied computed SVG styles, including the requested
+    // frame's opacity/transforms. Its clone also carries animation classes:
+    // stop them overriding that snapshot or restarting during image decode.
+    for (const element of [svg, ...Array.from(svg.querySelectorAll<SVGElement>('*'))]) {
+      if (!element.style) continue;
+      element.style.setProperty('animation', 'none', 'important');
+      element.style.setProperty('transition', 'none', 'important');
+      // That copy also freezes the host page's inherited text fill (live, it
+      // follows each element's `color`). It overrides `color` when text
+      // paints, so HTML in a foreignObject would draw in the host's color.
+      if (element.namespaceURI === SVG_NAMESPACE) {
+        element.style.removeProperty('-webkit-text-fill-color');
       }
     }
+    // A video frame cannot be scrolled: never paint scroll bars into it.
+    const noScrollbars = svg.ownerDocument.createElementNS(SVG_NAMESPACE, 'style');
+    noScrollbars.textContent = '*{scrollbar-width:none!important}';
+    svg.prepend(noScrollbars);
+    const { width, height } = captureSvgRasterSize(svg, originalSvg);
+    const cacheKey = captureSvgRasterCacheKey(originalSvg ?? svg, index);
+    activeCacheKeys.add(cacheKey);
+    svg.setAttribute('xmlns', SVG_NAMESPACE);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
 
-    for (const [cacheKey, entry] of cache) {
-      if (activeCacheKeys.has(cacheKey)) continue;
-      releaseCaptureSvgRasterEntry(entry);
-      cache.delete(cacheKey);
+    let bitmap: ImageBitmap | null = null;
+    let replacement: HTMLCanvasElement | null = null;
+    let image: HTMLImageElement | null = null;
+    let rasterCanvas: HTMLCanvasElement | null = null;
+    try {
+      await embedCaptureSvgImages(svg, imageDataUrls);
+      // The replacement canvas keeps the slide's transition opacity. Do not
+      // also bake it into the raster: applying it twice darkens crossfades.
+      // Descendant layer opacity stays in the SVG, and a pure slide fade can
+      // reuse the same raster while its outer opacity advances.
+      const opacity = svg.style.getPropertyValue('opacity');
+      const opacityPriority = svg.style.getPropertyPriority('opacity');
+      svg.style.setProperty('opacity', '1', 'important');
+      const serializedSvg = new XMLSerializer().serializeToString(svg);
+      if (opacity) svg.style.setProperty('opacity', opacity, opacityPriority);
+      else svg.style.removeProperty('opacity');
+      let entry = cache.get(cacheKey);
+
+      if (
+        !entry ||
+        entry.serializedSvg !== serializedSvg ||
+        entry.width !== width ||
+        entry.height !== height
+      ) {
+        const containsForeignObject = svg.querySelector('foreignObject') !== null;
+        image = svg.ownerDocument.createElement('img');
+        image.decoding = 'sync';
+        image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serializedSvg)}`;
+        await waitForImageDecode(image);
+
+        // A closeable bitmap gives Chromium an explicit lifetime for its native
+        // decoded surface. Drawing the already-decoded image remains a bounded
+        // fallback for browsers that cannot create a bitmap from it.
+        //
+        // Chromium taints ImageBitmaps created from SVGs containing foreignObject,
+        // even though drawing the decoded HTMLImageElement directly remains
+        // origin-clean.
+        if (!containsForeignObject && typeof createImageBitmap === 'function') {
+          try {
+            bitmap = await createImageBitmap(image);
+          } catch {
+            bitmap = null;
+          }
+        }
+
+        rasterCanvas = entry?.canvas ?? originalRoot.ownerDocument.createElement('canvas');
+        if (rasterCanvas.width !== width || rasterCanvas.height !== height) {
+          rasterCanvas.width = width;
+          rasterCanvas.height = height;
+        }
+        const rasterContext = rasterCanvas.getContext('2d');
+        if (!rasterContext) {
+          throw new Error('Could not create the cached SVG raster canvas context');
+        }
+        rasterContext.clearRect(0, 0, width, height);
+        rasterContext.drawImage(bitmap ?? image, 0, 0, width, height);
+        entry = { serializedSvg, width, height, canvas: rasterCanvas };
+        cache.set(cacheKey, entry);
+      }
+
+      replacement = svg.ownerDocument.createElement('canvas');
+      replacement.width = width;
+      replacement.height = height;
+      copyCaptureSvgPresentation(svg, replacement);
+      const context = replacement.getContext('2d');
+      if (!context) {
+        throw new Error('Could not create the SVG capture canvas context');
+      }
+      context.drawImage(entry.canvas, 0, 0, width, height);
+      svg.replaceWith(replacement);
+      transientCanvases.push(replacement);
+    } catch (error) {
+      if (replacement && !replacement.isConnected) {
+        replacement.width = 0;
+        replacement.height = 0;
+      }
+      if (rasterCanvas && cache.get(cacheKey)?.canvas !== rasterCanvas) {
+        rasterCanvas.width = 0;
+        rasterCanvas.height = 0;
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Could not rasterize a full-slide SVG for frame capture: ${detail}`);
+    } finally {
+      bitmap?.close();
+      image?.removeAttribute('src');
     }
-
-    return transientCanvases;
-  } finally {
-    if (ownsRasterCache) releaseCaptureSvgRasterCache(cache);
   }
+
+  for (const [cacheKey, entry] of cache) {
+    if (activeCacheKeys.has(cacheKey)) continue;
+    releaseCaptureSvgRasterEntry(entry);
+    cache.delete(cacheKey);
+  }
+
+  return transientCanvases;
 }
 
 /** Release backing stores retained by canvases in html2canvas's clone iframe. */
@@ -1215,36 +1208,11 @@ function scheduledVideoPresentation(video: HTMLVideoElement): string | undefined
   return video.closest<HTMLElement>(SCHEDULED_MEDIA_SELECTOR)?.dataset.presentation;
 }
 
-/**
- * Whether changing scheduled-video pixels can be drawn after the static player
- * raster without changing stacking order.
- */
-export function canCompositeScheduledPipVideos(captureRoot: HTMLElement): boolean {
-  const activeVisualVideos = Array.from(
-    captureRoot.querySelectorAll<HTMLVideoElement>(SCHEDULED_VIDEO_SELECTOR),
-  ).filter(scheduledVideoIsVisual);
-  return (
-    activeVisualVideos.length > 0 &&
-    activeVisualVideos.every((video) => scheduledVideoPresentation(video) === 'picture-in-picture')
-  );
-}
-
 export interface ScheduledVideoCompositePlan {
   /** Full-bleed background clips drawn beneath the cached base raster. */
   underlays: HTMLVideoElement[];
   /** PiP / full-frame clips drawn over the cached base raster. */
   overlays: HTMLVideoElement[];
-}
-
-export interface ScheduledVideoCompositeOptions {
-  /**
-   * Composite `full-frame` overlay clips after the base raster too. The
-   * caller must then keep captions out of the base and draw them above the
-   * overlays: full-frame clips sit above blocks but BELOW captions (z 10 vs
-   * z 50). captureCanvasFrame does exactly that with its cached caption
-   * layer; a caller that bakes captions into the base must leave this off.
-   */
-  includeFullFrameOverlays?: boolean;
 }
 
 /**
@@ -1262,16 +1230,14 @@ export interface ScheduledVideoCompositeOptions {
  * `background` clips sit at the bottom of the player stack (z 0 — below blocks
  * and captions), so they draw first with the base over them, provided the base
  * was rasterized with a transparent backdrop (see
- * {@link clearScheduledUnderlayBackdrops}). PiP clips sit above everything the
- * base contains and draw last — the original fast path. `full-frame` overlay
- * clips join the overlay list when the caller opts in (see
- * {@link ScheduledVideoCompositeOptions.includeFullFrameOverlays}); both
- * groups render at z 10, so document order — which querySelectorAll already
- * yields — decides their stacking exactly like the live player.
+ * {@link clearScheduledUnderlayBackdrops}). PiP and full-frame clips draw over
+ * the base. Both render at z 10, so document order — which querySelectorAll
+ * already yields — decides their stacking exactly like the live player.
+ * Captions sit above them (z 50), so the caller must keep captions out of the
+ * base and draw them last.
  */
 export function planScheduledVideoComposite(
   captureRoot: HTMLElement,
-  options: ScheduledVideoCompositeOptions = {},
 ): ScheduledVideoCompositePlan | null {
   const activeVideos = Array.from(
     captureRoot.querySelectorAll<HTMLVideoElement>(SCHEDULED_VIDEO_SELECTOR),
@@ -1282,8 +1248,7 @@ export function planScheduledVideoComposite(
   for (const video of activeVideos) {
     const presentation = scheduledVideoPresentation(video);
     if (presentation === 'background') underlays.push(video);
-    else if (presentation === 'picture-in-picture') overlays.push(video);
-    else if (presentation === 'full-frame' && options.includeFullFrameOverlays) {
+    else if (presentation === 'picture-in-picture' || presentation === 'full-frame') {
       overlays.push(video);
     } else return null;
   }
@@ -1304,9 +1269,8 @@ export function planScheduledVideoComposite(
  */
 export function resolveScheduledVideoCompositePlan(
   captureRoot: HTMLElement,
-  options: ScheduledVideoCompositeOptions = {},
 ): ScheduledVideoCompositePlan | null {
-  const plan = planScheduledVideoComposite(captureRoot, options);
+  const plan = planScheduledVideoComposite(captureRoot);
   if (!plan) return null;
   if (captureRoot.querySelector(COVER_BLOCK_SELECTOR)) {
     return { underlays: [], overlays: [] };
@@ -1446,25 +1410,6 @@ function addRoundedRect(
   } else {
     context.rect(x, y, width, height);
   }
-}
-
-/**
- * Draw active scheduled PiP frames over an already-rasterized player.
- *
- * The destination is reused for the export session, so both the background
- * and live overlay keep bounded native canvas storage.
- */
-export function compositeScheduledPipVideos(
-  captureRoot: HTMLElement,
-  destination: HTMLCanvasElement,
-): number {
-  const videos = Array.from(
-    captureRoot.querySelectorAll<HTMLVideoElement>(SCHEDULED_VIDEO_SELECTOR),
-  ).filter(
-    (video) =>
-      scheduledVideoIsVisual(video) && scheduledVideoPresentation(video) === 'picture-in-picture',
-  );
-  return drawScheduledVideosOnto(destination, captureRoot, videos);
 }
 
 /**
@@ -1664,7 +1609,6 @@ export function useFrameCapture(): FrameCaptureHandle {
   const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const captureBaseCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastVisualStateKeyRef = useRef<string | null>(null);
-  const hasCapturedFrameRef = useRef(false);
   const decodedImagesRef = useRef(new WeakSet<HTMLImageElement>());
   const captureImageDataUrlsRef = useRef<CaptureImageDataUrlCache>(new Map());
   const captureSvgRasterCacheRef = useRef<CaptureSvgRasterCache>(createCaptureSvgRasterCache());
@@ -1680,7 +1624,53 @@ export function useFrameCapture(): FrameCaptureHandle {
    */
   const captionLayerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const captionLayerKeyRef = useRef<string | null>(null);
-  const captionLayerHasContentRef = useRef(false);
+  /** Rejects an init that still waits for its player. */
+  const cancelInitRef = useRef<(() => void) | null>(null);
+
+  /**
+   * Take the current player off the page, and unmount it in a later task:
+   * callers run in React handlers and effect cleanups, where React refuses to
+   * unmount a root. Its media and decoders go after it, since it still uses them.
+   */
+  const release = useCallback((): Promise<void> => {
+    cancelInitRef.current?.();
+    cancelInitRef.current = null;
+    const root = rootRef.current;
+    const container = containerRef.current;
+    const videoFrames = videoFramesRef.current;
+    const ownedMediaProvider = ownsMediaProviderRef.current ? mediaProviderRef.current : null;
+    for (const canvasRef of [captureCanvasRef, captureBaseCanvasRef, captionLayerCanvasRef]) {
+      if (canvasRef.current) {
+        canvasRef.current.width = 0;
+        canvasRef.current.height = 0;
+        canvasRef.current = null;
+      }
+    }
+    rootRef.current = null;
+    containerRef.current = null;
+    renderAPIRef.current = null;
+    mediaProviderRef.current = null;
+    mediaResolutionTrackerRef.current = null;
+    ownsMediaProviderRef.current = false;
+    videoFramesRef.current = null;
+    captionLayerKeyRef.current = null;
+    lastVisualStateKeyRef.current = null;
+    decodedImagesRef.current = new WeakSet<HTMLImageElement>();
+    captureImageDataUrlsRef.current.clear();
+    releaseCaptureSvgRasterCache(captureSvgRasterCacheRef.current);
+    captureSvgRasterCacheRef.current = createCaptureSvgRasterCache();
+    primedCaptureVideosRef.current = new WeakSet<HTMLVideoElement>();
+    container?.remove();
+    if (!root && !videoFrames && !ownedMediaProvider) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      setTimeout(() => {
+        root?.unmount();
+        videoFrames?.dispose();
+        ownedMediaProvider?.dispose();
+        resolve();
+      }, 0);
+    });
+  }, []);
 
   const init = useCallback(
     async (
@@ -1693,67 +1683,8 @@ export function useFrameCapture(): FrameCaptureHandle {
         if (generationRef.current !== generation)
           throw new Error('Frame capture initialization cancelled');
       };
-      // Clean up any existing container.
-      // Defer unmount to avoid "synchronously unmount a root while React
-      // was already rendering" when init() is called from a React handler.
-      if (
-        rootRef.current ||
-        containerRef.current ||
-        mediaProviderRef.current ||
-        captureCanvasRef.current ||
-        captureBaseCanvasRef.current ||
-        videoFramesRef.current
-      ) {
-        const oldVideoFrames = videoFramesRef.current;
-        videoFramesRef.current = null;
-        const oldRoot = rootRef.current;
-        const oldContainer = containerRef.current;
-        const oldMediaProvider = mediaProviderRef.current;
-        const oldOwnsMediaProvider = ownsMediaProviderRef.current;
-        const oldCaptureCanvas = captureCanvasRef.current;
-        const oldCaptureBaseCanvas = captureBaseCanvasRef.current;
-        const oldCaptionLayerCanvas = captionLayerCanvasRef.current;
-        rootRef.current = null;
-        containerRef.current = null;
-        renderAPIRef.current = null;
-        mediaProviderRef.current = null;
-        mediaResolutionTrackerRef.current = null;
-        ownsMediaProviderRef.current = false;
-        captureCanvasRef.current = null;
-        captureBaseCanvasRef.current = null;
-        captionLayerCanvasRef.current = null;
-        captionLayerKeyRef.current = null;
-        captionLayerHasContentRef.current = false;
-        lastVisualStateKeyRef.current = null;
-        hasCapturedFrameRef.current = false;
-        decodedImagesRef.current = new WeakSet<HTMLImageElement>();
-        captureImageDataUrlsRef.current.clear();
-        releaseCaptureSvgRasterCache(captureSvgRasterCacheRef.current);
-        captureSvgRasterCacheRef.current = createCaptureSvgRasterCache();
-        primedCaptureVideosRef.current = new WeakSet<HTMLVideoElement>();
-        await new Promise<void>((resolve) => {
-          setTimeout(() => {
-            if (oldRoot) oldRoot.unmount();
-            if (oldContainer) oldContainer.remove();
-            oldVideoFrames?.dispose();
-            if (oldOwnsMediaProvider) oldMediaProvider?.dispose();
-            if (oldCaptureCanvas) {
-              oldCaptureCanvas.width = 0;
-              oldCaptureCanvas.height = 0;
-            }
-            if (oldCaptureBaseCanvas) {
-              oldCaptureBaseCanvas.width = 0;
-              oldCaptureBaseCanvas.height = 0;
-            }
-            if (oldCaptionLayerCanvas) {
-              oldCaptionLayerCanvas.width = 0;
-              oldCaptionLayerCanvas.height = 0;
-            }
-            resolve();
-          }, 0);
-        });
-        assertActive();
-      }
+      await release();
+      assertActive();
 
       const width = renderOptions.width ?? 1920;
       const height = renderOptions.height ?? 1080;
@@ -1768,26 +1699,12 @@ export function useFrameCapture(): FrameCaptureHandle {
       const captureCanvas = document.createElement('canvas');
       captureCanvas.width = width;
       captureCanvas.height = height;
-      captureCanvas.style.width = `${width}px`;
-      captureCanvas.style.height = `${height}px`;
       captureCanvasRef.current = captureCanvas;
       const captureBaseCanvas = document.createElement('canvas');
       captureBaseCanvas.width = width;
       captureBaseCanvas.height = height;
-      captureBaseCanvas.style.width = `${width}px`;
-      captureBaseCanvas.style.height = `${height}px`;
       captureBaseCanvasRef.current = captureBaseCanvas;
-      captionLayerKeyRef.current = null;
-      captionLayerHasContentRef.current = false;
-      lastVisualStateKeyRef.current = null;
-      hasCapturedFrameRef.current = false;
-      decodedImagesRef.current = new WeakSet<HTMLImageElement>();
-      captureImageDataUrlsRef.current.clear();
-      releaseCaptureSvgRasterCache(captureSvgRasterCacheRef.current);
-      captureSvgRasterCacheRef.current = createCaptureSvgRasterCache();
-      primedCaptureVideosRef.current = new WeakSet<HTMLVideoElement>();
 
-      // Create a hidden container
       const container = document.createElement('div');
       container.style.cssText =
         `position:fixed;left:0;top:0;width:${width}px;height:${height}px;` +
@@ -1795,7 +1712,6 @@ export function useFrameCapture(): FrameCaptureHandle {
       document.body.appendChild(container);
       containerRef.current = container;
 
-      // Create render root
       const renderRoot = document.createElement('div');
       renderRoot.id = 'squisq-capture-root';
       renderRoot.style.cssText = `width:${width}px;height:${height}px;`;
@@ -1813,13 +1729,11 @@ export function useFrameCapture(): FrameCaptureHandle {
       mediaResolutionTrackerRef.current = mediaResolutionTracker;
       ownsMediaProviderRef.current = !!renderOptions.images;
 
-      // Mount DocPlayer in renderMode via React
       const root = createRoot(renderRoot);
       rootRef.current = root;
       const videoFrames = new CaptureVideoFrameRegistry();
       videoFramesRef.current = videoFrames;
 
-      // Derive caption props from captionMode
       const captionsEnabled = captionMode !== undefined && captionMode !== 'off';
       const captionStyle: CaptionStyle = captionMode === 'social' ? 'social' : 'standard';
       let resolveRenderAPI!: (api: SquisqRenderAPI) => void;
@@ -1864,9 +1778,8 @@ export function useFrameCapture(): FrameCaptureHandle {
         },
       });
 
-      // Defer rendering to the next microtask to avoid "synchronously unmount
-      // a root while React was already rendering" when init() is called during
-      // a React render cycle (e.g., from startExport in VideoExportModal).
+      // Defer rendering to the next task: init() may be called while React is
+      // still working (e.g., from startExport in VideoExportModal).
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       assertActive();
 
@@ -1886,6 +1799,10 @@ export function useFrameCapture(): FrameCaptureHandle {
       // two phases time out separately so a stalled asset is never reported
       // as a player that failed to initialize.
       return new Promise<number>((resolve, reject) => {
+        cancelInitRef.current = () => {
+          clearTimeout(apiTimeout);
+          reject(new Error('Frame capture initialization cancelled'));
+        };
         const apiTimeout = setTimeout(() => {
           const api = renderAPIRef.current;
           const hasSeek = typeof api?.seekTo === 'function';
@@ -1938,13 +1855,13 @@ export function useFrameCapture(): FrameCaptureHandle {
         });
       });
     },
-    [],
+    [release],
   );
 
   const setCoverVisible = useCallback(async (visible: boolean): Promise<void> => {
     const generation = generationRef.current;
     const api = renderAPIRef.current;
-    if (!api) throw new Error('Frame capture not initialized â€” call init() first');
+    if (!api) throw new Error('Frame capture not initialized — call init() first');
     if (visible) await api.showCover();
     else await api.hideCover();
     if (generationRef.current !== generation) return;
@@ -1990,9 +1907,8 @@ export function useFrameCapture(): FrameCaptureHandle {
       };
 
       // Prepare before seeking. Media URL resolution and cover transitions can
-      // mount or reload a recorder WebM after init(); seeking that unindexed
-      // duration=Infinity source first fails before the old post-seek repair
-      // ever gets a chance to run.
+      // mount or reload a recorder WebM after init(), and seeking an unindexed
+      // duration=Infinity source fails.
       await prepareCaptureVideos();
       try {
         await api.seekTo(time);
@@ -2029,9 +1945,7 @@ export function useFrameCapture(): FrameCaptureHandle {
       // Full-frame clips are always composited: captions are lifted into
       // their own cached top layer below, and a mounted cover suppresses
       // video drawing entirely (see resolveScheduledVideoCompositePlan).
-      const compositePlan = resolveScheduledVideoCompositePlan(root, {
-        includeFullFrameOverlays: true,
-      });
+      const compositePlan = resolveScheduledVideoCompositePlan(root);
       const hasUnderlays = compositePlan !== null && compositePlan.underlays.length > 0;
       // Distinct cache namespaces: an underlay base is rasterized transparent
       // with ancestor backdrops stripped and must never be reused as an opaque
@@ -2043,9 +1957,7 @@ export function useFrameCapture(): FrameCaptureHandle {
           })}`
         : null;
       const shouldRasterize =
-        visualStateKey === null ||
-        !hasCapturedFrameRef.current ||
-        lastVisualStateKeyRef.current !== visualStateKey;
+        visualStateKey === null || lastVisualStateKeyRef.current !== visualStateKey;
       if (!shouldRasterize && !compositePlan) return captureCanvas;
       const rasterCanvas = compositePlan ? captureBaseCanvas : captureCanvas;
 
@@ -2108,7 +2020,6 @@ export function useFrameCapture(): FrameCaptureHandle {
         }
         assertActive();
 
-        hasCapturedFrameRef.current = true;
         lastVisualStateKeyRef.current = visualStateKey;
       }
 
@@ -2127,11 +2038,7 @@ export function useFrameCapture(): FrameCaptureHandle {
         outputContext.drawImage(captureBaseCanvas, 0, 0);
         drawScheduledVideosOnto(captureCanvas, root, compositePlan.overlays);
 
-        // ── Caption layer ─────────────────────────────────────────────
-        // Rasterized in isolation (blocks, slides, and scheduled media are
-        // pruned from its clone) and cached until the caption markup changes
-        // — cue cadence, not frame cadence. Between cue changes a composite
-        // frame allocates no clone document at all.
+        // Caption layer (see captionLayerCanvasRef): no clone document between cue changes.
         const captionOverlays = getCaptureCaptionOverlays(root);
         if (captionOverlays.length > 0) {
           const hasCaptionText = captionOverlays.some(
@@ -2178,9 +2085,8 @@ export function useFrameCapture(): FrameCaptureHandle {
               assertActive();
             }
             captionLayerKeyRef.current = captionKey;
-            captionLayerHasContentRef.current = hasCaptionText;
           }
-          if (captionLayerHasContentRef.current && captionLayerCanvasRef.current) {
+          if (hasCaptionText && captionLayerCanvasRef.current) {
             // Honor a mid-fade computed opacity so cue transitions keep their
             // authored ease instead of popping.
             const overlayOpacity = Number.parseFloat(
@@ -2212,52 +2118,12 @@ export function useFrameCapture(): FrameCaptureHandle {
 
   const destroy = useCallback(() => {
     generationRef.current++;
-    if (rootRef.current) {
-      rootRef.current.unmount();
-      rootRef.current = null;
-    }
-    if (containerRef.current) {
-      containerRef.current.remove();
-      containerRef.current = null;
-    }
-    if (ownsMediaProviderRef.current) mediaProviderRef.current?.dispose();
-    mediaProviderRef.current = null;
-    mediaResolutionTrackerRef.current = null;
-    ownsMediaProviderRef.current = false;
-    if (captureCanvasRef.current) {
-      captureCanvasRef.current.width = 0;
-      captureCanvasRef.current.height = 0;
-      captureCanvasRef.current = null;
-    }
-    if (captureBaseCanvasRef.current) {
-      captureBaseCanvasRef.current.width = 0;
-      captureBaseCanvasRef.current.height = 0;
-      captureBaseCanvasRef.current = null;
-    }
-    if (captionLayerCanvasRef.current) {
-      captionLayerCanvasRef.current.width = 0;
-      captionLayerCanvasRef.current.height = 0;
-      captionLayerCanvasRef.current = null;
-    }
-    captionLayerKeyRef.current = null;
-    captionLayerHasContentRef.current = false;
-    lastVisualStateKeyRef.current = null;
-    hasCapturedFrameRef.current = false;
-    decodedImagesRef.current = new WeakSet<HTMLImageElement>();
-    captureImageDataUrlsRef.current.clear();
-    releaseCaptureSvgRasterCache(captureSvgRasterCacheRef.current);
-    captureSvgRasterCacheRef.current = createCaptureSvgRasterCache();
-    primedCaptureVideosRef.current = new WeakSet<HTMLVideoElement>();
-    videoFramesRef.current?.dispose();
-    videoFramesRef.current = null;
-    renderAPIRef.current = null;
-  }, []);
+    void release();
+  }, [release]);
 
   const discardCachedFrames = useCallback(() => {
     captionLayerKeyRef.current = null;
-    captionLayerHasContentRef.current = false;
     lastVisualStateKeyRef.current = null;
-    hasCapturedFrameRef.current = false;
     releaseCaptureSvgRasterCache(captureSvgRasterCacheRef.current);
     captureSvgRasterCacheRef.current = createCaptureSvgRasterCache();
   }, []);

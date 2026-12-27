@@ -73,6 +73,21 @@ describe('Mermaid renderer', () => {
     expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ themeCSS }));
   });
 
+  // `@bendyline/squisq-react` holds the same settings, with the same test.
+  it("keeps Mermaid 11's layout and node widths", async () => {
+    mocks.render.mockResolvedValue({ svg: '<svg></svg>', diagramType: 'flowchart-v2' });
+    await renderMermaidDiagram('drawing', 'flowchart TD\n  A --> B');
+    expect(mocks.initialize).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        layout: 'dagre',
+        look: 'classic',
+        flowchart: { wrappingWidth: 200, minNodeWidth: 0 },
+        state: { wrappingWidth: 200, minNodeWidth: 0 },
+        mindmap: { layout: 'cose-bilkent' },
+      }),
+    );
+  });
+
   it('uses Mermaid output without narrowing the authored syntax', async () => {
     const source = 'sequenceDiagram\n  Alice->>Bob: Hello';
     mocks.render.mockResolvedValue({

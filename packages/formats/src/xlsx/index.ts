@@ -2,11 +2,12 @@
  * @bendyline/squisq-formats XLSX Module
  *
  * Excel .xlsx support via SpreadsheetML and the shared ooxml/ infrastructure.
- * Both directions are implemented: import (`xlsxToMarkdownDoc` / `xlsxToDoc`)
- * turns each worksheet grid into a markdown table; export (`markdownDocToXlsx`
- * / `docToXlsx`) turns each markdown table into a worksheet. Export is
- * tables-only fidelity — non-table content is dropped (headings only survive
- * as sheet names). See export.ts for details.
+ * Import (`xlsxToMarkdownDoc` / `xlsxToDoc`) splits each worksheet into its data
+ * regions, one anchored markdown table each, plus tables for formulas and loose
+ * cells. Export (`markdownDocToXlsx` / `docToXlsx`) puts tables that share a
+ * `sheet=` on one worksheet at their anchors, and gives any other table a
+ * worksheet of its own. Export is tables-only fidelity — non-table content is
+ * dropped (headings only survive as sheet names). See export.ts for details.
  *
  * @example
  * ```ts
@@ -39,8 +40,8 @@ export type { XlsxExportOptions } from './export.js';
 export { markdownDocToXlsx, docToXlsx } from './export.js';
 
 // In-place cell-value patching — the grid's XLSX save path. Rewrites only
-// touched worksheet parts (+ the workbook calc flag); refuses formula/date
-// cells all-or-nothing via `XlsxPatchRefusal`. See patch.ts.
+// touched worksheet parts (+ the workbook calc flag); a patch it cannot write
+// safely refuses all of them via `XlsxPatchRefusal`. See patch.ts.
 export type { XlsxCellPatch, XlsxPatchOptions, XlsxPatchRefusalCode } from './patch.js';
 export { patchXlsxCellValues, XlsxPatchRefusal } from './patch.js';
 export type { SheetRef } from './import.js';

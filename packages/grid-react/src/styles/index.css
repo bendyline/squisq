@@ -1,8 +1,8 @@
 /* @bendyline/squisq-grid-react — grid stylesheet.
  *
- * Every color resolves through a `--squisq-grid-*` token WITH a literal
- * fallback, so the grid renders sensibly standalone; a host (editor-react's
- * chrome.css does this) re-binds the tokens to its own palette. Do not
+ * Every color and shadow resolves through a `--squisq-grid-*` token
+ * WITH a literal fallback, so the grid renders sensibly standalone; a host
+ * (editor-react's chrome.css) re-binds the tokens to its own palette. Do not
  * consume `--squisq-*` chrome tokens directly here — this package must not
  * assume the chrome stylesheet exists. */
 
@@ -72,7 +72,6 @@
 }
 
 .squisq-grid-filterrow {
-  position: relative;
   display: flex;
   align-items: stretch;
   gap: 3px;
@@ -129,7 +128,7 @@
   border: 1px solid var(--squisq-grid-border, #d1d5db);
   border-radius: 6px;
   background: var(--squisq-grid-bg, #ffffff);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--squisq-grid-menu-shadow, 0 4px 14px rgba(0, 0, 0, 0.18));
   font-weight: 400;
 }
 
@@ -171,20 +170,15 @@
   min-width: 24px;
   text-align: center;
   font-weight: 600;
-  white-space: nowrap;
   color: var(--squisq-grid-text-muted, #6b7280);
 }
 
 .squisq-grid-opcase {
-  display: flex;
-  align-items: center;
   gap: 6px;
   margin-top: 2px;
   padding: 4px 8px;
   border-top: 1px solid var(--squisq-grid-border-subtle, #e5e7eb);
   font-size: 0.72rem;
-  color: var(--squisq-grid-text, #1f2937);
-  cursor: pointer;
 }
 
 .squisq-grid-filterinput {
@@ -200,7 +194,7 @@
   min-width: 0;
 }
 
-/* Distinct-values picker: a slim suffix button + a right-aligned menu. */
+/* Distinct-values picker: a slim suffix button + a menu. */
 .squisq-grid-valuebutton {
   flex: none;
   width: 18px;
@@ -231,7 +225,7 @@
   border: 1px solid var(--squisq-grid-border, #d1d5db);
   border-radius: 6px;
   background: var(--squisq-grid-bg, #ffffff);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--squisq-grid-menu-shadow, 0 4px 14px rgba(0, 0, 0, 0.18));
   font-weight: 400;
 }
 
@@ -270,6 +264,7 @@
   height: 100%;
   cursor: col-resize;
   z-index: 1;
+  touch-action: none; /* a sideways drag resizes; it must not scroll */
 }
 
 .squisq-grid-resizer:hover {
@@ -330,6 +325,19 @@
 
 .squisq-grid-cell--dirty {
   box-shadow: inset 2px 0 0 0 var(--squisq-grid-dirty, #d97706);
+}
+
+/* The edited cell that has the ring shows its bar inside the ring. */
+.squisq-grid-cell--focus.squisq-grid-cell--dirty {
+  box-shadow:
+    inset 0 0 0 2px var(--squisq-grid-focus-ring, #2563eb),
+    inset 4px 0 0 0 var(--squisq-grid-dirty, #d97706);
+}
+
+.squisq-grid:not(:focus-within) .squisq-grid-cell--focus.squisq-grid-cell--dirty {
+  box-shadow:
+    inset 0 0 0 2px var(--squisq-grid-border, #d1d5db),
+    inset 4px 0 0 0 var(--squisq-grid-dirty, #d97706);
 }
 
 /* Locked cell (formula/date under XLSX patching): muted, not-editable cue. */

@@ -95,7 +95,11 @@ describe('xlsxToCellGrids', () => {
   });
 
   it('respects sheet selection', async () => {
-    const grids = await xlsxToCellGrids(await buildFixture(''), { sheet: 'Nope' });
-    expect(grids.sheets).toEqual([]);
+    const bytes = await buildFixture('');
+    const names = async (sheet: string | number) =>
+      (await xlsxToCellGrids(bytes, { sheet })).sheets.map((grid) => grid.name);
+    expect(await names('Sales')).toEqual(['Sales']);
+    expect(await names(0)).toEqual(['Sales']);
+    expect(await names('Nope')).toEqual([]);
   });
 });

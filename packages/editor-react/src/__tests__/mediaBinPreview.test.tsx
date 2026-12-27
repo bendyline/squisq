@@ -1,10 +1,8 @@
-/**
- * @vitest-environment jsdom
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
+import type { MediaEntry } from '@bendyline/squisq/schemas';
 import { MediaBin } from '../MediaBin.js';
+import { fakeMediaBinProvider } from './fakeMediaBinProvider';
 
 const ENTRIES: MediaEntry[] = [
   { name: 'attachments/photo.png', mimeType: 'image/png', size: 2048 },
@@ -12,20 +10,6 @@ const ENTRIES: MediaEntry[] = [
   { name: 'attachments/voice.webm', mimeType: 'audio/webm', size: 1024 },
   { name: 'attachments/data.csv', mimeType: 'text/csv', size: 64 },
 ];
-
-function createProvider(): MediaProvider {
-  return {
-    resolveUrl: vi.fn(async (path: string) => `blob:${path}`),
-    async listMedia() {
-      return [...ENTRIES];
-    },
-    async addMedia(name) {
-      return name;
-    },
-    async removeMedia() {},
-    dispose() {},
-  };
-}
 
 function itemFor(name: string): HTMLElement {
   return screen.getByText(name).closest('.squisq-media-bin-item') as HTMLElement;
@@ -38,7 +22,7 @@ afterEach(() => {
 
 describe('MediaBin preview', () => {
   it('opens a picture full size in the image viewer', async () => {
-    render(<MediaBin mediaProvider={createProvider()} isDark={false} />);
+    render(<MediaBin mediaProvider={fakeMediaBinProvider(ENTRIES).provider} isDark={false} />);
     await screen.findByText('photo.png');
 
     fireEvent.click(itemFor('photo.png'));
@@ -50,7 +34,7 @@ describe('MediaBin preview', () => {
   });
 
   it('plays a video in the native player', async () => {
-    render(<MediaBin mediaProvider={createProvider()} isDark />);
+    render(<MediaBin mediaProvider={fakeMediaBinProvider(ENTRIES).provider} isDark />);
     await screen.findByText('clip.mp4');
 
     fireEvent.click(itemFor('clip.mp4'));
@@ -67,7 +51,7 @@ describe('MediaBin preview', () => {
   });
 
   it('opens audio from the keyboard and closes with Escape', async () => {
-    render(<MediaBin mediaProvider={createProvider()} isDark={false} />);
+    render(<MediaBin mediaProvider={fakeMediaBinProvider(ENTRIES).provider} isDark={false} />);
     await screen.findByText('voice.webm');
     const item = itemFor('voice.webm');
     item.focus();
@@ -86,7 +70,7 @@ describe('MediaBin preview', () => {
   });
 
   it('closes from the close button and the backdrop', async () => {
-    render(<MediaBin mediaProvider={createProvider()} isDark={false} />);
+    render(<MediaBin mediaProvider={fakeMediaBinProvider(ENTRIES).provider} isDark={false} />);
     await screen.findByText('photo.png');
 
     fireEvent.click(itemFor('photo.png'));
@@ -101,7 +85,7 @@ describe('MediaBin preview', () => {
 
   it('does not open for files that are not media, or from the download button', async () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    render(<MediaBin mediaProvider={createProvider()} isDark={false} />);
+    render(<MediaBin mediaProvider={fakeMediaBinProvider(ENTRIES).provider} isDark={false} />);
     await screen.findByText('data.csv');
 
     fireEvent.click(itemFor('data.csv'));

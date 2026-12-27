@@ -10,11 +10,22 @@
  * 2. **External** — JS is referenced via `<script src>`, images via relative paths.
  */
 
-import type { Doc, Layer, Block, ThemeRegistry } from '@bendyline/squisq/schemas';
+import type {
+  Doc,
+  Layer,
+  Block,
+  PersistentLayerConfig,
+  ThemeRegistry,
+} from '@bendyline/squisq/schemas';
+import { isPersistentLayerTemplate } from '@bendyline/squisq/schemas';
 import { readFrontmatterThemeId } from '@bendyline/squisq/markdown';
-import { withoutAccessoryBlocks } from '@bendyline/squisq/doc';
-import { arrayBufferToBase64DataUrl, inferMimeType } from './imageUtils.js';
-import { exportImageBytes } from '../shared/svgIslands.js';
+import {
+  HEADER_FOOTER_ALIGNS,
+  isDataFilePath,
+  readDocHeaderFooter,
+  withoutAccessoryBlocks,
+} from '@bendyline/squisq/doc';
+import { arrayBufferToBase64DataUrl, inferMimeType, shippedImageBytes } from './imageUtils.js';
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -28,6 +39,7 @@ export interface HtmlExportOptions {
    * Reference an existing standalone player instead of embedding
    * {@link playerScript}. Used by outside-in documents that share one
    * `_squisq/squisq-player.js` runtime across a folder hierarchy.
+   * A ZIP export ignores it: the archive always carries its own player.
    */
   playerScriptPath?: string;
 
@@ -93,8 +105,10 @@ export interface HtmlExportOptions {
 // ── Image Path Collection ──────────────────────────────────────────
 
 /**
- * Collect all relative image paths referenced in a Doc's layers and template blocks.
- * Returns a Set of unique relative paths that need to be resolved.
+ * Collect the relative paths of every picture and clip a Doc draws: in its
+ * layers, its Markdown and raw HTML, the values its heading tags give their
+ * templates, and what repeats on every slide or page (persistent layers,
+ * header and footer). Returns unique paths that need to be resolved.
  */
 export function collectImagePaths(doc: Doc): Set<string> {
   const paths = new Set<string>();
@@ -130,25 +144,41 @@ export function collectImagePaths(doc: Doc): Set<string> {
     if (block.children) block.children.forEach(scanBlock);
   }
 
-  // Scan all blocks
   doc.blocks.forEach(scanBlock);
 
-  // Scan start block hero
   if (doc.startBlock?.heroSrc) addIfRelative(doc.startBlock.heroSrc);
 
-  // Scan persistent layers
-  if (doc.persistentLayers) {
-    for (const pl of doc.persistentLayers.bottomLayers ?? []) {
-      if ('src' in pl && typeof pl.src === 'string') addIfRelative(pl.src);
-    }
-    for (const pl of doc.persistentLayers.topLayers ?? []) {
-      if ('src' in pl && typeof pl.src === 'string') addIfRelative(pl.src);
+  function scanPersistentLayers(layers: PersistentLayerConfig | undefined) {
+    for (const layer of [...(layers?.bottomLayers ?? []), ...(layers?.topLayers ?? [])]) {
+      if (!isPersistentLayerTemplate(layer)) {
+        scanLayers([layer]);
+        continue;
+      }
+      const { config } = layer;
+      if (config.type === 'imageBackground') addIfRelative(config.src);
+      if (config.type === 'titleCaption') addIfRelative(config.thumbnailSrc);
+      if (config.type === 'cornerBranding' && config.isImage) addIfRelative(config.content);
     }
   }
 
-  // Scan template block fields that reference images
+  scanPersistentLayers(doc.persistentLayers);
+  // The caller chooses the theme, so every theme the document carries counts.
+  for (const theme of doc.customThemes ?? []) scanPersistentLayers(theme.persistentLayers);
+
+  for (const template of doc.customTemplates ?? []) {
+    // `{imageSrc}` stands for a value of the block, which is scanned below.
+    scanLayers(
+      template.layers.filter((l) => l.type !== 'image' || !/\{[^}]*\}/.test(l.content.src)),
+    );
+  }
+
+  const { header, footer } = readDocHeaderFooter(doc.frontmatter);
+  for (const row of [...(header?.rows ?? []), ...(footer?.rows ?? [])]) {
+    for (const align of HEADER_FOOTER_ALIGNS) scanMarkdownNodes(row[align] ?? [], addIfRelative);
+  }
+
   for (const block of doc.blocks) {
-    scanTemplateImageFields(block as unknown as Record<string, unknown>, paths);
+    scanTemplateImageFields(block as unknown as Record<string, unknown>, addIfRelative);
   }
 
   return paths;
@@ -156,10 +186,10 @@ export function collectImagePaths(doc: Doc): Set<string> {
 
 /**
  * Walk markdown body nodes for image references. Catches both shorthand
- * `![alt](url)` (type `image`, `url` field) and raw HTML `<img src>` tags
+ * `![alt](url)` (type `image`, `url` field) and raw HTML media tags
  * (type `htmlBlock`/`htmlInline`, `htmlChildren` sub-tree) — the latter is
  * how the WYSIWYG editor round-trips resized images, since markdown
- * shorthand has no width syntax.
+ * shorthand has no width syntax, and how the recorder inserts a clip.
  */
 function scanMarkdownNodes(nodes: unknown[], visit: (src: string | undefined) => void): void {
   for (const node of nodes) {
@@ -177,15 +207,18 @@ function scanMarkdownNodes(nodes: unknown[], visit: (src: string | undefined) =>
   }
 }
 
-/** Walk a parsed HTML sub-tree for `<img>` src attributes. */
+const HTML_MEDIA_TAGS = new Set(['img', 'video', 'audio', 'source']);
+
+/** Walk a parsed HTML sub-tree for the files its media elements load. */
 function scanHtmlNodes(nodes: unknown[], visit: (src: string | undefined) => void): void {
   for (const node of nodes) {
     if (!node || typeof node !== 'object') continue;
     const n = node as Record<string, unknown>;
     if (n.type !== 'htmlElement') continue;
-    if (n.tagName === 'img') {
+    if (typeof n.tagName === 'string' && HTML_MEDIA_TAGS.has(n.tagName.toLowerCase())) {
       const attrs = n.attributes as Record<string, string> | undefined;
-      if (attrs && typeof attrs.src === 'string') visit(attrs.src);
+      visit(attrs?.src);
+      visit(attrs?.poster);
     }
     if (Array.isArray(n.children)) {
       scanHtmlNodes(n.children, visit);
@@ -196,7 +229,10 @@ function scanHtmlNodes(nodes: unknown[], visit: (src: string | undefined) => voi
 /**
  * Recursively scan any object for known image-bearing field names.
  */
-function scanTemplateImageFields(obj: Record<string, unknown>, paths: Set<string>): void {
+function scanTemplateImageFields(
+  obj: Record<string, unknown>,
+  visit: (src: string | undefined) => void,
+): void {
   if (!obj || typeof obj !== 'object') return;
 
   const imageFieldNames = [
@@ -208,39 +244,53 @@ function scanTemplateImageFields(obj: Record<string, unknown>, paths: Set<string
     'staticSrc',
     'videoSrc',
     'thumbnailSrc',
+    'speakerImage',
+    'counterpartImage',
   ];
 
   for (const key of imageFieldNames) {
     const val = obj[key];
-    if (typeof val === 'string' && val && !val.startsWith('data:') && !val.startsWith('http')) {
-      paths.add(val);
-    }
+    // A table's or chart's `src` is its data file.
+    if (typeof val === 'string' && !isDataFilePath(val)) visit(val);
     // Handle nested objects like { src: '...' }
     if (val && typeof val === 'object' && !Array.isArray(val)) {
-      scanTemplateImageFields(val as Record<string, unknown>, paths);
+      scanTemplateImageFields(val as Record<string, unknown>, visit);
     }
+  }
+  // In a heading tag, `images` is one comma-separated value.
+  if (typeof obj.images === 'string') {
+    for (const src of obj.images.split(',')) visit(src.trim());
   }
 
   // Handle arrays (e.g., images: [{ src: '...' }])
   if (Array.isArray(obj)) {
     for (const item of obj) {
       if (item && typeof item === 'object') {
-        scanTemplateImageFields(item as Record<string, unknown>, paths);
+        scanTemplateImageFields(item as Record<string, unknown>, visit);
       }
     }
   }
 
-  // Recurse into known array/object fields
-  for (const key of ['images', 'accentImage', 'backgroundVideo', 'children', 'blocks']) {
+  // Recurse into known array/object fields. A parsed document keeps what its
+  // heading tags say in `templateOverrides`, a projected one on the block.
+  for (const key of [
+    'images',
+    'accentImage',
+    'backgroundVideo',
+    'children',
+    'blocks',
+    'templateOverrides',
+    'templateData',
+  ]) {
     const val = obj[key];
     if (Array.isArray(val)) {
       for (const item of val) {
         if (item && typeof item === 'object') {
-          scanTemplateImageFields(item as Record<string, unknown>, paths);
+          scanTemplateImageFields(item as Record<string, unknown>, visit);
         }
       }
     } else if (val && typeof val === 'object') {
-      scanTemplateImageFields(val as Record<string, unknown>, paths);
+      scanTemplateImageFields(val as Record<string, unknown>, visit);
     }
   }
 }
@@ -261,13 +311,13 @@ function scanTemplateImageFields(obj: Record<string, unknown>, paths: Set<string
  * Neutralizing all three of `<!--`, `<script`, and `</script` keeps the
  * tokenizer in its normal state regardless of content.
  *
- * The `<` is replaced with a `<` escape rather than a `\`-prefix, which
+ * The `<` is replaced with a `\u003c` escape rather than a `\`-prefix, which
  * matters because these values land in two different layers:
  *
  * - The doc / image JSON is emitted inside a JS string that is then
- *   `JSON.parse`d, so the escape must be valid JSON. `<` is; ad-hoc
+ *   `JSON.parse`d, so the escape must be valid JSON. `\u003c` is; ad-hoc
  *   escapes like `\!` or `\s` are NOT and would make `JSON.parse` throw.
- * - The player bundle is emitted as raw JS. `<` means `<` inside both
+ * - The player bundle is emitted as raw JS. `\u003c` means `<` inside both
  *   string and regex literals, whereas `\s` would silently become the
  *   whitespace class if `<script` ever appeared inside a bundled regex.
  *
@@ -312,8 +362,7 @@ function buildInlineImageMaps(images: Map<string, ArrayBuffer> | undefined): {
       continue;
     }
     canonicalKeyFor.set(buffer, path);
-    // An SVG ships as core's sanitized re-serialization, never as written.
-    const bytes = exportImageBytes(path, buffer);
+    const bytes = shippedImageBytes(path, buffer, 'docToHtml');
     if (bytes) imageMap[path] = arrayBufferToBase64DataUrl(bytes, inferMimeType(path));
   }
   return { imageMap, imageAliases };
@@ -321,14 +370,11 @@ function buildInlineImageMaps(images: Map<string, ArrayBuffer> | undefined): {
 
 /**
  * Generate a complete inline HTML document with all JS and images embedded.
- *
- * @param doc - The Doc to render
- * @param options - Export options
- * @returns Complete HTML string
  */
 export function generateInlineHtml(doc: Doc, options: HtmlExportOptions): string {
   const {
     playerScript,
+    playerScriptPath,
     basePath = '.',
     images,
     mode = 'slideshow',
@@ -370,7 +416,7 @@ ${mode === 'static' ? '#squisq-root{display:block}' : ''}
 <body>
 <div id="squisq-root"></div>
 <script type="application/json" id="squisq-doc" data-squisq-doc="1">${docJson}</script>
-<script>${escapeForScript(playerScript)}</script>
+${playerScriptPath ? `<script src="${escapeHtml(playerScriptPath)}">` : `<script>${escapeForScript(playerScript)}`}</script>
 <script>
 (function(){
   var doc = JSON.parse(document.getElementById("squisq-doc").textContent);

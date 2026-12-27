@@ -6,8 +6,7 @@
  * regular ShapeLayer + TextLayer objects — the Scene's RenderLayer
  * draws them with the normal SSR components.
  *
- * Edges are NOT generated here; the DiagramAdapter renders edges as a
- * separate PathLayer pass since they need to be drawn behind the cards.
+ * Edges are NOT generated here; `<DiagramEdges>` draws them behind the cards.
  */
 
 import type { ShapeLayer, TextLayer, Layer } from '@bendyline/squisq/schemas';
@@ -29,12 +28,6 @@ export interface DiagramNodeDescriptor {
   width?: number;
   /** Height in viewport units. Defaults to `NODE_HEIGHT`. */
   height?: number;
-  /** Optional override fill color (resolved from a color scheme). */
-  fill?: string;
-  /** Optional override stroke color. */
-  stroke?: string;
-  /** Optional shape: 'rect' (default) or 'pill' (fully rounded). */
-  shape?: 'rect' | 'pill';
   /**
    * 'container' renders as a background grouping card: translucent fill,
    * muted stroke, label anchored near the top edge instead of centered
@@ -59,11 +52,11 @@ export function nodeCardLayers(node: DiagramNodeDescriptor): [ShapeLayer, TextLa
     position: { x: node.x, y: node.y, width, height },
     content: {
       shape: 'rect',
-      fill: node.fill ?? (isContainer ? '#94a3b8' : '#ffffff'),
+      fill: isContainer ? '#94a3b8' : '#ffffff',
       ...(isContainer ? { fillOpacity: 0.12 } : {}),
-      stroke: node.stroke ?? (isContainer ? '#94a3b8' : '#1e293b'),
+      stroke: isContainer ? '#94a3b8' : '#1e293b',
       strokeWidth: 2,
-      borderRadius: node.shape === 'pill' ? height / 2 : 10,
+      borderRadius: 10,
     },
   };
 
@@ -100,7 +93,7 @@ export function nodeCardLayers(node: DiagramNodeDescriptor): [ShapeLayer, TextLa
         fontSize,
         ...(!isContainer ? { lineHeight: DIAGRAM_LABEL_LINE_HEIGHT } : {}),
         fontWeight: 'bold',
-        color: node.stroke ?? (isContainer ? '#64748b' : '#1e293b'),
+        color: isContainer ? '#64748b' : '#1e293b',
         textAlign: 'center',
       },
     },
@@ -120,20 +113,12 @@ export function labelLayerIdForCard(cardId: string): string {
 }
 
 /**
- * Convenience: derive a node-card id from a node-label id.
- */
-export function cardLayerIdForLabel(labelId: string): string {
-  if (!labelId.startsWith('node-label-')) return labelId;
-  return `node-card-${labelId.slice('node-label-'.length)}`;
-}
-
-/**
  * Implementation of the Scene's `layerFollows` prop for diagram mode —
  * a label layer follows its card layer, so dragging or resizing the
  * card visually moves both.
  */
 export function diagramLayerFollows(layerId: string): string | null {
-  if (layerId.startsWith('node-label-')) return cardLayerIdForLabel(layerId);
+  if (layerId.startsWith('node-label-')) return `node-card-${layerId.slice('node-label-'.length)}`;
   return null;
 }
 

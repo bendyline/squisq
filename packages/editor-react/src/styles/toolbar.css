@@ -9,10 +9,6 @@
   background: rgba(0, 0, 0, 0.07);
   container-type: inline-size;
   container-name: squisq-toolbar;
-  /* Icon glyphs render a touch lighter than the text labels so the solid
-     Font Awesome icons read less heavy. Only the Free solid family ships
-     these glyphs (no light/thin in Free), so we soften the color rather
-     than the stroke weight. The default lives in chrome.css. */
 }
 
 /* Holds a dialog the toolbar portals to <body> (see Toolbar.tsx), carrying
@@ -132,8 +128,8 @@
   border-radius: 10px;
   background: var(--squisq-surface-overlay);
   box-shadow:
-    0 12px 32px rgba(15, 23, 42, 0.2),
-    0 2px 6px rgba(15, 23, 42, 0.08);
+    0 12px 32px rgb(var(--squisq-shadow-rgb) / 20%),
+    0 2px 6px rgb(var(--squisq-shadow-rgb) / 8%);
   box-sizing: border-box;
   font-family: var(
     --squisq-ux-font,
@@ -250,19 +246,13 @@
   }
 }
 
-.squisq-view-mode-menu[data-theme='dark'] {
-  border-color: var(--squisq-border);
-  background: var(--squisq-surface-overlay);
-}
 .squisq-view-mode-menu[data-theme='dark'] .squisq-view-mode-menu-icon {
-  background: var(--squisq-surface-hover);
   color: var(--squisq-text-soft);
 }
 
 .squisq-view-mode-menu[data-theme='dark']
   .squisq-view-mode-menu-item--selected
   .squisq-view-mode-menu-icon {
-  background: var(--squisq-accent-soft);
   color: var(--squisq-accent-strong);
 }
 .squisq-view-mode-menu[data-theme='dark'] .squisq-view-mode-menu-check {
@@ -473,10 +463,6 @@
   cursor: pointer;
 }
 
-/* Hover/open surface falls back to --squisq-bg (defined for both color
-   schemes) rather than a hard-coded light gray: in dark mode the light
-   fallback erased the contrast between the trigger's light text/status
-   circle and its background while the menu was open. */
 .squisq-cover-slide-trigger:hover,
 .squisq-cover-slide-trigger--open {
   border-color: var(--squisq-accent);
@@ -515,7 +501,7 @@
   border-radius: 8px;
   background: var(--cover-bg);
   color: var(--cover-text);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--squisq-shadow-lg);
   font-family: var(--squisq-ux-font, system-ui, -apple-system, sans-serif);
   color-scheme: light;
 }
@@ -928,6 +914,12 @@
   color: var(--squisq-text-strong);
 }
 
+/* No stronger than the rule above, so pressed, toggled, danger and disabled
+   buttons keep their own look in dark mode. */
+:where(.squisq-editor-shell[data-theme='dark']) .squisq-toolbar-button:hover {
+  background: var(--squisq-surface-hover);
+}
+
 .squisq-toolbar-button:active {
   background: var(--squisq-surface-raised);
 }
@@ -1041,23 +1033,8 @@
   background: var(--squisq-surface-overlay);
   border: 1px solid var(--squisq-border-subtle);
   border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--squisq-shadow-md);
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
-}
-
-/* Downward-opening (default): menu sits below the trigger. */
-.squisq-toolbar-overflow-menu--down {
-  top: 100%;
-  margin-top: 4px;
-}
-
-/* Upward-opening: when the host clips the bottom of the toolbar (e.g. a
-   chat composer near the bottom of the viewport), the menu flips above
-   the trigger so the items stay visible. */
-.squisq-toolbar-overflow-menu--up {
-  bottom: 100%;
-  margin-bottom: 4px;
-  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.12);
 }
 
 .squisq-toolbar-overflow-item {
@@ -1111,12 +1088,6 @@
   gap: 6px;
   padding: 6px 12px;
   box-sizing: border-box;
-  max-width: 100%;
-}
-
-.squisq-toolbar-overflow-template select {
-  flex: 1;
-  min-width: 0;
   max-width: 100%;
 }
 
@@ -1184,12 +1155,8 @@
   background: var(--squisq-surface-overlay);
   border: 1px solid var(--squisq-border-subtle);
   border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--squisq-shadow-md);
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
-}
-
-.squisq-toolbar-document-menu[data-theme='dark'] {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
 .squisq-toolbar-document-menu-label {
@@ -1248,7 +1215,7 @@
   background: var(--squisq-surface-overlay);
   border: 1px solid var(--squisq-border-subtle);
   border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--squisq-shadow-md);
 }
 
 /* Long labels must wrap at the viewport cap, not create a clipped horizontal
@@ -1281,16 +1248,6 @@
   margin-top: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--squisq-border-subtle);
-}
-
-/* Portaled outside squisq-editor-shell, so dark mode is applied via data-theme. */
-.squisq-insert-menu[data-theme='dark'] {
-  background: var(--squisq-surface-overlay);
-  border-color: var(--squisq-border-subtle);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
-.squisq-insert-menu[data-theme='dark'] .squisq-insert-menu-header--separated {
-  border-top-color: var(--squisq-border-subtle);
 }
 
 .squisq-code-snippet-menu {

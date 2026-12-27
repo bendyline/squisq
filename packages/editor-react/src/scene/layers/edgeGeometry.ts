@@ -2,9 +2,9 @@
  * edgeGeometry — pure geometry for scene connector edges (shared by the
  * `DiagramEdges` renderer and the drawing adapter's endpoint hit-testing).
  *
- * Endpoints are clipped to the source/target bounding boxes so an arrowhead
- * sits on a card's edge rather than inside it — matching `diagramBlock.ts` /
- * `drawingBlock.ts` so the editor and the SSR preview agree.
+ * Endpoints snap to the connector ports of the source/target boxes, through
+ * the same core geometry as `diagramBlock.ts` / `drawingBlock.ts`, so the
+ * editor and the SSR preview agree.
  */
 
 import { NODE_WIDTH, NODE_HEIGHT } from './nodeCard';
@@ -43,19 +43,6 @@ export function boxesOf(nodes: readonly EdgeNodeBox[]): Map<string, NodeBox> {
   return map;
 }
 
-/** Intersection of the center-to-center line with `from`'s bounding box. */
-export function edgePoint(from: NodeBox, to: NodeBox): { x: number; y: number } {
-  const dx = to.cx - from.cx;
-  const dy = to.cy - from.cy;
-  if (dx === 0 && dy === 0) return { x: from.cx, y: from.cy };
-  const adx = Math.abs(dx);
-  const ady = Math.abs(dy);
-  const sx = adx > 0 ? from.rx / adx : Infinity;
-  const sy = ady > 0 ? from.ry / ady : Infinity;
-  const s = Math.min(sx, sy);
-  return { x: from.cx + dx * s, y: from.cy + dy * s };
-}
-
 function boxFor(nodes: readonly EdgeNodeBox[], id: string): NodeBox | null {
   return boxesOf(nodes).get(id) ?? null;
 }
@@ -91,14 +78,4 @@ export function edgeEndpoints(
     start: sourceAnchor ? anchorPoint(a, sourceAnchor) : snapped.start,
     end: targetAnchor ? anchorPoint(b, targetAnchor) : snapped.end,
   };
-}
-
-export function straightPath(a: { x: number; y: number }, b: { x: number; y: number }): string {
-  return `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
-}
-
-export function curvedPath(start: { x: number; y: number }, end: { x: number; y: number }): string {
-  const dx = Math.abs(end.x - start.x);
-  const cp = Math.max(40, dx / 2);
-  return `M ${start.x} ${start.y} C ${start.x + cp} ${start.y}, ${end.x - cp} ${end.y}, ${end.x} ${end.y}`;
 }

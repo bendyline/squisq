@@ -1,14 +1,28 @@
 /**
  * ingestSidecarBytes — sidecar bytes → the grid's neutral IngestTable, with
- * the CSV source conventions the save path must reproduce, XLSX
- * sheet/anchor region selection (which the summary card used to ignore),
- * and the read-only reasons for the not-yet-editable formats.
+ * the CSV source conventions the save path must reproduce and XLSX sheet
+ * region selection.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { markdownDocToXlsx } from '@bendyline/squisq-formats/xlsx';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
+import { createXlsxFormulaSession } from '../dataCard/formulaSupport';
 import { ingestSidecarBytes } from '../dataCard/ingestAdapters';
+
+/** Cells of the first sheet, as [row, column], that the reader reports as part of an array range. */
+const arrayCells = vi.hoisted((): [number, number][] => []);
+vi.mock('@bendyline/squisq-formats/xlsx', async (original) => {
+  const xlsx = await original<typeof import('@bendyline/squisq-formats/xlsx')>();
+  return {
+    ...xlsx,
+    xlsxToCellGrids: async (bytes: ArrayBuffer) => {
+      const grids = await xlsx.xlsxToCellGrids(bytes);
+      for (const [row, col] of arrayCells) grids.sheets[0]!.cells[row]![col]!.inArrayRange = true;
+      return grids;
+    },
+  };
+});
 
 function encode(text: string): ArrayBuffer {
   return new TextEncoder().encode(text).buffer as ArrayBuffer;
@@ -101,6 +115,19 @@ describe('ingestSidecarBytes — xlsx', () => {
     // Editable via in-place patching: address meta instead of a read-only chip.
     expect(result.readOnlyReason).toBeUndefined();
     expect(result.xlsx).toMatchObject({ sheet: 'Costs', hasHeader: true });
+  });
+
+  it('locks the cells of an array formula or a data table, with or without an engine', async () => {
+    arrayCells.push([2, 1]);
+    try {
+      const { xlsx } = await ingestSidecarBytes(await workbookBytes(), 'xlsx', { sheet: 'Sales' });
+      expect([...xlsx!.locked]).toEqual(['1:1']);
+      const session = (await createXlsxFormulaSession(xlsx!))!;
+      expect([session.isCellLocked(0, 1), session.isCellLocked(1, 1)]).toEqual([false, true]);
+      session.dispose();
+    } finally {
+      arrayCells.length = 0;
+    }
   });
 
   it('falls back to the largest region when no sheet/anchor is given', async () => {

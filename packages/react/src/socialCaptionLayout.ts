@@ -3,7 +3,7 @@
  *
  * How SocialCaptionOverlay groups narration into on-screen chunks: words are
  * gathered from every caption phrase into one timed stream and cut into
- * chunks of about four words (2-6) for even pacing (a timed unit of several
+ * chunks of up to four words for even pacing (a timed unit of several
  * words, such as a number a speech engine reads as one, counts as its words).
  * A chunk closes early at
  * the end of a sentence (once it holds two words) or of a paragraph (a spoken

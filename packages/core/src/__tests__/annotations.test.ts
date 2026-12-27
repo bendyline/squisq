@@ -112,6 +112,15 @@ describe('placeAnnotations', () => {
     expect(annotationStateAt(pin.frames, 9).opacity).toBe(0);
   });
 
+  it('shows an annotation that is gone before its fade would take', () => {
+    const [badge] = placeAnnotations([{ type: 'badge', text: 'Then', until: 0.4 }], {
+      viewport: LANDSCAPE,
+    });
+    expect(annotationStateAt(badge.frames, 0).opacity).toBeCloseTo(0.8);
+    expect(annotationStateAt(badge.frames, 0.2).opacity).toBeCloseTo(0.4);
+    expect(annotationStateAt(badge.frames, 0.4).opacity).toBe(0);
+  });
+
   it('follows a track, hidden where it says so and where the crop cuts it off', () => {
     const [pin] = placeAnnotations(
       [

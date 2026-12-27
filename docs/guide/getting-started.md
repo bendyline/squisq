@@ -14,15 +14,14 @@ in the [editor](/) at the root of this site — it runs in your browser, with no
 Open the [editor](/). It loads a sample called **About SquigglySquare (squisq)** in the **Write**
 view, which looks and works like a word processor.
 
-Along the top of the editor are two tabs:
+The button at the top left is named after the view you're in. Click it to open the **View** menu:
 
-- **Write** — edit the document visually. The **▾** beside it also offers **Source**, the same
-  document as Markdown text.
-- **Slideshow** — the finished document. This second tab is the **Use** view, and it's named after
-  the display mode you're in.
+- **Edit** — **Write** edits the document visually, and **Source** shows the same document as
+  Markdown text.
+- **Use** — **Slideshow** and the other ways to see the finished document.
 
-Click **Slideshow**, then press → to step through the sample's slides. Each slide is one heading
-of the document, drawn with a different design. Click **Write** to go back.
+Choose **Slideshow**, then press → to step through the sample's slides. Each slide is one heading
+of the document, drawn with a different design. Choose **Write** in the same menu to go back.
 
 > [!TIP]
 > The **Sample** menu in the top bar has more documents to explore, grouped by topic. Picking
@@ -97,10 +96,10 @@ even without a tag — a lone table, list, or quote is recognized automatically 
 
 ## 5. Preview it
 
-Click the **Slideshow** tab. Press → and ← to move between slides; the first slide is a **cover**
-made from your `#` title and the paragraph under it.
+Choose **Slideshow** in the View menu. Press → and ← to move between slides; the first slide is a
+**cover** made from your `#` title and the paragraph under it.
 
-Click the **▾** beside the tab to see the document other ways:
+The same menu shows the document other ways:
 
 - **Page** — a designed page that scrolls.
 - **Document** — clean, text-first reading.

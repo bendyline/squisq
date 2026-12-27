@@ -2,8 +2,8 @@
  * WASM Video Encoder
  *
  * Encodes PNG frame screenshots into an MP4 video using ffmpeg.wasm.
- * Browser-pure — no Node.js APIs. The encoder requires a browser runtime with
- * SharedArrayBuffer support (normally supplied via COOP/COEP headers).
+ * Browser-pure — no Node.js APIs. Only a multithreaded core needs
+ * SharedArrayBuffer (COOP/COEP headers); `@ffmpeg/core` does not.
  *
  * Uses @ffmpeg/ffmpeg for H.264 encoding and optional AAC audio muxing.
  */
@@ -52,14 +52,14 @@ export async function framesToMp4Wasm(
 
   const duration = frames.length / fps;
 
-  // Initialize ffmpeg.wasm
   const { FFmpeg } = await import('@ffmpeg/ffmpeg');
   const ffmpeg = new FFmpeg();
   try {
     ffmpeg.on('progress', ({ progress }) => {
       if (onProgress) {
-        const percent = Math.round(progress * 100);
-        onProgress(Math.min(percent, 99), 'encoding');
+        // 40-95% of total, between writing the frames and reading the output.
+        const done = Math.min(Math.max(progress, 0), 1);
+        onProgress(40 + Math.round(done * 55), 'encoding');
       }
     });
 
@@ -67,11 +67,12 @@ export async function framesToMp4Wasm(
 
     onProgress?.(0, 'writing frames');
 
-    // Write frame PNGs to virtual filesystem
+    // Write frame PNGs to virtual filesystem. writeFile empties the array it
+    // gets (it transfers the buffer to its worker), so give it copies.
     const padLen = String(frames.length).length;
     for (let i = 0; i < frames.length; i++) {
       const name = `frame-${String(i + 1).padStart(padLen, '0')}.png`;
-      await ffmpeg.writeFile(name, frames[i]);
+      await ffmpeg.writeFile(name, frames[i].slice());
 
       // Report frame-write progress (0-40% of total)
       if (onProgress && i % 10 === 0) {
@@ -79,9 +80,8 @@ export async function framesToMp4Wasm(
       }
     }
 
-    // Write audio if provided
     if (audio) {
-      await ffmpeg.writeFile('audio-input', audio);
+      await ffmpeg.writeFile('audio-input', audio.slice());
     }
 
     onProgress?.(40, 'encoding');
@@ -90,12 +90,10 @@ export async function framesToMp4Wasm(
     const padPattern = `frame-%0${padLen}d.png`;
     const args = ['-y', '-framerate', String(fps), '-i', padPattern];
 
-    // Add audio input
     if (audio) {
       args.push('-i', 'audio-input');
     }
 
-    // Video encoding settings
     args.push(
       '-c:v',
       'libx264',
@@ -106,14 +104,12 @@ export async function framesToMp4Wasm(
       `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
     );
 
-    // Audio encoding
     if (audio) {
       args.push(...ffmpegAudioMuxArgs(audioBitrateArg(quality)));
     }
 
     args.push('output.mp4');
 
-    // Run encoding
     const exitCode = await ffmpeg.exec(args);
     if (exitCode !== 0) {
       throw new Error(`ffmpeg.wasm failed with exit code ${exitCode}`);
@@ -121,18 +117,7 @@ export async function framesToMp4Wasm(
 
     onProgress?.(95, 'reading output');
 
-    // Read the output file
     const data = await ffmpeg.readFile('output.mp4');
-
-    // Cleanup virtual filesystem
-    for (let i = 0; i < frames.length; i++) {
-      const name = `frame-${String(i + 1).padStart(padLen, '0')}.png`;
-      await ffmpeg.deleteFile(name);
-    }
-    if (audio) {
-      await ffmpeg.deleteFile('audio-input');
-    }
-    await ffmpeg.deleteFile('output.mp4');
 
     onProgress?.(100, 'done');
 

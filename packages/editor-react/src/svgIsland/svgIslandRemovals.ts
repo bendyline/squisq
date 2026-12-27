@@ -1,6 +1,6 @@
 import type { SvgIslandDiagnostic } from '@bendyline/squisq/markdown';
 
-/** "script, onload attribute, 2 style rules" — what sanitizing removed. */
+/** `<script>, onload attribute, 2× style rule` — what sanitizing removed. */
 export function describeSvgIslandRemovals(diagnostics: readonly SvgIslandDiagnostic[]): string {
   return diagnostics
     .map(({ kind, name, count }) => {

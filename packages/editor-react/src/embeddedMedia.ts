@@ -8,7 +8,13 @@
  * media they inserted. Inline media keeps its HTML tag when re-timed.
  */
 
-import { parseTimeSeconds } from '@bendyline/squisq/markdown';
+import {
+  extractPlainText,
+  mediaKindForUrl,
+  parseTimeSeconds,
+  type HtmlElement,
+  type MarkdownBlockNode,
+} from '@bendyline/squisq/markdown';
 import {
   createMediaTimeMap,
   mediaEditValuesFromAttributes,
@@ -24,17 +30,8 @@ import {
   type ScheduledClip,
 } from '@bendyline/squisq/schemas';
 
-const VIDEO_EXT = new Set(['webm', 'mp4', 'mov', 'm4v', 'ogv']);
-const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'opus']);
-
-/** Audio/video kind inferred from a URL's extension, or null for other files. */
-export function mediaKindFromUrl(url: string): 'audio' | 'video' | null {
-  const ext = url.split('?')[0].split('#')[0].split('.').pop()?.toLowerCase();
-  if (!ext) return null;
-  if (VIDEO_EXT.has(ext)) return 'video';
-  if (AUDIO_EXT.has(ext)) return 'audio';
-  return null;
-}
+/** Audio/video kind inferred from a URL, as every renderer infers it. */
+export const mediaKindFromUrl = mediaKindForUrl;
 
 export interface EmbeddedMedia {
   src: string;
@@ -44,6 +41,8 @@ export interface EmbeddedMedia {
    * carry timing and edit-recipe attributes) or a markdown link/image.
    */
   form: 'html' | 'link';
+  /** A link among other text, which has no way to carry timing of its own. */
+  inText?: true;
   /** 1-based source line of the embed, for re-timing / relocation. */
   sourceLine?: number;
   /** Block-relative delay authored on an inline media element. */
@@ -65,9 +64,33 @@ function mediaTimeAttribute(
   return parseTimeSeconds(raw) ?? undefined;
 }
 
+/** A media element's file: its own `src`, or that of a nested `<source>`. */
+export function mediaElementSrc(element: HtmlElement): string | undefined {
+  if (typeof element.attributes?.src === 'string') return element.attributes.src;
+  for (const child of element.children ?? []) {
+    if (child.type === 'htmlElement' && child.tagName === 'source' && child.attributes?.src) {
+      return child.attributes.src;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The link or image a paragraph consists of, with its text, or null when the
+ * paragraph holds anything else (a linked picture included).
+ */
+export function standaloneMediaLink(node: MarkdownBlockNode): { url: string; text: string } | null {
+  if (node.type !== 'paragraph' || node.children.length !== 1) return null;
+  const child = node.children[0];
+  if (child.type === 'image') return { url: child.url, text: child.alt?.trim() ?? '' };
+  if (child.type !== 'link' || child.children.some((part) => part.type === 'image')) return null;
+  return { url: child.url, text: extractPlainText(child).trim() };
+}
+
 /** Recursively collect embedded audio/video from a block's body content. */
 export function collectEmbeddedMedia(block: Block): EmbeddedMedia[] {
   const out: EmbeddedMedia[] = [];
+  let inText = false;
 
   const visit = (node: unknown, line: number | undefined): void => {
     if (!node || typeof node !== 'object') return;
@@ -85,23 +108,22 @@ export function collectEmbeddedMedia(block: Block): EmbeddedMedia[] {
     // Markdown image/link to a media file.
     if ((n.type === 'image' || n.type === 'link') && typeof n.url === 'string') {
       const kind = mediaKindFromUrl(n.url);
-      if (kind) out.push({ src: n.url, kind, form: 'link', sourceLine: here });
+      if (kind) {
+        out.push({
+          src: n.url,
+          kind,
+          form: 'link',
+          ...(inText ? { inText: true as const } : {}),
+          sourceLine: here,
+        });
+      }
     }
 
     // Raw HTML `<video>` / `<audio>` element (recorder output). The src can be
     // on the element itself or on a nested `<source>`.
     if (n.type === 'htmlElement' && (n.tagName === 'video' || n.tagName === 'audio')) {
       const kind = n.tagName === 'video' ? 'video' : 'audio';
-      let src = typeof n.attributes?.src === 'string' ? n.attributes.src : undefined;
-      if (!src && Array.isArray(n.children)) {
-        for (const child of n.children) {
-          const c = child as { tagName?: string; attributes?: Record<string, string> };
-          if (c.tagName === 'source' && typeof c.attributes?.src === 'string') {
-            src = c.attributes.src;
-            break;
-          }
-        }
-      }
+      const src = mediaElementSrc(node as HtmlElement);
       if (src) {
         const startAt = mediaTimeAttribute(n.attributes, kind, 'start-at');
         const clipStart = mediaTimeAttribute(n.attributes, kind, 'clip-start');
@@ -124,7 +146,10 @@ export function collectEmbeddedMedia(block: Block): EmbeddedMedia[] {
     if (Array.isArray(n.htmlChildren)) n.htmlChildren.forEach((c) => visit(c, here));
   };
 
-  (block.contents ?? []).forEach((node) => visit(node, undefined));
+  for (const node of block.contents ?? []) {
+    inText = standaloneMediaLink(node) === null;
+    visit(node, undefined);
+  }
   return out;
 }
 

@@ -112,9 +112,6 @@ export function withAccessoryBlocks(
   return lines.join('\n');
 }
 
-/** The document with a summary under every heading. */
-export const withSummaries = (md: string): string => withAccessoryBlocks(md, 'summary');
-
 export const DOCUMENTS: Record<string, string> = {
   plain: [
     '# Launch plan',

@@ -1,19 +1,10 @@
-/**
- * @vitest-environment jsdom
- */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { RecorderModal } from '../recorder/RecorderModal';
 import { RecorderPanel } from '../recorder/RecorderPanel';
+import { fakeMediaProvider } from './fakeMediaRecorder';
 
-const mediaProvider: MediaProvider = {
-  resolveUrl: vi.fn(async (path: string) => path),
-  listMedia: vi.fn(async () => []),
-  addMedia: vi.fn(async (name: string) => name),
-  removeMedia: vi.fn(async () => undefined),
-  dispose: vi.fn(),
-};
+const mediaProvider = fakeMediaProvider();
 
 describe('recorder theme propagation', () => {
   it('creates a dark theme scope for the recorder dialog', () => {

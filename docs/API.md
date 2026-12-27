@@ -45,8 +45,9 @@ Headless utilities — schemas, templates, spatial math, markdown, storage,
 timing, transforms, version history, JSON forms, image-edit, icons, and content
 recommendation. Zero framework dependencies; runs in the browser and Node.
 
-The root entry (`@bendyline/squisq`) re-exports every subpath barrel below
-(except `icon-marker`, whose symbols are also surfaced through `./icons`).
+The root entry (`@bendyline/squisq`) re-exports the subpath barrels below,
+except `mediaEdit`, `table`, `review` and `study`: import those from their own
+entry. The symbols of `icon-marker` also come through `./icons`.
 
 ### Subpath: Schemas
 
@@ -107,7 +108,7 @@ interface BlockConnection {
 }
 
 interface DocDiagnostic {
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'info';
   code: string; // e.g. 'unknown-template', 'duplicate-id'
   message: string;
   blockId?: string;
@@ -132,11 +133,21 @@ interface StartBlockConfig {
 #### Layer Types
 
 Layers carry their visual data in a nested `content` object (not flat fields).
-The discriminated union has **eight** members:
+`type` discriminates the union:
 
 ```ts
 type Layer =
-  ImageLayer | TextLayer | ShapeLayer | PathLayer | MapLayer | VideoLayer | TableLayer | TreeLayer;
+  | ImageLayer
+  | TextLayer
+  | ShapeLayer
+  | PathLayer
+  | MapLayer
+  | VideoLayer
+  | VideoEmbedLayer
+  | TableLayer
+  | TreeLayer
+  | MermaidLayer
+  | SvgLayer;
 
 interface BaseLayer {
   id: string;
@@ -235,7 +246,7 @@ interface MapLayer extends BaseLayer {
 }
 
 interface VideoLayer extends BaseLayer {
-  type: 'video'; // always muted; narration provides audio
+  type: 'video'; // plays its own sound unless the host mutes it
   content: {
     src: string;
     posterSrc?: string;
@@ -246,6 +257,7 @@ interface VideoLayer extends BaseLayer {
     sourceDuration?: number;
     startAt?: number; // block-relative start (seconds)
     spillover?: boolean; // keep playing past the block's end
+    muted?: boolean; // picture only, no sound
     credit?: string;
     license?: string;
   };
@@ -330,7 +342,7 @@ type AnimationType =
 
 ##### Motion profiles (`schemas/Motion.ts`)
 
-A **motion profile** is the single knob that decides how much a document moves. Templates never branch on a profile name; they call `motionEntrance(context, fallback)` / `getMotionProfile(context)` and read the resolved profile off `TemplateContext.motion`.
+A **motion profile** is the single knob that decides how much a document moves. Templates call `motionEntrance(context, fallback)` / `getMotionProfile(context)`, which read the resolved profile off `TemplateContext.motion`. A new template should read the profile's fields, not its name: a name says nothing about overrides.
 
 ```ts
 type MotionProfileName = 'calm' | 'documentary' | 'vibrant';
@@ -426,32 +438,8 @@ extends `BaseTemplateBlock` and carries a `template` discriminant plus its own
 fields. There is no nested `input` object.
 
 ```ts
-type TemplateBlock =
-  | TitleBlockInput
-  | SectionHeaderInput
-  | StatHighlightInput
-  | QuoteBlockInput
-  | FactCardInput
-  | TwoColumnInput
-  | DateEventInput
-  | ImageWithCaptionInput
-  | LeftFeatureInput
-  | RightFeatureInput
-  | MapBlockInput
-  | FullBleedQuoteInput
-  | ListBlockInput
-  | PhotoGridInput
-  | DefinitionCardInput
-  | ComparisonBarInput
-  | PullQuoteInput
-  | VideoWithCaptionInput
-  | VideoPullQuoteInput
-  | DataTableInput
-  | DiagramBlockInput
-  | TreeBlockInput
-  | TimelineBlockInput
-  | RawLayersInput /* layout */
-  | DrawingBlockInput;
+// One member per template in the table below.
+type TemplateBlock = TitleBlockInput | SectionHeaderInput | BigTextInput /* | … */;
 
 // Fields common to every template block:
 interface BaseTemplateBlock {
@@ -476,9 +464,12 @@ interface TemplateContext {
   theme: Theme;
   blockIndex: number;
   totalBlocks: number;
+  fontScale: number;
   layout: LayoutHints;
   orientation: ViewportOrientation;
   children?: Block[]; // used by container templates (diagram, drawing, layout)
+  block?: Block; // the source block
+  motion?: MotionProfile;
 }
 ```
 
@@ -488,49 +479,62 @@ Required fields are shown without `?`. Every template also inherits the
 `BaseTemplateBlock` fields above. `colorScheme` is a theme colour-scheme name
 (`string`); `ambientMotion` is `'zoomIn' | 'zoomOut' | 'panLeft' | 'panRight'`.
 
-| Template           | Required                                                                               | Optional                                                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `title`            | `title`                                                                                | `subtitle`, `backgroundColor`                                                                                                   |
-| `sectionHeader`    | `title`                                                                                | `colorScheme`, `imageSrc`, `imageAlt`, `ambientMotion`                                                                          |
-| `statHighlight`    | `stat`, `description`                                                                  | `detail`, `colorScheme`, `accentImage`                                                                                          |
-| `quote`            | `quote`                                                                                | `attribution`, `accentImage`                                                                                                    |
-| `factCard`         | `fact`, `explanation`                                                                  | `source`, `accentImage`                                                                                                         |
-| `twoColumn`        | `left {label, sublabel?}`, `right {label, sublabel?}`                                  | `header`, `leftColor`, `rightColor`, `mark`                                                                                     |
-| `compare`          | `groups[] {title, items[], ordered?}` (two)                                            | `title`, `lead`, `note`, `mark` (`auto`\|`vs`\|`arrow`\|`none`), `colorScheme`                                                  |
-| `groups`           | `groups[] {title, items[], ordered?}` (two to five)                                    | `title`, `lead`, `note`, `colorScheme`                                                                                          |
-| `pairs`            | `pairs[] {left, right}` (two to six)                                                   | `leftLabel`, `rightLabel`, `title`, `lead`, `colorScheme`                                                                       |
-| `insight`          | `takeaway`, `evidence` and its own fields (`headers`/`rows`, `items`, `code`, `quote`) | `after`, `chart`, `side`, `title`, `colorScheme`                                                                                |
-| `keyPoint`         | `point`                                                                                | `support`, `title`, `colorScheme`                                                                                               |
-| `callout`          | `text`                                                                                 | `kind`, `label`, `title`                                                                                                        |
-| `dateEvent`        | `date`, `description`                                                                  | `footer`, `mood` (`neutral`\|`somber`\|`celebratory`), `accentImage`                                                            |
-| `imageWithCaption` | `imageSrc`, `imageAlt`                                                                 | `caption`, `captionPosition` (`bottom`\|`top`\|`center`), `ambientMotion`, `isTitle`, `subtitle`, `imageCredit`, `imageLicense` |
-| `leftFeature`      | `imageSrc`                                                                             | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                        |
-| `rightFeature`     | `imageSrc`                                                                             | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                        |
-| `topFeature`       | — (body and media come from the block's markdown)                                      | `title`                                                                                                                         |
-| `bottomFeature`    | — (body and media come from the block's markdown)                                      | `title`                                                                                                                         |
-| `mediaOnly`        | — (media comes from the block's markdown)                                              | `title` (shown only when the block has no media)                                                                                |
-| `map`              | `center {lat, lng}`, `zoom`                                                            | `mapStyle`, `title`, `caption`, `markers`, `ambientMotion`, `staticSrc`                                                         |
-| `fullBleedQuote`   | `text`                                                                                 | `colorScheme`                                                                                                                   |
-| `list`             | `items[]`                                                                              | `title`, `colorScheme`, `accentImage`                                                                                           |
-| `photoGrid`        | `images[] {src, alt, credit?, license?}`                                               | `caption`, `ambientMotion`                                                                                                      |
-| `definitionCard`   | `term`, `definition`                                                                   | `origin`, `colorScheme`, `accentImage`                                                                                          |
-| `comparisonBar`    | `leftLabel`, `leftValue`, `rightLabel`, `rightValue`                                   | `unit`, `colorScheme`                                                                                                           |
-| `pullQuote`        | `text`, `backgroundImage {src, alt, credit?, license?}`                                | `attribution`, `ambientMotion`                                                                                                  |
-| `videoWithCaption` | `videoSrc`, `videoAlt`, `clipStart`, `clipEnd`                                         | `posterSrc`, `sourceDuration`, `caption`, `captionPosition`, `videoCredit`, `videoLicense`                                      |
-| `videoPullQuote`   | `text`, `backgroundVideo {src, posterSrc?, alt, clipStart, clipEnd, …}`                | `attribution`                                                                                                                   |
-| `dataTable`        | `headers[]`, `rows[][]`                                                                | `title`, `align`, `colorScheme`                                                                                                 |
-| `barChart`         | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`             |
-| `columnChart`      | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`             |
-| `pieChart`         | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `donutChart`       | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `lineChart`        | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `areaChart`        | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `scatterChart`     | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                        |
-| `diagram`          | — (nodes/edges come from child headings)                                               | `title`, `colorScheme`, `nodeShape`, `edgeStyle`, `startStyle`, `endStyle`, `lineStyle`                                         |
-| `tree`             | — (`items` derive from an ASCII tree fence)                                            | `items`, `title`, `colorScheme`                                                                                                 |
-| `timeline`         | — (`tracks` derive from an ASCII timeline fence)                                       | `tracks`, `links`, `title`, `colorScheme`                                                                                       |
-| `layout`           | — (`Layer[]` authored via the Scene engine, children-driven)                           | —                                                                                                                               |
-| `drawing`          | — (shapes come from child headings)                                                    | `title`, `colorScheme`, `fill`, `stroke`                                                                                        |
+| Template           | Required                                                                               | Optional                                                                                                                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`            | `title`                                                                                | `subtitle`, `backgroundColor`                                                                                                                                                                                               |
+| `sectionHeader`    | `title`                                                                                | `colorScheme`, `imageSrc`, `imageAlt`, `ambientMotion`                                                                                                                                                                      |
+| `bigText`          | `title`                                                                                | `imageSrc`, `imageAlt`, `videoSrc`, `posterSrc`, `clipStart`, `clipEnd`, `sourceDuration`, `videoCredit`, `videoLicense`, `ambientMotion`, `placement` (`center`\|`upper`\|`lower`\|`top`), `backdrop` (`bloom`\|`frosted`) |
+| `transcript`       | `speaker`, `text`                                                                      | `variant` (`speech`\|`thought`\|`tool`), `side` (`left`\|`right`), `speakerImage`, `counterpartName`, `counterpartImage`, `toolName`, `resultText`, `meta`, `colorScheme`                                                   |
+| `content`          | `title` (the body comes from the block's markdown)                                     | —                                                                                                                                                                                                                           |
+| `statHighlight`    | `stat`, `description`                                                                  | `detail`, `colorScheme`, `accentImage`                                                                                                                                                                                      |
+| `quote`            | `quote`                                                                                | `attribution`, `accentImage`                                                                                                                                                                                                |
+| `factCard`         | `fact`, `explanation`                                                                  | `source`, `accentImage`                                                                                                                                                                                                     |
+| `twoColumn`        | `left {label, sublabel?}`, `right {label, sublabel?}`                                  | `header`, `leftColor`, `rightColor`, `mark`                                                                                                                                                                                 |
+| `compare`          | `groups[] {title, items[], ordered?}` (two)                                            | `title`, `lead`, `note`, `mark` (`auto`\|`vs`\|`arrow`\|`none`), `colorScheme`                                                                                                                                              |
+| `groups`           | `groups[] {title, items[], ordered?}` (two to five)                                    | `title`, `lead`, `note`, `colorScheme`                                                                                                                                                                                      |
+| `pairs`            | `pairs[] {left, right}` (two to six)                                                   | `leftLabel`, `rightLabel`, `title`, `lead`, `colorScheme`                                                                                                                                                                   |
+| `insight`          | `takeaway`, `evidence` and its own fields (`headers`/`rows`, `items`, `code`, `quote`) | `after`, `chart`, `side`, `title`, `colorScheme`                                                                                                                                                                            |
+| `keyPoint`         | `point`                                                                                | `support`, `title`, `colorScheme`                                                                                                                                                                                           |
+| `callout`          | `text`                                                                                 | `kind`, `label`, `title`                                                                                                                                                                                                    |
+| `dateEvent`        | `date`, `description`                                                                  | `footer`, `mood` (`neutral`\|`somber`\|`celebratory`), `accentImage`                                                                                                                                                        |
+| `imageWithCaption` | `imageSrc`, `imageAlt`                                                                 | `caption`, `captionPosition` (`bottom`\|`top`\|`center`), `ambientMotion`, `isTitle`, `subtitle`, `imageCredit`, `imageLicense`                                                                                             |
+| `leftFeature`      | `imageSrc`                                                                             | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                                                                                                                    |
+| `rightFeature`     | `imageSrc`                                                                             | `imageAlt`, `imageWidth`, `imageHeight`, `title`, `body`                                                                                                                                                                    |
+| `topFeature`       | — (body and media come from the block's markdown)                                      | `title`                                                                                                                                                                                                                     |
+| `bottomFeature`    | — (body and media come from the block's markdown)                                      | `title`                                                                                                                                                                                                                     |
+| `mediaOnly`        | — (media comes from the block's markdown)                                              | `title` (shown only when the block has no media)                                                                                                                                                                            |
+| `map`              | `center {lat, lng}`, `zoom`                                                            | `mapStyle`, `title`, `caption`, `markers`, `ambientMotion`, `staticSrc`                                                                                                                                                     |
+| `fullBleedQuote`   | `text`                                                                                 | `colorScheme`                                                                                                                                                                                                               |
+| `list`             | `items[]`                                                                              | `title`, `colorScheme`, `accentImage`                                                                                                                                                                                       |
+| `cards`            | `items[]`                                                                              | `title`, `lead`, `versus`, `colorScheme`                                                                                                                                                                                    |
+| `process`          | `items[]`                                                                              | `title`, `lead`, `colorScheme`                                                                                                                                                                                              |
+| `cycle`            | `items[]`                                                                              | `title`, `lead`, `colorScheme`                                                                                                                                                                                              |
+| `layers`           | `items[]`                                                                              | `title`, `lead`, `colorScheme`                                                                                                                                                                                              |
+| `stats`            | `items[]`                                                                              | `title`, `lead`, `colorScheme`                                                                                                                                                                                              |
+| `pyramid`          | `items[]`                                                                              | `title`, `lead`, `colorScheme`                                                                                                                                                                                              |
+| `funnel`           | `items[]`                                                                              | `title`, `lead`, `colorScheme`                                                                                                                                                                                              |
+| `hub`              | `items[]`                                                                              | `title`, `lead`, `center`, `colorScheme`                                                                                                                                                                                    |
+| `venn`             | `items[]`                                                                              | `title`, `lead`, `overlap`, `colorScheme`                                                                                                                                                                                   |
+| `matrix`           | `items[]`                                                                              | `title`, `lead`, `xAxis`, `yAxis`, `colorScheme`                                                                                                                                                                            |
+| `photoGrid`        | `images[] {src, alt, credit?, license?}`                                               | `caption`, `ambientMotion`                                                                                                                                                                                                  |
+| `definitionCard`   | `term`, `definition`                                                                   | `origin`, `colorScheme`, `accentImage`                                                                                                                                                                                      |
+| `comparisonBar`    | `leftLabel`, `leftValue`, `rightLabel`, `rightValue`                                   | `unit`, `colorScheme`                                                                                                                                                                                                       |
+| `pullQuote`        | `text`, `backgroundImage {src, alt, credit?, license?}`                                | `attribution`, `ambientMotion`                                                                                                                                                                                              |
+| `videoWithCaption` | `videoSrc`, `videoAlt`                                                                 | `posterSrc`, `clipStart`, `clipEnd`, `sourceDuration`, `caption`, `captionPosition`, `videoCredit`, `videoLicense`                                                                                                          |
+| `videoPullQuote`   | `text`, `backgroundVideo {src, posterSrc?, alt, clipStart, clipEnd, …}`                | `attribution`                                                                                                                                                                                                               |
+| `dataTable`        | `headers[]`, `rows[][]`                                                                | `title`, `align`, `colorScheme`                                                                                                                                                                                             |
+| `barChart`         | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                                                                                                         |
+| `columnChart`      | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `stacked`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                                                                                                         |
+| `pieChart`         | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                                                                                                                    |
+| `donutChart`       | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                                                                                                                    |
+| `lineChart`        | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                                                                                                                    |
+| `areaChart`        | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                                                                                                                    |
+| `scatterChart`     | — (`headers`/`rows` derive from the block's markdown table)                            | `title`, `labelColumn`, `valueColumns[]`, `showTable`, `showLegend`, `showValues`, `unit`, `colorScheme`                                                                                                                    |
+| `diagram`          | — (nodes/edges come from child headings)                                               | `title`, `colorScheme`, `nodeShape`, `edgeStyle`, `startStyle`, `endStyle`, `lineStyle`                                                                                                                                     |
+| `tree`             | — (`items` derive from an ASCII tree fence)                                            | `items`, `title`, `colorScheme`                                                                                                                                                                                             |
+| `timeline`         | — (`tracks` derive from an ASCII timeline fence)                                       | `tracks`, `links`, `title`, `colorScheme`                                                                                                                                                                                   |
+| `layout`           | — (`Layer[]` authored via the Scene engine, children-driven)                           | —                                                                                                                                                                                                                           |
+| `drawing`          | — (shapes come from child headings)                                                    | `title`, `colorScheme`, `fill`, `stroke`                                                                                                                                                                                    |
 
 `AccentImage = { src, alt, position, ambientMotion?, credit?, license? }` where
 `position` is `'left-strip' | 'right-strip' | 'bottom-strip' | 'corner-inset'`.
@@ -603,7 +607,11 @@ function validateTheme(theme: unknown): ValidationResult;
 
 ```ts
 interface MediaProvider {
-  resolveUrl(src: string): string | Promise<string>;
+  resolveUrl(relativePath: string): Promise<string>;
+  listMedia(): Promise<MediaEntry[]>; // { name, mimeType, size }
+  addMedia(name: string, data: ArrayBuffer | Blob | Uint8Array, mimeType: string): Promise<string>; // the path to reference
+  removeMedia(relativePath: string): Promise<void>;
+  dispose(): void;
 }
 
 interface MediaClip {
@@ -624,12 +632,23 @@ interface MediaClip {
 function resolveMediaSchedule(doc: Doc): ScheduledClip[];
 function getDocPlaybackDuration(doc: Doc): number;
 
-type LayoutStrategy = 'absolute' | 'stack-vertical' | 'stack-horizontal' | 'grid' | 'flow';
+// Per-orientation hints for templates. Positions and widths are percentage strings.
 interface LayoutHints {
-  strategy?: LayoutStrategy;
-  columns?: number;
-  gap?: number;
-  padding?: number;
+  primaryY: string;
+  secondaryY: string;
+  tertiaryY: string; // read when a theme sets it, like the four column hints
+  titleScale: number;
+  bodyScale: number;
+  titleCapPx?: number;
+  columnLeftX: string;
+  columnRightX: string;
+  columnTopY: string; // the middle of the top column, when stacked
+  columnBottomY: string;
+  stackColumns: boolean;
+  maxTextWidth: string;
+  horizontalPadding: string;
+  captionY: string;
+  captionScale: number; // 1 in every orientation
 }
 ```
 
@@ -637,15 +656,22 @@ interface LayoutHints {
 
 ### Subpath: Doc
 
-**Import:** `@bendyline/squisq/doc` — the template registry, all 54 templates,
-markdown↔doc conversion, canonical layer materialization, and
+**Import:** `@bendyline/squisq/doc` — the template registry, the built-in
+templates, markdown↔doc conversion, canonical layer materialization, and
 theme/validation helpers.
 
 #### Doc ↔ Markdown Conversion
 
+`docToMarkdown` writes back what was authored, so it leaves out the slides that
+`applyTransform` makes: their words are template inputs. To write a transformed
+Doc as text, pass it through `readableDoc` first:
+`docToMarkdown(readableDoc(doc))`. The result is for reading and export, not for
+saving over the source.
+
 ```ts
 function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownToDocOptions): Doc;
 function docToMarkdown(doc: Doc): MarkdownDocument;
+function readableDoc(doc: Doc): Doc; // a transformed doc's slides as headings and text
 
 interface MarkdownToDocOptions {
   articleId?: string; // default 'markdown-doc'
@@ -679,11 +705,13 @@ interface MaterializeBlockLayersOptions {
   customTemplates?: readonly CustomTemplateDefinition[];
   failureMode?: 'fallback' | 'empty'; // default 'fallback'
   headerFooter?: SlideHeaderFooter | null; // off unless passed
+  motion?: MotionSpec | null; // default: the theme's profile
+  mediaAspectRatios?: Readonly<Record<string, number>>; // by image/video URL or Mermaid source
 }
 
 interface BlockLayerMaterialization {
   layers: Layer[];
-  source: 'authored' | 'template' | 'fallback' | 'empty';
+  source: 'authored' | 'template' | 'rich-content' | 'fallback' | 'empty';
   diagnostic?: LayerMaterializationDiagnostic;
 }
 
@@ -915,7 +943,7 @@ that merely restates the resolved document title dedupes into the title band.
 ```ts
 function materializeFlashcards(
   doc: Doc,
-  options?: { source?: 'auto' | 'explicit' | 'headings' | 'cards' },
+  options?: { source?: FlashcardSourceMode }, // 'auto' (default) | 'explicit' | 'headings' | 'cards'
 ): FlashcardDeck;
 
 interface FlashcardDeck {
@@ -990,7 +1018,7 @@ function isContainerTemplate(name: string): boolean;
 function buildRegistry(custom?: readonly CustomTemplateDefinition[]): RuntimeTemplateRegistry;
 ```
 
-All 26 built-in templates register at import time under their canonical short
+All built-in templates register at import time under their canonical short
 ids. `resolveTemplateName` continues to read legacy ids such as `titleBlock`
 and `diagramNode`, while the compatibility table itself remains internal.
 
@@ -1021,13 +1049,14 @@ function validateMarkdownDoc(
 ): MarkdownValidationResult;
 
 interface ValidateOptions {
-  assets?: Iterable<string>;
-  extraTemplates?: string[];
+  assets?: ReadonlySet<string> | ((path: string) => boolean); // which media paths exist
+  extraTemplates?: readonly string[];
 }
 interface MarkdownValidationResult {
   diagnostics: DocDiagnostic[];
   errorCount: number;
   warningCount: number;
+  infoCount: number;
   doc: Doc;
 }
 ```
@@ -1035,18 +1064,21 @@ interface MarkdownValidationResult {
 #### Custom-Template & Custom-Theme Frontmatter Codecs
 
 ```ts
+// The writers return the value for the frontmatter key, or undefined to remove the key.
 function readCustomTemplatesFromFrontmatter(
-  fm: Record<string, unknown>,
-): CustomTemplateDefinition[];
+  frontmatter: Record<string, unknown> | undefined,
+): CustomTemplateDefinition[] | undefined;
 function writeCustomTemplatesToFrontmatter(
-  fm: Record<string, unknown>,
-  defs: CustomTemplateDefinition[],
-): Record<string, unknown>;
-function readCustomThemesFromFrontmatter(fm: Record<string, unknown>): Theme[];
+  templates: readonly CustomTemplateDefinition[] | undefined,
+  options?: { pretty?: boolean },
+): string | undefined;
+function readCustomThemesFromFrontmatter(
+  frontmatter: Record<string, unknown> | undefined,
+): Theme[] | undefined;
 function writeCustomThemesToFrontmatter(
-  fm: Record<string, unknown>,
-  themes: Theme[],
-): Record<string, unknown>;
+  themes: readonly Theme[] | undefined,
+  options?: { pretty?: boolean },
+): string | undefined;
 const FRONTMATTER_CUSTOM_TEMPLATES_KEY: 'squisq-custom-templates';
 const FRONTMATTER_CUSTOM_THEMES_KEY: 'squisq-custom-themes';
 ```
@@ -1054,11 +1086,11 @@ const FRONTMATTER_CUSTOM_THEMES_KEY: 'squisq-custom-themes';
 #### Data Fences, Audio Mapping & Animation
 
 ```ts
-function isDataFence(node: MarkdownNode): boolean;
-function parseDataFence(node: MarkdownNode): DataFenceParseResult;
-function parseYamlSubset(text: string): unknown; // top-level scalars, inline arrays, block sequences
-function findFirstTable(nodes: MarkdownBlockNode[]): TableNode | undefined;
-function extractTableData(table: TableNode): ExtractedTableData;
+function isDataFence(node: MarkdownCodeBlock): boolean;
+function parseDataFence(node: MarkdownCodeBlock): DataFenceParseResult;
+function parseYamlSubset(src: string): Record<string, unknown>; // top-level scalars, inline arrays, block sequences
+function findFirstTable(contents: MarkdownBlockNode[] | undefined): MarkdownTable | undefined;
+function extractTableData(table: MarkdownTable): ExtractedTableData;
 function resolveAudioMapping(doc: Doc, container: ContentContainer): Promise<Doc>;
 
 function getAnimationStyle(
@@ -1094,7 +1126,7 @@ function destinationPoint(
 
 function encodeGeohash(lat: number, lng: number, precision?: number): string; // default precision 9
 function decodeGeohash(hash: string): { lat: number; lng: number; latErr: number; lngErr: number };
-function getNeighbors(hash: string): string[]; // 8 surrounding cells
+function getNeighbors(hash: string): string[]; // 8 surrounding cells, 5 at a pole
 function getGeohash4Neighbors(geohash4: string): string[];
 function getGeohashPrefix(geohash: string, precision: number): string;
 function geohashToHierarchicalPath(geohash4: string): string;
@@ -1110,17 +1142,20 @@ function geohashOverlapsBounds(hash: string, bounds: BoundingBox): boolean;
 
 ```ts
 interface StorageAdapter {
-  getItem(key: string): Promise<string | null>;
-  setItem(key: string, value: string): Promise<void>;
-  removeItem(key: string): Promise<void>;
-  keys(): Promise<string[]>;
+  get<T>(key: string): Promise<T | null>;
+  set<T>(key: string, value: T): Promise<void>;
+  remove(key: string): Promise<void>;
   clear(): Promise<void>;
+  keys(): Promise<string[]>;
+  readonly supportsEnumeration: boolean; // whether keys() can list
 }
 
 class MemoryStorageAdapter implements StorageAdapter {} // in-memory Map
-class LocalStorageAdapter implements StorageAdapter {} // window.localStorage
+class LocalStorageAdapter implements StorageAdapter {
+  constructor(prefix?: string);
+} // window.localStorage
 class LocalForageAdapter implements StorageAdapter {
-  constructor(store: LocalForageLike, options?: LocalForageAdapterOptions);
+  constructor(options?: LocalForageAdapterOptions); // { name?, storeName?, prefix?, description?, throwOnReadError? }
 }
 ```
 
@@ -1129,23 +1164,28 @@ class LocalForageAdapter implements StorageAdapter {
 
 ```ts
 interface ContentContainer {
-  read(path: string): Promise<string | null>;
-  readBinary(path: string): Promise<ArrayBuffer | null>;
-  write(path: string, content: string): Promise<void>;
-  writeBinary(path: string, data: ArrayBuffer | Uint8Array): Promise<void>;
-  delete(path: string): Promise<void>;
-  list(prefix?: string): Promise<string[]>;
-  // …see ContentEntry for entry metadata
+  readFile(path: string): Promise<ArrayBuffer | null>;
+  writeFile(path: string, data: ArrayBuffer | Uint8Array, mimeType?: string): Promise<void>;
+  // Writes only when the path is free; false when it is taken.
+  writeFileExclusive?(
+    path: string,
+    data: ArrayBuffer | Uint8Array,
+    mimeType?: string,
+  ): Promise<boolean>;
+  removeFile(path: string): Promise<void>;
+  listFiles(prefix?: string): Promise<ContentEntry[]>; // { path, mimeType, size }
+  exists(path: string): Promise<boolean>;
+  getDocumentPath(): Promise<string | null>;
+  readDocument(): Promise<string | null>; // the main Markdown file
+  writeDocument(markdown: string, filename?: string): Promise<void>;
+  readonly mutationLock?: object; // identity shared by views of the same storage
 }
 
 class MemoryContentContainer implements ContentContainer {}
 class ScopedContentContainer implements ContentContainer {} // sub-path view of another container
-function scopeContainer(container: ContentContainer, prefix: string): ScopedContentContainer;
-function findDocumentPath(container: ContentContainer): Promise<string | null>;
-function createMediaProviderFromContainer(
-  container: ContentContainer,
-  basePath?: string,
-): MediaProvider;
+function scopeContainer(parent: ContentContainer, prefix: string): ScopedContentContainer;
+function findDocumentPath(entries: ContentEntry[]): string | null;
+function createMediaProviderFromContainer(container: ContentContainer): MediaProvider;
 ```
 
 ---
@@ -1175,6 +1215,9 @@ non-space character and not followed by a digit. Prose such as
 `$45 per visit … $350` and `$5-$10` therefore stays text, while `$x^2$` is
 math. `$$…$$` is unaffected.
 
+A text directive needs a label or attributes: `:name[label]` or `:name{key=value}`.
+A bare `:name`, as in `re:Invent`, stays text.
+
 ```ts
 interface StringifyOptions {
   gfm?: boolean; // default true
@@ -1190,14 +1233,9 @@ interface StringifyOptions {
 }
 ```
 
-Text longer than 1,024 characters is written in pieces cut between two ASCII
-letters, which gives byte-identical output and keeps the writer linear: the
-upstream escaper is quadratic in the number of characters it escapes, so a
-run of 100,000 `[` used to take 1.4 s. A run with no such boundary is cut at
-1,024 characters, where a character can at worst gain an escape it did not
-need. For the same reason the escaper sees at most the last 64 characters
-before each fragment as its context (the link writer used to pass a link's
-whole label when escaping its URL).
+The writing time is linear in the length of the text. Within text longer than
+1,024 characters, a stretch of several hundred characters without two adjacent
+letters can gain an escape it did not need.
 
 #### Plain Text
 
@@ -1225,32 +1263,48 @@ since Markdown cannot keep indentation inside a paragraph.
 
 #### AST
 
-`MarkdownDocument` is the root (`{ type: 'root'; children: MarkdownBlockNode[];
-metadata?: Record<string, unknown> }`). The AST has 40+ node interfaces split
-into `MarkdownBlockNode` / `MarkdownInlineNode` unions, plus an HTML sub-DOM
-(`HtmlElement`, `HtmlText`, `HtmlComment`) and a `TemplateAnnotationNode`
-(`{ type: 'templateAnnotation'; template: string; attributes: Record<string,string> }`).
+`MarkdownDocument` is the root (`{ type: 'document'; children: MarkdownBlockNode[];
+frontmatter?: Record<string, unknown>; position? }`). The AST has about 40 node
+interfaces split into `MarkdownBlockNode` / `MarkdownInlineNode` unions, plus an
+HTML sub-DOM (`HtmlElement`, `HtmlText`, `HtmlComment`). A `{[template key=value]}`
+annotation is not a node but a field of its heading: `templateAnnotation`, a
+`HeadingTemplateAnnotation` (`{ template?, params?, ignoredWords? }`).
 
 #### Frontmatter, HTML, Tree Utilities
 
 ```ts
-function parseFrontmatter(source: string): { frontmatter: Record<string, unknown>; body: string };
-function setFrontmatterValues(source: string, values: Record<string, unknown>): string;
+function parseFrontmatter(yaml: string): Record<string, unknown> | null; // the YAML text, without its --- lines
+function setFrontmatterValues(
+  source: string, // the whole Markdown document
+  updates: Record<string, FrontmatterUpdateValue>, // null or undefined removes the key
+): string;
 function inferDocumentTitle(doc: MarkdownDocument): string | undefined; // prefers frontmatter.title
 function readFrontmatterThemeId(fm: Record<string, unknown>): string | undefined; // squisq-theme → themeId → theme
 
-function parseHtmlToNodes(html: string, policy?: HtmlPolicy): HtmlNode[];
+function parseHtmlToNodes(html: string): HtmlNode[]; // parses only: sanitize untrusted HTML with sanitizeHtmlNodes
 function stringifyHtmlNodes(nodes: HtmlNode[]): string;
 function sanitizeHtmlNodes(nodes: HtmlNode[]): HtmlNode[];
-function sanitizeUrl(url: string): string;
+// A blank line ends an HTML block, so the Markdown between <details> and </details> is parsed as
+// siblings of the tags. nestHtmlBlocks gives one HTML block instead; draw a text node inside it
+// as its enclosedMarkdown when it has some.
+function nestHtmlBlocks(nodes: MarkdownBlockNode[]): MarkdownBlockNode[];
+function enclosedMarkdown(node: HtmlText): MarkdownBlockNode[] | undefined;
+function sanitizeUrl(
+  url: string | null | undefined,
+  kind?: 'link' | 'media', // default 'link'
+  options?: SanitizeUrlOptions,
+): string | null; // null when the URL is refused
 // 'video' | 'audio' | null by extension. Image syntax is markdown's only embed, so
 // MarkdownRenderer plays `![alt](clip.mp4)` / `![alt](bell.mp3)` and never treats them as
 // pictures (cover, template image slots, auto-template image counts). `.webm`/`.mp4`
 // under `audio/` are recorder narration (audio), as in narration discovery.
 function mediaKindForUrl(url: string): 'video' | 'audio' | null;
 
-function walkMarkdownTree(node: MarkdownNode, visitor: (node: MarkdownNode) => void): void;
-function findNodesByType(root: MarkdownDocument, type: string): MarkdownNode[];
+function walkMarkdownTree(
+  node: MarkdownNode,
+  visitor: (node: MarkdownNode, parent?: MarkdownNode) => void | boolean,
+): void;
+function findNodesByType<T extends MarkdownNode>(root: MarkdownNode, type: T['type']): T[];
 function getChildren(node: MarkdownNode): MarkdownNode[];
 function extractPlainText(node: MarkdownNode): string;
 function countNodes(root: MarkdownNode): number;
@@ -1258,7 +1312,7 @@ function createDocument(...children: MarkdownBlockNode[]): MarkdownDocument;
 
 // Pandoc/annotation attribute helpers
 function parsePandocAttrTokens(inner: string): HeadingAttributes;
-function serializePandocAttributes(attrs: HeadingAttributes): string;
+function serializePandocAttributes(attrs: HeadingAttributes): string | null;
 function matchTrailingTemplateAnnotation(text: string): TrailingAnnotationMatch | null;
 function parseTimeSeconds(value: string): number | null; // "02:15", "1500ms", "8"
 ```
@@ -1490,7 +1544,7 @@ interface TransformResult {
 ```
 
 Built-in style ids: `documentary` (default), `magazine`, `data-driven`,
-`narrative`, `minimal`, `headings-and-features`. Headings and features produces
+`narrative`, `minimal`, `headings-and-features`, `dynamic-slides`. Headings and features produces
 one slide per heading, retains images, videos, diagrams and data visuals in
 that heading's own scope, and omits body prose and cover subtitles. Automatic
 feature slides choose a compact title band or a title-only side column to
@@ -1526,7 +1580,7 @@ class DocumentVersionManager {
   revertToVersion(
     version: Version | string,
     options?: RevertOptions,
-  ): Promise<{ reverted: boolean; snapshotted: Version | null }>;
+  ): Promise<RevertResult>;
   pruneVersions(policy: PrunePolicy): Promise<Version[]>;
   coalesceVersions(options?: CoalesceOptions): Promise<Version[]>;
 }
@@ -1539,7 +1593,7 @@ function revertToVersion(
   container,
   version,
   options?,
-): Promise<{ reverted: boolean; snapshotted: Version | null }>;
+): Promise<RevertResult>;
 function pruneVersions(container, policy, basename?): Promise<Version[]>;
 function coalesceVersions(container, options?, basename?): Promise<Version[]>;
 
@@ -1549,6 +1603,12 @@ interface Version {
   timestamp: Date;
   size: number;
   collision: number;
+}
+interface RevertResult {
+  reverted: boolean;
+  snapshotted: Version | null; // the state before the revert, when it was saved
+  documentPath?: string; // the file replaced; absent when the container holds no such document
+  reason?: 'missing-snapshot' | 'snapshot-failed'; // when not reverted
 }
 type PrunePolicy =
   | { type: 'keep-last-n'; n: number }
@@ -1567,7 +1627,7 @@ interface CoalesceOptions {
 (react) and `<JsonEditor>` (editor-react). Zero React deps.
 
 ```ts
-function chooseControl(schema: SquisqAnnotatedSchema): ControlKind;
+function chooseControl(schema: SquisqAnnotatedSchema, root?: SquisqAnnotatedSchema): ControlKind; // root holds the $defs
 function evaluateWhen(when: SquisqWhen, rootData: unknown): boolean;
 function resolveFlag(flag: boolean | SquisqWhen | undefined, rootData: unknown): boolean;
 function inferSchema(
@@ -1609,10 +1669,10 @@ interface SquisqHints {
   label?: string;
   help?: string;
   placeholder?: string;
-  width?: 'full' | 'half' | 'third' | 'auto';
+  width?: 'full' | 'half' | 'third' | 'auto'; // of the group's row; stacked where it is narrow
   hidden?: boolean | SquisqWhen;
   disabled?: boolean | SquisqWhen;
-  required?: boolean;
+  required?: boolean; // the mark in the form, over the group's `required` list
   itemLabel?: string | { fromField: string };
   addLabel?: string;
   removeLabel?: string;
@@ -1954,6 +2014,18 @@ interface NarrationAlignment {
   detectedSyllables: number;
   cost: number;
 }
+
+// The same result from a speech recognizer's timed text instead of the sound.
+function alignTranscript(
+  input: TranscriptAlignInput, // { script, segments, durationSec }
+  config?: Partial<AlignConfig>,
+): TranscriptAlignment; // NarrationAlignment + { matchedWords, spokenWords }
+interface TranscriptSegment {
+  text: string;
+  startSec: number;
+  endSec: number;
+  words?: readonly TranscriptWord[]; // { text, startSec, endSec }; without them the time is shared out
+}
 ```
 
 All tuning configs (`FeatureConfig`, `VadConfig`, `NucleiConfig`,
@@ -1981,10 +2053,12 @@ interface NarrationTimingGenerator {
   name: string;
   method: NarrationTimingMethod;
   baseWpm?: number;
+  voice?: string; // the synthesized voice of a 'tts' take
 }
 // 'tts' = host-generated narration: block/sentence boundaries exact (each was
 // synthesized separately), word times interpolated.
-type NarrationTimingMethod = 'dsp-align' | 'presenter-advance' | 'tts';
+// 'transcript-align' = a recognizer's timed words matched to the script's.
+type NarrationTimingMethod = 'dsp-align' | 'presenter-advance' | 'tts' | 'transcript-align';
 function resolveNarrationTimingGenerator(
   options?: BuildNarrationTimingOptions,
 ): NarrationTimingGenerator;
@@ -2033,19 +2107,15 @@ function dropMaskedFindings<T extends ProofRange>(findings: readonly T[], blanke
 
 // Many textblocks → ONE engine call: join with a paragraph separator, then
 // map result spans back (null for spans touching separators / crossing segments).
-const PROOF_JOIN_SEPARATOR: '
-
-';
+const PROOF_JOIN_SEPARATOR: '\n\n';
 function buildJoinedText(segments: readonly string[]): JoinedSegments;
 function mapJoinedSpanToSegment(joined: JoinedSegments, start: number, end: number): SegmentSpan | null;
 
-// Doc-level settings in frontmatter. squisq-proof-ignored is an OPAQUE engine
-// export containing integers above 2^53 — round-tripped verbatim, never parsed.
+// Doc-level settings in frontmatter.
 const PROOF_FRONTMATTER_KEYS: {
   enabled: { canonical: 'squisq-proofing'; legacy: 'proofing' };
   dialect: { canonical: 'squisq-proof-dialect'; legacy: 'proof-dialect' };
   dictionary: { canonical: 'squisq-proof-dictionary'; legacy: 'proof-dictionary' };
-  ignored: { canonical: 'squisq-proof-ignored'; legacy: 'proof-ignored' };
 };
 const DEFAULT_PROOF_SETTINGS: { enabled: true; dialect: 'American' };
 function readProofingSettings(frontmatter?: Record<string, unknown>): ProofingSettings;
@@ -2086,7 +2156,11 @@ interface TableViewState {
   filter: FilterClause[];
 }
 interface ViewIssue {
-  code: 'data-view-unknown-column' | 'data-view-invalid';
+  code:
+    | 'data-view-unknown-column'
+    | 'data-view-invalid'
+    | 'data-summarize-invalid' // a summary param that could not be read
+    | 'data-summarize-dropped'; // rows a summary had to leave out
   message: string;
 }
 
@@ -2110,7 +2184,7 @@ function applyTableViewState(
 
 // Shared typing rules
 function isNumericCellText(text: string): boolean; // finite, no leading zeros
-function inferNumericColumn(cells: readonly string[]): boolean;
+function inferNumericColumn(rows: readonly (readonly string[])[], col: number): boolean;
 function makeTableCollator(): Intl.Collator; // numeric-aware, locale default
 
 // Async provider the grid pulls from (rowId = immutable source row index)
@@ -2162,7 +2236,7 @@ supplied the player renders a minimal themed empty state instead of crashing.
 ```ts
 interface DocPlayerProps {
   doc?: Doc; // wins over `markdown` when both are given
-  markdown?: string; // parsed via markdownToDoc(parseMarkdown(markdown)) when `doc` is absent
+  markdown?: string; // parsed via markdownToDoc(parseMarkdown(markdown)) when `doc` is absent; slideshow and video then run buildPreviewDoc
   basePath?: string; // default '.'
   renderMode?: boolean; // default false — headless capture mode
   animationsEnabled?: boolean; // default true — false removes layer animations + block transitions
@@ -2237,10 +2311,10 @@ interface BlockRendererProps {
 | `CaptionOverlay`        | Standard caption overlay bound to `CaptionTrack` + `currentTime`.                                                                                                                                      |
 | `SocialCaptionOverlay`  | Large centered TikTok/Reels-style word-by-word captions, at most two rows.                                                                                                                             |
 | `DocProgressBar`        | Block progress indicator with seek. `variant="inline"` is the compact, host-colored timeline.                                                                                                          |
-| `DocControlsOverlay`    | Floating play/pause + prev/next over the player.                                                                                                                                                       |
+| `DocControlsOverlay`    | Restart, play/pause, time, timeline, block counter, captions and fullscreen over the bottom of the player.                                                                                             |
 | `DocControlsCompact`    | One short row of playback controls with an inline timeline, in the host's own colors (`--squisq-player-*`); for a host's chrome, such as the editor's status bar.                                      |
 | `DocControlsBottom`     | Bottom bar with progress + counter.                                                                                                                                                                    |
-| `DocControlsSidebar`    | Side panel with block thumbnails.                                                                                                                                                                      |
+| `DocControlsSidebar`    | The same controls without the timeline, as a vertical strip beside the player.                                                                                                                         |
 | `DocControlsSlideshow`  | Minimal slideshow controls (arrows + counter).                                                                                                                                                         |
 | `InlineVideoPlayer`     | Native `<video>` wrapper resolving `src`/`poster` via `MediaContext`; `label` names it. `MarkdownRenderer` uses it for raw `<video>` and for `![alt](clip.mp4)`.                                       |
 | `InlineAudioPlayer`     | Native `<audio>` wrapper resolving `src` via `MediaContext`; `label` names it. `MarkdownRenderer` uses it for raw `<audio>` and for `![alt](bell.mp3)`.                                                |
@@ -2340,6 +2414,7 @@ interface FlashcardViewProps {
 interface MarkdownRendererProps {
   nodes: MarkdownBlockNode[];
   className?: string;
+  basePath?: string; // default '.'
   htmlPolicy?: HtmlPolicy;
   linkSchemes?: readonly string[];
   theme?: Theme;
@@ -2362,27 +2437,31 @@ interface JsonViewProps {
 ### Layers
 
 SVG layer components used internally by `BlockRenderer`, exported for custom
-rendering. There are **eight**: `ImageLayer`, `TextLayer`, `ShapeLayer`,
-`PathLayer`, `VideoLayer`, `TableLayer`, `MapLayer`, `TreeLayer`. Each takes
+rendering: `ImageLayer`, `TextLayer`, `ShapeLayer`, `PathLayer`, `VideoLayer`,
+`TableLayer`, `MapLayer`, `TreeLayer`, `MermaidLayer`, `SvgLayer`. Each takes
 `{ layer, viewport, blockTime }` (image/video/map also take `basePath`; video
 also takes `isPlaying`).
 
 ### Timed-Media
 
 ```ts
-// One hidden <audio>/<video> per scheduled clip; seeks/plays those active at currentTime.
+// An <audio>/<video> per scheduled clip, or two that alternate for a clip with cuts;
+// seeks/plays those active at currentTime. Presentation props (`presentation`, `pipSize`,
+// `pipShape`, `pipPosition`, …) place the video.
 interface MediaClipLayerProps {
   schedule: ScheduledClip[];
   currentTime: number;
   isPlaying: boolean;
   basePath: string;
   renderMode?: boolean; // default false
+  muted?: boolean; // default false
+  /* … */
 }
 function MediaClipLayer(props: MediaClipLayerProps): JSX.Element;
 
 interface MediaScheduleController {
-  renderClips: ScheduledClip[];
-  activeIds: Set<string>;
+  renderClips: ScheduledClip[]; // the schedule, as passed in
+  activeIds: Set<string>; // clips that contain currentTime
 }
 function useMediaSchedule(schedule: ScheduledClip[], currentTime: number): MediaScheduleController;
 ```
@@ -2397,8 +2476,24 @@ function useDocPlayback(
     viewport?: ViewportConfig;
     theme?: Theme;
     onSeek?: (time: number) => void;
+    /* … */
   },
-): PlaybackState & PlaybackActions;
+): {
+  // Not the PlaybackState / PlaybackActions below, which the controls draw from.
+  currentBlock: Block | null;
+  currentBlockIndex: number;
+  previousBlock: Block | null;
+  isEntering: boolean;
+  isExiting: boolean;
+  blockTime: number;
+  blockProgress: number;
+  docProgress: number;
+  blocks: Block[];
+  nextBlock(): void;
+  prevBlock(): void;
+  goToBlock(index: number): void;
+  suppressOutgoingForNextBlock(blockId: string): void;
+};
 function useAudioSync(
   audioRef: RefObject<HTMLAudioElement>,
   audioTrack: AudioTrack | undefined,
@@ -2502,7 +2597,7 @@ function getTransitionClass(
 
 ```ts
 interface MountOptions {
-  mode?: 'slideshow' | 'static' | 'dashboard' | 'flashcards';
+  mode?: 'slideshow' | 'video' | 'static' | 'dashboard' | 'flashcards';
   dashboard?: {
     layout?: string;
     title?: boolean;
@@ -2587,7 +2682,7 @@ Virtualized data grid for sidecar tables. Depends on `@bendyline/squisq`
 The editor's data card imports it lazily — hosts can also mount it directly.
 
 **Import:** `@bendyline/squisq-grid-react`
-**Styles:** `@bendyline/squisq-grid-react/styles` (only `var(--squisq-grid-*, <literal>)` tokens; the editor's chrome palette aliases them)
+**Styles:** `@bendyline/squisq-grid-react/styles` (every color and shadow is a `var(--squisq-grid-*, <literal>)` token; the editor's chrome palette aliases them)
 
 ```tsx
 // The component: row-virtualized, sticky sortable/filterable header,
@@ -2607,6 +2702,11 @@ function DataGrid(props: {
   lockedReason?: string;
   formulaSupport?: FormulaSupport; // engine-backed =formula editing
   onCellEdited?: (edit: TableCellEdit) => void; // mirror value edits into an engine
+  // Subscribe to edits that reach the provider without this grid (another grid over the same
+  // cells and journal), so that it shows them; returns the unsubscribe function
+  onOutsideEdits?: (
+    listener: (edits: readonly TableCellEdit[], result: TableEditResult) => void,
+  ) => () => void;
   extraDirtyCount?: number; // unsaved formula edits, for the save bar
   onDiscardExtra?: () => void | Promise<void>;
   className?: string;
@@ -2645,9 +2745,9 @@ class EditJournal {
   get canRedo(): boolean;
   isDirty(rowId: number, col: number): boolean;
   commit(entries: JournalEntry[]): void;
-  undo(): TableCellEdit[];
-  redo(): TableCellEdit[]; // inverse edits for the store
-  entries(): JournalEntry[];
+  undo(): (TableCellEdit & { formula?: string })[]; // inverse edits for the store
+  redo(): (TableCellEdit & { formula?: string })[]; // `formula`: enter it too
+  entries(): JournalEntry[]; // value edits to save; the host saves formulas
   clear(): void;
 }
 function journalFor(path: string, revision: number): EditJournal; // module cache — widget
@@ -2679,7 +2779,7 @@ interface LayoutOptions {
   aspectRatio?: number; // 1.6 — target when packing unconnected parts
   orderingSweeps?: number; // 24
   placementSweeps?: number; // 12
-  portSharing?: 'neighbor' | 'container'; // border ports per outside neighbor, or one per side
+  portSharing?: 'neighbor' | 'container'; // border ports per outside neighbor, or one per side; edges against the flow take their own
   integerCoordinates?: boolean; // character grids
 }
 function layoutGraph(graph: LayoutGraph, options?: LayoutOptions): LayoutResult;
@@ -2717,8 +2817,8 @@ to its own contents — are dropped and counted in `stats.droppedEdges`.
 
 Spreadsheet calculation: the engine adapter contract, an Excel formula
 parser, and the pure-TS in-house evaluator tier. Zero runtime dependencies;
-browser + Node. High-fidelity backends (IronCalc) implement the same
-contract as separate adapter packages.
+browser + Node. The high-fidelity IronCalc backend implements the same contract
+behind its own [subpath](#subpath-ironcalc).
 
 **Import:** `@bendyline/squisq-calc`
 
@@ -2741,16 +2841,18 @@ interface CalcEngine {
   setCellValue(addr: CalcCellAddress, value: CalcScalar | null): void;
   setCellFormula(addr: CalcCellAddress, formula: string): void; // no leading '='
   clearCell(addr: CalcCellAddress): void;
-  getCell(addr: CalcCellAddress): CalcCellState; // value, staleness, spillRole, volatile
+  // Reads are async so an engine can live in a worker.
+  getCell(addr: CalcCellAddress): Promise<CalcCellState>; // value, staleness, spillRole, volatile
+  getCells(addrs: readonly CalcCellAddress[]): Promise<CalcCellState[]>;
   evaluateAll(budgets?: CalcBudgets): Promise<CalcEvaluationResult>;
   //  → { status: 'complete'|'budget-exceeded'|'cycle-error', dirtyRemaining, cycleCells, … }
-  evaluateFormula(formula: string, context?: CalcCellAddress): CalcValue; // values-context
-  precedentsOf(addr: CalcCellAddress): CalcRangeAddress[];
-  dependentsOf(addr: CalcCellAddress): CalcCellAddress[];
+  evaluateFormula(formula: string, context?: CalcCellAddress): Promise<CalcValue>; // values-context
+  precedentsOf(addr: CalcCellAddress): Promise<CalcRangeAddress[]>;
+  dependentsOf(addr: CalcCellAddress): Promise<CalcCellAddress[]>;
   dispose(): void;
 }
 
-// The in-house tier: ~85 functions (lookup/aggregate/logical/text/info/date),
+// The in-house tier: ~120 functions (lookup/aggregate/logical/text/info/date),
 // explicit-stack topological recalc (no recursion overflow), whole-column
 // ranges clamped to used extent, cyclePolicy 'error' (#CALC!) | 'iterate'
 // (Excel defaults 100 × 0.001), injectable clock for NOW/TODAY.
@@ -2763,6 +2865,17 @@ interface CalcEngineConfig {
   budgets?: CalcBudgets; // { maxEvalTimeMs?, maxWorkUnits? }
   now?: () => Date;
 }
+
+// The same tier behind a Web Worker. `workerFactory` is for bundlers, such as Vite's
+// `@bendyline/squisq-calc/worker?worker`; `transport` replaces the worker altogether
+// (createLocalCalcTransport runs it in-process).
+function createWorkerCalcEngine(options?: WorkerCalcEngineOptions): Promise<CalcEngine>;
+interface WorkerCalcEngineOptions extends SerializableEngineConfig {
+  transport?: CalcWorkerTransport;
+  workerFactory?: () => Worker;
+  requestTimeoutMs?: number;
+}
+function createLocalCalcTransport(): CalcWorkerTransport;
 
 // Formula language (exposed for tooling)
 function parseFormula(source: string): Expr; // throws CalcParseError
@@ -2805,8 +2918,11 @@ function createIronCalcEngine(options?: IronCalcEngineOptions): Promise<CalcEngi
 function isIronCalcAvailable(): Promise<boolean>;
 interface IronCalcEngineOptions extends CalcEngineConfig {
   wasmSource?: unknown; // wasm bytes/URL; Node hosts MUST pass bytes
-  locale?: string; // default 'en'
+  locale?: string; // default 'en'; a non-English locale rejects
   timezone?: string; // default 'UTC'
+  date1904?: boolean; // true rejects: IronCalc knows only the 1900 epoch
+  now?: () => Date; // ignored: NOW and TODAY read the system clock
+  cyclePolicy?: 'error' | 'iterate'; // ignored, like the iteration limits: always 'error'
 }
 ```
 
@@ -2814,8 +2930,9 @@ Adapter facts: budgets are PRE-FLIGHT (`maxWorkUnits` caps the dirty-formula
 count; a measured `maxEvalTimeMs` overrun makes the NEXT batch refuse — a
 wasm `evaluate()` in flight cannot be interrupted); graph queries derive
 from squisq-calc's parser; defined names must be sheet-qualified absolute
-references (`Sheet1!$A$1`); `evaluateFormula` uses a scratch cell and costs
-a full recalculation — prefer the in-house tier for preview workloads.
+references (`Sheet1!$A$1`); numbers from formulas have 15 significant digits;
+`loadWorkbook` rejects a 1904 workbook; `evaluateFormula` uses a scratch cell
+and costs a full recalculation — prefer the in-house tier for preview workloads.
 
 ---
 
@@ -2834,9 +2951,9 @@ when the option is omitted.
 
 > The package root (`@bendyline/squisq-formats`) re-exports the common
 > converters. `./container`, the plain-HTML/bundle functions (including
-> `collectLinkRefs`), `docxToContainer`, `pdfToContainer`, `PdfPageSize`, and
-> the image utilities (`inferMimeType`, `arrayBufferToBase64DataUrl`,
-> `extractFilename`) are **subpath-only**.
+> `collectLinkRefs`), `docxToContainer`, `pdfToContainer`, and the image
+> utilities (`inferMimeType`, `arrayBufferToBase64DataUrl`, `extractFilename`)
+> are **subpath-only**.
 
 ### Subpath: DOCX
 
@@ -2877,8 +2994,9 @@ interface DocxExportOptions {
   images?: Map<string, { data: ArrayBuffer | Uint8Array; contentType: string }>;
 }
 interface DocxImportOptions {
+  // default false: an image becomes the text `[Image: alt]` (`[Image]` without alt text)
   extractImages?: boolean;
-} // default false
+}
 ```
 
 ### Subpath: PDF
@@ -2901,10 +3019,9 @@ images are placed **by page** — each image is inserted after the last content
 block that originated from its page (image-only pages fall back to the nearest
 preceding page with content, or the document end). Placement is page-level
 only; vertical ordering within a page is not yet recovered. Image extraction
-needs a browser canvas to encode pixel data to PNG — **under Node it is skipped**
-with a single `console.warn` and no images are emitted. Call
-`configurePdfWorker` before importing in environments that need an explicit
-pdf.js worker URL.
+works in browsers and in Node, and an image that several pages draw is stored
+once. Call `configurePdfWorker` before importing in environments that need an
+explicit pdf.js worker URL.
 
 ```ts
 function markdownDocToPdf(doc: MarkdownDocument, options?: PdfExportOptions): Promise<ArrayBuffer>;
@@ -2920,11 +3037,10 @@ function pdfToContainer(
 ): Promise<ContentContainer>;
 function configurePdfWorker(workerSrc: string): void;
 
-type PdfPageSize = 'letter' | 'a4';
 interface PdfExportOptions {
   title?: string;
   author?: string;
-  pageSize?: PdfPageSize; // default 'letter'
+  pageSize?: 'letter' | 'a4'; // default 'letter'
   margin?: number; // default 72 (points)
   defaultFontSize?: number; // default 11
   themeId?: string; // colours only (pdf-lib standard fonts)
@@ -3098,9 +3214,11 @@ interface EpubExportOptions {
 
 **Import:** `@bendyline/squisq-formats/pptx`
 
-PPTX export and import are both implemented. Import reads slide order from
-`ppt/presentation.xml`, converting each slide's title, body (as a bullet list),
-and tables (`<a:tbl>`).
+Import reads slide order from `ppt/presentation.xml` and turns each slide into a
+heading with its title, its text as paragraphs and lists (text in a body
+placeholder is a list, as it is bulleted by default, unless its paragraph or its
+text box switches the bullets off), and its tables (`<a:tbl>`). The deck's theme and distinctive layouts come along as custom
+themes and templates; `inferTheme: false` / `inferLayouts: false` leave them out.
 
 `docToPptx` has a visual-deck path for template-backed/player-ready Docs. It
 uses the same renderable-block flattening and `expandDocBlocks` scheduling as
@@ -3138,8 +3256,8 @@ interface PptxExportOptions {
   author?: string;
   description?: string;
   slideBreak?: 'h1' | 'h2' | 'heading'; // default 'h2'
-  defaultFont?: string; // default 'Calibri'
-  defaultFontSize?: number; // default 18
+  defaultFont?: string; // body font; default: the theme's, else 'Calibri'
+  defaultFontSize?: number; // default 18; docToPptx sizes text as the slideshow does
   themeId?: string;
   themeRegistry?: ThemeRegistry;
   images?: Map<string, ArrayBuffer>;
@@ -3147,6 +3265,8 @@ interface PptxExportOptions {
 }
 interface PptxImportOptions {
   extractImages?: boolean; // default false (pptxToMarkdownDoc); forced true in pptxToContainer
+  inferTheme?: boolean; // default true
+  inferLayouts?: boolean; // default true
 }
 ```
 
@@ -3155,7 +3275,8 @@ interface PptxImportOptions {
 **Import:** `@bendyline/squisq-formats/csv` — a self-contained RFC-4180
 converter (not OOXML). Both directions are implemented. Import produces a
 single-table `MarkdownDocument`; export serializes **one** table node — the
-first by default, or `options.tableIndex` (zero-based) to select another. An
+first by default, or `options.tableIndex` (zero-based) to select another; tables
+inside quotes and lists count too, in reading order. An
 explicit out-of-range `tableIndex` throws; a table-less document exports to an
 empty string.
 
@@ -3181,13 +3302,17 @@ interface CsvExportOptions {
 ### Subpath: XLSX
 
 **Import:** `@bendyline/squisq-formats/xlsx` — both directions are implemented
-(v1.5). Export is **tables-only fidelity**: every markdown `table` node becomes
-one worksheet, named after the nearest preceding heading (auto-named
+(v1.5). Export is **tables-only fidelity**: a markdown `table` becomes a
+worksheet of its own, named after the nearest preceding heading (auto-named
 `Sheet1`, `Sheet2`, … otherwise; sheet names are sanitized and capped at 31
-chars). All non-table content is dropped. Cells matching a plain-number pattern
-are written as numeric cells; everything else as inline strings. A document with
-no tables yields a single empty (but valid, openable) sheet — export never
-throws. Import turns each worksheet grid back into a markdown table.
+chars), while tables whose heading names the same `sheet=` share that
+worksheet, each at its `anchor=`. All non-table content is dropped. Cells are written as text; plain
+numbers become numeric cells only with `inferNumericCells`, which is on by
+default for a table that came from an XLSX import (it carries a `sheet=`
+anchor). A document with no tables yields a single empty (but valid, openable)
+sheet; one over `maxCells` throws a `RangeError`. Import turns each separate
+block of cells on a worksheet into its own table, with a companion table for its
+formulas; `regions: false` gives one table per sheet.
 
 > **v1.5 breaking:** `markdownDocToXlsx` / `docToXlsx` now return
 > `Promise<ArrayBuffer>` (previously `Promise<Blob>`, and previously threw
@@ -3207,16 +3332,31 @@ function docToXlsx(doc: Doc, options?: XlsxExportOptions): Promise<ArrayBuffer>;
 
 interface XlsxImportOptions {
   sheet?: number | string; // 0-based index or sheet name; default: all sheets
+  sheetHeadings?: boolean; // default true — a level-1 heading per sheet
+  regions?: boolean; // default true; xlsxToTables and gridToTables take it too
+  formulas?: boolean; // default true — companion tables for formulas
+  maxRegionsPerSheet?: number; // default 64 — the rest fold into loose cells
+  minRegionCells?: number; // default 2 — smaller blocks become loose cells
+  // xlsxToContainer only: when a region moves to a data file
+  sidecar?: 'auto' | 'always' | 'never'; // default 'auto': past either limit below
+  maxInlineRows?: number; // default 100
+  maxInlineCells?: number; // default 2000
+  /* plus the package size limits every OOXML import takes */
 }
 interface XlsxExportOptions {
   title?: string; // core properties
   author?: string; // core properties
   sheetNamePrefix?: string; // default 'Sheet' — used when no heading precedes a table
+  inferNumericCells?: boolean; // default: only for tables with a `sheet=` anchor
+  maxCells?: number; // default 100,000
+  onWarning?: (message: string) => void; // a table that could not take its anchor
+  signal?: AbortSignal;
 }
 
 // In-place cell-value patching — the grid's XLSX save path. Only touched
-// worksheet parts (+ xl/workbook.xml's calc flag) are rewritten; every other
-// archive member keeps byte-identical uncompressed content. All-or-nothing:
+// worksheet parts (+ xl/workbook.xml's calc flag) are rewritten, and the
+// calculation chain is dropped when a formula goes away; every other archive
+// member keeps byte-identical uncompressed content. All-or-nothing:
 // a refused cell throws XlsxPatchRefusal before any output exists.
 function patchXlsxCellValues(
   bytes: ArrayBuffer,
@@ -3238,8 +3378,10 @@ class XlsxPatchRefusal extends Error {
     | 'cell-ref-invalid'
     | 'formula-cell'
     | 'shared-formula-follower'
+    | 'shared-formula-master'
     | 'date-value-unsupported'
-    | 'number-not-finite';
+    | 'number-not-finite'
+    | 'patch-invalid'; // not exactly one of value and formula, or an empty formula
   sheet: string;
   ref: string;
 }
@@ -3259,6 +3401,7 @@ Plus HTML import.
 // Interactive player export
 function docToHtml(doc: Doc, options: HtmlExportOptions): string; // single self-contained file
 function docToHtmlZip(doc: Doc, options: HtmlZipExportOptions): Promise<Blob>; // multi-file ZIP + audio
+// Relative picture, audio and video files the player will ask for, as written in the document
 function collectImagePaths(doc: Doc): Set<string>;
 function inferMimeType(filename: string): string;
 function arrayBufferToBase64DataUrl(buffer: ArrayBuffer, mimeType: string): string;
@@ -3266,9 +3409,10 @@ function extractFilename(path: string): string;
 
 interface HtmlExportOptions {
   playerScript: string; // PLAYER_BUNDLE from @bendyline/squisq-react/standalone-source
+  playerScriptPath?: string; // docToHtml: load this player file instead of embedding playerScript
   images?: Map<string, ArrayBuffer>;
-  audio?: Map<string, ArrayBuffer>; // ZIP only
-  mode?: 'slideshow' | 'static'; // default 'slideshow'
+  audio?: Map<string, ArrayBuffer>; // data URIs in single HTML, files in the ZIP
+  mode?: 'slideshow' | 'video' | 'static'; // default 'slideshow'
   title?: string; // default 'Squisq Document'
   autoPlay?: boolean; // default false
   themeId?: string;
@@ -3282,7 +3426,7 @@ function markdownDocToPlainHtml(doc: MarkdownDocument, options?: PlainHtmlExport
 function markdownDocToPlainHtmlParts(
   doc: MarkdownDocument,
   options?: PlainHtmlExportOptions,
-): PlainHtmlParts; // { title, bodyHtml, featureHeadHtml }
+): PlainHtmlParts; // { title, bodyHtml, headerHtml, footerHtml, featureHeadHtml }; header and footer are not in bodyHtml
 function markdownDocsToPlainHtmlBundle(options: PlainHtmlBundleOptions): Promise<Blob>;
 function markdownDocsToHtmlBundle(options: HtmlBundleOptions): Promise<Blob>; // player-embedded multi-doc bundle
 function collectLinkRefs(doc: MarkdownDocument): Set<string>;
@@ -3610,9 +3754,8 @@ block/timeline layouts, plus an image editor and browser recorder.
 
 **Import:** `@bendyline/squisq-editor-react`
 **Styles:** `@bendyline/squisq-editor-react/styles`
-**Peer dependencies:** `react`, `react-dom`, and `monaco-editor` (**optional** —
-only needed if you use the Raw/Monaco editor surface; the WYSIWYG and Preview
-views work without it).
+**Peer dependencies:** `react`, `react-dom`, `monaco-editor`, and the optional
+`harper.js` (proofing).
 
 ### `EditorShell`
 
@@ -3682,7 +3825,7 @@ interface EditorShellProps {
   onFindModeChange?: (active: boolean) => void;
   findRequest?: FindRequest | null; // { query, matchCase?, wholeWord?, occurrence? }
   findShortcut?: boolean; // default false; Ctrl/Cmd+F and Ctrl+H / Cmd+Option+F
-  readOnly?: boolean;
+  readOnly?: boolean; // no edits from any surface; attachments are listed only
   imageSrc?: string;
   imageAlt?: string;
   imageMode?: 'view' | 'edit';
@@ -3705,13 +3848,13 @@ interface EditorShellProps {
     listTemplates: () => Promise<readonly { value: string; label: string }[]>; // called on open
     defaultLabel?: string; // e.g. 'Workspace default (_templates/post.html)'
   } | null;
-  uxFont?: string; // font stack for the editor chrome (toolbar/tabs/status bar)
+  uxFont?: string; // font stack for the editor chrome (toolbar/tabs/status bar/menus/dialogs)
   viewPreferences?: ViewPreferences;
   onViewPreferencesChange?: (prefs: ViewPreferences) => void;
   // Toolbar slots & chat-composer mode
   toolbarSlotLeft?: ReactNode;
   toolbarSlotAfterActions?: ReactNode;
-  toolbarSlotQuickTools?: ReactNode; // stays on the row: after dictation + view options
+  toolbarSlotQuickTools?: ReactNode; // stays on the row: after dictation
   toolbarSlotDocumentActions?: ReactNode; // folds with Document settings etc. (useToolbarDocumentAction)
   toolbarSlotRight?: ReactNode;
   toolbarPosition?: 'top' | 'bottom'; // default 'top'; 'bottom' puts the toolbar under the content
@@ -3824,6 +3967,8 @@ interface ProofingProvider {
   exportIgnored(): Promise<string>; // OPAQUE — never JSON.parse
   importIgnored(json: string): Promise<void>;
   setDialect(dialect: ProofDialect): Promise<void>;
+  /** For documents that name no dialect; `undefined` means American. */
+  readonly defaultDialect?: ProofDialect;
   dispose(): void;
   /** False ⇒ the editor hides "Add to dictionary" (host stores nothing). */
   readonly hasAppDictionary?: boolean;
@@ -3920,7 +4065,7 @@ type EditorView = 'raw' | 'wysiwyg' | 'preview';
 type EditorColorScheme = 'light' | 'dark'; // v1.5: renamed from `EditorTheme`
 type EditorHostMode = 'document' | 'chat';
 type EditorMode = 'markdown' | 'code' | 'image';
-type LayoutMode = 'document' | 'block' | 'timeline';
+type LayoutMode = 'document' | 'block' | 'timeline' | 'summary' | 'study';
 type ThemeInheritance = 'none' | 'fonts' | 'fonts-colors';
 type BlockTagVisibility = 'none' | 'active' | 'always';
 ```
@@ -3932,8 +4077,11 @@ Legacy `blockTags` booleans remain supported (`false` = `none`, `true` =
 
 `EditorContextValue` is flat — it extends `EditorState` (e.g. `markdownSource`,
 `markdownDoc`, `doc`, `activeView`, `parseError`) and `EditorActions` (e.g.
-`setMarkdownSource`, `setEditorSource`, `setActiveView`, `setLayoutMode`), plus
-the live `tiptapEditor` / `monacoEditor` instances.
+`setMarkdownSource`, `getMarkdownSource` (the source as it is now, for work that
+outlives a render), `setEditorSource`, `setActiveView`, `setLayoutMode`), plus
+the live `tiptapEditor` / `monacoEditor` instances. `readOnly` (also an
+`EditorProvider` prop) tells the shell's controls to change nothing;
+`setMarkdownSource` and `replaceAll` still work, so a host can load new text.
 
 `layoutMode` is a Write mode. While `blockScoped` is true (a `'block'` or
 `'timeline'` layout with Write as the `editingView`), `editorSource` is the
@@ -3943,15 +4091,15 @@ whole file in every layout.
 ### Individual editors & panels
 
 `RawEditor` (Monaco), `WysiwygEditor` (Tiptap), `PreviewPanel`,
-`PlainHtmlPreview`, `Toolbar`, `StatusBar`, `ViewSwitcher`, `ViewMenuPanel`,
+`PlainHtmlPreview`, `Toolbar`, `StatusBar`, `ViewSwitcher`, `ViewMenu`,
 `OutlinePanel`, `MediaBin`, `TooltipLayer`, `FolderView`, plus:
 
 - `PreviewSettingsProvider`, `PreviewToolbarControls`, `usePreviewSettings`
 - `ThemePicker`, `ThemeCustomizerPanel`, `TemplatePicker`, `templateLabel`
 - `TransitionPicker` + catalog (`TRANSITION_GROUPS`, `TRANSITION_ENTRIES`, `transitionLabel`, `findTransitionEntry`)
-- `DocumentSettingsDialog`, `LinkDialog`, `EmojiPicker` (+ `PICKER_CATEGORIES`, `ALL_PICKER_ENTRIES`, `searchPickerEntries`)
+- `DocumentSettingsDialog`, `EmojiPicker` (+ `PICKER_CATEGORIES`, `ALL_PICKER_ENTRIES`, `searchPickerEntries`)
 - `VersionHistoryPanel`, `InlinePreviewGutter`, `DropZoneOverlay`, `BlockPropertiesPopover`
-- `JsonEditor` — editable form for JSON bound to a Squisq-annotated schema (embeds `WysiwygEditor` for `richtext`)
+- `JsonEditor` — editable form for JSON bound to a Squisq-annotated schema (a small Tiptap field for `richtext`)
 
 `RawEditor` takes a `monacoTheme?: string` prop (default `'vs'`; accepts
 Monaco's built-in ids `'vs'` / `'vs-dark'` / `'hc-black'`, transparently mapped
@@ -3966,12 +4114,12 @@ function useMonacoLoader(): UseMonacoLoaderResult;
 
 // Custom themes — provider stack over doc frontmatter + a browser-local library.
 function CustomThemeProvider(props: CustomThemeProviderProps): JSX.Element;
-function useCustomThemes(): CustomThemeContextValue;
+function useCustomThemes(): CustomThemeContextValue | null; // null without a provider
 function useDocCustomThemes(): DocCustomThemes;
 
 // Custom templates — the parallel provider stack.
 function CustomTemplateProvider(props: CustomTemplateProviderProps): JSX.Element;
-function useCustomTemplates(): CustomTemplateContextValue;
+function useCustomTemplates(): CustomTemplateContextValue | null; // null without a provider
 function useDocCustomTemplates(): DocCustomTemplates;
 ```
 
@@ -4012,19 +4160,29 @@ read/write helpers used by `TransitionPicker`: `readHeadingLineTransition`,
 ### File-kind & drag-and-drop
 
 ```ts
-function resolveFileKind(fileName?: string, language?: string): FileKind; // { mode: 'markdown'|'code'|'image'; language }
+function resolveFileKind(fileName?: string, language?: string): FileKind; // { mode: 'markdown'|'code'|'image'|'data'; language }
 function detectLanguageFromFileName(fileName: string): string | null;
 
 function useFileDrop(opts: {
   onDrop: (files: File[], target: DropTarget) => void;
   enabled?: boolean;
 }): UseFileDropResult;
-function classifyFile(file: { name: string; type: string }): FileCategory; // 'media'|'text'|'unknown'
-function partitionFiles(files: File[]): { media: File[]; text: File[] };
+function classifyFile(file: { name: string; type: string }): FileCategory; // 'media'|'text'|'data'|'unknown'
+function partitionFiles(files: File[]): {
+  media: File[];
+  text: File[];
+  data: File[];
+  other: File[];
+};
 ```
 
-Plus `processMediaFiles`, `processTextFile`, and `processTextFiles` — upload
-dropped media into a `MediaProvider` / read dropped text files into strings.
+Plus `processMediaFiles`, `processDataFiles`, `processTextFile`, and
+`processTextFiles` — upload dropped media and data files into a `MediaProvider` /
+read dropped text files into strings.
+An upload never replaces a stored file: a name that is taken gets a number
+(`photo-1.png`). Pass the text functions a `MediaProvider` as their second
+argument to store the pictures of a Word file; without one they stay in the
+text as `data:` URLs.
 
 ### Bridge & Tiptap extensions
 
@@ -4109,6 +4267,9 @@ re-time the document to the recorded voice.
 // gate with the EditorShell `allowNarrate` prop, default true)
 function TeleprompterView(props: TeleprompterViewProps): JSX.Element;
 // props: { doc, theme, workspaceContainer?, basePath?, recording?: TeleprompterRecordingDeps | null }
+// recording: { mediaProvider, container, markdownSource, getMarkdownSource?, setMarkdownSource,
+//   bumpMediaRevision } — getMarkdownSource reads the document as it is now; without it, a save that
+//   outlives the view keeps its files but does not add them to the document
 function TeleprompterSurface(props: TeleprompterSurfaceProps): JSX.Element; // prop-driven, portal-able
 function TeleprompterControls(props: TeleprompterControlsProps): JSX.Element;
 
@@ -4153,19 +4314,27 @@ built on `MediaRecorder` + `getUserMedia`/`getDisplayMedia`.
 
 ```ts
 function useMediaRecorder(options?: UseMediaRecorderOptions): UseMediaRecorderResult; // source defaults to 'mic'
-function useStreamPreview(stream: MediaStream | null): RefObject<HTMLVideoElement>;
+function useStreamPreview(
+  ref: RefObject<HTMLVideoElement | null>,
+  stream: MediaStream | null,
+): void; // shows the stream in that <video>
 function getCaptureKind(source: RecorderSource): CaptureKind;
 
-function requestMicStream(): Promise<MediaStream>;
+function requestMicStream(constraints?: MediaTrackConstraints): Promise<MediaStream>; // default: any microphone
 function requestCameraStream(options?: CameraStreamOptions): Promise<MediaStream>;
 function requestScreenStream(options?: ScreenStreamOptions): Promise<ScreenStreamHandle>; // optional mic mix
 
-function resolveFormat(kind: CaptureKind): ResolvedFormat;
+function resolveFormat(kind: CaptureKind, preferred?: string): ResolvedFormat; // { mimeType, extension, directory }; `preferred` is a MIME type to try first
 function supportsMediaRecorder(): boolean;
 function supportsUserMedia(): boolean;
 function supportsDisplayMedia(): boolean;
 function supportsScreenCapture(): boolean; // getDisplayMedia on a desktop; false on phones, tablets and their WebViews
-function buildFilename(kind: CaptureKind, format: ResolvedFormat): string;
+function buildFilename(
+  kind: CaptureKind,
+  extension: string,
+  basename?: string,
+  seed?: RecordingFilenameSeed,
+): string;
 
 // narration timing sidecar (so resolveAudioMapping auto-links the recording)
 function buildTimingJson(sourceText: string, durationSec: number): TimingJson;
@@ -4179,6 +4348,8 @@ function timingPathFor(audioRelativePath: string): string; // `${path}.timing.js
 `imageEditorReducer`, `initialImageEditorState`, plus state types
 `ImageEditorState`, `ImageEditorAction`, `ImageEditorTool`, `CanvasRect`.
 Pairs with the `<basename>_files/` sidecar convention and `core/imageEdit`.
+`useImageEditor` returns `error` for a picture or layers that could not be
+loaded, and `persistError` for the last failed write of the layers.
 
 `ImageFileEditor` edits an image file outside-in, and is what `EditorShell`
 mounts for `imageMode: 'edit'` with `onImageWriteBack`. The picture stays the
@@ -4270,8 +4441,8 @@ interface EncoderResult {
 }
 
 // Flatten a doc's narration + timed-media audio into absolute-timed clips.
-// Pure and Node-testable; the single source of truth the browser MP4 export
-// uses to place audio (and the exact schedule math the CLI mix path replicates).
+// Pure and Node-testable; the single source of truth both the browser MP4 export
+// and the CLI mix use to place audio.
 // `coverPreRoll` (default 0) shifts every start to keep audio in sync with a
 // silent cover pre-roll. Returns [] for a doc with no audio.
 function computeAudioTimeline(doc: Doc, coverPreRoll?: number): AudioTimelineClip[];
@@ -4338,21 +4509,21 @@ pinned `@ffmpeg/core` runtime, `mp4-muxer`, and `html2canvas`.
 
 **Import:** `@bendyline/squisq-video-react`
 
-**v1.5:** the browser MP4 export now muxes an **audio** track (narration + timed
-media) — previously the exported video was silent. Audio problems never fail the
-export; the video always completes and the result reports whether audio made it
-in (see `audioIncluded` / `audioSkippedReason` below). `playerScript` is now
-**optional** on every surface — the browser path captures frames from a live
-in-page `DocPlayer`, so the IIFE bundle is only forwarded for CLI/Playwright-style
-pipelines. A new `defaultConfig?: Partial<VideoExportConfig>` prop seeds the
+The browser MP4 export muxes an **audio** track (narration + timed media). Audio that cannot be included
+fails the export by default (`audioPolicy: 'require'`); with `'best-effort'` the
+video completes and the result reports what is missing (see `audioIncluded` /
+`audioSkippedReason` below). `playerScript` is deprecated and without effect on
+every surface: the browser path captures frames from a live in-page `DocPlayer`.
+The `defaultConfig?: Partial<VideoExportConfig>` prop seeds the
 modal's initial settings and is merged as a base into the export config.
 
 Browser MP4 export defaults to 30 fps to match typical camera and screen recordings.
 
 Animated GIF export defaults to 10 fps, 960×540 landscape (540×960 portrait),
 and `animationsEnabled: false` for compact output. It skips audio entirely and
-uses ffmpeg.wasm for the final palette pass, so it requires cross-origin
-isolation / `SharedArrayBuffer` in the browser.
+uses ffmpeg.wasm for the final palette pass. The single-threaded `@ffmpeg/core`
+runs on any page; only a multithreaded core (`ffmpegWasm.workerURL`) needs
+cross-origin isolation / `SharedArrayBuffer`.
 
 **`ffmpegWasm.coreURL` is required for every ffmpeg.wasm path** (the encoder
 fallback, the GIF palette pass, and tier-2 audio muxing). Publish
@@ -4376,7 +4547,7 @@ H.264 intermediate. Validation happens before capture starts.
 ```ts
 interface VideoExportButtonProps {
   doc: Doc;
-  playerScript?: string; // optional; only for CLI/Playwright pipelines
+  playerScript?: string; // deprecated; has no effect
   mediaProvider?: MediaProvider;
   images?: Map<string, ArrayBuffer>;
   audio?: Map<string, ArrayBuffer>;
@@ -4389,7 +4560,7 @@ function VideoExportButton(props: VideoExportButtonProps): JSX.Element;
 
 interface VideoExportModalProps {
   doc: Doc;
-  playerScript?: string; // optional; only for CLI/Playwright pipelines
+  playerScript?: string; // deprecated; has no effect
   mediaProvider?: MediaProvider;
   images?: Map<string, ArrayBuffer>;
   audio?: Map<string, ArrayBuffer>;
@@ -4411,6 +4582,7 @@ interface CoverImageExportModalProps {
 }
 function CoverImageExportModal(props: CoverImageExportModalProps): JSX.Element;
 
+// From '@bendyline/squisq-video-react/dashboard-image', not from the package root:
 interface DashboardImageExportModalProps {
   doc: Doc;
   mediaProvider?: MediaProvider | null;
@@ -4445,6 +4617,7 @@ type VideoExportState = 'idle' | 'preparing' | 'capturing' | 'encoding' | 'compl
 type VideoOutputFormat = 'mp4' | 'gif';
 interface VideoExportConfig {
   outputFormat?: VideoOutputFormat; // default 'mp4'
+  audioPolicy?: 'require' | 'best-effort' | 'omit'; // MP4 audio; default 'require'
   animationsEnabled?: boolean; // MP4 default true; GIF default false
   quality?: VideoQuality; // default 'normal'
   fps?: number; // MP4 default 30; GIF default 10
@@ -4459,7 +4632,7 @@ interface VideoExportConfig {
   coverDuration?: number; // defaults to squisq-cover-duration, then 2
   coverPlayback?: 'overlay' | 'preroll'; // defaults to document frontmatter, then preroll
   coverPreRoll?: number; // deprecated compatibility alias for preroll duration
-  playerScript?: string; // unused by the browser export path; kept for CLI/Playwright
+  playerScript?: string; // deprecated; has no effect
   ffmpegWasm?: FfmpegWasmLoadConfig; // REQUIRED for GIF + any ffmpeg.wasm path
 }
 interface FfmpegWasmLoadConfig {
@@ -4478,7 +4651,7 @@ interface VideoExportResult {
   downloadUrl: string | null;
   fileSize: number;
   audioIncluded: boolean; // MP4 audio result; always false for GIF
-  audioSkippedReason: string | null; // null = doc had no audio; string = a capability/runtime shortfall
+  audioSkippedReason: string | null; // null = nothing missing; string = why audio, or part of it, is absent
   error: string | null;
   elapsed: number;
   estimatedRemaining: number;
@@ -4490,12 +4663,16 @@ interface VideoExportResult {
 interface FrameCaptureHandle {
   init(
     doc: Doc,
-    renderOptions: Omit<RenderHtmlOptions, 'playerScript'>,
+    renderOptions: FrameCaptureRenderOptions, // RenderHtmlOptions minus playerScript, plus cover and mediaProvider options
     captionMode?: CaptionMode,
   ): Promise<number>;
   setCoverVisible(visible: boolean): Promise<void>;
-  captureFrame(time: number): Promise<ImageBitmap>;
-  captureCanvasFrame(time: number): Promise<HTMLCanvasElement>;
+  captureFrame(time: number, options?: { reuseIfUnchanged?: boolean }): Promise<ImageBitmap>;
+  captureCanvasFrame(
+    time: number,
+    options?: { reuseIfUnchanged?: boolean },
+  ): Promise<HTMLCanvasElement>;
+  discardCachedFrames(): void;
   destroy(): void;
 }
 ```
@@ -4559,7 +4736,7 @@ interface RenderDocumentAudioOptions {
   readonly sampleRate?: number; // default 48000
   readonly signal?: AbortSignal;
   readonly processedAudio?: (clip: MediaClip) => string | undefined; // media-edit renders
-  readonly missingMedia?: 'error' | 'skip'; // default 'error'
+  readonly missingMedia?: 'error' | 'skip'; // files not found or not decodable; default 'error'
 }
 // Mix of every clip the doc schedules, spanning the doc's duration (stereo). Null when silent.
 function renderDocumentAudio(
@@ -4572,6 +4749,7 @@ function renderAudioTimeline(
   buffers: Map<string, ArrayBuffer>,
   totalDurationSec: number,
   sampleRate?: number,
+  onUndecodable?: (src: string) => void, // told of each file left out of the mix
 ): Promise<AudioBuffer | null>;
 ```
 
@@ -4591,23 +4769,23 @@ rendering them to MP4 or animated GIF.
 Convert a document to one or more formats. Input can now be a **binary**
 document as well as markdown: `.md`, `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.csv`,
 `.html`, a `.zip`/`.dbk` container, or a folder. Output formats now include
-`md`, `xlsx`, `csv`, `mp4`, and `gif` alongside the originals.
+`md`, `xlsx`, `csv`, `mp4`, `gif`, and `png` alongside the originals.
 
-| Option                | Description                                                                           | Default       |
-| --------------------- | ------------------------------------------------------------------------------------- | ------------- |
-| `-o, --output <file>` | **Single** output file; format inferred from its extension                            | —             |
-| `-d, --output-dir`    | Output directory (multi-format mode)                                                  | same as input |
-| `-f, --formats`       | Comma-separated: `docx, pptx, pdf, html, htmlzip, epub, dbk, md, xlsx, csv, mp4, gif` | default set   |
-| `-t, --theme`         | Squisq theme id (built-in or in-doc custom)                                           | none          |
-| `--transform`         | Transform style before export (documentary, magazine, …)                              | none          |
-| `--no-auto-templates` | Disable content-aware auto template picking                                           | (auto on)     |
+| Option                | Description                                                                                | Default       |
+| --------------------- | ------------------------------------------------------------------------------------------ | ------------- |
+| `-o, --output <file>` | **Single** output file; format inferred from its extension                                 | —             |
+| `-d, --output-dir`    | Output directory (multi-format mode)                                                       | same as input |
+| `-f, --formats`       | Comma-separated: `docx, pptx, pdf, html, htmlzip, epub, dbk, md, xlsx, csv, mp4, gif, png` | default set   |
+| `-t, --theme`         | Squisq theme id (built-in or in-doc custom)                                                | none          |
+| `--transform`         | Transform style before export (documentary, magazine, …)                                   | none          |
+| `--no-auto-templates` | Disable content-aware auto template picking                                                | (auto on)     |
 
 > **v1.5 breaking flag change:** `-o` is now the **single-file** output
 > (`squisq convert in.md -o out.docx`, format inferred from the extension). The
 > old `-o` output-**directory** behavior moved to `-d, --output-dir`. `-o`
 > cannot be combined with `--formats`. A bare `convert <input>` with no
 > `-o`/`--formats` writes a default set to the output dir that
-> deliberately excludes `md`/`xlsx`/`csv`/`mp4`/`gif`.
+> deliberately excludes `md`/`xlsx`/`csv`/`mp4`/`gif`/`png`.
 
 The `html` / `htmlzip` formats embed the standalone player (static mode); the
 `htmlzip` output is written as `<name>.html.zip`. `dbk` re-serializes the input
@@ -4631,7 +4809,7 @@ a pre-built Doc as a `.json` file.
 | `--loop` / `--max-colors` / `--dither` | GIF loop and palette controls                    | 0 / 256 / sierra2_4a  |
 | `-t, --theme`                          | Squisq theme id to apply                         | none                  |
 | `--transform`                          | Transform style to apply before rendering        | none                  |
-| `--cover-preroll`                      | Seconds of cover-slide pre-roll before the story | 2                     |
+| `--cover-preroll`                      | Seconds of cover-slide pre-roll before the story | doc's own, else 2     |
 | `--width` / `--height`                 | Dimension overrides                              | auto                  |
 | `--no-auto-templates`                  | Disable auto template pick                       | (auto on)             |
 
@@ -4676,8 +4854,9 @@ ffmpeg + Chromium; the dashboard PNG image needs Chromium only).
 
 Structurally validate a `.md` file, `.zip`/`.dbk` container, or folder. Reports
 unknown templates (with did-you-mean), unparsed `{[…]}`, malformed heading
-attributes, unresolved connections, duplicate ids, bad data fences, and missing
-asset references — with line numbers.
+attributes, unresolved connections, duplicate ids, bad data fences, unreadable
+data files, missing asset references, and a saved presentation that cannot be
+used — with line numbers where there is one.
 
 | Option     | Description                               |
 | ---------- | ----------------------------------------- |
@@ -4697,13 +4876,13 @@ Distinct from the `--transform <style>` slideshow-style flag on
 `convert`/`video` — this rewrites the markdown text itself. Output goes to
 stdout by default; status goes to stderr.
 
-| Option         | Description                                                                |
-| -------------- | -------------------------------------------------------------------------- |
-| `--ops <list>` | Comma-separated transforms, applied in order (`unwrap`, `wrap`, `cleanup`) |
-| `--width <n>`  | Column width for `wrap` (20–500, default 80)                               |
-| `-o <file>`    | Write the result to a file (guarded by `--overwrite`)                      |
-| `--in-place`   | Rewrite the input file (conflicts with `-o`)                               |
-| `--overwrite`  | Allow `-o` to replace an existing file                                     |
+| Option         | Description                                                                            |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `--ops <list>` | Comma-separated transforms, applied in order (`unwrap`, `wrap`, `cleanup`, `condense`) |
+| `--width <n>`  | Column width for `wrap` (20–500, default 80)                                           |
+| `-o <file>`    | Write the result to a file (guarded by `--overwrite`)                                  |
+| `--in-place`   | Rewrite the input file (conflicts with `-o`)                                           |
+| `--overwrite`  | Allow `-o` to replace an existing file                                                 |
 
 Transforms run strict: each reparses its output and structurally compares it
 against the input; on any mismatch the command exits `1` without emitting.
@@ -4721,10 +4900,10 @@ the box). Both are overridable via `options`. `createCliRegistry()` returns
 that same registry for direct use.
 
 ```ts
-// Pre-bound convert(): CLI registry (+ mp4/gif) + default player script injected.
+// Pre-bound convert(): CLI registry (+ mp4/gif/png) + default player script injected.
 function convert(
   source: ConvertSource,
-  to: FormatId, // 'docx' | 'pdf' | 'pptx' | 'xlsx' | 'csv' | 'html' | 'epub' | 'md' | 'mp4' | 'gif' | …
+  to: FormatId, // 'docx' | 'pdf' | 'pptx' | 'xlsx' | 'csv' | 'html' | 'epub' | 'md' | 'mp4' | 'gif' | 'png' | …
   options?: CliConvertOptions,
 ): Promise<ConversionResult>;
 type CliConvertOptions = Omit<ConvertOptions, 'formatOptions'> & {
@@ -4784,6 +4963,7 @@ interface RenderDashboardPngResult {
   width: number;
   height: number;
   outputPath?: string; // absolute path written, when requested
+  warnings: string[]; // outside files (map tiles, linked pictures) that were not fetched
 }
 // Re-exports: ConversionError, the ConvertSource/ConvertOptions/ConversionResult/
 // FormatId/FormatRegistry/FormatDefinition/NormalizedInput types, plus readInput.
@@ -4832,12 +5012,15 @@ interface RenderDocToMp4Options {
   captionStyle?: 'off' | 'standard' | 'social'; // default 'off'
   animationsEnabled?: boolean; // default true
   coverPreRoll?: number; // seconds shown only when a cover exists, default 0
+  coverPlayback?: 'preroll' | 'overlay'; // 'overlay': the story runs under the cover
   onProgress?: (phase: string, percent: number) => void;
 }
 interface RenderDocToMp4Result {
   duration: number;
+  coverPreRoll: number; // seconds of cover before the story in this video
   frameCount: number;
   outputPath: string;
+  warnings: string[]; // audio left out, outside files that were not fetched
 }
 
 function renderDocToGif(
@@ -4853,6 +5036,7 @@ interface RenderDocToGifOptions {
   height?: number; // default 540 landscape / 960 portrait
   captionStyle?: 'off' | 'standard' | 'social'; // default 'standard'
   coverPreRoll?: number;
+  coverPlayback?: 'preroll' | 'overlay';
   animationsEnabled?: boolean; // default false
   loop?: number; // default 0 (forever)
   maxColors?: number; // default 256
@@ -4887,6 +5071,7 @@ interface ReadInputResult {
   container: ContentContainer;
   markdownDoc?: MarkdownDocument; // present when the source was markdown-shaped
   sourceFormat: FormatId; // detected registry id, or md/json/dbk/folder
+  diagnostics: DocDiagnostic[]; // unreadable data files, skipped audio
 }
 
 // Re-exports
@@ -4894,7 +5079,8 @@ export { MemoryContentContainer } from '@bendyline/squisq/storage';
 export type { GifDither, VideoQuality, VideoOrientation } from '@bendyline/squisq-video';
 ```
 
-`renderDocToMp4` and `renderDocToGif` require Playwright chromium and ffmpeg on PATH.
+`renderDocToMp4` and `renderDocToGif` require Playwright chromium and ffmpeg (`SQUISQ_FFMPEG`,
+`PATH`, or an installed `ffmpeg-static`).
 
 ## Wiki article links
 

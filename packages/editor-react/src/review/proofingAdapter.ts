@@ -1,15 +1,11 @@
 /**
  * Run a proofing engine as a review provider.
  *
- * This is what keeps there from being two pipelines. Proofing predates review
+ * Proofing predates review
  * and has the narrower contract — one flat string in, a whole array out, no
  * cancellation — so the adapter owns the difference: it joins the blocks the
- * way proofing's own orchestration does, lints once, and maps each finding back
- * to the block it came from.
- *
- * Linting the joined text rather than block by block is deliberate. A grammar
- * engine reads across a paragraph boundary, and a per-block call would lose
- * every finding that spans one.
+ * way proofing's own orchestration does, lints them in one engine call, and
+ * maps each finding back to the block it came from.
  */
 
 import {
@@ -39,7 +35,6 @@ export const PROOFING_DEBOUNCE_MS = 450;
  *
  * The adapter does not own the provider's lifetime: a host that passed an
  * instance keeps its warm engine across shell remounts, exactly as before.
- * Only a provider the adapter constructed is disposed by it.
  */
 export function createProofingReviewProvider(
   provider: ProofingProvider,

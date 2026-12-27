@@ -5,8 +5,6 @@
  * Used to introduce new sections of a story.
  * When an image is provided, displays like a title slide with the image as background.
  * Without an image, falls back to a colored background.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -43,13 +41,11 @@ export function sectionHeader(input: SectionHeaderInput, context: TemplateContex
   // content-block headings.
   const titleFontSize = themedFontSize(84, context, true);
 
-  // The rule pair brackets the title, so it has to key off the title's
-  // wrapped extent: fixed 40%/60% slots ran straight through the second line
-  // of a long section name. A long heading steps its size down (and, at the
-  // readable floor, clamps its line count) so the block never exceeds half
-  // the frame; the explicit box + shrinkToFit then lets the renderer centre
-  // the wrapped block on 50% instead of hanging extra lines below it.
-  // Short titles keep the established 40/60 composition.
+  // The rule pair brackets the title: it follows the title's wrapped extent,
+  // at least 10% from the centre. A long heading steps its size down (then
+  // clamps its line count) so the block never exceeds half the frame; the
+  // explicit box + shrinkToFit lets the renderer centre the wrapped block on
+  // 50% instead of hanging extra lines below it.
   const maxWidthPx = (parseFloat(layout.maxTextWidth) / 100) * viewport.width;
   const titleFit = fitProse({
     text: title,
@@ -79,10 +75,8 @@ export function sectionHeader(input: SectionHeaderInput, context: TemplateContex
         ...(treatment ? { treatment } : {}),
       },
       position: { x: 0, y: 0, width: '100%', height: '100%' },
-      // Route through mapAmbientMotion like every other image template: the
-      // authored vocabulary (`zoomIn`/`panLeft`/…) are NOT AnimationTypes, so
-      // passing them raw produced an unknown animation here while the same
-      // input animated correctly on imageWithCaption/coverBlock/accentImage.
+      // As raw AnimationTypes the authored tokens (`zoomIn`, `panLeft`, …) are
+      // entrances or short pans, so map them to the slow Ken Burns move.
       animation: mapAmbientMotion(ambientMotion, 8) ?? {
         type: 'slowZoom',
         duration: 8,

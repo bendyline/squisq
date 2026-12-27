@@ -16,6 +16,7 @@ import { WEB_VIDEO_EXT_URI } from '../docx/videoEmbed';
 import { docToPptx } from '../pptx/export';
 import { officeVideoEmbedHtml, videoPosterPng } from '../shared/videoPoster';
 import { parseVideoEmbedUrl } from '@bendyline/squisq/markdown';
+import { zipPart } from './zipFixtures';
 
 const YT = 'dQw4w9WgXcQ';
 const WATCH = `https://www.youtube.com/watch?v=${YT}`;
@@ -38,11 +39,6 @@ Outro with [a link](https://youtu.be/${YT}).
 
 async function exportDocx(markdown: string): Promise<ArrayBuffer> {
   return markdownDocToDocx(parseMarkdown(markdown));
-}
-
-async function part(bytes: ArrayBuffer, path: string): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  return zip.file(path)!.async('string');
 }
 
 function roundTrip(markdown: string): Promise<string> {
@@ -72,8 +68,8 @@ describe('video poster and Office embed code', () => {
 describe('DOCX export of hosted videos', () => {
   it('writes a Word online video: poster blip, webVideoPr embed code, click link', async () => {
     const bytes = await exportDocx(DOC);
-    const xml = await part(bytes, 'word/document.xml');
-    const rels = await part(bytes, 'word/_rels/document.xml.rels');
+    const xml = await zipPart(bytes, 'word/document.xml');
+    const rels = await zipPart(bytes, 'word/_rels/document.xml.rels');
 
     expect(xml.match(/<wp15:webVideoPr /g)).toHaveLength(3);
     expect(xml).toContain(`<a:ext uri="${WEB_VIDEO_EXT_URI}">`);
@@ -101,13 +97,13 @@ describe('DOCX export of hosted videos', () => {
   });
 
   it('keeps a printable caption that links to the video', async () => {
-    const xml = await part(await exportDocx(`[Launch keynote](${WATCH})`), 'word/document.xml');
+    const xml = await zipPart(await exportDocx(`[Launch keynote](${WATCH})`), 'word/document.xml');
     expect(xml).toMatch(/<w:p><w:pPr><w:keepNext\/><\/w:pPr><w:r><w:drawing>/);
     expect(xml).toMatch(/<w:hyperlink r:id="rId\d+">.*Launch keynote<\/w:t>/);
   });
 
   it('leaves video links in prose and lists as hyperlinks', async () => {
-    const xml = await part(
+    const xml = await zipPart(
       await exportDocx(`See [it](https://youtu.be/${YT}).\n\n- https://youtu.be/${YT}`),
       'word/document.xml',
     );

@@ -10,7 +10,7 @@
  * Cmd+Enter and cancels on Escape. Clears the channel on unmount.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import type { Layer } from '@bendyline/squisq/schemas';
 import { DEFAULT_DOC_FONT } from '@bendyline/squisq/schemas';
@@ -83,18 +83,25 @@ export function SceneTextOverlay({
     },
   });
 
-  commitRef.current = useCallback(() => {
+  // The text as opened. Committing it would still rewrite the source, since this
+  // editor holds less than a document can (no marks in a label, no image).
+  const openedHtmlRef = useRef<string | null>(null);
+  if (editor && openedHtmlRef.current === null) openedHtmlRef.current = editor.getHTML();
+
+  commitRef.current = () => {
     if (committedRef.current || !editor) return;
     committedRef.current = true;
     const html = editor.getHTML();
-    config.commit(editableId, { html, text: plainTextFromInlineHtml(html) });
+    if (html !== openedHtmlRef.current) {
+      config.commit(editableId, { html, text: plainTextFromInlineHtml(html) });
+    }
     onClose();
-  }, [editor, config, editableId, onClose]) as () => void;
+  };
 
-  cancelRef.current = useCallback(() => {
+  cancelRef.current = () => {
     committedRef.current = true; // suppress the blur-commit that follows
     onClose();
-  }, [onClose]) as () => void;
+  };
 
   // Publish to the toolbar channel while mounted; clear on unmount.
   useEffect(() => {
@@ -107,12 +114,14 @@ export function SceneTextOverlay({
   }, [editor, config.level, config.channel]);
 
   // Commit when focus leaves the editor — unless it went to the toolbar
-  // (the user clicking Bold) or stayed within the overlay.
-  const onBlur = useCallback((e: React.FocusEvent) => {
+  // (the user clicking Bold), to a dialog the toolbar opened for this text
+  // (Link), or stayed within the overlay.
+  const onBlur = (e: React.FocusEvent) => {
     const next = e.relatedTarget as HTMLElement | null;
-    if (next && next.closest('.squisq-toolbar, .squisq-scene-text-overlay')) return;
+    if (next && next.closest('.squisq-toolbar, .squisq-dialog-portal, .squisq-scene-text-overlay'))
+      return;
     commitRef.current();
-  }, []);
+  };
 
   const bounds = layerBounds(layer, viewport);
   if (!bounds) return null;
@@ -175,5 +184,3 @@ export function SceneTextOverlay({
     </div>
   );
 }
-
-export default SceneTextOverlay;

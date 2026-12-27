@@ -19,11 +19,7 @@ export interface SummaryStyleOption {
 /** The `squisq-transform` value of the Custom style. */
 export const CUSTOM_SUMMARY_STYLE = DYNAMIC_PRESENTATION_STYLE;
 
-const BUILT_IN = getTransformStyleSummaries().map(({ id, name, description }) => ({
-  id,
-  name,
-  description,
-}));
+const BUILT_IN = getTransformStyleSummaries();
 
 /** None first, then Custom, then the built-in styles in registry order. */
 export const SUMMARY_STYLE_OPTIONS: readonly SummaryStyleOption[] = [

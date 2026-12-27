@@ -6,49 +6,16 @@
  * (unparseable data fences), checking output and exit codes.
  */
 
-import { describe, it, beforeEach, afterEach } from 'mocha';
+import { describe, it } from 'mocha';
 import { expect } from 'chai';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-
-const exec = promisify(execFile);
-
-const CLI_PATH = join(import.meta.dirname, '..', '..', 'dist', 'index.js');
-
-interface CliResult {
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-}
-
-/** Run the CLI; unlike exec, non-zero exit codes resolve instead of throwing. */
-async function runCli(...args: string[]): Promise<CliResult> {
-  try {
-    const { stdout, stderr } = await exec('node', [CLI_PATH, ...args], { timeout: 30_000 });
-    return { stdout, stderr, exitCode: 0 };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
-    return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode: e.code ?? 1 };
-  }
-}
+import { runCliAllowError as runCli, useTempDir } from './helpers.js';
 
 describe('validate command', () => {
   let tempDir: string;
 
-  beforeEach(async () => {
-    tempDir = join(
-      tmpdir(),
-      `squisq-validate-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
-    await mkdir(tempDir, { recursive: true });
-  });
-
-  afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  useTempDir('squisq-validate-', (path) => (tempDir = path));
 
   async function writeDoc(content: string): Promise<string> {
     const mdPath = join(tempDir, 'doc.md');
@@ -82,6 +49,22 @@ describe('validate command', () => {
     const result = await runCli('validate', mdPath);
     expect(result.exitCode).to.equal(1);
     expect(result.stderr).to.contain('data-fence-parse');
+  });
+
+  it('reports a data file it cannot read', async () => {
+    const mdPath = await writeDoc('## Sales {[dataTable src=doc_files/data/sales.xlsx]}\n');
+    await mkdir(join(tempDir, 'doc_files', 'data'), { recursive: true });
+    await writeFile(join(tempDir, 'doc_files', 'data', 'sales.xlsx'), 'not a workbook');
+    const result = await runCli('validate', mdPath);
+    expect(result.stderr).to.contain('data-src-parse');
+    expect(result.exitCode).to.equal(1);
+  });
+
+  it('reports a saved presentation that the video export would refuse', async () => {
+    const mdPath = await writeDoc('---\nsquisq-presentation: "{}"\n---\n\n# Title\n\nBody.\n');
+    const result = await runCli('validate', mdPath);
+    expect(result.stderr).to.contain('presentation-invalid');
+    expect(result.exitCode).to.equal(1);
   });
 
   it('flags images missing next to a bare markdown file', async () => {

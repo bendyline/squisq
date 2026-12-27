@@ -103,7 +103,8 @@ template-params
 - The legend appears on its own when there are two or more series. `showLegend=true` adds one
   for a single series; `showLegend=false` hides it.
 - Value labels aren't printed on stacked bars.
-- Axis ticks and value labels shorten thousands, millions and billions: `48,200` shows as `48K`.
+- Axis ticks shorten thousands, millions and billions; value labels do from 10,000 up: `48,200` shows
+  as `48K`.
 - `src` reads the data from a file beside the document instead of a table in the body. See
   [data files](../guide/data-and-charts.md#data-files).
 - `data=#id` draws the table of another section, which stays where it is, and `groupBy`,

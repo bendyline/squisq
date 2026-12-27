@@ -9,7 +9,7 @@ import { platformShortcut } from './platformShortcuts';
 import { navigateViewTabs } from './viewTabKeyboard';
 import { useEffect, useState } from 'react';
 
-const VIEWS: { id: EditorView; label: string; shortLabel?: string; shortcutKey: string }[] = [
+const VIEWS: { id: EditorView; label: string; shortcutKey: string }[] = [
   { id: 'wysiwyg', label: 'Write', shortcutKey: '1' },
   { id: 'raw', label: 'Source', shortcutKey: '2' },
   { id: 'preview', label: 'Use', shortcutKey: '3' },
@@ -47,19 +47,12 @@ export function ViewSwitcher({ className }: ViewSwitcherProps) {
           tabIndex={focusedView === view.id ? 0 : -1}
           onFocus={() => setFocusedView(view.id)}
           aria-selected={activeView === view.id}
-          onKeyDown={(event) => {
-            navigateViewTabs(event);
-          }}
+          onKeyDown={navigateViewTabs}
           className={`squisq-view-tab ${activeView === view.id ? 'squisq-view-tab--active' : ''}`}
           onClick={() => setActiveView(view.id)}
           title={`${view.label} (${platformShortcut(`Shift+${view.shortcutKey}`)})`}
         >
           <span className="squisq-view-tab-label squisq-view-tab-label--long">{view.label}</span>
-          {view.shortLabel && view.shortLabel !== view.label && (
-            <span className="squisq-view-tab-label squisq-view-tab-label--short">
-              {view.shortLabel}
-            </span>
-          )}
         </button>
       ))}
     </div>

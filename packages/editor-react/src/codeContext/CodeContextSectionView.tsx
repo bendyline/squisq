@@ -1,6 +1,6 @@
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { MarkdownRenderer } from '@bendyline/squisq-react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { CodeContext, CodeContextSection } from './types';
 
 /**
@@ -37,7 +37,8 @@ export function CodeContextSectionView({
     [section.summaryMarkdown],
   );
   const bodyNodes = useMemo(
-    () => (expanded && section.markdown ? parseMarkdown(section.markdown).children : null),
+    () =>
+      expanded && section.markdown !== undefined ? parseMarkdown(section.markdown).children : null,
     [expanded, section.markdown],
   );
 
@@ -60,34 +61,29 @@ export function CodeContextSectionView({
   // Delegated link interception. `#L<n>` reveals natively; everything else
   // goes to the host callback (returning false opts back into default
   // navigation).
-  const handleClick = useCallback(
-    (e: React.MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest?.('a');
-      if (!anchor) return;
-      const href = anchor.getAttribute('href') ?? '';
-      const lineMatch = /^#L(\d+)$/.exec(href);
-      if (lineMatch) {
+  const handleClick = (e: React.MouseEvent) => {
+    const anchor = (e.target as HTMLElement).closest?.('a');
+    if (!anchor) return;
+    const href = anchor.getAttribute('href') ?? '';
+    const lineMatch = /^#L(\d+)$/.exec(href);
+    if (lineMatch) {
+      e.preventDefault();
+      e.stopPropagation();
+      onRevealLine(Number(lineMatch[1]));
+      return;
+    }
+    if (onLinkClick) {
+      const handled = onLinkClick(href, { sectionId: section.id });
+      if (handled !== false) {
         e.preventDefault();
         e.stopPropagation();
-        onRevealLine(Number(lineMatch[1]));
-        return;
       }
-      if (onLinkClick) {
-        const handled = onLinkClick(href, { sectionId: section.id });
-        if (handled !== false) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }
-    },
-    [onLinkClick, onRevealLine, section.id],
-  );
+    }
+  };
 
   // Keep Monaco's container-level mousedown handler from hijacking clicks
   // and text selection inside the section.
-  const stopMouseDown = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-  }, []);
+  const stopMouseDown = (e: React.MouseEvent) => e.stopPropagation();
 
   return (
     // Click handler is delegated anchor interception only; keyboard users

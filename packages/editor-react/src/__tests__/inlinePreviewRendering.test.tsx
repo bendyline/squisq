@@ -11,8 +11,6 @@ const { renderBlock, materialize, layout } = vi.hoisted(() => ({
   layout: {
     entries: [] as HeadingLayoutEntry[],
     scrollToBlock: vi.fn(),
-    pageEdges: null,
-    ready: false,
   },
 }));
 

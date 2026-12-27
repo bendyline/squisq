@@ -15,19 +15,8 @@
  */
 
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  join,
-  posix,
-  relative,
-  resolve,
-  sep,
-  win32,
-} from 'node:path';
-import { parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { mediaKindForUrl, parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import type { MarkdownDocument } from '@bendyline/squisq/markdown';
 import { markdownToDoc, resolveAudioMapping, resolveDataReferences } from '@bendyline/squisq/doc';
 import { resolveMediaSchedule, validateDocSchema } from '@bendyline/squisq/schemas';
@@ -35,13 +24,11 @@ import type { Doc, DocDiagnostic, DocSchemaIssue } from '@bendyline/squisq/schem
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { zipToContainer } from '@bendyline/squisq-formats/container';
+import { collectImagePaths } from '@bendyline/squisq-formats/html';
 import { defaultRegistry } from '@bendyline/squisq-formats';
 import type { FormatId } from '@bendyline/squisq-formats';
-import {
-  MAX_RENDER_MEDIA_FILES,
-  MAX_RENDER_MEDIA_FILE_BYTES,
-  MAX_RENDER_MEDIA_TOTAL_BYTES,
-} from './mediaBudget.js';
+import { mediaPathCandidates, stripUrlSuffix } from './containerMedia.js';
+import { MAX_RENDER_MEDIA_FILES, MAX_RENDER_MEDIA_TOTAL_BYTES, mib } from './mediaBudget.js';
 
 export interface ReadInputResult {
   /** The resolved document. Always present. */
@@ -56,6 +43,8 @@ export interface ReadInputResult {
   markdownDoc?: MarkdownDocument;
   /** Detected source format id (registry id, or `md`/`json`/`dbk`/`folder`). */
   sourceFormat: FormatId;
+  /** What was wrong with the files beside the document: data tables, recordings, skipped audio. */
+  diagnostics: DocDiagnostic[];
 }
 
 export interface ReadInputOptions {
@@ -171,22 +160,65 @@ export async function readInput(
   const result = await readInputRaw(inputPath, options);
   throwIfAborted(options?.signal);
   assertValidDoc(result.doc, inputPath);
+  const { doc, diagnostics } = await resolveContainerContent(
+    result.doc,
+    result.container,
+    options?.signal,
+  );
+  throwIfAborted(options?.signal);
+  assertValidDoc(doc, inputPath);
+  return { ...result, doc, diagnostics: [...result.diagnostics, ...diagnostics] };
+}
+
+/** Fill in what a document's container holds for it: narration and data tables. */
+async function resolveContainerContent(
+  source: Doc,
+  container: ContentContainer,
+  signal?: AbortSignal,
+): Promise<{ doc: Doc; diagnostics: DocDiagnostic[] }> {
   // Audio rides in the container: a document-anchored narration take
   // (`{[audio src=… anchor=document]}` + timing sidecar) re-times the
   // block timeline, and per-block audio files map into segments — so
   // `squisq convert`/`video` exports pace exactly like the editor preview.
-  const audioDoc = await resolveAudioMapping(result.doc, result.container);
-  throwIfAborted(options?.signal);
+  const audioDoc = await resolveAudioMapping(source, container);
+  throwIfAborted(signal);
   // Data sidecars ride in the container too: `{[dataTable src=…]}` blocks
   // resolve to bounded table previews, matching the editor preview. Failures
   // degrade to diagnostics inside the resolver, never a throw.
   const { defaultDataReaders } = await import('@bendyline/squisq-formats/data');
-  const { doc } = await resolveDataReferences(audioDoc, result.container, {
+  const { doc, diagnostics } = await resolveDataReferences(audioDoc, container, {
     readers: defaultDataReaders(),
   });
-  throwIfAborted(options?.signal);
-  assertValidDoc(doc, inputPath);
-  return doc === result.doc ? result : { ...result, doc };
+  const known = new Set(source.diagnostics);
+  const aboutAudio = (audioDoc.diagnostics ?? []).filter((item) => !known.has(item));
+  return { doc, diagnostics: [...aboutAudio, ...diagnostics] };
+}
+
+/**
+ * The Doc a rendered output (video, GIF, image) draws: `readInput`'s own, or
+ * one read again from the Markdown when the author turned automatic templates
+ * off. Both hold the narration and data tables of the container.
+ */
+export async function docForRender(
+  input: ReadInputResult,
+  options: { autoTemplates?: boolean },
+): Promise<Doc> {
+  if (!input.markdownDoc || options.autoTemplates !== false) return input.doc;
+  // The cover's title may come from the file name, which only `readInput` knows.
+  const source = markdownToDoc(input.markdownDoc, { autoTemplates: false });
+  const { startBlock } = input.doc;
+  const { doc } = await resolveContainerContent(
+    startBlock ? { ...source, startBlock } : source,
+    input.container,
+  );
+  return doc;
+}
+
+/** What an output of `inputPath` is called: the input's name, without a file's extension. */
+export async function inputBaseName(inputPath: string): Promise<string> {
+  const name = basename(inputPath);
+  const info = await stat(inputPath).catch(() => null);
+  return info?.isDirectory() ? name : basename(name, extname(name));
 }
 
 async function readInputRaw(
@@ -239,41 +271,38 @@ async function readBinaryFile(filePath: string, signal?: AbortSignal): Promise<U
   }
 }
 
+/** Read a text file. TextDecoder drops a byte-order mark, as reading from a container does. */
 async function readUtf8File(filePath: string, signal?: AbortSignal): Promise<string> {
-  throwIfAborted(signal);
-  try {
-    const content = await readFile(filePath, { encoding: 'utf-8', signal });
-    throwIfAborted(signal);
-    return content;
-  } catch (error: unknown) {
-    throwIfAborted(signal);
-    throw error;
-  }
+  return new TextDecoder().decode(await readBinaryFile(filePath, signal));
 }
 
 async function readMarkdownFile(filePath: string, signal?: AbortSignal): Promise<ReadInputResult> {
   const content = await readUtf8File(filePath, signal);
   const markdownDoc = parseMarkdown(content);
   const doc = markdownToDoc(markdownDoc, { fileName: basename(filePath) });
-  const container = await buildBareMarkdownContainer(filePath, content, doc, signal);
-  return { doc, container, markdownDoc, sourceFormat: 'md' };
+  const { container, diagnostics } = await buildBareMarkdownContainer(
+    filePath,
+    content,
+    doc,
+    signal,
+  );
+  return { doc, container, markdownDoc, sourceFormat: 'md', diagnostics };
 }
-
-const NARRATION_EXTENSIONS = new Set(['.aac', '.flac', '.m4a', '.mp3', '.ogg', '.wav']);
 
 /**
  * Build the same useful container shape for a bare markdown file that folder
  * and DBK inputs already provide. Only authored references, conventional
  * timing sidecars, and immediate sibling narration files are admitted; this
  * avoids sweeping an arbitrary source directory (for example a repository
- * root) into memory.
+ * root) into memory. Narration files the document does not name are read within
+ * the render limits and skipped past them.
  */
 async function buildBareMarkdownContainer(
   filePath: string,
   content: string,
   doc: Doc,
   signal?: AbortSignal,
-): Promise<MemoryContentContainer> {
+): Promise<{ container: MemoryContentContainer; diagnostics: DocDiagnostic[] }> {
   const container = new MemoryContentContainer();
   await container.writeDocument(content, basename(filePath));
   throwIfAborted(signal);
@@ -283,84 +312,81 @@ async function buildBareMarkdownContainer(
 
   // Preserve the long-standing sibling-audio discovery behavior of folder
   // inputs without copying unrelated files from the whole directory tree.
+  const siblingAudio = new Set<string>();
   for (const entry of await readdir(root, { withFileTypes: true })) {
     throwIfAborted(signal);
-    if (entry.isFile() && NARRATION_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
-      refs.add(entry.name);
-    }
+    // `take #1.mp3` is a file name, not a URL with a fragment.
+    const isAudio = mediaKindForUrl(entry.name.replace(/[?#]/g, '_')) === 'audio';
+    if (entry.isFile() && isAudio) siblingAudio.add(entry.name);
   }
 
   // Narration mapping recognizes both a consolidated timing.json and
   // per-file `<audio>.timing.json` sidecars.
   refs.add('timing.json');
   for (const ref of [...refs]) {
-    if (
-      NARRATION_EXTENSIONS.has(extname(stripUrlSuffix(ref)).toLowerCase()) ||
-      /\.(?:webm|mp4)$/i.test(stripUrlSuffix(ref))
-    ) {
-      refs.add(`${stripUrlSuffix(ref)}.timing.json`);
+    const path = stripUrlSuffix(ref);
+    if (mediaKindForUrl(path) === 'audio' || /\.(?:webm|mp4)$/i.test(path)) {
+      refs.add(`${path}.timing.json`);
     }
   }
+  for (const name of siblingAudio) refs.add(`${name}.timing.json`);
 
   const rootReal = await realpath(root);
-  let fileCount = 0;
+  const loaded = new Set<string>();
   let totalBytes = 0;
-  for (const authoredRef of refs) {
+  const skipped: string[] = [];
+  for (const ref of [...refs, ...siblingAudio]) {
     throwIfAborted(signal);
-    const safe = normalizeAssetReference(authoredRef);
-    if (!safe) continue;
-
-    const absolute = resolve(root, ...safe.split('/'));
-    if (!isContainedPath(root, absolute)) continue;
-
-    let assetReal: string;
-    let info: Awaited<ReturnType<typeof stat>>;
-    try {
-      assetReal = await realpath(absolute);
-      if (!isContainedPath(rootReal, assetReal)) continue;
-      info = await stat(assetReal);
-    } catch (error: unknown) {
-      if (isMissingFileError(error)) continue;
-      throw error;
+    const asset = await findSiblingAsset(root, rootReal, ref);
+    if (!asset || loaded.has(asset.path)) continue;
+    if (
+      !refs.has(ref) &&
+      (loaded.size >= MAX_RENDER_MEDIA_FILES ||
+        totalBytes + asset.size > MAX_RENDER_MEDIA_TOTAL_BYTES)
+    ) {
+      skipped.push(asset.path);
+      continue;
     }
-    if (!info.isFile()) continue;
-
-    if (info.size > MAX_RENDER_MEDIA_FILE_BYTES) {
-      throw new Error(
-        `Sibling asset "${safe}" exceeds the ${formatMiB(MAX_RENDER_MEDIA_FILE_BYTES)} ` +
-          'per-file input limit.',
-      );
-    }
-    if (fileCount + 1 > MAX_RENDER_MEDIA_FILES) {
-      throw new Error(
-        `Bare markdown input references more than ${MAX_RENDER_MEDIA_FILES} sibling assets.`,
-      );
-    }
-    if (totalBytes + info.size > MAX_RENDER_MEDIA_TOTAL_BYTES) {
-      throw new Error(
-        `Sibling assets exceed the ${formatMiB(MAX_RENDER_MEDIA_TOTAL_BYTES)} total input limit.`,
-      );
-    }
-
-    const data = await readBinaryFile(assetReal, signal);
-    // Recheck the bytes actually read in case the file changed after stat().
-    if (data.byteLength > MAX_RENDER_MEDIA_FILE_BYTES) {
-      throw new Error(
-        `Sibling asset "${safe}" exceeds the ${formatMiB(MAX_RENDER_MEDIA_FILE_BYTES)} ` +
-          'per-file input limit.',
-      );
-    }
-    if (totalBytes + data.byteLength > MAX_RENDER_MEDIA_TOTAL_BYTES) {
-      throw new Error(
-        `Sibling assets exceed the ${formatMiB(MAX_RENDER_MEDIA_TOTAL_BYTES)} total input limit.`,
-      );
-    }
-    await container.writeFile(safe, data, mimeFromExt(safe));
-    fileCount += 1;
+    const data = await readBinaryFile(asset.real, signal);
+    await container.writeFile(asset.path, data, mimeFromExt(asset.path));
+    loaded.add(asset.path);
     totalBytes += data.byteLength;
   }
 
-  return container;
+  const diagnostics: DocDiagnostic[] = skipped.length
+    ? [
+        {
+          severity: 'info',
+          code: 'sibling-audio-skipped',
+          message:
+            `Left out audio files the document does not name, past the limit of ` +
+            `${mib(MAX_RENDER_MEDIA_TOTAL_BYTES)} and ${MAX_RENDER_MEDIA_FILES} files: ` +
+            skipped.join(', '),
+        },
+      ]
+    : [];
+  return { container, diagnostics };
+}
+
+/** The file under `root` that an authored reference names, if there is one. */
+async function findSiblingAsset(
+  root: string,
+  rootReal: string,
+  authoredRef: string,
+): Promise<{ path: string; real: string; size: number } | null> {
+  for (const path of mediaPathCandidates(authoredRef)) {
+    const absolute = resolve(root, ...path.split('/'));
+    if (!isContainedPath(root, absolute)) continue;
+    try {
+      const real = await realpath(absolute);
+      if (!isContainedPath(rootReal, real)) continue;
+      const info = await stat(real);
+      if (info.isFile()) return { path, real, size: info.size };
+    } catch (error: unknown) {
+      if (!isMissingFileError(error)) throw error;
+    }
+  }
+  return null;
 }
 
 function collectAuthoredAssetRefs(content: string, doc: Doc): Set<string> {
@@ -389,6 +415,8 @@ function collectAuthoredAssetRefs(content: string, doc: Doc): Set<string> {
     }
   };
   scanObject(doc);
+  // What the render page draws, pictures named in the frontmatter included.
+  for (const path of collectImagePaths(doc)) add(path);
 
   for (const segment of doc.audio.segments) add(segment.src);
   for (const clip of resolveMediaSchedule(doc)) add(clip.src);
@@ -410,33 +438,6 @@ function collectAuthoredAssetRefs(content: string, doc: Doc): Set<string> {
   return refs;
 }
 
-function normalizeAssetReference(authoredRef: string): string | null {
-  let value = stripUrlSuffix(authoredRef.trim().replace(/^<|>$/g, ''));
-  try {
-    value = decodeURIComponent(value);
-  } catch {
-    return null;
-  }
-  if (
-    !value ||
-    value.includes('\0') ||
-    /^[a-z][a-z\d+.-]*:/i.test(value) ||
-    posix.isAbsolute(value) ||
-    win32.isAbsolute(value) ||
-    isAbsolute(value)
-  ) {
-    return null;
-  }
-  const parts = value.replace(/\\/g, '/').split('/');
-  if (parts.some((part) => part === '..')) return null;
-  const normalized = parts.filter((part) => part && part !== '.').join('/');
-  return normalized || null;
-}
-
-function stripUrlSuffix(value: string): string {
-  return value.split(/[?#]/, 1)[0] ?? value;
-}
-
 function isContainedPath(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
   return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
@@ -452,10 +453,6 @@ function isMissingFileError(error: unknown): boolean {
   );
 }
 
-function formatMiB(bytes: number): string {
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
-}
-
 function assertValidDoc(value: unknown, source: string): asserts value is Doc {
   const issues = validateDocSchema(value);
   if (issues.length > 0) throw new DocInputValidationError(source, issues);
@@ -464,11 +461,8 @@ function assertValidDoc(value: unknown, source: string): asserts value is Doc {
 /**
  * Parse and validate a Doc JSON payload.
  *
- * Without this, `JSON.parse(...) as Doc` let any shape through and the failure
- * surfaced far downstream as `Cannot read properties of undefined (reading
- * 'blocks')` — useless to the user. A malformed `duration` was worse than
- * useless: a NaN/string duration propagates into the audio timeline and reaches
- * ffmpeg as `adelay=NaN`.
+ * A malformed file fails here, with the field named. A bad `duration` would
+ * otherwise reach ffmpeg as `adelay=NaN`.
  *
  * Validation is delegated to the canonical runtime schema in
  * `@bendyline/squisq/schemas`, so JSON input receives the same structural
@@ -498,7 +492,7 @@ async function readDocJsonFile(filePath: string, signal?: AbortSignal): Promise<
   const content = await readUtf8File(filePath, signal);
   const doc = parseDocJson(content, filePath);
   const container = new MemoryContentContainer();
-  return { doc, container, sourceFormat: 'json' };
+  return { doc, container, sourceFormat: 'json', diagnostics: [] };
 }
 
 /**
@@ -551,6 +545,7 @@ async function readViaImporter(
     container,
     markdownDoc,
     sourceFormat: def.id,
+    diagnostics: [],
   };
 }
 
@@ -575,7 +570,7 @@ async function resolveContainer(
     throwIfAborted(signal);
     if (jsonData) {
       const doc = parseDocJson(new TextDecoder().decode(jsonData), name);
-      return { doc, container, sourceFormat };
+      return { doc, container, sourceFormat, diagnostics: [] };
     }
   }
 
@@ -592,6 +587,7 @@ async function resolveContainer(
     container,
     markdownDoc,
     sourceFormat,
+    diagnostics: [],
   };
 }
 

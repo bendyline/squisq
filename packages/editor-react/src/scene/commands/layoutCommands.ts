@@ -15,7 +15,7 @@
  * helpers are reused from `diagramCommands.ts`.
  */
 
-import type { Editor } from '@tiptap/react';
+import type { Command, Editor } from '@tiptap/react';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { DOMSerializer, DOMParser as PMDOMParser, Fragment } from '@tiptap/pm/model';
 import {
@@ -40,6 +40,11 @@ export interface LayoutChild {
   bodyHtml: string;
   /** Plain text of the body (newline-joined across block nodes). */
   bodyText: string;
+}
+
+/** Run one edit of the document. Commands also run in a read-only editor, so it is refused here. */
+export function runEdit(editor: Editor, edit: Command): boolean {
+  return editor.isEditable && editor.commands.command(edit);
 }
 
 /** List the layout's child layers with their annotation + body parsed. */
@@ -77,68 +82,38 @@ export function addLayoutLayer(
   const parent = nodeAtOrNull(editor.state.doc, parentPos);
   if (!parent || parent.type.name !== 'heading') return false;
   const childDepth = childDepthFor(editor, parentPos, parent);
-  const insertPos = layoutInsertPos(editor, parentPos);
+  const insertPos = childInsertPos(editor, parentPos);
   const tParams = serializeParams(params);
   const blockAttrs = idToBlockAttrs(id);
 
-  return editor
-    .chain()
-    .command(({ tr, state }) => {
-      const headingType = state.schema.nodes.heading;
-      if (!headingType) return false;
-      const heading = headingType.create({
-        level: childDepth,
-        dataTemplate: kind,
-        dataTemplateParams: tParams.length > 0 ? tParams : null,
-        dataBlockAttrs: blockAttrs,
-      });
-      let content = Fragment.from(heading);
-      if (bodyHtml.trim()) content = content.append(htmlToBody(state.schema, bodyHtml));
-      tr.insert(insertPos, content);
-      return true;
-    })
-    .run();
-}
-
-/** Update a layer's `x`/`y` from a drag. */
-export function moveLayoutLayer(
-  editor: Editor,
-  parentPos: number,
-  id: string,
-  x: number,
-  y: number,
-): boolean {
-  return updateChildParams(editor, parentPos, id, (p) => {
-    p.x = String(Math.round(x));
-    p.y = String(Math.round(y));
+  return runEdit(editor, ({ tr, state }) => {
+    const headingType = state.schema.nodes.heading;
+    if (!headingType) return false;
+    const heading = headingType.create({
+      level: childDepth,
+      dataTemplate: kind,
+      dataTemplateParams: tParams.length > 0 ? tParams : null,
+      dataBlockAttrs: blockAttrs,
+    });
+    let content = Fragment.from(heading);
+    if (bodyHtml.trim()) content = content.append(htmlToBody(state.schema, bodyHtml));
+    tr.insert(insertPos, content);
+    return true;
   });
 }
 
-/** Update a layer's `width`/`height` from a resize-handle drag. */
-export function resizeLayoutLayer(
+/** Set (or, where a value is empty, clear) a layer's geometry and style params. */
+export function setLayoutParams(
   editor: Editor,
   parentPos: number,
   id: string,
-  width: number,
-  height: number,
+  values: Readonly<Record<string, string>>,
 ): boolean {
   return updateChildParams(editor, parentPos, id, (p) => {
-    p.width = String(Math.round(width));
-    p.height = String(Math.round(height));
-  });
-}
-
-/** Set (or, when value is empty, clear) a single style/param on a layer. */
-export function setLayoutParam(
-  editor: Editor,
-  parentPos: number,
-  id: string,
-  key: string,
-  value: string,
-): boolean {
-  return updateChildParams(editor, parentPos, id, (p) => {
-    if (value.length === 0) delete p[key];
-    else p[key] = value;
+    for (const [key, value] of Object.entries(values)) {
+      if (value) p[key] = value;
+      else delete p[key];
+    }
   });
 }
 
@@ -157,29 +132,32 @@ export function setLayoutText(
   if (!target) return false;
   const bodyStart = target.pos + target.node.nodeSize;
   const [, bodyEnd] = headingRange(editor, target.pos);
-  return editor
-    .chain()
-    .command(({ tr, state }) => {
-      if (!nodeAtOrNull(tr.doc, target.pos)) return false;
-      const body = bodyHtml.trim() ? htmlToBody(state.schema, bodyHtml) : Fragment.empty;
-      tr.replaceWith(bodyStart, bodyEnd, body);
-      return true;
-    })
-    .run();
+  return runEdit(editor, ({ tr, state }) => {
+    if (!nodeAtOrNull(tr.doc, target.pos)) return false;
+    const body = bodyHtml.trim() ? htmlToBody(state.schema, bodyHtml) : Fragment.empty;
+    tr.replaceWith(bodyStart, bodyEnd, body);
+    return true;
+  });
 }
 
-/** Delete a layer's heading and its body. */
-export function removeLayoutLayer(editor: Editor, parentPos: number, id: string): boolean {
-  const target = listLayoutChildren(editor, parentPos).find((c) => c.id === id);
-  if (!target) return false;
-  const [start, end] = headingRange(editor, target.pos);
-  return editor
-    .chain()
-    .command(({ tr }) => {
-      tr.delete(start, end);
-      return true;
-    })
-    .run();
+/**
+ * Delete the headings and bodies of the layers with these ids, in one edit:
+ * removing one can renumber the computed ids of the others.
+ */
+export function removeLayoutLayers(
+  editor: Editor,
+  parentPos: number,
+  ids: Iterable<string>,
+): boolean {
+  const doomed = new Set(ids);
+  const ranges = listLayoutChildren(editor, parentPos)
+    .filter((c) => doomed.has(c.id))
+    .map((c) => headingRange(editor, c.pos));
+  if (ranges.length === 0) return false;
+  return runEdit(editor, ({ tr }) => {
+    for (const [start, end] of ranges.reverse()) tr.delete(start, end);
+    return true;
+  });
 }
 
 // ============================================
@@ -198,25 +176,22 @@ function updateChildParams(
   const params = { ...target.params };
   mutate(params);
   const tParams = serializeParams(params);
-  return editor
-    .chain()
-    .command(({ tr }) => {
-      if (!nodeAtOrNull(tr.doc, target.pos)) return false;
-      tr.setNodeAttribute(target.pos, 'dataTemplateParams', tParams.length > 0 ? tParams : null);
-      return true;
-    })
-    .run();
+  return runEdit(editor, ({ tr }) => {
+    if (!nodeAtOrNull(tr.doc, target.pos)) return false;
+    tr.setNodeAttribute(target.pos, 'dataTemplateParams', tParams.length > 0 ? tParams : null);
+    return true;
+  });
 }
 
 /**
- * Body range `[start, end)` for a layout child — the heading plus its body,
- * stopping at the next heading OR a horizontal rule. A layout textbox can't
- * contain an `hr` (the `block` editor level forbids it), so a `---` always
- * marks the end of the layout's content; bounding on it keeps a trailing
+ * Body range `[start, end)` for a layout or drawing child — the heading plus
+ * its body, stopping at the next heading OR a horizontal rule. A layout textbox
+ * can't contain an `hr` (the `block` editor level forbids it), so a `---` always
+ * marks the end of the canvas's content; bounding on it keeps a trailing
  * child's body from swallowing loose document content that follows the
- * layout block (e.g. a closing paragraph after a `---`).
+ * block (e.g. a closing paragraph after a `---`).
  */
-function headingRange(editor: Editor, pos: number): [number, number] {
+export function headingRange(editor: Editor, pos: number): [number, number] {
   const { state } = editor;
   const node = nodeAtOrNull(state.doc, pos);
   if (!node) return [pos, pos];
@@ -254,25 +229,32 @@ function bodyToText(editor: Editor, headingPos: number, headingNode: PMNode): st
   return state.doc.textBetween(bodyStart, bodyEnd, '\n').trim();
 }
 
-/** Parse Tiptap HTML into a Fragment of block nodes for the doc body. */
+/**
+ * Parse HTML into a Fragment of block nodes for the doc body. It can come from
+ * the document's author, so it is parsed outside the page, where nothing runs.
+ */
 function htmlToBody(schema: Schema, html: string): Fragment {
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  return PMDOMParser.fromSchema(schema).parse(div).content;
+  const { body } = new DOMParser().parseFromString(html, 'text/html');
+  return PMDOMParser.fromSchema(schema).parse(body).content;
 }
 
 /**
- * Where to append a new layer heading: after the last child's bounded body
- * (or, with no children, after the parent heading's bounded body). Unlike
- * `getDiagramSectionEnd` (which runs to the next ≤parent heading and so spans
- * any trailing loose document content), this stops at the layout's `---`/next
- * heading boundary — so new children don't leapfrog content that follows the
- * layout block.
+ * Where to append a new layout or drawing child: after the last child, with any
+ * headings nested in it (or, with no children, after the parent heading's
+ * bounded body). It stops at the block's `---`, so new children don't leapfrog
+ * content that follows it.
  */
-function layoutInsertPos(editor: Editor, parentPos: number): number {
-  const children = listLayoutChildren(editor, parentPos);
-  const anchor = children.length > 0 ? children[children.length - 1].pos : parentPos;
-  return headingRange(editor, anchor)[1];
+export function childInsertPos(editor: Editor, parentPos: number): number {
+  const { doc } = editor.state;
+  const parentLevel = nodeAtOrNull(doc, parentPos)?.attrs.level as number;
+  const children = listDiagramChildren(editor, parentPos);
+  const last = children.length > 0 ? children[children.length - 1].pos : parentPos;
+  let end = headingRange(editor, last)[1];
+  for (;;) {
+    const next = nodeAtOrNull(doc, end);
+    if (next?.type.name !== 'heading' || next.attrs.level <= parentLevel) return end;
+    end = headingRange(editor, end)[1];
+  }
 }
 
 /** Child heading depth: inherit existing children's level, else parent+1. */

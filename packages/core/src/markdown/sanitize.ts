@@ -5,7 +5,7 @@ export type HtmlPolicy = 'strip' | 'sanitize' | 'trusted';
 
 export type UrlKind = 'link' | 'media';
 
-const SAFE_LINK_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
+export const SAFE_LINK_SCHEMES: ReadonlySet<string> = new Set(['http', 'https', 'mailto', 'tel']);
 const SAFE_MEDIA_SCHEMES = new Set(['http', 'https', 'blob']);
 
 /** Schemes that can execute script — never allowed, even via extraLinkSchemes. */
@@ -90,7 +90,6 @@ const DROP_WITH_CONTENT_TAGS = new Set([
   'base',
   'button',
   'embed',
-  'form',
   'iframe',
   'input',
   'link',
@@ -144,7 +143,9 @@ const SAFE_TRACK_KINDS = new Set(['subtitles', 'captions', 'descriptions', 'chap
  * Sanitize a URL for a rendered link or media attribute.
  *
  * Relative URLs are allowed. Absolute URLs are restricted to schemes that
- * cannot execute script in a document context. Media URLs additionally allow
+ * cannot execute script in a document context, and the network path of a
+ * Windows share (`\\server\share`) is refused: opening one can send the
+ * reader's Windows sign-in to that server. Media URLs additionally allow
  * `blob:` and image/audio/video `data:` URLs because Squisq uses both for
  * browser-local media previews and self-contained exports.
  */
@@ -159,6 +160,7 @@ export function sanitizeUrl(
   if (!trimmed) return null;
 
   const compact = stripUrlSchemeNoise(trimmed);
+  if (/^(?:\\[\\/]|\/\\)/.test(compact)) return null;
   const colon = compact.indexOf(':');
   const firstPathChar = firstIndexOfAny(compact, ['/', '?', '#']);
   const hasScheme = colon >= 0 && (firstPathChar < 0 || colon < firstPathChar);
@@ -182,39 +184,39 @@ export function sanitizeUrl(
  * Return a sanitized copy of an HtmlNode tree. The original parsed tree is left
  * untouched so markdown stringify can still preserve source fidelity.
  */
-export function sanitizeHtmlNodes(nodes: HtmlNode[]): HtmlNode[] {
+export function sanitizeHtmlNodes(nodes: HtmlNode[], options?: SanitizeUrlOptions): HtmlNode[] {
   const out: HtmlNode[] = [];
   for (const node of nodes) {
-    out.push(...sanitizeHtmlNode(node));
+    out.push(...sanitizeHtmlNode(node, options));
   }
   return out;
 }
 
-function sanitizeHtmlNode(node: HtmlNode): HtmlNode[] {
+function sanitizeHtmlNode(node: HtmlNode, options?: SanitizeUrlOptions): HtmlNode[] {
   switch (node.type) {
     case 'htmlText':
       return [node];
     case 'htmlComment':
       return [];
     case 'htmlElement':
-      return sanitizeHtmlElement(node);
+      return sanitizeHtmlElement(node, options);
   }
 }
 
-function sanitizeHtmlElement(node: HtmlElement): HtmlNode[] {
+function sanitizeHtmlElement(node: HtmlElement, options?: SanitizeUrlOptions): HtmlNode[] {
   const tag = node.tagName.toLowerCase();
 
   if (tag === 'iframe') return sanitizeVideoEmbedIframe(node);
   if (DROP_WITH_CONTENT_TAGS.has(tag)) return [];
 
-  const children = sanitizeHtmlNodes(node.children);
+  const children = sanitizeHtmlNodes(node.children, options);
   if (!SAFE_TAGS.has(tag)) return children;
 
   return [
     {
       type: 'htmlElement',
       tagName: tag,
-      attributes: sanitizeAttrs(tag, node.attributes),
+      attributes: sanitizeAttrs(tag, node.attributes, options),
       children,
       selfClosing: node.selfClosing,
     },
@@ -226,7 +228,7 @@ function sanitizeHtmlElement(node: HtmlElement): HtmlNode[] {
  * whose `src` is rebuilt from the provider's validated video id and whose
  * attributes are the canonical player set — nothing the author wrote is kept
  * except an integer `width`/`height` and the `title`. Every other iframe is
- * dropped with its content, as before.
+ * dropped with its content.
  */
 function sanitizeVideoEmbedIframe(node: HtmlElement): HtmlNode[] {
   const found = videoEmbedFromIframe(node);
@@ -241,14 +243,18 @@ function sanitizeVideoEmbedIframe(node: HtmlElement): HtmlNode[] {
   return [{ type: 'htmlElement', tagName: 'iframe', attributes, children: [], selfClosing: false }];
 }
 
-function sanitizeAttrs(tag: string, attrs: Record<string, string>): Record<string, string> {
+function sanitizeAttrs(
+  tag: string,
+  attrs: Record<string, string>,
+  options?: SanitizeUrlOptions,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [rawName, rawValue] of Object.entries(attrs)) {
     const name = rawName.toLowerCase();
     if (!isAllowedAttr(tag, name)) continue;
 
     const value = String(rawValue);
-    const safeValue = sanitizeAttrValue(tag, name, value);
+    const safeValue = sanitizeAttrValue(tag, name, value, options);
     if (safeValue === null) continue;
     out[name] = safeValue;
   }
@@ -266,8 +272,13 @@ function isAllowedAttr(tag: string, name: string): boolean {
   return TAG_ATTRS[tag]?.has(name) ?? false;
 }
 
-function sanitizeAttrValue(tag: string, name: string, value: string): string | null {
-  if (name === 'href') return sanitizeUrl(value, 'link');
+function sanitizeAttrValue(
+  tag: string,
+  name: string,
+  value: string,
+  options?: SanitizeUrlOptions,
+): string | null {
+  if (name === 'href') return sanitizeUrl(value, 'link', options);
   if (name === 'src' || name === 'poster') return sanitizeUrl(value, 'media');
   if (
     (name === 'width' ||

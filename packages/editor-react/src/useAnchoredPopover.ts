@@ -38,9 +38,8 @@ export function useAnchoredPopover(
       if (trackContent) {
         // Pinned by the edges beside the trigger, so content that arrives
         // later grows the box away from it (leftwards, and down or up), and
-        // capped by the room there, not by the first content's size.
-        // A trigger near the left edge has less room than the menu's least
-        // width: move the box right until it fits.
+        // capped by the window, not by the first content's size. A box wider
+        // than the room beside the trigger moves right until it fits.
         const right = Math.max(
           8,
           window.innerWidth - Math.max(rect.right, popover.offsetWidth + 8),
@@ -54,7 +53,7 @@ export function useAnchoredPopover(
           top: flip ? 'auto' : rect.bottom + 4,
           bottom: flip ? window.innerHeight - rect.top + 4 : 'auto',
           maxHeight: flip ? above : below,
-          maxWidth: Math.max(0, window.innerWidth - right - 8),
+          maxWidth: 'calc(100vw - 16px)',
           boxSizing: 'border-box',
           overflowY: 'auto',
         });

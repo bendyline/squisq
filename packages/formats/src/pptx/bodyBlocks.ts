@@ -10,11 +10,9 @@
 import {
   MARKDOWN_ALERT_KINDS,
   MARKDOWN_ALERT_LABELS,
-  parseHtmlToNodes,
-  type HtmlNode,
+  type HtmlElement,
   type MarkdownAlertKind,
 } from '@bendyline/squisq/markdown';
-import { stripIconMarkers } from '@bendyline/squisq/icon-marker';
 import {
   ALERT_COLORS_LIGHT,
   ALERT_ICONS,
@@ -28,6 +26,7 @@ import { escapeXml } from '../ooxml/xmlUtils.js';
 import { buildLayerShape, parseCssColor, type ParsedColor } from './drawingXml.js';
 import { resolveLayerRect, resolvePositionValue, toEmuRect, type LayerRect } from './geometry.js';
 import { buildLayerTextShape } from './layerText.js';
+import { readHtmlMarks, squeeze } from './htmlMarks.js';
 import { alertGroupName } from './styles.js';
 import { nativeTableFrameXml, tableRowHeights, type NativeTableStyle } from './tables.js';
 import { estimateTextHeight, layerParagraphs } from './textFit.js';
@@ -67,32 +66,16 @@ interface AlertRun {
   end: number;
 }
 
-const squeeze = (text: string) => stripIconMarkers(text).replace(/\s+/gu, '');
+const alertKindOf = (element: HtmlElement) =>
+  MARKDOWN_ALERT_KINDS.find((name) => name === element.attributes['data-squisq-alert']);
 
 /**
- * Which paragraphs of the body are alerts. The paragraphs are plain text and
- * only the layer's HTML marks an alert, so the two are read as one stream of
- * characters, spaces aside, and an alert is the paragraphs its characters
- * cover. If the streams differ anywhere, the body stays words.
+ * Which paragraphs of the body are alerts: those the alerts in the layer's
+ * HTML cover (htmlMarks.ts). If the two differ anywhere, the body stays words.
  */
 function alertRuns(layer: TextLayer, paragraphs: readonly TextParagraph[]): AlertRun[] {
   const { html } = layer.content;
   if (!html?.includes('data-squisq-alert=')) return [];
-
-  let stream = '';
-  const marks: { kind: MarkdownAlertKind; from: number; to: number }[] = [];
-  const read = (node: HtmlNode, inAlert: boolean): void => {
-    if (node.type === 'htmlText') stream += squeeze(node.value);
-    // List markers, icons and spacers, which paragraphs do not hold as text.
-    if (node.type !== 'htmlElement' || node.attributes['aria-hidden'] === 'true') return;
-    const kind = inAlert
-      ? undefined
-      : MARKDOWN_ALERT_KINDS.find((name) => name === node.attributes['data-squisq-alert']);
-    const from = stream.length;
-    for (const child of node.children) read(child, inAlert || kind !== undefined);
-    if (kind) marks.push({ kind, from, to: stream.length });
-  };
-  for (const node of parseHtmlToNodes(html)) read(node, false);
 
   /** Where each paragraph that has text starts in the stream, and its index. */
   const starts = new Map<number, number>();
@@ -106,13 +89,14 @@ function alertRuns(layer: TextLayer, paragraphs: readonly TextParagraph[]): Aler
     if (own) starts.set(text.length, index);
     text += own;
   });
-  if (text !== stream) return [];
   starts.set(text.length, paragraphs.length);
 
-  return marks.flatMap(({ kind, from, to }) => {
+  const marks = readHtmlMarks(html, text, (element) => alertKindOf(element) !== undefined) ?? [];
+  return marks.flatMap(({ element, from, to }) => {
+    const kind = alertKindOf(element);
     const start = starts.get(from);
     const end = starts.get(to);
-    return start === undefined || end === undefined ? [] : [{ kind, start, end }];
+    return !kind || start === undefined || end === undefined ? [] : [{ kind, start, end }];
   });
 }
 

@@ -1,10 +1,9 @@
 /**
  * SceneViewport — the scrollable, zoomable SVG canvas.
  *
- * Owns the wheel/middle-button pan/zoom event handlers and applies the
- * current `SceneTransform` to a single root `<g>` element. Children
- * render at their natural viewport coordinates; the group transform
- * carries the pan/zoom.
+ * Applies the current `SceneTransform` to a single root `<g>` element, so
+ * children render at their natural viewport coordinates. The Scene owns the
+ * pointer handlers passed in here.
  *
  * Dot-grid background lives behind the layer group as an SVG `<pattern>`
  * so it scales/translates with the canvas exactly the way a "real"
@@ -12,7 +11,7 @@
  * steady across the zoom range.
  */
 
-import { forwardRef, useId, type ReactNode, type WheelEvent } from 'react';
+import { forwardRef, useId, type ReactNode } from 'react';
 import type { SceneTransform } from './hooks/useScenePanZoom';
 
 /** World-space spacing of the dot grid at 100% zoom. */
@@ -46,9 +45,6 @@ interface SceneViewportProps {
   width: number;
   height: number;
   transform: SceneTransform;
-  /** Called with a wheel event for the viewport. */
-  onWheel?: (e: WheelEvent<SVGSVGElement>) => void;
-  /** Called for any pointer event over the viewport. */
   onPointerDown?: (e: React.PointerEvent<SVGSVGElement>) => void;
   onPointerMove?: (e: React.PointerEvent<SVGSVGElement>) => void;
   onPointerUp?: (e: React.PointerEvent<SVGSVGElement>) => void;
@@ -68,7 +64,6 @@ export const SceneViewport = forwardRef<SVGSVGElement, SceneViewportProps>(funct
     width,
     height,
     transform,
-    onWheel,
     onPointerDown,
     onPointerMove,
     onPointerUp,
@@ -98,7 +93,6 @@ export const SceneViewport = forwardRef<SVGSVGElement, SceneViewportProps>(funct
       // users have configured large/white cursor schemes; the URL
       // cursors stay high-contrast on any background.
       data-cursor={cursor ?? 'default'}
-      onWheel={onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

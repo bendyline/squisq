@@ -40,12 +40,7 @@ The tiles follow the number of photos:
 | 4      | A 2×2 grid                                            | A 2×2 grid          |
 
 In [page view](../guide/display-modes.md#page) the section becomes a gallery of the same photos
-with the caption beneath.
-
-> [!NOTE]
-> In the slideshow, a section with an explicit `{[photoGrid]}` tag doesn't yet pick up the
-> images in its body. Until it does, leave the tag off as above, or list the images in a
-> `json data` fence as in [Setting the caption and motion](#setting-the-caption-and-motion).
+with the caption beneath, and any more photos follow it.
 
 ## Examples
 
@@ -71,11 +66,20 @@ Four photos fill a 2×2 grid.
 
 ### Setting the caption and motion
 
-With the tag you can set your own caption and give the first photo a slow zoom or pan. List the
-photos in a `json data` fence, each with its `src` and `alt`.
+With the tag you can set your own caption and give the first photo a slow zoom or pan.
+
+```markdown preview
+## Cedar Lake {[photoGrid caption="Cedar Lake field station, July" ambientMotion=zoomIn]}
+
+![The ridge above camp](images/mountains.svg) ![Cedars on the north shore](images/forest.svg)
+```
+
+### Photos from a data fence
+
+A `json data` fence lists the photos instead of the body, each with its `src` and `alt`.
 
 ````markdown preview
-## Cedar Lake {[photoGrid caption="Cedar Lake field station, July" ambientMotion=zoomIn]}
+## Cedar Lake {[photoGrid caption="Two views from the field station"]}
 
 ```json data
 {
@@ -93,11 +97,13 @@ photos in a `json data` fence, each with its `src` and `alt`.
 template-params
 ```
 
-- `caption` defaults to the heading when the grid is picked automatically.
+- `caption` defaults to the heading for photos in the body. Photos listed in the tag or a data
+  fence stand alone without one.
 - `ambientMotion` moves only the first, largest photo; the others fade or wipe in one after
   another, depending on the theme.
-- The `images` parameter doesn't accept a list of paths yet. Put the photos in the body, or in a
-  `json data` fence as above.
+- `images` lists the photos by path (`images="photos/a.jpg,photos/b.jpg"`) instead of the ones in
+  the body. A path that has a comma in it needs a `json data` fence as above, which also gives
+  each photo its alternative text and credit.
 
 ## Tips
 
@@ -106,8 +112,8 @@ template-params
 - **Put the strongest photo first.** With three photos, the first gets the large tile on the
   left.
 - **Keep the caption short.** It sits on one line over the photos and shrinks to fit.
-- **Stop at four.** Photos after the fourth aren't shown. Split a bigger set across two
-  sections.
+- **Stop at four.** Photos after the fourth don't join the grid; the slide draws them small, over
+  it. Split a bigger set across two sections.
 
 ## Related
 

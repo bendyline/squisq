@@ -41,8 +41,6 @@ const stubDef = (id: string, extensions: string[]): FormatDefinition => ({
   extensions,
 });
 
-// ── Registry mechanics ──────────────────────────────────────────────
-
 describe('createRegistry', () => {
   it('registers and gets definitions by id', () => {
     const reg = createRegistry();
@@ -118,33 +116,23 @@ describe('defaultRegistry', () => {
   });
 });
 
-// ── Capability consistency ──────────────────────────────────────────
-
 describe('built-in capability consistency', () => {
   const formats = defaultFormats();
 
   for (const def of formats) {
     if (!def.exportDoc) continue;
-    it(`${def.id}: exportDoc produces bytes (or a tolerated not-implemented error)`, async () => {
+    it(`${def.id}: exportDoc produces bytes`, async () => {
       const input = await makeInput();
       // HTML formats need a player script; provide a trivial stub.
       const options = { resolvePlayerScript: async () => '/* stub */' };
-      try {
-        const result = await def.exportDoc!(input, options);
-        // Use ArrayBuffer.isView rather than `instanceof Uint8Array`: under the
-        // jsdom test env, bytes built from node's TextEncoder/Uint8Array live in
-        // a different realm than the test file's Uint8Array global.
-        expect(ArrayBuffer.isView(result.bytes)).toBe(true);
-        expect(result.bytes.byteLength).toBeGreaterThan(0);
-        expect(typeof result.mimeType).toBe('string');
-        expect(Array.isArray(result.warnings)).toBe(true);
-      } catch (err: unknown) {
-        // xlsx export is being implemented concurrently and may still throw
-        // 'not yet implemented'. Tolerate that specific case only.
-        const message = err instanceof Error ? err.message : String(err);
-        expect(def.id, `unexpected export failure for "${def.id}": ${message}`).toBe('xlsx');
-        expect(message).toMatch(/not yet implemented/i);
-      }
+      const result = await def.exportDoc!(input, options);
+      // Use ArrayBuffer.isView rather than `instanceof Uint8Array`: under the
+      // jsdom test env, bytes built from node's TextEncoder/Uint8Array live in
+      // a different realm than the test file's Uint8Array global.
+      expect(ArrayBuffer.isView(result.bytes)).toBe(true);
+      expect(result.bytes.byteLength).toBeGreaterThan(0);
+      expect(typeof result.mimeType).toBe('string');
+      expect(Array.isArray(result.warnings)).toBe(true);
       // Each converter is lazily imported on its first exportDoc call, so this
       // test pays the cold module load (pdf-lib + fontkit for pdf). That is
       // ~200ms alone but can exceed the 5s default under a loaded coverage run.
@@ -168,8 +156,6 @@ describe('built-in capability consistency', () => {
     expect(result.warnings[0]).toMatch(/table/i);
   });
 });
-
-// ── Error codes ─────────────────────────────────────────────────────
 
 describe('error codes', () => {
   it('ConversionError carries a stable code + optional fields', () => {

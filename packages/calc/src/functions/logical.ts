@@ -2,16 +2,24 @@
  * Logical family. IF and the error handlers are LAZY on purpose: Excel's
  * `IF(TRUE, 1, 1/0)` is 1 — the untaken branch's error must never
  * propagate — and IFERROR's whole job is observing an error without
- * becoming one.
+ * becoming one. IF and IFS return the branch itself, so a range stays a
+ * range for the function around them: `SUM(IF(A1>0, B1:B9))`.
  */
 
-import { VALUE_ERROR, isCalcError } from '../errors.js';
+import { NA, isCalcError } from '../errors.js';
 import type { CalcFunctionDef } from '../evaluate.js';
-import { argLogical, argScalar, isMissing, visitAggregate } from './helpers.js';
+import { argLogical, argScalar, collectLogicals } from './helpers.js';
 
-type Def = CalcFunctionDef;
+const combine = (reduce: (values: boolean[]) => boolean): CalcFunctionDef => ({
+  minArgs: 1,
+  maxArgs: Number.POSITIVE_INFINITY,
+  fn: (args, ctx) => {
+    const values = collectLogicals(args, ctx);
+    return isCalcError(values) ? values : reduce(values);
+  },
+});
 
-export const logicalFunctions: Record<string, Def> = {
+export const logicalFunctions: Record<string, CalcFunctionDef> = {
   TRUE: { minArgs: 0, maxArgs: 0, fn: () => true },
   FALSE: { minArgs: 0, maxArgs: 0, fn: () => false },
   NOT: {
@@ -28,10 +36,8 @@ export const logicalFunctions: Record<string, Def> = {
     fn: (args, ctx) => {
       const condition = argLogical(args[0]!, ctx);
       if (isCalcError(condition)) return condition;
-      if (condition) {
-        return isMissing(args[1]) ? true : argScalar(args[1]!, ctx);
-      }
-      return isMissing(args[2]) ? false : argScalar(args[2]!, ctx);
+      const branch = args[condition ? 1 : 2];
+      return branch ? ctx.evaluate(branch) : condition;
     },
   },
   IFS: {
@@ -41,9 +47,9 @@ export const logicalFunctions: Record<string, Def> = {
       for (let i = 0; i + 1 < args.length; i += 2) {
         const condition = argLogical(args[i]!, ctx);
         if (isCalcError(condition)) return condition;
-        if (condition) return argScalar(args[i + 1]!, ctx);
+        if (condition) return ctx.evaluate(args[i + 1]!);
       }
-      return { kind: 'calc-error', code: '#N/A' } as const;
+      return NA;
     },
   },
   IFERROR: {
@@ -63,71 +69,7 @@ export const logicalFunctions: Record<string, Def> = {
       return value;
     },
   },
-  AND: {
-    minArgs: 1,
-    maxArgs: Number.POSITIVE_INFINITY,
-    fn: (args, ctx) => {
-      let sawLogical = false;
-      let result = true;
-      let error: ReturnType<typeof argLogical> | null = null;
-      visitAggregate(args, ctx, ({ value, viaRange }) => {
-        if (error !== null && isCalcError(error)) return;
-        if (isCalcError(value)) {
-          error = value;
-          return;
-        }
-        // Range text is ignored; range numbers/booleans participate.
-        if (viaRange && typeof value === 'string') return;
-        if (value === null) return;
-        sawLogical = true;
-        result = result && (typeof value === 'number' ? value !== 0 : value === true);
-      });
-      if (error !== null && isCalcError(error)) return error;
-      return sawLogical ? result : VALUE_ERROR;
-    },
-  },
-  OR: {
-    minArgs: 1,
-    maxArgs: Number.POSITIVE_INFINITY,
-    fn: (args, ctx) => {
-      let sawLogical = false;
-      let result = false;
-      let error: ReturnType<typeof argLogical> | null = null;
-      visitAggregate(args, ctx, ({ value, viaRange }) => {
-        if (error !== null && isCalcError(error)) return;
-        if (isCalcError(value)) {
-          error = value;
-          return;
-        }
-        if (viaRange && typeof value === 'string') return;
-        if (value === null) return;
-        sawLogical = true;
-        result = result || (typeof value === 'number' ? value !== 0 : value === true);
-      });
-      if (error !== null && isCalcError(error)) return error;
-      return sawLogical ? result : VALUE_ERROR;
-    },
-  },
-  XOR: {
-    minArgs: 1,
-    maxArgs: Number.POSITIVE_INFINITY,
-    fn: (args, ctx) => {
-      let sawLogical = false;
-      let trues = 0;
-      let error: ReturnType<typeof argLogical> | null = null;
-      visitAggregate(args, ctx, ({ value, viaRange }) => {
-        if (error !== null && isCalcError(error)) return;
-        if (isCalcError(value)) {
-          error = value;
-          return;
-        }
-        if (viaRange && typeof value === 'string') return;
-        if (value === null) return;
-        sawLogical = true;
-        if (typeof value === 'number' ? value !== 0 : value === true) trues++;
-      });
-      if (error !== null && isCalcError(error)) return error;
-      return sawLogical ? trues % 2 === 1 : VALUE_ERROR;
-    },
-  },
+  AND: combine((values) => values.every(Boolean)),
+  OR: combine((values) => values.some(Boolean)),
+  XOR: combine((values) => values.filter(Boolean).length % 2 === 1),
 };

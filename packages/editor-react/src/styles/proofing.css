@@ -9,17 +9,14 @@
 
 .squisq-proof-underline--spelling {
   text-decoration: underline wavy var(--squisq-proof-spelling) 1px;
-  text-decoration-skip-ink: none;
 }
 
 .squisq-proof-underline--grammar {
   text-decoration: underline wavy var(--squisq-proof-grammar) 1px;
-  text-decoration-skip-ink: none;
 }
 
 .squisq-proof-underline--style {
   text-decoration: underline dotted var(--squisq-proof-style) 1.5px;
-  text-decoration-skip-ink: none;
 }
 
 /* Review marks. The same shape as a proofing squiggle so the two read as one
@@ -47,7 +44,6 @@
 
 .squisq-review-underline--assist {
   text-decoration: underline dashed var(--squisq-review-assist) 1.5px;
-  text-decoration-skip-ink: none;
 }
 
 /* Category dots (menu header + panel rows). */
@@ -216,7 +212,7 @@
   background: var(--squisq-surface-overlay);
   border: 1px solid var(--squisq-border);
   border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 24px rgb(var(--squisq-shadow-rgb) / 14%);
   padding: 4px;
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
   font-size: 13px;
@@ -277,7 +273,7 @@
   background: var(--squisq-surface-overlay);
   border: 1px solid var(--squisq-border);
   border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 24px rgb(var(--squisq-shadow-rgb) / 14%);
   padding: 8px 10px;
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
   font-size: 12px;
@@ -457,26 +453,10 @@
 
 /* ── Dark theme ─────────────────────────────────────────────────────── */
 
-.squisq-editor-shell[data-theme='dark'] .squisq-proof-underline--spelling {
-  text-decoration-color: var(--squisq-proof-spelling);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-proof-underline--grammar {
-  text-decoration-color: var(--squisq-proof-grammar);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-proof-underline--style {
-  text-decoration-color: var(--squisq-proof-style);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-proof-panel {
   background: var(--squisq-surface-sunken);
-  border-left-color: var(--squisq-border-subtle);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-proof-panel-header {
-  border-bottom-color: var(--squisq-border-subtle);
-}
 .squisq-editor-shell[data-theme='dark'] .squisq-proof-panel-count {
   background: var(--squisq-surface-hover);
   color: var(--squisq-text-muted);
@@ -487,12 +467,9 @@
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-proof-panel-button:hover:not(:disabled) {
-  background: var(--squisq-surface-hover);
   color: var(--squisq-text-soft);
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-proof-panel-retry {
-  background: var(--squisq-surface);
-  border-color: var(--squisq-border);
   color: var(--squisq-text-soft);
 }
 
@@ -513,14 +490,7 @@
 }
 
 .squisq-proof-menu[data-theme='dark'] {
-  background: var(--squisq-surface-overlay);
-  border-color: var(--squisq-border);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-}
-
-.squisq-proof-menu[data-theme='dark'] .squisq-proof-menu-header {
-  color: var(--squisq-text-muted);
-  border-bottom-color: var(--squisq-border-subtle);
+  box-shadow: 0 6px 24px rgb(var(--squisq-shadow-rgb) / 50%);
 }
 
 .squisq-proof-menu[data-theme='dark'] .squisq-proof-menu-item {
@@ -532,9 +502,7 @@
   background: var(--squisq-surface-hover);
 }
 .squisq-proof-tooltip[data-theme='dark'] {
-  background: var(--squisq-surface-overlay);
-  border-color: var(--squisq-border);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 6px 24px rgb(var(--squisq-shadow-rgb) / 50%);
   color: var(--squisq-text-soft);
 }
 .squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-message {
@@ -543,7 +511,6 @@
 
 .squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-chip {
   background: var(--squisq-surface-hover);
-  color: var(--squisq-accent-strong);
 }
 
 .squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-chip:hover,
@@ -561,13 +528,7 @@
 .squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-more:focus-visible,
 .squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-action:hover,
 .squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-action:focus-visible {
-  background: var(--squisq-surface-hover);
   color: var(--squisq-text);
-}
-
-.squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-actions,
-.squisq-proof-tooltip[data-theme='dark'] .squisq-proof-tooltip-link {
-  border-top-color: var(--squisq-border-subtle);
 }
 
 /* After the dark action rule above, which would otherwise mute it. */
@@ -575,9 +536,9 @@
   color: var(--squisq-accent-strong);
 }
 
-/* Review panel. Same geometry as the proofing panel — it occupies the same
-   dock — but grouped by provider, because the providers answer different
-   questions and interleaving them by position reads as noise. */
+/* Review panel. Sits in the shell body beside the proofing panel, and is
+   grouped by provider, because the providers answer different questions and
+   interleaving them by position reads as noise. */
 .squisq-review-panel {
   width: 260px;
   flex: 0 0 260px;
@@ -591,7 +552,6 @@
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-review-panel {
   background: var(--squisq-surface-sunken);
-  border-left-color: var(--squisq-border-subtle);
 }
 
 .squisq-review-panel-header {

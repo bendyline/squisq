@@ -64,7 +64,8 @@ export function arrangeAsciiDiagram(
 
 /**
  * What a diagram says, independent of where its boxes sit: each box's label
- * and container, and each connection's ends (by label), label and direction.
+ * and container, each connection's ends (by label), label and direction, and
+ * the notes below the drawing.
  * Ids are left out because they derive from labels. Pass
  * `edgeLabels: false` to compare connections without their labels.
  */
@@ -83,7 +84,7 @@ export function asciiDiagramMeaning(
       return JSON.stringify([...ends, edgeLabels ? (e.label ?? null) : null, e.directed]);
     })
     .sort();
-  return JSON.stringify([nodes, edges]);
+  return JSON.stringify([nodes, edges, d.notes ?? []]);
 }
 
 /**
@@ -128,8 +129,8 @@ function arrangeOnce(diagram: AsciiDiagram, direction: 'down' | 'right'): AsciiD
   } as const;
 
   // Sides depend on where boxes land, and box sizes on how many edges each
-  // side carries: guess from the flow direction, lay out, then grow any box
-  // the renderer would grow and lay out once more.
+  // side carries: guess from the flow direction, lay out, grow any box the
+  // renderer would grow, and repeat until nothing grows (three passes at most).
   const degrees = new Map(
     diagram.nodes.map((n) => [n.id, { top: 0, bottom: 0, left: 0, right: 0 }]),
   );

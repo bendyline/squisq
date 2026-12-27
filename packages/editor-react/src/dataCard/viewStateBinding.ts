@@ -24,7 +24,6 @@ import {
   quoteAttrValue,
   splitKeyValueToken,
   tokenizeAttrTokens,
-  unquoteAttrValue,
 } from '@bendyline/squisq/markdown';
 import {
   parseTableViewState,
@@ -58,7 +57,7 @@ function paramsOf(inner: string | null | undefined): Record<string, string> {
   if (!inner) return params;
   for (const token of tokenizeAttrTokens(inner)) {
     const pair = splitKeyValueToken(token);
-    if (pair) params[pair.key] = unquoteAttrValue(pair.value);
+    if (pair) params[pair.key] = pair.value;
   }
   return params;
 }

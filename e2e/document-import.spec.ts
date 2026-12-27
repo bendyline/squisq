@@ -10,7 +10,7 @@ import { switchView } from './view-tabs';
  * E2E coverage for uploading a non-markdown document to the dev site.
  *
  * The unit tests in `packages/site/src/__tests__/documentImport.test.ts` cover
- * the conversion pipeline itself; these two cover the parts only a real browser
+ * the conversion pipeline itself; these cover the parts only a real browser
  * can show — that an office file picked through the Upload control lands in the
  * editor as editable markdown, and that a conversion failure surfaces in the
  * import dialog (which the user can read and dismiss) rather than as a
@@ -31,10 +31,8 @@ async function docxFixture(markdown: string): Promise<Buffer> {
  *
  * The dialog is a real modal — a full-viewport overlay at z-index 10000 — and
  * conversion is not cancellable, so it stays up for the whole import and eats
- * pointer events aimed at anything behind it. Clicking a view tab while it is
- * open therefore does not race the import, it deadlocks against it: Playwright
- * retries the click until the test times out. Gate on the dialog closing (which
- * it only does on success) and the click lands on the first try.
+ * pointer events aimed at anything behind it. It closes itself only on success,
+ * so wait for that.
  */
 async function waitForImportToFinish(page: Page, timeout: number): Promise<void> {
   await expect(page.getByTestId('import-progress-dialog')).toBeHidden({ timeout });

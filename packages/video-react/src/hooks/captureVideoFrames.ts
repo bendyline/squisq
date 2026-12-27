@@ -29,16 +29,6 @@ const MAX_SEQUENTIAL_DECODE_GAP_SECONDS = 3;
 /** Sources whose bytes are already local. Remote URLs keep the element path. */
 const DECODABLE_SOURCE_URL = /^(?:blob|data):/i;
 
-/** A decoded replacement for one element's pixels. */
-export interface DecodedCaptureFrame {
-  /** Holds the selected source frame at display orientation and size. */
-  readonly canvas: HTMLCanvasElement;
-  readonly width: number;
-  readonly height: number;
-  /** Presentation timestamp (seconds) of the drawn source frame. */
-  readonly timestamp: number;
-}
-
 /** Pixel source for drawing a capture video, decoded or element-backed. */
 export interface CaptureVideoImage {
   source: CanvasImageSource;
@@ -51,8 +41,12 @@ export interface DecodedCaptureCanvas {
   canvas: HTMLCanvasElement;
   width: number;
   height: number;
+  /** Presentation timestamp (seconds) of the drawn source frame. */
   timestamp: number | null;
 }
+
+/** A decoded replacement for one element's pixels. */
+export type DecodedCaptureFrame = DecodedCaptureCanvas & { timestamp: number };
 
 /**
  * The slice of a decoded frame the cursor uses — structurally mediabunny's
@@ -89,12 +83,7 @@ const decodedFrames = new WeakMap<HTMLVideoElement, DecodedCaptureCanvas>();
 export function getDecodedCaptureFrame(video: HTMLVideoElement): DecodedCaptureFrame | null {
   const frame = decodedFrames.get(video);
   if (!frame || frame.timestamp === null) return null;
-  return {
-    canvas: frame.canvas,
-    width: frame.width,
-    height: frame.height,
-    timestamp: frame.timestamp,
-  };
+  return { ...frame, timestamp: frame.timestamp };
 }
 
 /** The pixels a compositor should draw for this element right now. */
@@ -307,11 +296,6 @@ export class CaptureVideoFrameRegistry {
         .map((video) => this.bind(video)),
     );
     return results.filter(Boolean).length;
-  }
-
-  /** Whether capture draws this element from decoded frames. */
-  isDecoded(video: HTMLVideoElement): boolean {
-    return this.bindings.has(video);
   }
 
   readonly selectFrame: RenderVideoFrameSelector = async (video, targetTime) => {

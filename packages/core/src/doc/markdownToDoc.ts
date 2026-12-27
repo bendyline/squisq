@@ -33,15 +33,7 @@ import type {
 import { readFrontmatterMotion } from '../schemas/Motion.js';
 import { readCustomTemplatesFromFrontmatter } from './customTemplatesFrontmatter.js';
 import { readCustomThemesFromFrontmatter } from './customThemesFrontmatter.js';
-import type {
-  MarkdownDocument,
-  MarkdownBlockNode,
-  MarkdownCodeBlock,
-  MarkdownHeading,
-  MarkdownNode,
-  HtmlNode,
-} from '../markdown/types.js';
-import { mediaKindForUrl } from '../markdown/mediaReference.js';
+import type { MarkdownDocument, MarkdownBlockNode, MarkdownHeading } from '../markdown/types.js';
 import { extractPlainText, readFrontmatterThemeId } from '../markdown/utils.js';
 import { coerceAnnotationValues, type CoercedBlockMeta } from '../markdown/annotationCoercion.js';
 import { estimateReadingTime } from '../timing/readingTime.js';
@@ -52,6 +44,7 @@ import {
   TABLE_FED_TEMPLATES,
 } from './templates/index.js';
 import { isDataFence, parseDataFence, findFirstTable, extractTableData } from './structuredData.js';
+import { findArtFence } from './artFence.js';
 import { resolveTableReferences } from './tableReferences.js';
 import { extractMediaFromContents, isMediaAnnotationName } from './mediaAnnotations.js';
 import { extractTemplateBlocksFromContents } from './annotationBlocks.js';
@@ -62,6 +55,7 @@ import {
   autoTemplatePreservesContent,
   deriveTemplateInputs,
   extractConceptItems,
+  extractFirstImage,
   isMaterializedMediaNode,
 } from './templateInputs.js';
 import { conceptDowngrade, conceptTemplate } from './templates/conceptSpecs.js';
@@ -74,6 +68,7 @@ import type { MediaClip } from '../schemas/Media.js';
 import { blockVideoLength, type VideoDurationLookup } from './videoTiming.js';
 import { ACCESSORY_BLOCK_OWNER_PARAM, isAccessoryBlockType } from './accessoryBlockTypes.js';
 import { flattenContentBlocks, isAccessoryBlock, realChildren } from './accessoryBlocks.js';
+import { uniqueId } from './uniqueId.js';
 import { withoutAccessorySections } from '../markdown/accessorySections.js';
 
 // ============================================
@@ -145,15 +140,15 @@ export interface MarkdownToDocOptions {
 // ID Generation
 // ============================================
 
-/**
- * Convert text to a URL-friendly slug.
- * "Getting Started & More" → "getting-started-more"
- */
 const SLUG_NON_WORD_RE = /[^\w\s-]/g;
 const SLUG_SPACES_RE = /[\s_]+/g;
 const SLUG_MULTI_HYPHEN_RE = /-+/g;
 const SLUG_TRIM_HYPHEN_RE = /^-|-$/g;
 
+/**
+ * Convert text to a URL-friendly slug.
+ * "Getting Started & More" → "getting-started-more"
+ */
 function slugify(text: string): string {
   return (
     text
@@ -167,37 +162,34 @@ function slugify(text: string): string {
 }
 
 /**
- * Creates an ID generator that produces unique slugified IDs.
- * Appends -2, -3, etc. for duplicate headings. `reserve()` registers an
- * author-pinned `{#id}` so a later heading whose slug matches doesn't
- * collide with it.
+ * Creates a generator of unique slugified IDs from heading (or standalone
+ * annotation) text. Appends -2, -3, etc. until the ID is free. `reserve()`
+ * registers an ID that is taken some other way: an author-pinned `{#id}`, the
+ * preamble's, one from a custom `generateId`. `another()` is the next free ID
+ * after a pinned one that a second heading repeats.
  */
 function createIdGenerator() {
-  const used = new Map<string, number>();
+  const used = new Set<string>();
+  const counts = new Map<string, number>();
 
-  const generate = (heading: MarkdownHeading, _index: number): string => {
-    const text = extractPlainText(heading);
+  const generate = (text: string): string => {
     const base = slugify(text);
-    const count = used.get(base) ?? 0;
-    used.set(base, count + 1);
-
-    if (count === 0) return base;
-    return `${base}-${count + 1}`;
+    let count = counts.get(base) ?? 0;
+    let id: string;
+    do {
+      count += 1;
+      id = count === 1 ? base : `${base}-${count}`;
+    } while (used.has(id));
+    counts.set(base, count);
+    used.add(id);
+    return id;
   };
 
   generate.reserve = (id: string): void => {
-    used.set(id, Math.max(used.get(id) ?? 0, 1));
+    used.add(id);
   };
 
-  // Slug + dedupe from arbitrary text (used for heading-less standalone
-  // annotation blocks, which have no MarkdownHeading to slug from). Shares
-  // the same `used` map so a standalone id can't collide with a heading id.
-  generate.fromText = (text: string): string => {
-    const base = slugify(text);
-    const count = used.get(base) ?? 0;
-    used.set(base, count + 1);
-    return count === 0 ? base : `${base}-${count + 1}`;
-  };
+  generate.another = (id: string): string => uniqueId(id, used);
 
   return generate;
 }
@@ -206,21 +198,6 @@ function createIdGenerator() {
 // Core Conversion
 // ============================================
 
-/**
- * Convert a MarkdownDocument into a Doc with a heading-driven Block hierarchy.
- *
- * **Algorithm:**
- * 1. Walk the document's top-level children sequentially
- * 2. Each MarkdownHeading starts a new block at its depth level
- * 3. Non-heading nodes accumulate as `contents` on the current block
- * 4. Sub-headings (deeper depth) nest as `children` of the current block
- * 5. Same-level or shallower headings close the current block and start a sibling/ancestor
- * 6. Content before the first heading goes into a "preamble" block with no sourceHeading
- *
- * @param markdownDoc - A parsed MarkdownDocument
- * @param options - Conversion options
- * @returns A Doc whose blocks mirror the markdown heading structure
- */
 /**
  * Apply coerced block-meta values onto a block's typed fields. Only keys
  * actually present are written, so a later caller (the Pandoc attribute
@@ -285,31 +262,6 @@ export function getPinnedBlockMeta(block: Block): CoercedBlockMeta {
 }
 
 /**
- * Rebuild a block list, lifting standalone `{[…]}` template annotations out of
- * each block's body into heading-less blocks (recursing into children first).
- * See {@link extractTemplateBlocksFromContents}.
- *
- * **Placement rule:** a produced block is inserted at the document position
- * immediately following the containing block's own `contents`.
- *
- * That position matters because a block's `contents` are exactly the nodes
- * between its own heading and the *next heading of any depth* — so a
- * standalone annotation in a block's body always precedes that block's
- * sub-headings in the source. Every consumer that reads document order
- * (`docToMarkdown`'s `emitBlock`, {@link flattenBlocks},
- * {@link flattenRenderableBlocks}) walks the tree pre-order: heading →
- * contents → children. So "right after this block's contents" is reached as
- * the block's LEADING CHILDREN when it has sub-headings, and as the very next
- * sibling when it does not. Both encode the same authored position; the tree
- * shape just follows the walk.
- *
- * Appending unconditionally as a sibling (the previous behavior) put the
- * produced block after the containing block's whole sub-tree instead, which
- * moved a mid-section annotation past that section's sub-headings in BOTH
- * source order and slide order — and re-parented it again on every further
- * round-trip, so `docToMarkdown(markdownToDoc(md))` never settled.
- */
-/**
  * Promote a block-type tag an author placed in a block's BODY onto the block
  * itself (the "single trailing tag" rule — see `promoteBodyAnnotation.ts`).
  * Mutates each eligible block in place: sets `template` / `templateOverrides` /
@@ -336,6 +288,29 @@ function promoteBodyAnnotations(blocks: Block[]): void {
   }
 }
 
+/**
+ * Rebuild a block list, lifting standalone `{[…]}` template annotations out of
+ * each block's body into heading-less blocks (recursing into children first).
+ * See {@link extractTemplateBlocksFromContents}.
+ *
+ * **Placement rule:** a produced block is inserted at the document position
+ * immediately following the containing block's own `contents`.
+ *
+ * That position matters because a block's `contents` are exactly the nodes
+ * between its own heading and the *next heading of any depth* — so a
+ * standalone annotation in a block's body always precedes that block's
+ * sub-headings in the source. Every consumer that reads document order
+ * (`docToMarkdown`'s `emitBlock`, {@link flattenBlocks},
+ * {@link flattenRenderableBlocks}) walks the tree pre-order: heading →
+ * contents → children. So "right after this block's contents" is reached as
+ * the block's LEADING CHILDREN when it has sub-headings, and as the very next
+ * sibling when it does not. Both encode the same authored position; the tree
+ * shape just follows the walk.
+ *
+ * Always appending it as a sibling would put it after the block's whole
+ * sub-tree, past the sub-headings in source and slide order, and again on
+ * every round trip, so `docToMarkdown(markdownToDoc(md))` would never settle.
+ */
 function expandStandaloneAnnotations(
   blocks: Block[],
   makeId: (parsed: ParsedAnnotation) => string,
@@ -386,12 +361,44 @@ function expandStandaloneAnnotations(
   return out;
 }
 
+/**
+ * Convert a MarkdownDocument into a Doc with a heading-driven Block hierarchy.
+ *
+ * **Algorithm:**
+ * 1. Walk the document's top-level children sequentially
+ * 2. Each MarkdownHeading starts a new block at its depth level
+ * 3. Non-heading nodes accumulate as `contents` on the current block
+ * 4. Sub-headings (deeper depth) nest as `children` of the current block
+ * 5. Same-level or shallower headings close the current block and start a sibling/ancestor
+ * 6. Content before the first heading goes into a "preamble" block with no sourceHeading
+ *
+ * @param markdownDoc - A parsed MarkdownDocument
+ * @param options - Conversion options
+ * @returns A Doc whose blocks mirror the markdown heading structure
+ */
 export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownToDocOptions): Doc {
   const articleId = options?.articleId ?? 'markdown-doc';
   const defaultTemplate = options?.defaultTemplate ?? 'sectionHeader';
   const defaultDuration = options?.defaultDuration ?? 5;
-  const idGenerator = options?.generateId ? null : createIdGenerator();
-  const generateId = options?.generateId ?? idGenerator!;
+  const newId = createIdGenerator();
+  for (const node of withoutAccessorySections(markdownDoc).children) {
+    if (node.type === 'heading' && node.attributes?.id) newId.reserve(node.attributes.id);
+  }
+  const headingId = (heading: MarkdownHeading): string => {
+    if (!options?.generateId) return newId(extractPlainText(heading));
+    const id = options.generateId(heading, headingIndex++);
+    newId.reserve(id);
+    return id;
+  };
+  // A second heading with the same `{#id}` gets an ID of its own, or whatever
+  // is kept by ID (times, slides) would go to the wrong one of the two.
+  const pinnedIds = new Set<string>();
+  const repeatedIds = new Map<Block, string>();
+  const pinnedId = (id: string): string => {
+    if (pinnedIds.has(id)) return newId.another(id);
+    pinnedIds.add(id);
+    return id;
+  };
 
   let rootBlocks: Block[] = [];
   const diagnostics: DocDiagnostic[] = [];
@@ -452,11 +459,11 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   function makeBlock(heading: MarkdownHeading | null, parent: Block | null = null): Block {
     const accessory = heading ? accessoryInfo(heading, parent) : undefined;
 
-    // Pandoc `{#id}` overrides slug-from-heading when present. Pinned ids
-    // are reserved in the slug generator so a later un-pinned heading with
-    // the same slugified text doesn't collide. Accessory blocks take ids
-    // from their own namespace instead (a `{#id}` on one round-trips but is
-    // not its id), so they never shift a real block's id or index.
+    // Pandoc `{#id}` overrides slug-from-heading when present (all of them
+    // are reserved up front, so no other heading takes one). Accessory blocks
+    // take ids from their own namespace instead (a `{#id}` on one round-trips
+    // but is not its id), so they never shift a real block's id or index.
+    const pinned = heading?.attributes?.id;
     let id: string;
     if (accessory?.within !== undefined) {
       const count = (nestedAccessoryCounts.get(accessory.within) ?? 0) + 1;
@@ -465,11 +472,7 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
     } else if (accessory) {
       id = nextAccessoryId(`${accessory.of ?? ''}~${accessory.type}`);
     } else {
-      const pandocId = heading?.attributes?.id;
-      id = pandocId ? pandocId : heading ? generateId(heading, headingIndex++) : 'preamble';
-      if (pandocId && idGenerator) {
-        idGenerator.reserve(pandocId);
-      }
+      id = pinned ? pinnedId(pinned) : heading ? headingId(heading) : newId('preamble');
     }
 
     // Use template from annotation if present, otherwise fall back to default.
@@ -499,6 +502,7 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
       ...(accessory ? { accessoryBlock: accessory } : {}),
     };
     if (!heading) preamble = block;
+    if (pinned && !accessory && pinned !== id) repeatedIds.set(block, pinned);
 
     // {[…]} template params → templateOverrides (template-specific overrides).
     // Known block-meta keys (duration, startTime, x, y, connectsTo) are *also*
@@ -533,7 +537,6 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
       const heading = node as MarkdownHeading;
       const depth = heading.depth;
 
-      // Flush any accumulated content to the current block
       flushContents();
 
       // Find where this heading fits in the hierarchy: pop blocks from the
@@ -572,7 +575,6 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
     }
   }
 
-  // Flush remaining content
   flushContents();
 
   // If we only had preamble content (no headings at all), push it
@@ -602,20 +604,6 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
     if (block.contents) block.contents = remaining;
   }
 
-  // A preamble block that held only document-media annotations is now empty —
-  // drop it so a doc-spanning narration doesn't leave a phantom 5s block at the
-  // top of the timeline. Only the heading-less preamble (rootBlocks[0]) can be
-  // emptied this way.
-  if (
-    rootBlocks.length > 0 &&
-    !rootBlocks[0].sourceHeading &&
-    (rootBlocks[0].contents?.length ?? 0) === 0 &&
-    (rootBlocks[0].children?.length ?? 0) === 0 &&
-    !rootBlocks[0].media
-  ) {
-    rootBlocks.shift();
-  }
-
   // Promote a misplaced block-type tag that an author (usually an LLM) put in a
   // block's BODY onto its heading block. Understood immediately (the tag is
   // stripped from the rendered body); the source relocation to the heading is
@@ -633,13 +621,12 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   // position right after the containing block's contents — see
   // {@link expandStandaloneAnnotations} for why that is a leading child of a
   // block with sub-headings and a sibling otherwise.
-  const makeStandaloneId = (parsed: ParsedAnnotation): string => {
-    const base = parsed.params.title ?? parsed.template ?? 'block';
-    return idGenerator ? idGenerator.fromText(base) : slugify(base);
-  };
+  const makeStandaloneId = (parsed: ParsedAnnotation): string =>
+    newId(parsed.params.title ?? parsed.template ?? 'block');
   rootBlocks = expandStandaloneAnnotations(rootBlocks, makeStandaloneId, defaultDuration);
-  // A leading preamble whose entire body was consumed into standalone blocks
-  // is now empty — drop it so it doesn't leave a phantom slide.
+  // A leading preamble whose entire body was consumed, into standalone blocks
+  // or by document media (a narration), is now empty — drop it so it doesn't
+  // leave a phantom slide.
   if (
     rootBlocks.length > 0 &&
     !rootBlocks[0].sourceHeading &&
@@ -707,11 +694,12 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   // slugs are already deduped; this catches author-pinned `{#id}` clashes.
   const seenIds = new Map<string, Block>();
   for (const block of allBlocks) {
-    if (seenIds.has(block.id)) {
+    const repeated = repeatedIds.get(block) ?? (seenIds.has(block.id) ? block.id : undefined);
+    if (repeated !== undefined) {
       diagnostics.push({
         severity: 'error',
         code: 'duplicate-id',
-        message: `Duplicate block id "${block.id}" — later connections and links are ambiguous`,
+        message: `Duplicate block id "${repeated}" — later connections and links are ambiguous`,
         blockId: block.id,
         ...lineOf(block),
       });
@@ -759,7 +747,7 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
   }
 
   // Second pass: start times, caption phrases, and document-timed videos.
-  const { phrases, duration: totalDuration } = sequenceBlockTimeline(allBlocks, documentMedia);
+  const { phrases, duration: totalDuration } = sequenceBlockTimeline(rootBlocks, documentMedia);
 
   // `generatedAt` is only stamped when the caller provides a timestamp —
   // conversion itself never reads the clock, so identical markdown always
@@ -807,60 +795,67 @@ export function markdownToDoc(markdownDoc: MarkdownDocument, options?: MarkdownT
 }
 
 /**
- * Lay blocks end to end from t=0 (MUTATES `blocks` and `documentMedia`):
- * each block without a pinned `startTime` starts where the previous one ended,
- * a pinned block keeps its start but still advances the cursor by its
- * duration, and its body's sentences become evenly spaced caption phrases.
+ * Lay a block tree end to end from t=0 (MUTATES `rootBlocks` and
+ * `documentMedia`): each block without a pinned `startTime` starts where the
+ * previous one ended, a pinned block keeps its start (unless `keepPins` is
+ * false) but still advances the cursor by its duration, and its body's
+ * sentences become evenly spaced
+ * caption phrases. The parts a container template draws are on screen with
+ * it, so they share its time and have no captions.
  * An unlocked HTML video with no authored start begins with its owning block.
- * Returns the phrases and the end of the last block.
+ * Returns the phrases and the end of the block that ends last.
  *
- * `markdownToDoc` and {@link applyVideoDurations} share this, so a re-timed
+ * `markdownToDoc` and {@link withBlockDurations} share this, so a re-timed
  * doc is laid out exactly as a fresh conversion would lay it out.
  */
 function sequenceBlockTimeline(
-  blocks: Block[],
+  rootBlocks: Block[],
   documentMedia: MediaClip[],
+  keepPins = true,
 ): { phrases: CaptionPhrase[]; duration: number } {
   const phrases: CaptionPhrase[] = [];
   let currentTime = 0;
-  for (const block of blocks) {
-    // An accessory block takes no time and has no captions; it sits where
-    // its place in the document falls, so nothing after it moves.
-    if (isAccessoryBlock(block)) {
-      block.startTime = currentTime;
-      block.duration = 0;
-      continue;
-    }
-    const explicitStart = pinnedMeta(block).startTime;
-    if (explicitStart == null) {
-      block.startTime = currentTime;
-    }
-
-    // Generate caption phrases from the block's body content
-    const bodyText = getBlockBodyText(block);
-    if (bodyText.length > 0) {
-      const sentences = splitIntoSentences(bodyText);
-      if (sentences.length > 0) {
+  let end = 0;
+  const place = (blocks: Block[], container?: Block): void => {
+    for (const block of blocks) {
+      // An accessory block takes no time and has no captions; it sits where
+      // its place in the document falls, so nothing after it moves.
+      if (isAccessoryBlock(block)) {
+        block.startTime = currentTime;
+        block.duration = 0;
+      } else if (container) {
+        block.startTime = container.startTime;
+        block.duration = container.duration;
+      } else {
+        if (!keepPins || pinnedMeta(block).startTime == null) block.startTime = currentTime;
+        const sentences = splitIntoSentences(getBlockBodyText(block));
         const timePerSentence = block.duration / sentences.length;
-        for (let i = 0; i < sentences.length; i++) {
+        sentences.forEach((text, i) => {
           phrases.push({
-            text: sentences[i],
-            startTime: currentTime + i * timePerSentence,
-            endTime: currentTime + (i + 1) * timePerSentence,
+            text,
+            startTime: block.startTime + i * timePerSentence,
+            endTime: block.startTime + (i + 1) * timePerSentence,
             audioSegment: 0,
           });
-        }
+        });
+        currentTime += block.duration;
+        end = Math.max(end, currentTime, block.startTime + block.duration);
+      }
+      if (block.children) {
+        place(
+          block.children,
+          container ?? (isContainerTemplate(block.template) ? block : undefined),
+        );
       }
     }
-
-    currentTime += block.duration;
-  }
+  };
+  place(rootBlocks);
 
   // An unlocked HTML video is document-timed. On the first unlock it has no
   // explicit absolute start yet, so begin it where its owning block begins.
   // Once the timeline moves it, `data-squisq-video-start-at` is authored and
   // that explicit value wins on every subsequent parse.
-  const blockById = new Map(blocks.map((block) => [block.id, block]));
+  const blockById = new Map(flattenBlocks(rootBlocks).map((block) => [block.id, block]));
   for (const clip of documentMedia) {
     if (
       clip.lockToBlock === false &&
@@ -871,7 +866,7 @@ function sequenceBlockTimeline(
     }
   }
 
-  return { phrases, duration: currentTime };
+  return { phrases, duration: end };
 }
 
 /** Lengths below this are rounding noise, not a block that needs to grow. */
@@ -894,23 +889,35 @@ const VIDEO_FLOOR_EPSILON = 1e-3;
  * the input is never mutated.
  */
 export function applyVideoDurations(doc: Doc, lookup: VideoDurationLookup): Doc {
-  const grownBy = new Map<Block, number>();
+  const grown = new Map<Block, number>();
   for (const block of flattenContentBlocks(doc.blocks)) {
     if (pinnedMeta(block).duration != null) continue;
     const floor = blockVideoLength(block, lookup);
-    if (floor != null && floor > block.duration + VIDEO_FLOOR_EPSILON) grownBy.set(block, floor);
+    if (floor != null && floor > block.duration + VIDEO_FLOOR_EPSILON) grown.set(block, floor);
   }
-  if (grownBy.size === 0) return doc;
+  return grown.size === 0 ? doc : withBlockDurations(doc, grown);
+}
 
+/**
+ * A copy of `doc` with new lengths for some of its blocks (the objects in
+ * `doc.blocks` are the keys) and the timeline laid out again around them:
+ * start times, caption phrases, document-timed videos and `doc.duration`.
+ * Starts the author pinned hold unless `keepPins` is false.
+ */
+export function withBlockDurations(
+  doc: Doc,
+  durations: ReadonlyMap<Block, number>,
+  keepPins = true,
+): Doc {
   const copy = (blocks: Block[]): Block[] =>
     blocks.map((block) => ({
       ...block,
-      ...(grownBy.has(block) ? { duration: grownBy.get(block)! } : {}),
+      ...(durations.has(block) ? { duration: durations.get(block)! } : {}),
       ...(block.children ? { children: copy(block.children) } : {}),
     }));
   const blocks = copy(doc.blocks);
   const documentMedia = doc.documentMedia?.map((clip) => ({ ...clip }));
-  const { phrases, duration } = sequenceBlockTimeline(flattenBlocks(blocks), documentMedia ?? []);
+  const { phrases, duration } = sequenceBlockTimeline(blocks, documentMedia ?? [], keepPins);
 
   return {
     ...doc,
@@ -1047,7 +1054,7 @@ function applyStructuredData(block: Block, diagnostics: DocDiagnostic[]): void {
 
 /**
  * Fill `templateData.nodes`/`edges` for an explicitly `{[diagram]}`-annotated
- * block whose body is exactly one eligible ASCII-art fence. Runs without the
+ * block whose body holds exactly one eligible ASCII-art fence. Runs without the
  * detection threshold (explicit annotation = author intent), unconditionally
  * of the autoTemplates switches. The fence stays in `contents`, untouched.
  */
@@ -1055,9 +1062,9 @@ function applyAsciiDiagramData(block: Block, diagnostics: DocDiagnostic[]): void
   if (resolveTemplateName(block.template ?? '') !== 'diagram') return;
   if (block.children && block.children.length > 0) return; // native children win
   if (block.templateData && 'nodes' in block.templateData) return; // author data wins
-  const fences = (block.contents ?? []).filter((n): n is MarkdownCodeBlock => n.type === 'code');
-  if (fences.length !== 1 || !isEligibleAsciiFenceLang(fences[0].lang)) return;
-  const parsed = parseAsciiDiagram(fences[0].value);
+  const fence = findArtFence(block.contents);
+  if (!fence || !isEligibleAsciiFenceLang(fence.lang)) return;
+  const parsed = parseAsciiDiagram(fence.value);
   if (parsed.nodes.length === 0) {
     diagnostics.push({
       severity: 'warning',
@@ -1141,12 +1148,9 @@ function collectShapeWarning(block: Block, diagnostics: DocDiagnostic[]): void {
 function collectTimelineWarnings(block: Block, diagnostics: DocDiagnostic[]): void {
   if (resolveTemplateName(block.template ?? '') !== 'timeline') return;
   if (!block.templateData || !('tracks' in block.templateData)) return;
-  const fences = (block.contents ?? []).filter(
-    (node): node is MarkdownCodeBlock =>
-      node.type === 'code' && isEligibleAsciiTimelineFenceLang(node.lang),
-  );
-  if (fences.length !== 1) return;
-  for (const warning of parseAsciiTimeline(fences[0].value).warnings) {
+  const fence = findArtFence(block.contents);
+  if (!fence || !isEligibleAsciiTimelineFenceLang(fence.lang)) return;
+  for (const warning of parseAsciiTimeline(fence.value).warnings) {
     const unresolved = /^unresolved-link\((.+)\)$/.exec(warning);
     diagnostics.push({
       severity: 'warning',
@@ -1202,7 +1206,9 @@ function applyAutoTemplates(
       // stays the list it is.
       const drawn = !!picked && picked !== 'list' && profile.listShape?.template === picked;
       if (drawn && !autoTemplatePreservesContent(picked!, block.contents)) picked = 'list';
-      if (picked && autoTemplatePreservesContent(picked, block.contents)) {
+      // A template that draws its sub-headings as parts would take their slides.
+      const takesSections = isContainerTemplate(picked) && realChildren(block).length > 0;
+      if (picked && !takesSections && autoTemplatePreservesContent(picked, block.contents)) {
         const derived = deriveTemplateInputs(picked, block.title ?? '', block.contents, {
           preserveSourceHeading: true,
         });
@@ -1248,7 +1254,7 @@ export function getBlockBodyText(block: Block): string {
     (tmpl === 'timeline' && block.templateData !== undefined && 'tracks' in block.templateData) ||
     (tmpl === 'tree' && block.templateData !== undefined && 'items' in block.templateData);
   // Join with newlines to preserve paragraph/list-item boundaries.
-  // splitIntoPhrases uses these newlines as natural split points.
+  // splitIntoSentences uses these newlines as natural split points.
   // A hosted-video paragraph is a player and a mermaid/svg fence is a
   // picture, not prose: captioning or reading aloud `https://youtu.be/…`,
   // `flowchart LR` or `<path d="…">` says nothing.
@@ -1260,8 +1266,32 @@ export function getBlockBodyText(block: Block): string {
     .trim();
 }
 
-/** Maximum words per caption phrase. Long sentences get split at this point. */
+/** A caption phrase with more words than this is split. */
 const MAX_PHRASE_WORDS = 12;
+/** A caption phrase with fewer characters than this joins the one before it. */
+const MIN_PHRASE_CHARACTERS = 15;
+
+/**
+ * Halve a long phrase until each piece is short enough: at the clause mark
+ * (comma, semicolon, dash) nearest the middle, or between two words when a
+ * piece has none.
+ */
+function splitLongPhrase(phrase: string): string[] {
+  const words = phrase.split(/\s+/);
+  if (words.length <= MAX_PHRASE_WORDS) return [phrase];
+  const half = Math.ceil(words.length / 2);
+  let halves = [words.slice(0, half).join(' '), words.slice(half).join(' ')];
+  let nearest = Infinity;
+  for (const mark of phrase.matchAll(/[,;]\s+|\s+[—-]\s+/g)) {
+    const distance = Math.abs(mark.index - phrase.length / 2);
+    const end = mark.index + mark[0].length;
+    const pieces = [phrase.slice(0, end).trim(), phrase.slice(end).trim()];
+    if (distance >= nearest || pieces.some((p) => p.length < MIN_PHRASE_CHARACTERS)) continue;
+    nearest = distance;
+    halves = pieces;
+  }
+  return halves.flatMap(splitLongPhrase);
+}
 
 /**
  * Split text into caption-sized phrases.
@@ -1269,9 +1299,10 @@ const MAX_PHRASE_WORDS = 12;
  * Splits on:
  * 1. Newlines (paragraph/list-item boundaries from markdown)
  * 2. Sentence endings (.!?) followed by whitespace
- * 3. Long fragments (> MAX_PHRASE_WORDS) at clause boundaries (commas, semicolons, dashes)
+ * 3. Long fragments ({@link splitLongPhrase})
  *
- * Merges very short fragments (< 15 chars) with the previous phrase.
+ * Merges very short fragments (< MIN_PHRASE_CHARACTERS) with the previous phrase
+ * while that keeps it short.
  */
 function splitIntoSentences(text: string): string[] {
   // First split on newlines (each paragraph/list item becomes separate)
@@ -1293,94 +1324,19 @@ function splitIntoSentences(text: string): string[] {
 
   if (fragments.length === 0) return [];
 
-  // Split long fragments at clause boundaries
-  const split: string[] = [];
-  for (const frag of fragments) {
-    const words = frag.split(/\s+/);
-    if (words.length > MAX_PHRASE_WORDS) {
-      // Try to split at comma, semicolon, or dash near the midpoint
-      const mid = Math.floor(frag.length / 2);
-      const clauseRe = /[,;]\s+|\s+—\s+|\s+-\s+/g;
-      let bestSplit = -1;
-      let bestDist = Infinity;
-      let match;
-      while ((match = clauseRe.exec(frag)) !== null) {
-        const dist = Math.abs(match.index - mid);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestSplit = match.index + match[0].length;
-        }
-      }
-      if (bestSplit > 0 && bestSplit < frag.length - 5) {
-        split.push(frag.slice(0, bestSplit).trim());
-        split.push(frag.slice(bestSplit).trim());
-      } else {
-        split.push(frag);
-      }
-    } else {
-      split.push(frag);
-    }
-  }
+  const split = fragments.flatMap(splitLongPhrase);
 
-  // Merge very short fragments (< 15 chars) with the previous phrase
+  // Merge very short fragments with the previous phrase
   const merged: string[] = [split[0]];
   for (let i = 1; i < split.length; i++) {
-    if (split[i].length < 15 && merged.length > 0) {
-      merged[merged.length - 1] += ' ' + split[i];
+    const joined = `${merged[merged.length - 1]} ${split[i]}`;
+    if (split[i].length < MIN_PHRASE_CHARACTERS && joined.split(/\s+/).length <= MAX_PHRASE_WORDS) {
+      merged[merged.length - 1] = joined;
     } else {
       merged.push(split[i]);
     }
   }
   return merged;
-}
-
-interface ImageRef {
-  url: string;
-  alt?: string;
-}
-
-/**
- * Walk a parsed HTML sub-tree depth-first for an `<img>` with a `src`.
- * Used to surface images that the WYSIWYG editor serialized as raw HTML
- * (e.g. when an image was resized — markdown's `![alt](url)` shorthand
- * has no width syntax, so resized images round-trip as `<img src width>`).
- */
-function findFirstHtmlImage(nodes: HtmlNode[]): ImageRef | undefined {
-  for (const node of nodes) {
-    if (node.type !== 'htmlElement') continue;
-    if (node.tagName === 'img' && node.attributes.src) {
-      return { url: node.attributes.src, alt: node.attributes.alt };
-    }
-    const nested = findFirstHtmlImage(node.children);
-    if (nested) return nested;
-  }
-  return undefined;
-}
-
-/**
- * Walk a MarkdownNode tree depth-first to find the first image reference,
- * whether expressed as a markdown image node or a raw HTML `<img>` tag.
- */
-function findFirstImage(node: MarkdownNode): ImageRef | undefined {
-  if (node.type === 'image') {
-    const img = node as { url: string; alt?: string };
-    // A clip or recording in image syntax plays inline; it is never a cover picture.
-    return mediaKindForUrl(img.url) ? undefined : { url: img.url, alt: img.alt };
-  }
-  if (node.type === 'htmlBlock' || node.type === 'htmlInline') {
-    const html = node as { htmlChildren?: HtmlNode[] };
-    if (html.htmlChildren) {
-      const found = findFirstHtmlImage(html.htmlChildren);
-      if (found) return found;
-    }
-  }
-  if ('children' in node && Array.isArray((node as { children?: unknown[] }).children)) {
-    for (const child of (node as { children: MarkdownNode[] }).children) {
-      const found = findFirstImage(child);
-      if (found) return found;
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -1461,12 +1417,12 @@ function buildStartBlock(
 
   // Scan the whole document (but not its accessory sections) for the first
   // image to use as the hero
-  const firstImage = findFirstImage(withoutAccessorySections(markdownDoc));
+  const firstImage = extractFirstImage(withoutAccessorySections(markdownDoc).children);
 
   const config: StartBlockConfig = {
     title,
     ...(subtitle ? { subtitle } : {}),
-    ...(firstImage ? { heroSrc: firstImage.url, heroAlt: firstImage.alt ?? title } : {}),
+    ...(firstImage ? { heroSrc: firstImage.src, heroAlt: firstImage.alt || title } : {}),
     ambientMotion: 'zoomIn',
   };
 

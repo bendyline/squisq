@@ -5,8 +5,7 @@
  * into a smooth cubic bezier sequence (a one-pass Catmull–Rom-style
  * pass) and dispatches an `addLayer` for a new PathLayer.
  *
- * v1 emits an open path (no Z). Closed paths can be added by a later
- * tool variant or via the SelectTool's properties panel.
+ * The path is always open (no Z).
  */
 
 import { createElement, type JSX } from 'react';
@@ -14,24 +13,10 @@ import type { PathLayer } from '@bendyline/squisq/schemas';
 import type { SceneTool } from './SceneTool';
 import { serializePath, type ParsedPath, type PathPoint } from '../paths/bezierEdit';
 
-interface PathToolOptions {
-  /** Stroke color. Default '#1e293b'. */
-  stroke?: string;
-  /** Stroke width. Default 2. */
-  strokeWidth?: number;
-  /** Minimum distance (viewport units) between captured samples. */
-  sampleDistance?: number;
-  /** Override id / label / shortcut. */
-  id?: string;
-  label?: string;
-  shortcut?: string;
-}
+/** Minimum distance (viewport units) between captured samples. */
+const SAMPLE_DISTANCE = 4;
 
-export function createPathTool(options: PathToolOptions = {}): SceneTool {
-  const stroke = options.stroke ?? '#1e293b';
-  const strokeWidth = options.strokeWidth ?? 2;
-  const sampleDistance = options.sampleDistance ?? 4;
-
+export function createPathTool(): SceneTool {
   let samples: { x: number; y: number }[] | null = null;
 
   function pointer(e: React.PointerEvent): { sx: number; sy: number } {
@@ -40,10 +25,10 @@ export function createPathTool(options: PathToolOptions = {}): SceneTool {
   }
 
   return {
-    id: options.id ?? 'path',
-    label: options.label ?? 'Pen',
+    id: 'path',
+    label: 'Pen',
     cursor: 'crosshair',
-    shortcut: options.shortcut ?? 'p',
+    shortcut: 'p',
 
     onPointerDown(e, ctx) {
       if (e.button !== 0) return;
@@ -58,7 +43,7 @@ export function createPathTool(options: PathToolOptions = {}): SceneTool {
       const { sx, sy } = pointer(e);
       const v = ctx.screenToViewport(sx, sy);
       const last = samples[samples.length - 1];
-      if (Math.hypot(v.x - last.x, v.y - last.y) >= sampleDistance) samples.push(v);
+      if (Math.hypot(v.x - last.x, v.y - last.y) >= SAMPLE_DISTANCE) samples.push(v);
     },
 
     onPointerUp(e, ctx) {
@@ -81,13 +66,17 @@ export function createPathTool(options: PathToolOptions = {}): SceneTool {
         },
         content: {
           d,
-          stroke,
-          strokeWidth,
+          stroke: '#1e293b',
+          strokeWidth: 2,
           fill: 'none',
         },
       };
       ctx.dispatch({ kind: 'addLayer', layer });
       ctx.setActiveTool?.('select');
+    },
+
+    onPointerCancel() {
+      samples = null;
     },
 
     renderOverlay(): JSX.Element | null {

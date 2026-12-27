@@ -1,14 +1,9 @@
 /**
  * Microphone / camera pickers promoted out of "Advanced device settings".
  *
- * Choosing WHICH microphone or camera to record is an everyday decision on a
- * machine that has more than one, and burying it under a disclosure whose
- * other twenty fields are constraint plumbing puts it in the wrong place. Each
- * picker therefore appears inline when — and only when — two conditions hold:
- * its source is enabled, and the browser reports more than one real device of
- * that kind (see `recorderDeviceOptions` for what "real" excludes), or the
- * saved device is missing (see `offersDeviceChoice`). A machine with a single
- * webcam gets no camera picker, because there is nothing to pick.
+ * A picker appears only when its source is enabled and `offersDeviceChoice`
+ * finds something to pick: more than one real device of that kind, or a saved
+ * device that has gone.
  *
  * These are the SAME selects as the ones in the advanced panel, bound to the
  * same `RecorderDeviceSettings` and rendering the same option list — a

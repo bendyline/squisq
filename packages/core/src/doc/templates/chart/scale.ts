@@ -122,27 +122,58 @@ function withUnit(sign: string, magnitude: string, unit: ChartUnit): string {
   return `${sign}${magnitude} ${unit.suffix}`;
 }
 
+/** Decimals that tell `value` from its neighbours `step` away, and no fewer than `least`. */
+function decimalsFor(value: number, least: number, step: number): number {
+  let decimals = least;
+  while (decimals < 12 && Math.abs(Number(value.toFixed(decimals)) - value) > step * 0.01)
+    decimals += 1;
+  return decimals;
+}
+
 /**
- * Format a value for tick/value labels: K/M/B suffixes for large magnitudes
- * (generalized from comparisonBar's formatter, sign-aware), locale
+ * A magnitude of a thousand or more as thousands, millions or billions, or
+ * null below that. The unit is the one the rounded number reaches, so 999,600
+ * reads "1.0M" beside a million rather than "1000K".
+ */
+export function compactMagnitude(abs: number, step = Infinity): string | null {
+  if (abs < 1_000) return null;
+  const thousands = abs / 1_000;
+  const least = Number(thousands.toFixed(1)) >= 10 ? 0 : 1;
+  const inThousands = thousands.toFixed(decimalsFor(thousands, least, step / 1_000));
+  if (Number(inThousands) < 1_000) return `${inThousands}K`;
+  const millions = abs / 1_000_000;
+  const inMillions = millions.toFixed(decimalsFor(millions, 1, step / 1_000_000));
+  if (Number(inMillions) < 1_000) return `${inMillions}M`;
+  const billions = abs / 1_000_000_000;
+  return `${billions.toFixed(decimalsFor(billions, 1, step / 1_000_000_000))}B`;
+}
+
+/** A magnitude in full: two decimals, or two digits of one too small to show in two decimals. */
+function plainMagnitude(abs: number, step = Infinity): string {
+  const least = abs > 0 && abs < 0.1 ? Math.min(12, 1 - Math.floor(Math.log10(abs))) : 2;
+  return abs.toLocaleString('en-US', { maximumFractionDigits: decimalsFor(abs, least, step) });
+}
+
+/**
+ * Format a value for tick/value labels: K/M/B suffixes for large magnitudes,
  * grouping otherwise, optional unit.
  */
 export function formatChartValue(value: number, unit?: string): string {
+  return formatChartTick(value, Infinity, unit);
+}
+
+/**
+ * Format one tick of an axis whose ticks are `step` apart: `formatChartValue`
+ * with as many decimals as keep it from reading like the tick beside it.
+ */
+export function formatChartTick(value: number, step: number, unit?: string): string {
   if (!Number.isFinite(value)) return '—';
   const parsed = parseUnit(unit);
-  const sign = value < 0 ? '-' : '';
   const abs = Math.abs(value) * parsed.scale;
-  let text: string;
-  if (abs >= 1_000_000_000) {
-    text = `${trimTrailingZero((abs / 1_000_000_000).toFixed(1))}B`;
-  } else if (abs >= 1_000_000) {
-    text = `${trimTrailingZero((abs / 1_000_000).toFixed(1))}M`;
-  } else if (abs >= 1_000) {
-    text = `${trimTrailingZero((abs / 1_000).toFixed(abs >= 10_000 ? 0 : 1))}K`;
-  } else {
-    text = abs.toLocaleString('en-US', { maximumFractionDigits: 2 });
-  }
-  return withUnit(sign, text, parsed);
+  const apart = step * parsed.scale;
+  const text =
+    compactMagnitude(abs, apart)?.replace(/\.0(?=\D)/u, '') ?? plainMagnitude(abs, apart);
+  return withUnit(value < 0 ? '-' : '', text, parsed);
 }
 
 /**
@@ -156,13 +187,5 @@ export function formatChartDataValue(value: number, unit?: string): string {
   if (!Number.isFinite(value) || Math.abs(value) * parsed.scale >= 10_000) {
     return formatChartValue(value, unit);
   }
-  const sign = value < 0 ? '-' : '';
-  const text = (Math.abs(value) * parsed.scale).toLocaleString('en-US', {
-    maximumFractionDigits: 2,
-  });
-  return withUnit(sign, text, parsed);
-}
-
-function trimTrailingZero(text: string): string {
-  return text.replace(/\.0$/, '');
+  return withUnit(value < 0 ? '-' : '', plainMagnitude(Math.abs(value) * parsed.scale), parsed);
 }

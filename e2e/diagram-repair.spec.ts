@@ -1,5 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { test, expect } from '@playwright/test';
+import { loadSample } from './appReady';
 
 /**
  * E2E for the "Repair as diagram" affordance.
@@ -10,13 +10,6 @@ import { waitForAppReady } from './appReady';
  * AsciiDiagramExtension turns into an interactive canvas. One undo restores
  * the original broken code block.
  */
-
-async function loadSample(page: Page, sample: string) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption(sample);
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
-}
 
 test.describe('Repair as diagram', () => {
   test.use({ viewport: { width: 1280, height: 1000 } });

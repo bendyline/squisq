@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
@@ -83,6 +83,22 @@ describe('dependency cooldown gate', () => {
   /** A normal registry-resolved lockfile entry. */
   function dep(name: string, version: string) {
     return { version, resolved: `${registryUrl}/${name}/-/${name}-${version}.tgz` };
+  }
+
+  /** A copy of the gate holding `entries`, whatever the committed array has in it. */
+  function gateWithExceptions(
+    fileName: string,
+    entries: { name: string; version: string; reason: string }[],
+  ): string {
+    const script = join(workDir, fileName);
+    const patched = source
+      .replace(
+        /const EXCEPTIONS = \[[\s\S]*?\];/,
+        () => `const EXCEPTIONS = ${JSON.stringify(entries)};`,
+      )
+      .replace(/const REPO_ROOT = .*;/, () => `const REPO_ROOT = ${JSON.stringify(repoRoot)};`);
+    writeFileSync(script, patched);
+    return script;
   }
 
   interface Report {
@@ -301,7 +317,34 @@ describe('dependency cooldown gate', () => {
     expect(human.stderr).not.toContain('error:');
   });
 
-  it('surfaces non-registry resolutions instead of dropping them', async () => {
+  it('looks up an entry that npm recorded without a resolved URL', async () => {
+    packuments = { real: { '1.0.0': daysAgo(50) }, bare: { '1.0.0': daysAgo(0.05) } };
+    const lockPath = writeLockfile({
+      'node_modules/real': { version: '1.0.0' },
+      'node_modules/real/node_modules/bare': { version: '1.0.0' },
+    });
+
+    const { status, report } = await audit(lockPath);
+    expect(status).toBe(1);
+    expect(report.checked).toBe(2);
+    expect(report.tooYoung.map((item) => item.name)).toEqual(['bare']);
+  });
+
+  it('does not reuse publish times across registries', async () => {
+    // The copy keeps its cache under its own folder, not the repo's node_modules.
+    const script = join(workDir, 'cached', 'scripts', 'gate.mjs');
+    mkdirSync(dirname(script), { recursive: true });
+    writeFileSync(script, source);
+    const lockPath = writeLockfile({ 'node_modules/evil': dep('evil', '1.0.0') });
+    const args = ['--all', '--lockfile', lockPath, '--registry', registryUrl];
+
+    packuments = { evil: { '1.0.0': daysAgo(400) } };
+    expect((await run(args, script)).status).toBe(0);
+    packuments = { evil: { '1.0.0': daysAgo(0.05) } };
+    expect((await run(args, script)).status).toBe(1);
+  });
+
+  it('fails on non-registry resolutions, which nothing can date', async () => {
     packuments = { real: { '1.0.0': daysAgo(50) } };
     const lockPath = writeLockfile({
       'node_modules/real': dep('real', '1.0.0'),
@@ -311,24 +354,17 @@ describe('dependency cooldown gate', () => {
       },
     });
 
-    const { report } = await audit(lockPath);
+    const { status, report } = await audit(lockPath);
+    expect(status).toBe(1);
     expect(report.unresolvable).toHaveLength(1);
     expect(report.unresolvable[0].path).toBe('node_modules/from-git');
   });
 
   it('exempts an EXCEPTIONS entry and reports one that is no longer needed', async () => {
-    // Run a copy with EXCEPTIONS populated: the committed array must stay empty
-    // unless an urgent bump is actually in flight.
-    const patched = join(workDir, 'gate-with-exceptions.mjs');
-    writeFileSync(
-      patched,
-      source.replace(
-        'const EXCEPTIONS = [];',
-        'const EXCEPTIONS = [' +
-          "{ name: 'urgent', version: '1.0.1', reason: 'CVE-0000-0000, diff reviewed' }," +
-          "{ name: 'gone', version: '2.0.0', reason: 'no longer installed' }];",
-      ),
-    );
+    const patched = gateWithExceptions('gate-with-exceptions.mjs', [
+      { name: 'urgent', version: '1.0.1', reason: 'CVE-0000-0000, diff reviewed' },
+      { name: 'gone', version: '2.0.0', reason: 'no longer installed' },
+    ]);
 
     packuments = { urgent: { '1.0.1': daysAgo(0.1) }, other: { '1.0.0': daysAgo(0.1) } };
     const lockPath = writeLockfile({
@@ -345,14 +381,9 @@ describe('dependency cooldown gate', () => {
   });
 
   it('applies an exception only to the exact version it names', async () => {
-    const patched = join(workDir, 'gate-version-pinned.mjs');
-    writeFileSync(
-      patched,
-      source.replace(
-        'const EXCEPTIONS = [];',
-        "const EXCEPTIONS = [{ name: 'urgent', version: '1.0.1', reason: 'reviewed' }];",
-      ),
-    );
+    const patched = gateWithExceptions('gate-version-pinned.mjs', [
+      { name: 'urgent', version: '1.0.1', reason: 'reviewed' },
+    ]);
 
     packuments = { urgent: { '1.0.2': daysAgo(0.1) } };
     const lockPath = writeLockfile({ 'node_modules/urgent': dep('urgent', '1.0.2') });
@@ -360,6 +391,25 @@ describe('dependency cooldown gate', () => {
     const { status, report } = await audit(lockPath, [], patched);
     expect(status).toBe(1);
     expect(report.tooYoung.map((item) => `${item.name}@${item.version}`)).toEqual(['urgent@1.0.2']);
+  });
+
+  it('calls no exception stale in changed-only mode when the version was not looked up', async () => {
+    const { packages } = JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')) as {
+      packages: Record<string, { version: string }>;
+    };
+    const installed = { name: 'vitest', version: packages['node_modules/vitest'].version };
+    const patched = gateWithExceptions('gate-changed-only.mjs', [
+      { ...installed, reason: 'merged with an earlier change' },
+      { name: 'gone', version: '2.0.0', reason: 'no longer installed' },
+    ]);
+
+    const { stdout } = await run(
+      ['--base', 'HEAD', '--no-cache', '--json', '--registry', registryUrl],
+      patched,
+    );
+    const report = JSON.parse(stdout) as Report;
+    expect(report.mode).toBe('changed');
+    expect(report.stale.map((item) => item.name)).toEqual(['gone']);
   });
 
   it('refuses --lockfile without --all, which would compare against the wrong base', async () => {

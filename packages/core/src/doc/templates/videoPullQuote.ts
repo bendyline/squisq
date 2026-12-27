@@ -11,13 +11,6 @@
  * instead of the template producing a blank block. The text lockup itself
  * (fitted quote + attribution as one measured, centred stack) is shared
  * with `pullQuote`.
- *
- * This is shared code used by both site and efb-app doc renderers.
- *
- * Related Files:
- * - shared/story/templates/pullQuote.ts — image-based equivalent
- * - schemas/StoryScript.ts — VideoLayer type
- * - site/src/components/story/layers/VideoLayer.tsx — rendering component
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -42,6 +35,7 @@ export function videoPullQuote(input: VideoPullQuoteInput, context: TemplateCont
           posterSrc: backgroundVideo.posterSrc,
           alt: backgroundVideo.alt,
           fit: 'cover',
+          muted: true,
           // Markdown-derived clips carry no bounds: start at 0 and run for the block.
           clipStart: backgroundVideo.clipStart ?? 0,
           clipEnd: backgroundVideo.clipEnd ?? (backgroundVideo.clipStart ?? 0) + input.duration,

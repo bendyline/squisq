@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { CHROME_ICONS, chromeIconFor } from '../chromeIcons';
@@ -13,34 +13,13 @@ import { Icon } from '../Icon';
  */
 const SRC = join(process.cwd(), 'packages/editor-react/src');
 
-/**
- * Files whose Font Awesome names are document content, not chrome, and why.
- * Those glyphs are part of what the author wrote, so they keep the webfont.
- */
-const CONTENT: Record<string, string> = {
-  'InlineIcon.ts': 'renders inline {[icon]} nodes from the document',
-  'EmojiPicker.tsx': 'the picker inserts Font Awesome glyphs into the document',
-  'tiptapBridge.ts': 'round-trips inline icon nodes through markdown',
-  'utils/collectInlineFontAwesomeCss.ts': 'inlines the webfont for exported content icons',
-};
-
-function sourceFiles(dir: string, acc: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    if (statSync(full).isDirectory()) {
-      if (entry !== '__tests__') sourceFiles(full, acc);
-    } else if (/\.tsx?$/.test(entry)) acc.push(full);
-  }
-  return acc;
-}
-
 describe('chrome icons', () => {
   it('maps every Font Awesome glyph the chrome names to a Lucide outline', () => {
     const unmapped: string[] = [];
-    for (const file of sourceFiles(SRC)) {
-      const rel = relative(SRC, file).replace(/\\/g, '/');
-      if (CONTENT[rel]) continue;
-      const source = readFileSync(file, 'utf8');
+    for (const entry of readdirSync(SRC, { recursive: true, encoding: 'utf8' })) {
+      const rel = entry.replace(/\\/g, '/');
+      if (!/\.tsx?$/.test(rel) || rel.includes('__tests__/')) continue;
+      const source = readFileSync(join(SRC, rel), 'utf8');
       for (const [, style, name] of source.matchAll(/fa-(solid|regular) fa-([a-z0-9-]+)/g)) {
         if (!CHROME_ICONS[name!]) unmapped.push(`${rel}: fa-${style} fa-${name}`);
       }

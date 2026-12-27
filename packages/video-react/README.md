@@ -37,10 +37,10 @@ Animated GIF export defaults to standard captions when the document has a
 caption track. Pass `captionMode: 'off'` in `defaultConfig` to disable them, or
 choose None in the export modal. MP4 continues to default to captions off.
 
-**v1.5:** `playerScript` is now **optional** — the browser export captures frames
-from a live in-page `DocPlayer`, so the standalone bundle is only needed for
-CLI/Playwright-style pipelines. A new `defaultConfig?: Partial<VideoExportConfig>`
-prop seeds the modal's initial quality/fps/orientation/caption selections.
+The browser export captures frames from a live in-page `DocPlayer`; the
+`playerScript` prop is deprecated and has no effect. The
+`defaultConfig?: Partial<VideoExportConfig>` prop seeds the modal's initial
+quality/fps/orientation/caption selections.
 Both components also accept `colorScheme="light" | "dark"` so their portaled
 modal can match the host application; the default remains `light`. Hosts with
 their own theme tokens can pass `uiPalette?: Partial<VideoExportPalette>` to
@@ -161,11 +161,13 @@ function CustomExport({ doc, images, audio }) {
 
 ## Browser Requirements
 
-WebCodecs H.264 encoding requires Chrome 94+ or Edge 94+. When WebCodecs H.264
-is unavailable, the export automatically falls back to an ffmpeg.wasm worker —
-which requires `SharedArrayBuffer` (i.e. Cross-Origin-Isolation headers on the
-host page). Animated GIF always performs an ffmpeg.wasm palette pass and therefore
-also requires `SharedArrayBuffer`. The packaged class worker is bundler-safe.
+WebCodecs H.264 encoding requires Chrome 94+, Edge 94+ or a current Safari. When it
+is unavailable, the export automatically falls back to an ffmpeg.wasm worker.
+Animated GIF always performs an ffmpeg.wasm palette pass. The pinned
+`@ffmpeg/core` is single-threaded and runs on any page; only a multithreaded core
+(one configured with `workerURL`) needs `SharedArrayBuffer`, that is,
+cross-origin isolation headers on the host page. The packaged class worker is
+bundler-safe.
 
 Video dimensions must be **even**: an odd `width`/`height` is rejected before
 capture starts rather than rounded (H.264's `yuv420p` cannot encode odd
@@ -184,7 +186,7 @@ const config = {
     // Copy from node_modules/@ffmpeg/core/dist/esm/ during your build.
     coreURL: '/ffmpeg-core/ffmpeg-core.js',
     wasmURL: '/ffmpeg-core/ffmpeg-core.wasm',
-    workerURL: '/vendor/ffmpeg-core.worker.js', // for a multithread core
+    // workerURL: only for a multithreaded core, which needs cross-origin isolation.
   },
 };
 ```
@@ -193,8 +195,7 @@ This is not merely recommended for offline/CSP deployments — it is required.
 `@ffmpeg/ffmpeg`'s `load()` otherwise falls back to a hard-coded
 `https://unpkg.com/@ffmpeg/core@<version>/…` URL, silently fetching and executing
 unpinned third-party code mid-export. Squisq refuses to trigger that fallback; a
-GIF export with no `ffmpegWasm` now fails immediately instead of after capturing
-every frame. `packages/site/vite.config.ts` + `packages/site/src/ffmpegWasmConfig.ts`
+GIF export with no `ffmpegWasm` fails before it captures a frame. `packages/site/vite.config.ts` + `packages/site/src/ffmpegWasmConfig.ts`
 are a complete worked example for Vite (including the GPL notice that must travel
 with the core files). To deliberately use a remote core, name that URL as
 `coreURL` explicitly.
@@ -209,15 +210,16 @@ import {
 } from '@bendyline/squisq-video-react';
 
 if (!supportsWebCodecs()) {
-  // ffmpeg.wasm fallback will be used (needs Cross-Origin-Isolation)
+  // The ffmpeg.wasm fallback will be used (needs ffmpegWasm.coreURL)
 }
 ```
 
 **Audio tiers.** MP4 audio is muxed via WebCodecs AAC when available
-(`supportsWebCodecsAac()`), then via ffmpeg.wasm when cross-origin isolation is
-available, and otherwise skipped with `audioIncluded: false` plus an
-`audioSkippedReason`. Audio problems never fail the export — the video always
-completes. GIF skips audio preparation entirely. `supportsWebCodecsH264(config)` checks whether a
+(`supportsWebCodecsAac()`), then via ffmpeg.wasm when a core is
+configured, and otherwise skipped with `audioIncluded: false` plus an
+`audioSkippedReason`. That last step needs `audioPolicy: 'best-effort'`: by default
+(`'require'`) audio that cannot be loaded, encoded or muxed fails the export, and `'omit'`
+leaves it out. GIF skips audio preparation entirely. `supportsWebCodecsH264(config)` checks whether a
 specific encoder configuration is reported as supported. Hosts that drive `createEncoder` themselves
 should call `probeWebCodecsH264(config)` instead and pass its `profile` to `createEncoder` as
 `h264Profile`. WebKit (Safari and every iOS WebView) reports H.264 High profile as supported but stalls

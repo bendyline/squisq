@@ -21,7 +21,11 @@ import { pptxToContainer, pptxToMarkdownDoc } from '../pptx/import';
 /** Distinctive PNG-signature-prefixed payload so round-trip fidelity is checkable. */
 const IMAGE_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5]);
 
-async function buildTestPptx(): Promise<ArrayBuffer> {
+async function buildTestPptx(
+  title = '<a:r><a:t>My Title</a:t></a:r>',
+  firstBullet = '<a:r><a:t>First bullet</a:t></a:r>',
+  shapes = '',
+): Promise<ArrayBuffer> {
   const pkg = createPackage();
 
   pkg.addPart(
@@ -34,11 +38,12 @@ async function buildTestPptx(): Promise<ArrayBuffer> {
     'ppt/slides/slide1.xml',
     `${xmlDeclaration()}<p:sld xmlns:p="${NS_PML}" xmlns:a="${NS_DRAWINGML}"><p:cSld><p:spTree>` +
       `<p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>` +
-      `<p:txBody><a:p><a:r><a:t>My Title</a:t></a:r></a:p></p:txBody></p:sp>` +
+      `<p:txBody><a:p>${title}</a:p></p:txBody></p:sp>` +
       `<p:sp><p:txBody>` +
-      `<a:p><a:r><a:t>First bullet</a:t></a:r></a:p>` +
+      `<a:p>${firstBullet}</a:p>` +
       `<a:p><a:r><a:t>Second bullet</a:t></a:r></a:p>` +
       `</p:txBody></p:sp>` +
+      shapes +
       `</p:spTree></p:cSld></p:sld>`,
     'application/xml',
   );
@@ -72,6 +77,39 @@ describe('pptxToMarkdownDoc', () => {
     expect(list.children).toHaveLength(2);
     const firstItemPara = list.children[0]!.children[0] as MarkdownParagraph;
     expect((firstItemPara.children[0] as MarkdownText).value).toBe('First bullet');
+  });
+});
+
+describe('pptxToMarkdownDoc — line breaks', () => {
+  it('keeps the words on either side of a line break apart', async () => {
+    const broken = (first: string, second: string) =>
+      `<a:r><a:t>${first}</a:t></a:r><a:br><a:rPr lang="en-US"/></a:br><a:r><a:t>${second}</a:t></a:r>`;
+    const table =
+      `<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody>` +
+      `<a:p>${broken('Net', 'sales')}</a:p></a:txBody></a:tc></a:tr></a:tbl>` +
+      `</a:graphicData></a:graphic></p:graphicFrame>`;
+    const doc = await pptxToMarkdownDoc(
+      await buildTestPptx(
+        broken('Annual Report', '2024'),
+        broken('Roses are red', 'violets are blue'),
+        table,
+      ),
+    );
+    const text = (value: string) => ({ type: 'text', value });
+    expect(doc.children[0]).toMatchObject({
+      type: 'heading',
+      children: [text('Annual Report 2024')],
+    });
+    const list = doc.children[1] as MarkdownList;
+    expect((list.children[0]!.children[0] as MarkdownParagraph).children).toEqual([
+      text('Roses are red'),
+      { type: 'break' },
+      text('violets are blue'),
+    ]);
+    expect(doc.children[2]).toMatchObject({
+      type: 'table',
+      children: [{ children: [{ children: [text('Net sales')] }] }],
+    });
   });
 });
 
@@ -141,6 +179,35 @@ describe('theme inference defaults (ON)', () => {
   it('imports decks without theme parts cleanly (no frontmatter, no failure)', async () => {
     const doc = await pptxToMarkdownDoc(await buildTestPptx());
     expect(doc.frontmatter).toBeUndefined();
+  });
+});
+
+describe('pptxToMarkdownDoc — bullets of a text box', () => {
+  /** The body of a slide whose shape is `placeholder` with the list style `style`. */
+  async function bodyOf(placeholder: string, style: string) {
+    const paragraph = (properties: string, text: string) =>
+      `<a:p>${properties}<a:r><a:t>${text}</a:t></a:r></a:p>`;
+    const shape =
+      `<p:sp><p:nvSpPr><p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:txBody><a:lstStyle>${style}</a:lstStyle>` +
+      paragraph('', 'one') +
+      paragraph('<a:pPr lvl="1"/>', 'two') +
+      paragraph('<a:pPr lvl="1"><a:buAutoNum type="arabicPeriod"/></a:pPr>', 'three') +
+      '</p:txBody></p:sp>';
+    const doc = await pptxToMarkdownDoc(await buildTestPptx(undefined, undefined, shape));
+    // Behind the title and the list every one of these decks has.
+    return doc.children
+      .slice(2)
+      .map((node) => (node.type === 'list' ? [node.ordered, node.children.length] : node.type));
+  }
+
+  it('are off where the box switches them off', async () => {
+    const off = '<a:lvl1pPr><a:buNone/></a:lvl1pPr><a:lvl2pPr><a:buNone/></a:lvl2pPr>';
+    expect(await bodyOf('<p:ph idx="1"/>', off)).toEqual(['paragraph', 'paragraph', [true, 1]]);
+  });
+
+  it('are on where the box switches them on, level by level', async () => {
+    const on = '<a:lvl2pPr><a:buChar char="•"/></a:lvl2pPr>';
+    expect(await bodyOf('', on)).toEqual(['paragraph', [false, 2]]);
   });
 });
 

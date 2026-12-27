@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
@@ -58,7 +55,7 @@ afterEach(() => {
 describe('EditorProvider scroll handoff', () => {
   it('restores proportional positions from Write to Source and back', () => {
     render(
-      <EditorProvider initialMarkdown="# One\n\nBody" initialView="wysiwyg">
+      <EditorProvider initialMarkdown={'# One\n\nBody'} initialView="wysiwyg">
         <ContextProbe />
       </EditorProvider>,
     );
@@ -71,7 +68,7 @@ describe('EditorProvider scroll handoff', () => {
       context().setTiptapEditor(null);
     });
 
-    let sourceScrollTop = 1500;
+    const sourceScrollTop = 1500;
     const setSourceScrollTop = vi.fn();
     const source = {
       getScrollTop: () => sourceScrollTop,
@@ -85,8 +82,6 @@ describe('EditorProvider scroll handoff', () => {
     // Write was 30% through its scrollable range, so Source lands at 30%.
     expect(setSourceScrollTop).toHaveBeenCalledWith(600);
 
-    // A real Monaco instance reports the new position after setScrollTop.
-    sourceScrollTop = 1500;
     act(() => {
       context().setActiveView('wysiwyg');
       context().setMonacoEditor(null);

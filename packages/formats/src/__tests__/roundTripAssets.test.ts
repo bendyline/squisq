@@ -1,7 +1,6 @@
 /**
  * Asset-fidelity guard: an embedded image must survive a full export → import
- * round-trip for every container-producing format. We author a markdown doc
- * with an image, export it (supplying the image bytes), re-import via the
+ * round-trip for PPTX and DOCX. We author a markdown doc with an image, export it (supplying the image bytes), re-import via the
  * format's `*ToContainer`, and assert the bytes + reference come back intact.
  */
 

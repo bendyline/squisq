@@ -29,17 +29,15 @@ describe('extractContent', () => {
 
   it('finds stats', () => {
     const stats = result.elements.filter((e) => e.type === 'stat');
-    expect(stats.length).toBeGreaterThan(0);
-    // Should find 14,411 feet and/or 2 million
-    const values = stats.map((s) => (s.data.type === 'stat' ? s.data.value : ''));
-    expect(
-      values.some((v) => v.includes('14,411') || v.includes('2 million') || v.includes('feet')),
-    ).toBe(true);
+    expect(stats.map((s) => s.data)).toMatchObject([
+      { value: '14,411 feet' },
+      { value: '2 million' },
+    ]);
   });
 
   it('finds dates', () => {
     const dates = result.elements.filter((e) => e.type === 'date');
-    expect(dates.length).toBeGreaterThan(0);
+    expect(dates.map((d) => d.data)).toMatchObject([{ date: 'July 1899' }]);
   });
 
   it('finds quotes', () => {
@@ -54,7 +52,8 @@ describe('extractContent', () => {
   it('respects minConfidence filter', () => {
     const strict = extractContent(SAMPLE_TEXT, { minConfidence: 0.9 });
     const loose = extractContent(SAMPLE_TEXT, { minConfidence: 0.1 });
-    expect(loose.elements.length).toBeGreaterThanOrEqual(strict.elements.length);
+    expect(strict.elements).toEqual([]);
+    expect(loose.elements.length).toBeGreaterThan(0);
   });
 
   it('respects types filter', () => {
@@ -76,19 +75,9 @@ describe('extractContent', () => {
   });
 
   it('deduplicates overlapping extractions', () => {
-    // Every element should have a unique source position range
-    for (let i = 0; i < result.elements.length; i++) {
-      for (let j = i + 1; j < result.elements.length; j++) {
-        const a = result.elements[i];
-        const b = result.elements[j];
-        // They shouldn't share the exact same start position
-        if (a.sourcePosition === b.sourcePosition) {
-          // If they overlap, one should have been removed by dedup
-          // (this is checking that the dedup is working at all)
-          expect(a.type).not.toBe(b.type);
-        }
-      }
-    }
+    // The first sentence also reads as a fact and a definition.
+    const first = result.elements.filter((e) => e.sourcePosition === 0);
+    expect(first.map((e) => e.type)).toEqual(['stat']);
   });
 
   it('returns correct stats counts', () => {
@@ -130,6 +119,86 @@ describe('extractContent — statistic descriptions', () => {
       value: '10 feet',
       description: 'The lookout surveys the valley.',
     });
+  });
+});
+
+describe('extractContent — values that need a digit', () => {
+  it.each([
+    'The dancers move their hands, feet and eyes in slow patterns across the stage.',
+    'In ancient cultures, times were hard for everyone living there.',
+    'The survey ended in 1990, miles of road were then closed to all traffic.',
+  ])('finds no statistic in "%s"', (text) => {
+    expect(extractContent(text, { types: ['stat'] }).elements).toEqual([]);
+  });
+});
+
+describe('extractContent — dates', () => {
+  const dateOf = (text: string) => extractContent(text, { types: ['date'] }).elements[0]?.data;
+
+  it.each([
+    [
+      'In 1995, the museum opened its doors after a long campaign.',
+      '1995',
+      'The museum opened its doors after a long campaign.',
+    ],
+    [
+      'From 1990 to 1995, the museum closed its doors every winter.',
+      '1990 to 1995',
+      'The museum closed its doors every winter.',
+    ],
+    [
+      'Before 1995, the museum opened its doors only in summer.',
+      'Before 1995',
+      'Before 1995, the museum opened its doors only in summer.',
+    ],
+  ])('reads the date of "%s"', (text, date, description) => {
+    expect(dateOf(text)).toMatchObject({ date, description });
+  });
+
+  it.each([
+    ['The museum won a national design award in 1995 for its new wing.', 'celebratory'],
+    ['She studied botany in 1910 and warmed to the software of nature.', 'neutral'],
+    ['The mill was lost to fires in 1910 during the war.', 'somber'],
+  ])('reads the mood of whole words in "%s"', (text, mood) => {
+    expect(dateOf(text)).toMatchObject({ mood });
+  });
+});
+
+describe('extractContent — quotes', () => {
+  const quotesOf = (text: string): string[] =>
+    extractContent(text, { types: ['quote'] }).elements.map((element) =>
+      element.data.type === 'quote' ? element.data.quote : '',
+    );
+
+  it('does not read the text between two short quoted phrases as a quote', () => {
+    expect(
+      quotesOf('The "Old Mill" was built by settlers in the area and "New Mill" followed.'),
+    ).toEqual([]);
+    expect(
+      quotesOf('The "Old Mill," built by settlers, was called "the oldest house in the valley".'),
+    ).toEqual(['the oldest house in the valley']);
+  });
+
+  it("leaves out the sentence's comma inside the closing mark", () => {
+    expect(
+      quotesOf('"The mountain was calling me and I had to go," wrote John Muir that summer.'),
+    ).toEqual(['The mountain was calling me and I had to go']);
+  });
+});
+
+describe('extractContent — facts', () => {
+  const factsOf = (text: string): string[] =>
+    extractContent(text, { types: ['fact'] }).elements.map((element) => element.text);
+
+  it('does not state a question as a fact', () => {
+    expect(factsOf('Who built the first lighthouse at Cape Hatteras in Carolina?')).toEqual([]);
+    expect(factsOf('Settlers built the first lighthouse at Cape Hatteras in Carolina.')).toEqual([
+      'Settlers built the first lighthouse at Cape Hatteras in Carolina',
+    ]);
+  });
+
+  it('needs a whole word of significance', () => {
+    expect(factsOf('The monkeys commonly sleep through the hot afternoon.')).toEqual([]);
   });
 });
 
@@ -192,29 +261,50 @@ describe('extractContent — comparisons', () => {
   it('detects "from X to Y" comparisons', () => {
     const text = 'Temperatures range from 20 degrees to 70 degrees depending on altitude.';
     const result = extractContent(text, { types: ['comparison'] });
-    expect(result.elements.length).toBeGreaterThan(0);
-    const comp = result.elements[0].data;
-    if (comp.type === 'comparison') {
-      expect(comp.left.label).toBeTruthy();
-      expect(comp.right.label).toBeTruthy();
-    }
+    expect(result.elements.map((e) => e.data)).toMatchObject([
+      { left: { label: '20 degrees' }, right: { label: '70 degrees' } },
+    ]);
+  });
+
+  it.each([
+    [
+      'The committee weighed the older wooden bridge versus the modern steel replacement span near the harbor.',
+      'the older wooden bridge',
+      'the modern steel replacement',
+    ],
+    [
+      'Attendance climbed from the low hundreds to the tens of thousands across the decade.',
+      'the low hundreds',
+      'the tens of thousands',
+    ],
+    [
+      'A ticket costs 13.5 dollars versus 24.2 dollars.',
+      'A ticket costs 13.5 dollars',
+      '24.2 dollars',
+    ],
+  ])('labels both sides of "%s" with whole words', (text, left, right) => {
+    const result = extractContent(text, { types: ['comparison'] });
+    expect(result.elements.map((e) => e.data)).toMatchObject([
+      { left: { label: left }, right: { label: right } },
+    ]);
+  });
+
+  it('reads past a long run of spaces quickly', () => {
+    const text = `Choose tea versus coffee${' '.repeat(20_000)}and rest.`;
+    const started = performance.now();
+    const result = extractContent(text, { types: ['comparison'] });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result.elements.map((e) => e.data)).toMatchObject([
+      { left: { label: 'Choose tea' }, right: { label: 'coffee' } },
+    ]);
   });
 
   it('does not let a comparison capture cross a sentence boundary', () => {
-    // Regression: greedy `.{2,30}` used to capture right="witness. Robertson"
-    // from the "from witness to witness." idiom bleeding into the next sentence.
-    const text =
-      'Testimony about who carried guns and how many shots were fired ' +
-      'contradicted from witness to witness. Robertson, who initially ' +
-      'testified against the others, was later named as the ringleader.';
+    const text = 'The fare rose from ten cents to a dollar. Robertson paid it.';
     const result = extractContent(text, { types: ['comparison'] });
-    for (const el of result.elements) {
-      if (el.data.type === 'comparison') {
-        expect(el.data.left.label).not.toContain('.');
-        expect(el.data.right.label).not.toContain('.');
-        expect(el.data.right.label.toLowerCase()).not.toContain('robertson');
-      }
-    }
+    expect(result.elements.map((e) => e.data)).toMatchObject([
+      { left: { label: 'ten cents' }, right: { label: 'a dollar' } },
+    ]);
   });
 
   it('rejects idiomatic "from X to X" non-comparisons', () => {
@@ -236,7 +326,16 @@ describe('extractContent — impact lines', () => {
     const text =
       'Imagine standing above the clouds! Discover the hidden valley. The weather is variable.';
     const result = extractContent(text, { types: ['impactLine'] });
-    expect(result.elements.length).toBeGreaterThan(0);
+    expect(result.elements.map((e) => e.data)).toMatchObject([
+      { text: 'Imagine standing above the clouds' },
+      { text: 'Discover the hidden valley' },
+    ]);
+  });
+
+  it('needs the opening verb itself, not a word that starts with it', () => {
+    const text =
+      'Experienced crews rebuilt it. Considerable rain fell here. Lookouts were posted nightly.';
+    expect(extractContent(text, { types: ['impactLine'] }).elements).toEqual([]);
   });
 
   it('does not split sentences on abbreviations or initials', () => {
@@ -247,12 +346,6 @@ describe('extractContent — impact lines', () => {
       'who intimidated them into turning back.';
     const result = extractContent(text, { types: ['impactLine', 'fact'] });
     for (const el of result.elements) {
-      if (el.data.type === 'impactLine') {
-        expect(el.data.text).not.toMatch(/George W$/);
-      }
-      if (el.data.type === 'fact') {
-        expect(el.data.fact).not.toMatch(/George W$/);
-      }
       // No fragment should end on a bare single-letter initial.
       expect(el.text).not.toMatch(/\b[A-Z]$/);
     }
@@ -271,18 +364,31 @@ describe('extractContent — impact lines', () => {
 });
 
 describe('extractContent — lists', () => {
-  it('detects "including X, Y, and Z" lists', () => {
-    const text = 'Activities including hiking, camping, fishing, and climbing are popular.';
+  it.each([
+    [
+      'Activities including hiking, camping, fishing, and climbing are popular.',
+      ['hiking', 'camping', 'fishing', 'climbing'],
+    ],
+    [
+      'The park welcomes groups such as hikers, cyclists, and people who are new here.',
+      ['hikers', 'cyclists', 'people who are new here'],
+    ],
+  ])('reads the items of "%s"', (text, items) => {
     const result = extractContent(text, { types: ['list'] });
-    expect(result.elements.length).toBeGreaterThan(0);
-    const listData = result.elements[0].data;
-    if (listData.type === 'list') {
-      expect(listData.items.length).toBeGreaterThanOrEqual(3);
-    }
+    expect(result.elements.map((e) => e.data)).toMatchObject([{ items }]);
   });
 });
 
 describe('extractContent — definitions', () => {
+  it.each([
+    'There is a small museum near the harbor with old boats.',
+    'This is the best place to watch the sunset from.',
+    'Here is a list of the boats kept in the harbor.',
+    'What is the best place to watch the sunset from?',
+  ])('finds no term in "%s"', (text) => {
+    expect(extractContent(text, { types: ['definition'] }).elements).toEqual([]);
+  });
+
   it('detects "Term is a definition" patterns', () => {
     const text =
       'Paradise is a popular visitor area known for its wildflower meadows and scenic viewpoints.';
@@ -302,6 +408,12 @@ describe('stripMarkdown', () => {
 
   it('removes bold and italic', () => {
     expect(stripMarkdown('**bold** and *italic*')).toBe('bold and italic');
+  });
+
+  it('keeps underscores inside a word', () => {
+    const text = 'Set max_page_size to 10 and use foo_bar_baz.';
+    expect(stripMarkdown(text)).toBe(text);
+    expect(stripMarkdown('_soft_ and __loud__')).toBe('soft and loud');
   });
 
   it('removes links, keeping text', () => {

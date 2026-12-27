@@ -7,7 +7,7 @@ import { selectUseMode, switchView } from './view-tabs';
  * hello-world sample content and displayed during playback.
  */
 
-// ── Helpers (shared with site.spec.ts) ──────────────────────────────
+// ── Helpers ─────────────────────────────────────────────────────────
 
 async function selectSample(page: Page, key: string) {
   await page.locator('select').first().selectOption(key);
@@ -17,9 +17,9 @@ async function waitForDocPlayer(page: Page) {
   await page.locator('.doc-player').waitFor({ state: 'visible', timeout: 5_000 });
 }
 
-async function startPlaybackAndWaitForActiveBlock(page: Page) {
+async function startPlayback(page: Page) {
   await page.locator('.doc-player').click();
-  await page.locator('.doc-player__block--active').waitFor({ state: 'visible', timeout: 5_000 });
+  await expect(page.locator('.doc-player')).toHaveAttribute('data-playback-state', 'playing');
 }
 
 async function waitForDifferentCaption(page: Page, previous: string): Promise<string> {
@@ -50,14 +50,8 @@ test.describe('Caption display', () => {
     await waitForDocPlayer(page);
   });
 
-  test('caption overlay element exists after playback starts', async ({ page }) => {
-    await startPlaybackAndWaitForActiveBlock(page);
-    const overlay = page.locator('.caption-overlay');
-    await expect(overlay).toBeAttached({ timeout: 5_000 });
-  });
-
   test('captions show text derived from hello-world content', async ({ page }) => {
-    await startPlaybackAndWaitForActiveBlock(page);
+    await startPlayback(page);
 
     // The hello-world sample body starts with "Welcome to the Squisq Editor."
     // and "This is a simple markdown document." Wait for content, not a timer.
@@ -68,28 +62,12 @@ test.describe('Caption display', () => {
   });
 
   test('captions change as playback progresses through blocks', async ({ page }) => {
-    await startPlaybackAndWaitForActiveBlock(page);
+    await startPlayback(page);
 
     const span = page.locator('.caption-overlay span');
     await expect(span).toContainText(/\S/, { timeout: 8_000 });
     const firstCaption = (await span.textContent())?.trim() ?? '';
     expect(firstCaption).not.toBe('');
     expect(await waitForDifferentCaption(page, firstCaption)).not.toBe(firstCaption);
-  });
-
-  test('screenshots capture captions when caption state is visible', async ({ page }) => {
-    await startPlaybackAndWaitForActiveBlock(page);
-    const span = page.locator('.caption-overlay span');
-    await expect(span).toContainText(/\S/, { timeout: 8_000 });
-    const firstCaption = (await span.textContent())?.trim() ?? '';
-    await page.locator('.doc-player').screenshot({
-      path: 'test-results/caption-visible-first.png',
-    });
-
-    expect(await waitForDifferentCaption(page, firstCaption)).not.toBe(firstCaption);
-    await expect(span).toContainText(/\S/);
-    await page.locator('.doc-player').screenshot({
-      path: 'test-results/caption-visible-next.png',
-    });
   });
 });

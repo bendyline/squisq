@@ -59,9 +59,9 @@ function sharedWords(
     trace.push(v.slice(mid - d - 1, mid + d + 2));
     for (let k = -d; k <= d; k += 2) {
       let x =
-        k === -d || (k !== d && v[mid + k - 1]! < v[mid + k + 1]!)
-          ? v[mid + k + 1]!
-          : v[mid + k - 1]! + 1;
+        k === -d || (k !== d && v[mid + k - 1] < v[mid + k + 1])
+          ? v[mid + k + 1]
+          : v[mid + k - 1] + 1;
       let y = x - k;
       while (x < n && y < m && a[x] === b[y]) {
         x++;
@@ -79,8 +79,8 @@ function walkBack(trace: readonly Int32Array[], n: number, m: number): Array<[nu
   let x = n;
   let y = m;
   for (let d = trace.length - 1; d >= 0; d--) {
-    const row = trace[d]!;
-    const at = (k: number) => row[k + d + 1]!;
+    const row = trace[d];
+    const at = (k: number) => row[k + d + 1];
     const k = x - y;
     const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
     const previousX = at(previous);
@@ -148,11 +148,11 @@ export function reanchorNarrationText(
     let high = from.length;
     while (low < high) {
       const probe = (low + high) >> 1;
-      if (from[probe]!.end <= offset) low = probe + 1;
+      if (from[probe].end <= offset) low = probe + 1;
       else high = probe;
     }
-    const j = low < from.length ? target[low]! : -1;
+    const j = low < from.length ? target[low] : -1;
     if (j < 0) return undefined;
-    return to[j]!.start + Math.max(0, offset - from[low]!.start);
+    return to[j].start + Math.max(0, offset - from[low].start);
   };
 }

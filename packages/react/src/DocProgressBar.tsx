@@ -21,11 +21,6 @@
  * host's own surface, such as DocControlsCompact in an editor's status bar;
  * its chapter dots fill with `--squisq-player-surface` (default `Canvas`).
  *
- * Extracted from DocPlayer to enable reuse across different control layouts
- * (overlay, sidebar, bottom). When used in sidebar/bottom layouts, this
- * component renders at the bottom of the video while other controls are
- * externalized.
- *
  * Related Files:
  * - DocPlayer.tsx -- Parent component
  * - DocControlsOverlay.tsx -- Uses this within the overlay

@@ -34,10 +34,14 @@ describe('studying study cards', () => {
     const onRate = vi.fn();
     const onAnswer = vi.fn();
     const onComplete = vi.fn();
-    render(<FlashcardView doc={doc} onRate={onRate} onAnswer={onAnswer} onComplete={onComplete} />);
+    const { container } = render(
+      <FlashcardView doc={doc} onRate={onRate} onAnswer={onAnswer} onComplete={onComplete} />,
+    );
 
     expect(screen.getByText('What do plants make?')).toBeTruthy();
-    expect(screen.getAllByText('Photosynthesis').length).toBeGreaterThanOrEqual(1);
+    expect(container.querySelector('.squisq-flashcards__label')?.textContent).toBe(
+      'Photosynthesis',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Reveal' }));
     expect(screen.getByText('Sugar.')).toBeTruthy();
     // Next rates the card “got it”.

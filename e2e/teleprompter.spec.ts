@@ -4,11 +4,11 @@ import { TELEPROMPTER_FAKE_MIC_PATH } from './fakeMicFixture';
 import { activeView, switchView } from './view-tabs';
 
 /**
- * E2E for the Narrate (teleprompter) display mode — Phase A surface:
- * mode registration under the Use tab, script rendering, manual
- * constant-rate scrolling, mirror/font controls, fake-mic voice pacing,
- * and the popup float tier. Document-PiP and real-mic behavior are
- * covered by the manual test script (docs/teleprompter-manual-tests.md).
+ * E2E for the Narrate (teleprompter) display mode: mode registration under
+ * the Use tab, script rendering, manual constant-rate scrolling,
+ * mirror/font controls, fake-mic voice pacing, recording a take, and the popup
+ * float tier.
+ * Document-PiP and real-mic behavior need a check by hand.
  */
 
 test.use({
@@ -154,9 +154,12 @@ test('fake mic drives the level meter and voice pacing advances the prompter', a
   await expect(page.locator('.squisq-teleprompter-meter')).toBeVisible();
 
   const meter = page.locator('.squisq-teleprompter-meter');
+  // The fake mic is silent for half of every second. Looking once a second, as
+  // `expect.poll` ends up doing, can fall into that half every time.
   await expect
     .poll(async () => Number((await meter.getAttribute('aria-valuenow')) ?? 0), {
       timeout: 8_000,
+      intervals: [100],
     })
     .toBeGreaterThan(0);
   await expect(meter).toHaveClass(/--voice/, { timeout: 8_000 });

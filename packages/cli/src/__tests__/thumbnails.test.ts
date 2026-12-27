@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import { expect } from 'chai';
+import { existsSync } from 'node:fs';
 import { access, chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -103,13 +104,7 @@ describe('extractThumbnails cancellation', () => {
     });
 
     expect(await readFile(outputPath, 'utf8')).to.equal('original');
-    let invoked = true;
-    try {
-      await access(invokedPath);
-    } catch {
-      invoked = false;
-    }
-    expect(invoked).to.equal(false);
+    expect(existsSync(invokedPath)).to.equal(false);
   });
 
   it('terminates an active FFmpeg child and preserves the exact reason', async function () {
@@ -161,12 +156,6 @@ describe('extractThumbnails cancellation', () => {
       caught = error;
     }
     expect(caught).to.equal(reason);
-    let outputExists = true;
-    try {
-      await access(join(tempDir, 'preview-640x360.jpg'));
-    } catch {
-      outputExists = false;
-    }
-    expect(outputExists).to.equal(false);
+    expect(existsSync(join(tempDir, 'preview-640x360.jpg'))).to.equal(false);
   });
 });

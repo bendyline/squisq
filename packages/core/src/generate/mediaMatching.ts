@@ -227,22 +227,33 @@ export function selectSafeZoneClips(
   }
 
   const count = Math.min(settings.clipCount, Math.floor(safeDuration / settings.minClipDuration));
-  const random = new SeededRandom(settings.seed);
-  const interval = safeDuration / count;
+  return clipsWithin(source, safeStart, safeEnd, count, settings, new SeededRandom(settings.seed));
+}
+
+/** `count` clips spread over one stretch of the source, none of them overlapping. */
+function clipsWithin(
+  source: ClipSource,
+  from: number,
+  to: number,
+  count: number,
+  settings: Required<ClipSelectionOptions>,
+  random: SeededRandom,
+): SelectedClip[] {
+  const interval = (to - from) / count;
   return Array.from({ length: count }, (_, index) => {
-    const intervalStart = safeStart + index * interval;
+    const intervalStart = from + index * interval;
     const intervalEnd = intervalStart + interval;
     const requestedDuration =
       settings.minClipDuration +
       random.next() * (settings.maxClipDuration - settings.minClipDuration);
-    const clipDuration = Math.min(requestedDuration, interval, safeDuration);
+    const clipDuration = Math.min(requestedDuration, interval);
     const jitter = (random.next() - 0.5) * interval * 0.5;
     const center = Math.max(
       intervalStart + clipDuration / 2,
       Math.min(intervalEnd - clipDuration / 2, (intervalStart + intervalEnd) / 2 + jitter),
     );
-    const start = Math.max(safeStart, center - clipDuration / 2);
-    return toClip(source, start, Math.min(safeEnd, start + clipDuration));
+    const start = Math.max(from, center - clipDuration / 2);
+    return toClip(source, start, Math.min(to, start + clipDuration));
   });
 }
 
@@ -274,38 +285,40 @@ export function selectTranscriptClips(
     }))
     .filter(({ score }) => score > 0)
     .sort((left, right) => right.score - left.score);
-  const selected: TranscriptSegmentSource[] = [];
+  const clips: SelectedClip[] = [];
   for (const { segment } of ranked) {
-    if (selected.length >= settings.clipCount) break;
-    const center = (segment.startTime + segment.endTime) / 2;
-    if (
-      selected.every(
-        (item) =>
-          Math.abs((item.startTime + item.endTime) / 2 - center) >= settings.minClipDuration,
-      )
-    ) {
-      selected.push(segment);
-    }
-  }
-  const clips = selected.map((segment) => {
+    if (clips.length >= settings.clipCount) break;
     const center = (segment.startTime + segment.endTime) / 2;
     const duration = Math.min(
       settings.maxClipDuration,
       Math.max(settings.minClipDuration, segment.endTime - segment.startTime + 4),
     );
     const start = Math.max(safeStart, center - duration / 2);
-    return toClip(source, start, Math.min(safeEnd, start + duration));
-  });
-  if (clips.length < settings.clipCount) {
-    clips.push(
-      ...selectSafeZoneClips(source, {
-        ...settings,
-        clipCount: settings.clipCount - clips.length,
-        seed: settings.seed + clips.length,
-      }),
-    );
+    const clip = toClip(source, start, Math.min(safeEnd, start + duration));
+    if (clips.every((other) => clip.clipStart >= other.clipEnd || clip.clipEnd <= other.clipStart))
+      clips.push(clip);
   }
-  return clips;
+  if (clips.length === 0) return selectSafeZoneClips(source, settings);
+
+  // Fill up from the footage the matches left, the roomiest stretch first.
+  const gaps: Array<{ from: number; to: number; count: number }> = [];
+  let from = safeStart;
+  for (const clip of [...clips].sort((left, right) => left.clipStart - right.clipStart)) {
+    gaps.push({ from, to: clip.clipStart, count: 0 });
+    from = clip.clipEnd;
+  }
+  gaps.push({ from, to: safeEnd, count: 0 });
+  const room = (gap: { from: number; to: number; count: number }): number =>
+    (gap.to - gap.from) / (gap.count + 1);
+  for (let missing = settings.clipCount - clips.length; missing > 0; missing -= 1) {
+    const gap = gaps.reduce((best, item) => (room(item) > room(best) ? item : best));
+    if (room(gap) < settings.minClipDuration) break;
+    gap.count += 1;
+  }
+  const random = new SeededRandom(settings.seed + clips.length);
+  return clips.concat(
+    gaps.flatMap((gap) => clipsWithin(source, gap.from, gap.to, gap.count, settings, random)),
+  );
 }
 
 function toClip(source: ClipSource, start: number, end: number): SelectedClip {

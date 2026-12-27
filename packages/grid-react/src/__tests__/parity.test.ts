@@ -49,14 +49,70 @@ const CASES: { sort?: string; filter?: string }[] = [
   { sort: 'Revenue:desc', filter: 'Region^~s;Revenue>50' },
 ];
 
-async function kernelOrder(sort?: string, filter?: string): Promise<number[]> {
+/** One-off tables: the values the main fixture cannot hold side by side. */
+const TABLES: {
+  title: string;
+  headers: string[];
+  rows: string[][];
+  sort?: string;
+  filter?: string;
+}[] = [
+  {
+    title: 'a blank made of spaces leaves its column numeric (sort)',
+    headers: ['N'],
+    rows: [['-5'], [' '], ['3'], ['-10']],
+    sort: 'N',
+  },
+  {
+    title: 'a blank made of spaces leaves its column numeric (filter)',
+    headers: ['N'],
+    rows: [['-5'], [' '], ['3'], ['-10']],
+    filter: 'N>-6',
+  },
+  {
+    title: 'descending keeps the source order of values that collate equal',
+    headers: ['Code'],
+    rows: [['007'], ['7'], ['x']],
+    sort: 'Code:desc',
+  },
+  {
+    title: 'values that collate equal fall through to the next sort term',
+    headers: ['Tag', 'B'],
+    rows: [
+      ['v1', '2'],
+      ['v01', '1'],
+    ],
+    sort: 'Tag,B',
+  },
+  {
+    title: 'padding around a text does not sort',
+    headers: ['R'],
+    rows: [['East'], [' West'], ['Alpha']],
+    sort: 'R',
+  },
+  ...['Price~.50', 'Price$~00', 'Price^~1e', 'Price!~0', 'Price=10.50', 'Price=1000'].map(
+    (filter) => ({
+      title: `a number is matched as it is written: ${filter}`,
+      headers: ['Price'],
+      rows: [['10.50'], ['3.00'], ['1e3'], [' 7 '], ['']],
+      filter,
+    }),
+  ),
+];
+
+async function kernelOrder(
+  headers: string[],
+  rows: string[][],
+  sort?: string,
+  filter?: string,
+): Promise<number[]> {
   const client = new TableStoreClient(
-    { headers: HEADERS, cells: ROWS.map((row) => [...row]) },
+    { headers, cells: rows.map((row) => [...row]) },
     { forceLocal: true },
   );
-  const { view } = parseTableViewState(sort, filter, HEADERS);
+  const { view } = parseTableViewState(sort, filter, headers);
   await client.setView(view);
-  const page = await client.rows(0, ROWS.length);
+  const page = await client.rows(0, rows.length);
   client.dispose();
   return page.rowIds;
 }
@@ -66,8 +122,14 @@ describe('kernel vs applyTableViewState parity', () => {
     it(`agrees on sort=${testCase.sort ?? '∅'} filter=${testCase.filter ?? '∅'}`, async () => {
       const { view } = parseTableViewState(testCase.sort, testCase.filter, HEADERS);
       const reference = applyTableViewState(HEADERS, ROWS, view);
-      const kernel = await kernelOrder(testCase.sort, testCase.filter);
+      const kernel = await kernelOrder(HEADERS, ROWS, testCase.sort, testCase.filter);
       expect(kernel).toEqual(reference.rowIds);
     });
   }
+
+  it.each(TABLES)('$title', async ({ headers, rows, sort, filter }) => {
+    const { view } = parseTableViewState(sort, filter, headers);
+    const reference = applyTableViewState(headers, rows, view);
+    expect(await kernelOrder(headers, rows, sort, filter)).toEqual(reference.rowIds);
+  });
 });

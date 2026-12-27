@@ -55,7 +55,8 @@ just as on the slide.
 
 Tag the fence ` ```tree ` and it is always read as a tree, even one that is only indented. An
 untagged fence, or one tagged `text`, `txt`, `plaintext`, `plain`, or `ascii`, is read as a tree
-only when it uses connector lines such as `├──` or `|--`. Fences tagged with a programming
+only when it uses connector lines such as `├──` or `|--`, or when it is the only fence under a
+heading tagged `{[tree]}`. Fences tagged with a programming
 language always stay code. A fence with box corners (`┌`, `┐`, `┘`) is read as a
 [Diagram](diagram.md), never a tree; `└` is fine, since trees use it as an elbow.
 

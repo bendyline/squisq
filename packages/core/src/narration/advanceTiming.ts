@@ -23,7 +23,12 @@
  * introduced", and it keeps the log monotonic, which every downstream
  * consumer assumes.
  *
- * ## Blocks the presenter never showed
+ * ## Blocks the presenter never showed, or showed out of order
+ *
+ * Playback runs in document order, so a block first shown after a later one
+ * (Record was pressed on slide 2, then a step back to slide 1) has no place
+ * of its own either: its time stays with the slides that do run forward, and
+ * {@link advanceCoverage} counts it as skipped.
  *
  * They collapse to a ZERO-LENGTH range at the next shown block's start.
  * `getBlockAtTime` selects on `time >= startTime && time < startTime +
@@ -129,14 +134,16 @@ function clampDuration(durationSec: number): number {
  *
  * Unknown ids are ignored (the doc changed since the take), repeats are
  * ignored (first-shown-only), and every value is clamped monotonic and into
- * `[0, duration]`. The earliest entry is then forced to 0: the take begins
- * when Record is pressed, whatever slide happened to be up.
+ * `[0, duration]`. Of blocks shown out of document order only the longest
+ * series that runs forward is kept. Its first entry is then forced to 0: the
+ * take begins when Record is pressed, whatever slide happened to be up.
  */
 function firstShownSeconds(
   advances: SlideAdvanceLog,
-  knownIds: ReadonlySet<string>,
+  blockIds: readonly string[],
   duration: number,
 ): Map<string, number> {
+  const knownIds = new Set(blockIds);
   const shown = new Map<string, number>();
   let cursor = 0;
   for (const advance of advances) {
@@ -146,9 +153,26 @@ function firstShownSeconds(
     shown.set(advance.blockId, t);
     cursor = t;
   }
-  const first = shown.keys().next();
-  if (!first.done) shown.set(first.value, 0);
-  return shown;
+
+  // The longest series of rising times in document order; of equal ones, the
+  // one that starts from the slide the presenter was on first.
+  type Run = { id: string; at: number; length: number; previous?: Run };
+  const longer = (best: Run | undefined, run: Run): Run =>
+    !best || run.length > best.length || (run.length === best.length && run.at < best.at)
+      ? run
+      : best;
+  const runs: Run[] = [];
+  for (const id of blockIds) {
+    const at = shown.get(id);
+    if (at === undefined) continue;
+    const previous = runs.filter((run) => run.at <= at).reduce<Run | undefined>(longer, undefined);
+    runs.push({ id, at, length: (previous?.length ?? 0) + 1, previous });
+  }
+  const kept = new Map<string, number>();
+  for (let run = runs.reduce<Run | undefined>(longer, undefined); run; run = run.previous) {
+    kept.set(run.id, run.previous ? run.at : 0);
+  }
+  return kept;
 }
 
 /**
@@ -175,7 +199,11 @@ export function buildAdvanceTimingJson(
   // so index i of the two lists refer to different blocks in general.
   const scriptById = new Map(script.blocks.map((range) => [range.blockId, range]));
 
-  const shown = firstShownSeconds(advances, new Set(flat.map((block) => block.id)), duration);
+  const shown = firstShownSeconds(
+    advances,
+    flat.map((block) => block.id),
+    duration,
+  );
 
   // Starts, right to left: a shown block owns its observed time and becomes
   // the boundary for everything before it; an unshown block collapses onto
@@ -205,16 +233,14 @@ export function buildAdvanceTimingJson(
     const charStart = range ? range.charStart : charCursor;
     const charEnd = range ? range.charEnd : charCursor;
     charCursor = charEnd;
-    const startSec = starts[i];
-    const rawEnd = i + 1 < flat.length ? starts[i + 1] : duration;
     blocks.push({
       blockId: block.id,
       ...(block.title ? { heading: block.title } : {}),
       blockIndex: i,
       charStart,
       charEnd,
-      startSec,
-      endSec: Math.max(startSec, Math.min(rawEnd, duration)),
+      startSec: starts[i],
+      endSec: starts[i + 1] ?? duration,
     });
   }
 
@@ -252,9 +278,12 @@ export function buildAdvanceTimingJson(
 export interface AdvanceCoverage {
   /** Renderable blocks in the doc. */
   total: number;
-  /** Blocks shown at least once during the take. */
+  /** Blocks with a time of their own in the take. */
   shown: number;
-  /** Blocks never shown — they save as zero-length and are skipped in playback. */
+  /**
+   * Blocks never shown, or first shown after a later block — they save as
+   * zero-length and are skipped in playback.
+   */
   unshown: number;
   /** Headings of the unshown blocks, in document order, for user-facing copy. */
   unshownHeadings: string[];
@@ -263,7 +292,11 @@ export interface AdvanceCoverage {
 /** Summarize an advance log against a doc. Pure; drives the review-panel warning. */
 export function advanceCoverage(doc: Doc, advances: SlideAdvanceLog): AdvanceCoverage {
   const flat = flattenRenderableBlocks(doc.blocks);
-  const seen = new Set(advances.map((advance) => advance.blockId));
+  const seen = firstShownSeconds(
+    advances,
+    flat.map((block) => block.id),
+    Infinity,
+  );
   const unshownHeadings: string[] = [];
   let shown = 0;
   for (const block of flat) {

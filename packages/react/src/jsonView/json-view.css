@@ -2,7 +2,7 @@
  * <JsonView> — read-only viewer styles.
  *
  * All colors flow through scoped CSS custom properties on the root
- * element so the same component re-themes cleanly without re-render.
+ * element so the same component re-themes cleanly.
  */
 
 .squisq-json-view {
@@ -46,6 +46,24 @@
   margin: -6px 0 0 0;
 }
 
+/* A group with a field that asks for less than the whole row. */
+.squisq-jv-group--grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.squisq-jv-group--grid > * {
+  grid-column: 1 / -1;
+}
+
+.squisq-jv-group--grid > .squisq-jv-cell--half {
+  grid-column: span 3;
+}
+
+.squisq-jv-group--grid > .squisq-jv-cell--third {
+  grid-column: span 2;
+}
+
 .squisq-jv-row {
   display: grid;
   grid-template-columns: minmax(110px, 0.4fr) minmax(0, 1fr);
@@ -53,14 +71,31 @@
   align-items: baseline;
 }
 
+.squisq-jv-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .squisq-json-view--compact .squisq-jv-row {
   gap: 8px;
+}
+
+/* A part of a row is too narrow for a label beside its value. */
+.squisq-jv-group--grid > .squisq-jv-row[class*='squisq-jv-cell--'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  align-content: start;
 }
 
 @container (max-width: 480px) {
   .squisq-jv-row {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+
+  .squisq-jv-group--grid > [class*='squisq-jv-cell--'] {
+    grid-column: 1 / -1;
   }
 }
 

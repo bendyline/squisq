@@ -9,9 +9,9 @@ describe('createShapeLayer', () => {
     // 120×80 box centered at (100,100) → top-left (40, 60).
     expect(rect.position).toMatchObject({ x: 40, y: 60, width: 120, height: 80 });
 
-    expect(createShapeLayer('circle', 0, 0).type).toBe('shape');
-    const line = createShapeLayer('line', 0, 0);
-    if (line.type === 'shape') expect(line.content.shape).toBe('line');
+    for (const shape of ['circle', 'line'] as const) {
+      expect(createShapeLayer(shape, 0, 0)).toMatchObject({ type: 'shape', content: { shape } });
+    }
   });
 
   it('maps named shapes to a PathLayer carrying shapeKind + derived d', () => {

@@ -1,17 +1,12 @@
 /**
- * Shared SpreadsheetML cell model and A1-reference arithmetic.
+ * Shared SpreadsheetML cell model, A1-reference arithmetic and sheet names.
  *
- * Import and export both need to move between a zero-based `(row, col)` grid
- * and Excel's `"B7"` addressing. That logic used to exist twice — `colIndex`
- * in `import.ts` and `columnLetter` in `export.ts` — as two halves of the same
- * bijection that never met. It lives here now, together with the richer cell
- * record the region splitter needs.
+ * Both directions of the mapping between a zero-based `(row, col)` grid and
+ * Excel's `"B7"` addressing are here, so import and export cannot disagree.
  *
- * {@link XlsxCell} carries three things the old plain-string grid could not:
- * the cell's *kind* (so a header row can be told apart from a data row, and so
- * export can safely re-emit a number as a number), and its *formula* (so a
- * round trip through markdown keeps `=B2*C2` rather than freezing the cached
- * result).
+ * Beside its display text, {@link XlsxCell} carries the cell's *kind* (so a
+ * header row can be told apart from a data row) and its *formula* (so a round
+ * trip through markdown keeps `=B2*C2` rather than freezing the cached result).
  */
 
 import type { MarkdownInlineNode } from '@bendyline/squisq/markdown';
@@ -50,6 +45,14 @@ export interface XlsxCell {
    * follower may safely leave its group.
    */
   sharedFormulaRole?: 'master' | 'follower';
+  /**
+   * Set on every cell of a data table, and on every cell of an array formula
+   * that fills several, the first cell included. Most of them look like plain
+   * values, but the in-place patcher refuses a new value for each, so an
+   * editor should lock them. An array formula of one cell is not marked: it
+   * can be replaced like any other formula.
+   */
+  inArrayRange?: true;
   /**
    * The cell's value as the sheet stores it, before number formatting.
    *
@@ -112,9 +115,8 @@ export function columnIndexFromLetters(letters: string): number {
 
 /**
  * Zero-based column index of a cell ref (`"B7"` → 1, `"AA1"` → 26).
- * Returns 0 for input with no leading letters — the historical behavior of
- * `import.ts`'s `colIndex`, which callers rely on to keep a malformed ref from
- * shifting the rest of the row.
+ * Returns 0 for a ref with no leading letters, so a malformed ref cannot shift
+ * the rest of the row.
  */
 export function colIndex(ref: string): number {
   const m = /^\$?([A-Za-z]+)/.exec(ref);
@@ -168,6 +170,37 @@ export function parseRangeRef(ref: string): CellRect | null {
     bottom: Math.max(start.row, end.row),
     right: Math.max(start.col, end.col),
   };
+}
+
+// ============================================
+// Sheet names
+// ============================================
+
+/** A name without the characters Excel forbids (`[]:*?/\`), capped at 31 characters. */
+export function cleanSheetName(raw: string): string {
+  return raw
+    .replace(/[[\]:*?/\\]/g, '')
+    .trim()
+    .slice(0, 31)
+    .trim()
+    .replace(/^'+|'+$/g, '');
+}
+
+/**
+ * Sanitize a candidate name into a valid, unique Excel sheet name, and add it
+ * to `used`. A name already in `used` gets 2, 3, … appended.
+ */
+export function sanitizeSheetName(candidate: string, used: Set<string>, fallback: string): string {
+  let base = cleanSheetName(candidate) || cleanSheetName(fallback) || 'Sheet';
+  let name = base;
+  let n = 2;
+  while (used.has(name.toLocaleLowerCase('en-US'))) {
+    const suffix = String(n++);
+    base = base.slice(0, 31 - suffix.length);
+    name = `${base}${suffix}`;
+  }
+  used.add(name.toLocaleLowerCase('en-US'));
+  return name;
 }
 
 // ============================================

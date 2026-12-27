@@ -6,14 +6,16 @@
  */
 
 import { unified, type Processor } from 'unified';
+import { remarkTextDirectiveRules } from './textDirectives.js';
 import { remarkWikiLinks } from './remarkWikiLinks.js';
 import remarkStringify from 'remark-stringify';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { remarkMath } from './remarkMath.js';
 import remarkDirective from 'remark-directive';
 import type { MarkdownDocument, StringifyOptions } from './types.js';
+import { matchTrailingPandocAttr } from './attrTokens.js';
 import { toMdast } from './convert.js';
-import { formatFrontmatterYaml } from './utils.js';
+import { formatFrontmatterYaml, protectOpeningRule } from './utils.js';
 import { assertMarkdownDocumentWithinLimits } from './limits.js';
 
 // Cache the default processor (all extensions, default formatting) to avoid rebuilding on every call.
@@ -32,9 +34,10 @@ let defaultProcessor: any;
  *
  * The writer escapes adjacent text nodes with one character of context on each
  * side, the same context it uses inside one node. A piece cut between two
- * ASCII letters, which no escape rule matches or looks back past, therefore
- * writes byte-identical Markdown. A run with no such boundary is cut at the
- * hard limit, where at worst a character gets an escape it did not need.
+ * ASCII letters outside a `:word`, which no escape rule matches or looks back
+ * past, therefore writes byte-identical Markdown. A run with no such boundary
+ * is cut at the hard limit, where at worst a character gets an escape it did
+ * not need.
  */
 const TEXT_PIECE_MIN_CHARS = 512;
 const TEXT_PIECE_MAX_CHARS = 1024;
@@ -55,8 +58,16 @@ function textPieces(value: string): string[] {
   while (value.length - start > TEXT_PIECE_MAX_CHARS) {
     const limit = start + TEXT_PIECE_MAX_CHARS;
     let cut = limit;
-    for (let i = start + TEXT_PIECE_MIN_CHARS; i < limit; i++) {
-      if (isAsciiLetter(value.charCodeAt(i - 1)) && isAsciiLetter(value.charCodeAt(i))) {
+    let inColonWord = false;
+    for (let i = start + 1; i < limit; i++) {
+      const previous = value.charAt(i - 1);
+      if (!/[\w-]/.test(previous)) inColonWord = previous === ':';
+      if (
+        i - start >= TEXT_PIECE_MIN_CHARS &&
+        !inColonWord &&
+        isAsciiLetter(value.charCodeAt(i - 1)) &&
+        isAsciiLetter(value.charCodeAt(i))
+      ) {
         cut = i;
         break;
       }
@@ -196,8 +207,11 @@ const ESCAPED_TEMPLATE_SPAN_RE = new RegExp(
   'g',
 );
 
-/** A heading line (annotations are only emitted trailing on headings). */
-const HEADING_LINE_RE = /^#{1,6} .*$/gm;
+/**
+ * A heading line (annotations are only emitted trailing on headings), at the
+ * top level or inside blockquotes and list items.
+ */
+const HEADING_LINE_RE = /^(?:[ \t>]|[-*+] |\d+[.)] )*#{1,6} .*$/gm;
 
 /**
  * The trailing Pandoc `{…}` span on a heading line, possibly followed by an
@@ -221,18 +235,58 @@ const TRAILING_ESCAPED_PANDOC_SPAN_RE = new RegExp(
  * `\X` escapes back to bare characters, so values still round-trip —
  * the escapes are a cosmetic cost only.
  *
+ * Also left escaped is a bracket that would complete something else in the
+ * bare text: the `(` of a link, a `[[wiki link]]`, and a `:name` directive's
+ * label or attributes. These alternatives come first and capture nothing.
+ *
  * Pairs are consumed left to right, so an authored `\"` that remark
  * doubled to `\\"` correctly comes back as `\"`.
  */
-const UNESCAPE_PUNCT_RE = /\\([\\[\]:#.,+=/?;@%$(){}'"-])/g;
+const UNESCAPE_PUNCT_RE =
+  /\\?\]\\\(|\\\[\\\[(?=[^[\]\n]*(?:\\?\]){2})|:[A-Za-z][\w-]*\\\[|\\:(?=[A-Za-z][\w-]*\{)|\\([\\[\]:#.,+=/?;@%$(){}'"-])/g;
 
 function unescapeMarkdownPunct(text: string): string {
-  return text.replace(UNESCAPE_PUNCT_RE, '$1');
+  return text.replace(UNESCAPE_PUNCT_RE, (pair, bare: string | undefined) => bare ?? pair);
+}
+
+/**
+ * A web address in an attribute block. GFM reads one as a link up to the next
+ * space and takes a backslash in it literally, so it can hold no escapes.
+ */
+const BARE_URL_RE = /(?:https?:\/\/|www\.)[^\s<]*/gi;
+
+function unescapeAll(text: string): string {
+  return text.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+}
+
+/**
+ * remark-stringify backslash-escapes markdown-significant characters in text
+ * nodes (`[` to prevent link syntax, `*`/`_` for emphasis, a literal `\`
+ * before punctuation, …). Our annotations are injected as plain text, so their
+ * interiors come back escaped. Undo that where the bare character reads back
+ * as the same text.
+ */
+function unescapeAnnotations(text: string): string {
+  const out = text.replace(
+    ESCAPED_TEMPLATE_SPAN_RE,
+    (_m, inner: string) => `{[${unescapeMarkdownPunct(inner)}]}`,
+  );
+
+  // Same treatment for the trailing Pandoc `{…}` attribute block on heading
+  // lines (canonical emit order is Pandoc block then template annotation,
+  // so the span sits at end-of-line or just before a `{[…]}` span). Braces
+  // that are not an attribute block are heading text and keep their escapes.
+  return out.replace(HEADING_LINE_RE, (line) =>
+    line.replace(TRAILING_ESCAPED_PANDOC_SPAN_RE, (span, inner: string) => {
+      const block = `{${unescapeMarkdownPunct(inner).replace(BARE_URL_RE, unescapeAll)}}`;
+      return matchTrailingPandocAttr(block) ? block : span;
+    }),
+  );
 }
 
 // Upstream unsafe rules can treat a neighboring escaped character as enough
-// protection for a dollar or colon. Math still recognizes dollars beside an
-// escaped underscore, and a closing emphasis marker is not an escaped literal.
+// protection for a dollar. Math still recognizes dollars beside an escaped
+// underscore.
 // Also protect backslashes before spaces that attention handling may encode.
 function literalTextUnsafe(options?: StringifyOptions) {
   return [
@@ -257,195 +311,76 @@ function literalTextUnsafe(options?: StringifyOptions) {
         ]),
     { character: '\\', after: '[ \t]', inConstruct: 'phrasing' as const },
     ...(options?.math === false ? [] : [{ character: '$', inConstruct: 'phrasing' as const }]),
-    ...(options?.directive === false
-      ? []
-      : [{ character: ':', after: '[A-Za-z]', inConstruct: 'phrasing' as const }]),
   ];
 }
 
 // ============================================
-// Code-region masking
+// Verbatim text
 // ============================================
 
 /**
- * The annotation unescape passes below rewrite *prose*. Code is emitted
- * verbatim by remark, so a backslash inside a fence or an inline-code span
- * is the author's own text — deleting it corrupts their code (and a
- * `# …`-looking line inside a fence is not a heading). Everything code-ish
- * is therefore swapped for an inert placeholder before the passes run and
- * restored afterwards.
- *
- * Placeholders are masked in place, one per region, so line structure is
- * preserved for the `^…$` anchored heading pass: a fenced block collapses
- * to a single line, and an inline span stays within its line.
- *
- * NUL is the PREFERRED sentinel because markdown can't carry it —
- * remark-parse replaces U+0000 with U+FFFD — so it can never occur in parsed
- * content. A doc built programmatically (or imported from DOCX/PPTX/XLSX/CSV/
- * HTML) can still carry one, so the sentinel is chosen per call against the
- * text at hand; see {@link pickMaskSentinel}.
+ * Nodes the writer copies out as they are: a backslash in one is the author's
+ * own text, not an escape the writer added. The unescape passes work on the
+ * finished Markdown, where a formula, a `<style>` block or a code block that
+ * opens a list item no longer looks different from prose, so the characters
+ * those passes read are swapped for stand-ins before writing and put back
+ * afterwards.
  */
-const PREFERRED_MASK_SENTINEL = '\u0000';
+const VERBATIM_TYPES = new Set(['code', 'html', 'inlineCode', 'inlineMath', 'math', 'wikiLink']);
 
-/**
- * Choose a sentinel that does not occur in `text`, so masking is unambiguous.
- *
- * Falls back to the private-use area when the text carries a literal NUL.
- * Bailing out of the transform instead would leave the PROSE passes unrun, so
- * every `{[template]}` annotation would stay escaped as `{\[template]}` —
- * which `markdownToDoc` no longer recognizes, silently stripping the template
- * off the block. Returns null only if the text contains NUL *and* every one of
- * the 6400 private-use code points, in which case the caller leaves it alone.
- */
-function pickMaskSentinel(text: string): string | null {
-  const present = new Set(text);
-  if (!present.has(PREFERRED_MASK_SENTINEL)) return PREFERRED_MASK_SENTINEL;
-  for (let cp = 0xe000; cp <= 0xf8ff; cp++) {
-    const ch = String.fromCodePoint(cp);
-    if (!present.has(ch)) return ch;
+/** `[` is left out: the writer itself checks for one at a line start. */
+const PASS_CHARS = ['\\', '{', '}', ']', '"', "'"];
+const PASS_CHARS_RE = /[\\{}\]"']/g;
+const PRIVATE_USE_RE = /[\ue000-\uf8ff]/g;
+
+function verbatimNodes(node: MdastLike, found: MdastLike[] = []): MdastLike[] {
+  if (VERBATIM_TYPES.has(node.type)) {
+    if (typeof node.value === 'string' && node.value.search(PASS_CHARS_RE) >= 0) found.push(node);
   }
-  return null;
+  for (const child of node.children ?? []) verbatimNodes(child, found);
+  return found;
 }
 
-/** Opening fence: any indent, 3+ backticks/tildes. Backtick info strings can't contain a backtick. */
-const FENCE_OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-
-/**
- * Find the fenced-code blocks in serialized markdown, as [start, end) offsets.
- *
- * Only fenced blocks are recognized: `stringifyMarkdown` never emits
- * indented code blocks (remark-stringify fences every `code` node, including
- * lang-less ones — pinned by a regression test). Treating 4-space
- * indentation as code here would instead misfire on ordinary nested-list
- * content and stop annotations there from being unescaped.
- */
-function findFencedRanges(text: string): Array<[number, number]> {
-  const ranges: Array<[number, number]> = [];
-  let offset = 0;
-  let open: { marker: string; length: number; indent: number; start: number } | null = null;
-
-  for (const line of text.split('\n')) {
-    const lineEnd = offset + line.length;
-    if (open) {
-      const close = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
-      if (
-        close &&
-        close[2][0] === open.marker &&
-        close[2].length >= open.length &&
-        close[1].length <= open.indent + 3
-      ) {
-        ranges.push([open.start, lineEnd]);
-        open = null;
-      }
-    } else {
-      const match = FENCE_OPEN_RE.exec(line);
-      if (match && !(match[2][0] === '`' && match[3].includes('`'))) {
-        open = {
-          marker: match[2][0],
-          length: match[2].length,
-          indent: match[1].length,
-          start: offset,
-        };
-      }
+/** Add every private-use character in any text of the tree to `found`. */
+function collectPrivateUse(value: unknown, found: Set<string>): void {
+  if (typeof value === 'string') {
+    for (const ch of value.match(PRIVATE_USE_RE) ?? []) found.add(ch);
+  } else if (typeof value === 'object' && value !== null) {
+    for (const [key, inner] of Object.entries(value)) {
+      if (key !== 'position') collectPrivateUse(inner, found);
     }
-    offset = lineEnd + 1; // account for the '\n'
   }
-  // An unterminated fence runs to the end of the document (CommonMark).
-  if (open) ranges.push([open.start, text.length]);
-  return ranges;
-}
-
-/** True when the backtick at `i` is escaped (preceded by an odd run of backslashes). */
-function isEscapedAt(text: string, i: number): boolean {
-  let slashes = 0;
-  for (let k = i - 1; k >= 0 && text[k] === '\\'; k--) slashes++;
-  return slashes % 2 === 1;
 }
 
 /**
- * Find inline code spans within `[from, to)`. A run of N backticks opens a
- * span that the next run of exactly N backticks closes; an unmatched run is
- * literal text. Escaped backticks (remark writes a literal backtick in a
- * text node as `` \` ``) never open a span.
+ * Swap {@link PASS_CHARS} in verbatim nodes for private-use characters the
+ * document does not contain, in place. Returns the function that puts them
+ * back, or null when the document leaves too few characters to choose from.
  */
-function findInlineCodeRanges(text: string, from: number, to: number): Array<[number, number]> {
-  const ranges: Array<[number, number]> = [];
-  let i = from;
-  while (i < to) {
-    if (text[i] !== '`' || isEscapedAt(text, i)) {
-      i++;
-      continue;
-    }
-    let openEnd = i;
-    while (openEnd < to && text[openEnd] === '`') openEnd++;
-    const runLength = openEnd - i;
+function maskVerbatimText(root: MdastLike): ((text: string) => string) | null {
+  const nodes = verbatimNodes(root);
+  if (nodes.length === 0) return (text) => text;
 
-    let j = openEnd;
-    let closed = -1;
-    while (j < to) {
-      if (text[j] !== '`') {
-        j++;
-        continue;
-      }
-      let runEnd = j;
-      while (runEnd < to && text[runEnd] === '`') runEnd++;
-      if (runEnd - j === runLength) {
-        closed = runEnd;
-        break;
-      }
-      j = runEnd;
-    }
-    if (closed === -1) {
-      i = openEnd; // unmatched opener — ordinary text
-      continue;
-    }
-    ranges.push([i, closed]);
-    i = closed;
+  const used = new Set<string>();
+  collectPrivateUse(root, used);
+  const standIns: string[] = [];
+  for (let code = 0xe000; code <= 0xf8ff && standIns.length < PASS_CHARS.length; code++) {
+    const ch = String.fromCharCode(code);
+    if (!used.has(ch)) standIns.push(ch);
   }
-  return ranges;
-}
+  if (standIns.length < PASS_CHARS.length) return null;
 
-/**
- * Apply `transform` to the non-code parts of serialized markdown, leaving
- * fenced blocks and inline code spans byte-identical.
- */
-function transformOutsideCode(text: string, transform: (masked: string) => string): string {
-  const fenced = findFencedRanges(text);
-
-  const ranges: Array<[number, number]> = [];
-  let cursor = 0;
-  for (const [start, end] of fenced) {
-    ranges.push(...findInlineCodeRanges(text, cursor, start));
-    ranges.push([start, end]);
-    cursor = end;
+  for (const node of nodes) {
+    node.value = String(node.value).replace(
+      PASS_CHARS_RE,
+      (ch) => standIns[PASS_CHARS.indexOf(ch)] ?? ch,
+    );
   }
-  ranges.push(...findInlineCodeRanges(text, cursor, text.length));
-
-  if (ranges.length === 0) return transform(text);
-
-  // Pick a sentinel absent from THIS text so masking is unambiguous even for
-  // in-memory docs carrying a literal NUL. Only if no sentinel is available
-  // at all do we leave the text untouched.
-  const sentinel = pickMaskSentinel(text);
-  if (sentinel === null) return text;
-
-  const protectedText: string[] = [];
-  let masked = '';
-  let last = 0;
-  for (const [start, end] of ranges) {
-    masked += text.slice(last, start);
-    masked += `${sentinel}${protectedText.length}${sentinel}`;
-    protectedText.push(text.slice(start, end));
-    last = end;
-  }
-  masked += text.slice(last);
-
-  // `sentinel` is always NUL or a private-use code point — never a regex
-  // metacharacter — so it interpolates safely without escaping.
-  return transform(masked).replace(
-    new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'),
-    (_m, index: string) => protectedText[Number(index)],
-  );
+  return (text) =>
+    text.replace(PRIVATE_USE_RE, (ch) => {
+      const index = standIns.indexOf(ch);
+      return index < 0 ? ch : PASS_CHARS[index];
+    });
 }
 
 /**
@@ -453,10 +388,6 @@ function transformOutsideCode(text: string, transform: (masked: string) => strin
  *
  * All extensions (GFM, math, directives) are enabled by default.
  * Use the `options` parameter to control formatting and disable extensions.
- *
- * @param doc - The MarkdownDocument to serialize
- * @param options - Serialization options (formatting, extensions)
- * @returns A markdown string
  *
  * @example
  * ```ts
@@ -474,7 +405,6 @@ function transformOutsideCode(text: string, transform: (masked: string) => strin
 export function stringifyMarkdown(doc: MarkdownDocument, options?: StringifyOptions): string {
   options?.signal?.throwIfAborted();
   assertMarkdownDocumentWithinLimits(doc, options?.limits, options?.signal);
-  // Convert MarkdownDocument → mdast tree
   const mdastTree = toMdast(doc);
   splitLongTextNodes(mdastTree as MdastLike);
 
@@ -501,6 +431,7 @@ export function stringifyMarkdown(doc: MarkdownDocument, options?: StringifyOpti
         .use(remarkGfm)
         .use(remarkMath)
         .use(remarkDirective)
+        .use(remarkTextDirectiveRules)
         .use(remarkBoundedEscapeContext)
         .use(remarkStringify, {
           bullet: '-',
@@ -527,7 +458,7 @@ export function stringifyMarkdown(doc: MarkdownDocument, options?: StringifyOpti
       processor = processor.use(remarkMath);
     }
     if (options?.directive !== false) {
-      processor = processor.use(remarkDirective);
+      processor = processor.use(remarkDirective).use(remarkTextDirectiveRules);
     }
 
     processor = processor.use(remarkBoundedEscapeContext).use(remarkStringify, {
@@ -542,44 +473,11 @@ export function stringifyMarkdown(doc: MarkdownDocument, options?: StringifyOpti
     });
   }
 
-  // Stringify mdast → markdown string
-  const result = processor.stringify(mdastTree) as string;
-
-  // The passes below all rewrite prose only — code is masked out first, so
-  // authored backslashes inside fences and inline-code spans survive and a
-  // `# …` line inside a fence is never read as a heading.
-  const cleaned = transformOutsideCode(result, (text) => {
-    // remark-stringify backslash-escapes markdown-significant characters in
-    // text nodes (`[` to prevent link syntax, `:` for directives, `*`/`_` for
-    // emphasis, a literal `\` before punctuation, …). Our annotations are
-    // injected as plain text, so their interiors come back escaped. Undo that
-    // inside `{[…]}` template-annotation spans: removing one backslash from
-    // each backslash+punctuation pair (left to right) exactly inverts
-    // remark's escaping — including restoring an authored `\"` that remark
-    // doubled to `\\"`. The span regex understands quoted values, so a
-    // quoted `]` doesn't terminate the span.
-    let out = text.replace(
-      ESCAPED_TEMPLATE_SPAN_RE,
-      (_m, inner: string) => `{[${unescapeMarkdownPunct(inner)}]}`,
-    );
-
-    // Same treatment for the trailing Pandoc `{…}` attribute block on heading
-    // lines (canonical emit order is Pandoc block then template annotation,
-    // so the span sits at end-of-line or just before a `{[…]}` span).
-    out = out.replace(HEADING_LINE_RE, (line) =>
-      line.replace(
-        TRAILING_ESCAPED_PANDOC_SPAN_RE,
-        (_m, inner: string) => `{${unescapeMarkdownPunct(inner)}}`,
-      ),
-    );
-
-    // remark-directive escapes `:` in text (since `:name` would round-trip as
-    // a text directive). Inside any other Pandoc-style `{…}` brace span, `:`
-    // is purely a value separator (e.g. `connectsTo=foo:flow`), so unescape
-    // it to keep round-trips lossless. The negative lookahead skips `{[…]}`
-    // template annotations — those are handled above.
-    return out.replace(/\{(?!\\?\[)[^}]*\}/g, (match) => match.replace(/\\:/g, ':'));
-  });
+  // With no stand-ins to spare, the passes cannot tell code from prose, and the
+  // writer's own escapes stay: they read back as the same document.
+  const restoreVerbatim = maskVerbatimText(mdastTree as MdastLike);
+  const written = processor.stringify(mdastTree) as string;
+  const cleaned = restoreVerbatim ? restoreVerbatim(unescapeAnnotations(written)) : written;
 
   // Prepend YAML frontmatter if present. Objects and arrays are emitted as
   // real block YAML (not JSON.stringify'd), so structured frontmatter reads
@@ -589,5 +487,5 @@ export function stringifyMarkdown(doc: MarkdownDocument, options?: StringifyOpti
     if (yaml) return `---\n${yaml}\n---\n\n${cleaned}`;
   }
 
-  return cleaned;
+  return protectOpeningRule(cleaned);
 }

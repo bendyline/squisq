@@ -5,9 +5,15 @@
  */
 
 import type { OoxmlPackage } from '../ooxml/types.js';
-import { getPartRelationships, getPartXml } from '../ooxml/reader.js';
-import { CONTENT_TYPE_PPTX_THEME, NS_PML, NS_WML, REL_SLIDE_MASTER } from '../ooxml/namespaces.js';
-import { findRelByType, resolveTarget } from '../ooxml/readUtils.js';
+import { getPartRelationships, getPartXml, resolveMainPartPath } from '../ooxml/reader.js';
+import {
+  CONTENT_TYPE_PPTX_THEME,
+  NS_PML,
+  NS_WML,
+  REL_SETTINGS,
+  REL_SLIDE_MASTER,
+} from '../ooxml/namespaces.js';
+import { baseDirOf, findRelByType, resolveTarget } from '../ooxml/readUtils.js';
 import type { OoxmlTheme } from '../ooxml/themeReader.js';
 import { parseThemeXml, readThemePart } from '../ooxml/themeReader.js';
 import type { ExtractedFileTheme, SchemeSlot } from './types.js';
@@ -34,6 +40,16 @@ async function readThemeByContentType(pkg: OoxmlPackage): Promise<OoxmlTheme | n
   return null;
 }
 
+/** The part the main part names with a relationship of `type`, if any. */
+async function partOfMain(
+  pkg: OoxmlPackage,
+  mainPart: string,
+  type: string,
+): Promise<string | undefined> {
+  const rel = findRelByType(await getPartRelationships(pkg, mainPart), type);
+  return rel && resolveTarget(baseDirOf(mainPart), rel.target);
+}
+
 function toExtracted(
   sourceFormat: ExtractedFileTheme['sourceFormat'],
   theme: OoxmlTheme,
@@ -51,17 +67,20 @@ function toExtracted(
 }
 
 /**
- * DOCX: theme hangs off `word/document.xml`; an optional
- * `w:clrSchemeMapping` in `word/settings.xml` remaps bg1/t1 slots
- * (values `light1`/`dark1`/`light2`/`dark2`).
+ * DOCX: theme hangs off the main part; an optional `w:clrSchemeMapping` in
+ * the settings part remaps bg1/t1 slots (values
+ * `light1`/`dark1`/`light2`/`dark2`).
  */
 export async function extractDocxTheme(pkg: OoxmlPackage): Promise<ExtractedFileTheme | null> {
-  const theme =
-    (await readThemePart(pkg, 'word/document.xml')) ?? (await readThemeByContentType(pkg));
+  const mainPart = resolveMainPartPath(pkg, 'word/document.xml') ?? 'word/document.xml';
+  const theme = (await readThemePart(pkg, mainPart)) ?? (await readThemeByContentType(pkg));
   if (!theme) return null;
 
   let colorMap = DEFAULT_COLOR_MAP;
-  const settings = await getPartXml(pkg, 'word/settings.xml');
+  const settings = await getPartXml(
+    pkg,
+    (await partOfMain(pkg, mainPart, REL_SETTINGS)) ?? 'word/settings.xml',
+  );
   const mappingEls = settings?.getElementsByTagNameNS(NS_WML, 'clrSchemeMapping');
   const mapping = mappingEls && mappingEls.length > 0 ? mappingEls[0]! : null;
   if (mapping) {
@@ -89,9 +108,8 @@ export async function extractDocxTheme(pkg: OoxmlPackage): Promise<ExtractedFile
  * `bg1="dk1" tx1="lt1"`).
  */
 export async function extractPptxTheme(pkg: OoxmlPackage): Promise<ExtractedFileTheme | null> {
-  const presRels = await getPartRelationships(pkg, 'ppt/presentation.xml');
-  const masterRel = findRelByType(presRels, REL_SLIDE_MASTER);
-  const masterPath = masterRel ? resolveTarget('ppt', masterRel.target) : undefined;
+  const mainPart = resolveMainPartPath(pkg, 'ppt/presentation.xml') ?? 'ppt/presentation.xml';
+  const masterPath = await partOfMain(pkg, mainPart, REL_SLIDE_MASTER);
 
   const warnings: string[] = [];
   let theme: OoxmlTheme | null = null;
@@ -118,10 +136,10 @@ export async function extractPptxTheme(pkg: OoxmlPackage): Promise<ExtractedFile
   return toExtracted('pptx', theme, colorMap, warnings);
 }
 
-/** XLSX: theme hangs off `xl/workbook.xml`; no color remapping exists. */
+/** XLSX: theme hangs off the main part; no color remapping exists. */
 export async function extractXlsxTheme(pkg: OoxmlPackage): Promise<ExtractedFileTheme | null> {
-  const theme =
-    (await readThemePart(pkg, 'xl/workbook.xml')) ?? (await readThemeByContentType(pkg));
+  const mainPart = resolveMainPartPath(pkg, 'xl/workbook.xml') ?? 'xl/workbook.xml';
+  const theme = (await readThemePart(pkg, mainPart)) ?? (await readThemeByContentType(pkg));
   if (!theme) return null;
   return toExtracted('xlsx', theme, DEFAULT_COLOR_MAP);
 }

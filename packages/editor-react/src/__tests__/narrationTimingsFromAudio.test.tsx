@@ -1,10 +1,8 @@
-/** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { applyNarrationTiming, markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { parseNarrationTimingJson } from '@bendyline/squisq/narration';
-import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import {
   compilePresentationPlan,
@@ -18,6 +16,7 @@ import {
   updateNarrationTimingsFromAudio,
 } from '../documentTray/narrationTimingsFromAudio';
 import type { SpeechInputProvider, SpeechInputTranscribeOptions } from '../speech/types';
+import { fakeMediaProvider } from './fakeMediaRecorder';
 
 const RATE = 16_000;
 const TAKE_SEC = 70;
@@ -105,13 +104,7 @@ function fakeRecognizer(words = SPOKEN): SpeechInputProvider & { calls: FakeCall
   };
 }
 
-const mediaProvider: MediaProvider = {
-  resolveUrl: async (path) => path,
-  listMedia: async () => [],
-  addMedia: async (name) => name,
-  removeMedia: async () => {},
-  dispose: () => {},
-};
+const mediaProvider = fakeMediaProvider();
 
 async function containerWithTake(): Promise<MemoryContentContainer> {
   const container = new MemoryContentContainer();

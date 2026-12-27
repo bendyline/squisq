@@ -1,10 +1,12 @@
+import type { GraphTone } from './types';
+
 /**
  * The viewer's stylesheet, rendered with each viewer so it needs no CSS
  * import. Every color is a custom property with a light fallback; a host
  * themes the viewer by setting them on an ancestor.
  */
 
-const TONES: Record<string, string> = {
+const TONES: Record<Exclude<GraphTone, 'neutral'>, string> = {
   accent: '#2563eb',
   positive: '#15803d',
   notice: '#a16207',

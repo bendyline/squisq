@@ -86,6 +86,13 @@ describe('summarizeBlockProps', () => {
     expect(summarizeBlockProps(null, 'title transition=zoom')).toBe('Zoom');
   });
 
+  it('reads timing from the {[…]} params too, where the heading block wins', () => {
+    expect(summarizeBlockProps(null, 'title startTime=90 duration=200')).toBe(
+      '1:30 start · 3:20 long',
+    );
+    expect(summarizeBlockProps('duration=60', 'duration=200')).toBe('1:00 long');
+  });
+
   it('normalizes a transition alias spelling for the label', () => {
     expect(summarizeBlockProps('transition=Doors', null)).toBe('Doors');
   });

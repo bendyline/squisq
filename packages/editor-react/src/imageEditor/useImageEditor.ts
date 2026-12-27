@@ -56,7 +56,7 @@ export interface UseImageEditorReturn {
   state: ImageEditorState | null;
   /** Dispatch a reducer action. No-op while loading. */
   dispatch: (action: ImageEditorAction) => void;
-  /** Manually trigger a synchronous write of `state.json`. */
+  /** Write `state.json` now instead of after the debounce. Rejects when the write fails. */
   flush: () => Promise<void>;
   /** Resolve an asset path inside the sidecar to a blob URL (cached). */
   resolveAssetUrl: (path: string) => Promise<string>;
@@ -66,12 +66,17 @@ export interface UseImageEditorReturn {
    * referencing that path.
    */
   uploadAsset: (file: Blob, suggestedName?: string) => Promise<string>;
-  /** Versioning handle. `null` when `allowVersioning` is false or no container. */
+  /** Versioning handle. `null` when `allowVersioning` is false. */
   versioning: ImageEditVersionManager | null;
   /** True after the initial load completes (either an existing doc or seeded). */
   ready: boolean;
-  /** Last load / persistence error, if any. */
+  /** Why the image could not be loaded, if it could not. */
   error: Error | null;
+  /**
+   * Why the layers are not in `state.json`: the last write of it failed.
+   * Cleared when a later write succeeds. The edits stay in `state`.
+   */
+  persistError: Error | null;
 }
 
 export function useImageEditor(options: UseImageEditorOptions): UseImageEditorReturn {
@@ -100,6 +105,7 @@ export function useImageEditor(options: UseImageEditorOptions): UseImageEditorRe
   const state = loadedTarget === target ? loadedState : null;
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [persistError, setPersistError] = useState<Error | null>(null);
   // Set to true inside the initial-load effect when we just seeded the
   // sidecar (no prior `state.json`). The versioning effect below reads
   // this flag to write an "original" snapshot once the manager exists.
@@ -111,6 +117,7 @@ export function useImageEditor(options: UseImageEditorOptions): UseImageEditorRe
     const controller = new AbortController();
     setReady(false);
     setError(null);
+    setPersistError(null);
     seededOnLoadRef.current = false;
 
     (async () => {
@@ -174,21 +181,27 @@ export function useImageEditor(options: UseImageEditorOptions): UseImageEditorRe
   if (loadedTarget === target) persistTargetRef.current = target;
 
   const enqueueWrite = useCallback(
-    (doc: ImageEditDoc, revision: number, markClean: boolean): Promise<void> => {
+    (doc: ImageEditDoc, revision: number): Promise<void> => {
       const write = writeQueueRef.current
         .catch(() => undefined)
         .then(() => writeImageEditDoc(container, doc, stateFilename));
       writeQueueRef.current = write.catch(() => undefined);
-      return write.then(() => {
-        if (
-          markClean &&
-          persistTargetRef.current === target &&
-          revision === revisionRef.current &&
-          docRef.current === doc
-        ) {
-          dispatch({ type: 'mark-clean' });
-        }
-      });
+      return write.then(
+        () => {
+          if (persistTargetRef.current !== target) return;
+          setPersistError(null);
+          if (revision === revisionRef.current && docRef.current === doc) {
+            dispatch({ type: 'mark-clean' });
+          }
+        },
+        (err: unknown) => {
+          if (persistTargetRef.current === target) {
+            // A new object for each failure, so a dismissed message comes back.
+            setPersistError(new Error(err instanceof Error ? err.message : String(err)));
+          }
+          throw err;
+        },
+      );
     },
     [container, stateFilename, target],
   );
@@ -200,7 +213,7 @@ export function useImageEditor(options: UseImageEditorOptions): UseImageEditorRe
       const doc = state.doc;
       if (!doc) return;
       const revision = revisionRef.current;
-      enqueueWrite(doc, revision, true).catch((err: unknown) => {
+      enqueueWrite(doc, revision).catch((err: unknown) => {
         console.warn(
           '[squisq-editor] image-edit state persist failed:',
           err instanceof Error ? err.message : err,
@@ -220,7 +233,7 @@ export function useImageEditor(options: UseImageEditorOptions): UseImageEditorRe
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
-    await enqueueWrite(doc, revisionRef.current, true);
+    await enqueueWrite(doc, revisionRef.current);
   }, [enqueueWrite, loadedTarget, target]);
 
   // A quick modal close must not discard the final edit that is still inside
@@ -335,7 +348,10 @@ export function useImageEditor(options: UseImageEditorOptions): UseImageEditorRe
   return {
     state,
     dispatch: (action) => {
-      if (loadedTarget === target) dispatch(action);
+      if (loadedTarget !== target) return;
+      // A loaded doc is one that storage already holds.
+      if (action.type === 'load') setPersistError(null);
+      dispatch(action);
     },
     flush,
     resolveAssetUrl,
@@ -343,6 +359,7 @@ export function useImageEditor(options: UseImageEditorOptions): UseImageEditorRe
     versioning,
     ready: loadedTarget === target && ready,
     error,
+    persistError,
   };
 }
 
@@ -368,19 +385,21 @@ async function seedFromSource(
   });
   const mime = resource.contentType || 'application/octet-stream';
   const blob = new Blob([resource.bytes.slice().buffer as ArrayBuffer], { type: mime });
-  const ext = guessExtensionFromMime(mime) ?? extensionFromName(resource.finalUrl) ?? 'png';
-  const assetPath = `${IMAGE_EDIT_ASSETS_PREFIX}source.${ext}`;
-  await container.writeFile(assetPath, resource.bytes, mime || undefined);
 
   // Probe the already-bounded bytes. Do not trigger a second network request.
   const objectUrl = URL.createObjectURL(blob);
   const dims = await probeImageDimensions(objectUrl);
   URL.revokeObjectURL(objectUrl);
-  const w = dims?.width ?? 800;
-  const h = dims?.height ?? 600;
+  // An editor seeded without the picture would save a blank canvas over it.
+  if (!dims) throw new Error('the picture could not be decoded');
+  const { width: w, height: h } = dims;
   if (w * h > 100_000_000) {
     throw new Error('useImageEditor: source image exceeds the 100-megapixel safety limit');
   }
+
+  const ext = guessExtensionFromMime(mime) ?? extensionFromName(resource.finalUrl) ?? 'png';
+  const assetPath = `${IMAGE_EDIT_ASSETS_PREFIX}source.${ext}`;
+  await container.writeFile(assetPath, resource.bytes, mime || undefined);
 
   const layer: ImageEditLayer = {
     id: 'base',

@@ -22,7 +22,8 @@ The pier was rebuilt in 2019 and now berths forty-two boats.
 ```
 
 A section with one image becomes a feature slide automatically, with the picture on one side and
-the text on the other; two or more images become a [photo grid](../blocks/photoGrid.md). Any block
+the text on the other; two to four images with no other text become a
+[photo grid](../blocks/photoGrid.md). Any block
 that shows a picture can take it from the body, so `![…](…)` is usually all you need. See
 [automatic templates](markup.md#automatic-templates) and the media blocks in the
 [block gallery](../blocks/index.md).
@@ -36,7 +37,7 @@ matters, not "image of". A picture that is pure decoration can have empty alt te
 ### Paths
 
 A relative path (`images/harbor.svg`) points at a file stored with the document — in the editor,
-the files in the Files panel. A full `https://` address points at a picture on the web. It shows in
+the files in the Attachments panel. A full `https://` address points at a picture on the web. It shows in
 the editor and the player, but exports never download pictures from the web, so keep any picture an
 export needs with the document.
 
@@ -69,8 +70,8 @@ document instead of attaching a file, use an SVG fence; see [SVG pictures](diagr
 - **Insert → Image/Media** picks a file from your computer.
 - **Drag** files onto the editor to store them and insert them at the caret.
 - **Paste** a picture — a screenshot, or an image copied from another app.
-- **The Files panel** lists every file stored with the document, with thumbnails, sizes, and a badge
-  on any file the document doesn't use. Upload from there, or drag a file from the panel into the
+- **The Attachments panel** lists every file stored with the document, with thumbnails, sizes, and a
+  badge on any file the document doesn't use. Add files there, or drag a file from the panel into the
   text.
 
 Images are inserted as their own paragraph. Video and audio files are inserted as players (see
@@ -227,6 +228,10 @@ written with the same settings as HTML attributes:
 <video src="video/captain.webm" controls data-squisq-video-placement="picture-in-picture"></video>
 ```
 
+The **…** menu of a video on the Timeline has the same choices. There, placing a video that is
+written as a Markdown link or image rewrites it as a `{[video …]}` clip tag, which can hold the
+placement. A link among other text has no such menu.
+
 A placed video is locked to its section: it starts with it and stops when it ends. Turn off **Lock
 to block** to move and resize it freely on the editor's Timeline (View → Timeline), where it can
 run across several sections.
@@ -289,7 +294,9 @@ right-click it and choose **Edit clip…**, to open an editor with these tabs:
 cuts removed, the sound cleaned up, the frame cropped — for use anywhere outside the document. It
 does not change the document or the original file.
 
-**Apply** writes the settings onto the tag in one undoable step. Cuts never change the file: open
+**Apply** writes the settings onto the tag in one undoable step. The tag must be on a line of its
+own: for a clip inside a sentence, a list, or other HTML, the dialog says so and offers only the
+edited copy. Cuts never change the file: open
 the editor again and every cut is still there to adjust or restore. For a screen recording with a
 camera beside it, the cleanup and cuts apply to both files. Developers can find the full recipe format in
 [Media edits](../media-edits.md).
@@ -312,7 +319,8 @@ camera.
 
 The recording is saved with the document — audio under `audio/`, video under `video/` — in the
 format your browser records: WebM in Chrome, Edge, and Firefox, MP4 in Safari. The dialog's
-microphone and camera menus appear when you have more than one device to choose from.
+microphone and camera menus appear when you have more than one device to choose from. If a device is
+disconnected while you record, the recording stops there, and you can save what you have so far.
 
 To narrate the whole document, use **Insert → Document narration** or the Narrate view instead;
 both are covered in [Narration](narration.md).

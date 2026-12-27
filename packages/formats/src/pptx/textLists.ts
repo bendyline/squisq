@@ -148,19 +148,26 @@ export function planListParagraphs(
   });
 }
 
+/** The largest list number DrawingML can start at; one above it is an invalid file. */
+const MAX_START_AT = 32767;
+
+/** The bullet element of a list paragraph. */
+export function bulletXml(item: Omit<ListParagraphPlan, 'level'>): string {
+  if (item.checked !== undefined) return `<a:buChar char="${taskMarker(item.checked)}"/>`;
+  if (!item.ordered) return `<a:buChar char="•"/>`;
+  const { startAt = 1 } = item;
+  const start = startAt > 1 && startAt <= MAX_START_AT ? ` startAt="${startAt}"` : '';
+  return `<a:buAutoNum type="arabicPeriod"${start}/>`;
+}
+
 /** The `a:pPr` attributes and bullet element for a list paragraph. */
 export function listParagraphXml(
   plan: ListParagraphPlan,
   indentPx: number,
 ): { attributes: string; bullet: string } {
   const hang = Math.round(indentPx * EMU_PER_CANVAS_PX);
-  const startAt = plan.startAt && plan.startAt !== 1 ? ` startAt="${plan.startAt}"` : '';
   return {
     attributes: ` marL="${hang * (plan.level + 1)}" lvl="${plan.level}" indent="${-hang}"`,
-    bullet: plan.ordered
-      ? `<a:buAutoNum type="arabicPeriod"${startAt}/>`
-      : plan.checked !== undefined
-        ? `<a:buChar char="${taskMarker(plan.checked)}"/>`
-        : `<a:buChar char="•"/>`,
+    bullet: bulletXml(plan),
   };
 }

@@ -9,15 +9,22 @@
  * defaults — and an import of the export can read the theme back.
  */
 
-import type { ImageLayer, ShapeLayer, Theme } from '@bendyline/squisq/schemas';
+import type { ShapeLayer, Theme } from '@bendyline/squisq/schemas';
 import { relativeLuminance } from '@bendyline/squisq/schemas';
 import { NS_DRAWINGML, NS_PML, NS_R } from '../ooxml/namespaces.js';
 import { escapeXml, xmlDeclaration } from '../ooxml/xmlUtils.js';
 import { readImageDimensions } from '../shared/images.js';
-import { toOoxmlHex } from '../shared/ooxmlColor.js';
 import type { DeckLayout } from './backdrop.js';
-import { buildLayerShape, fillXml, officeTypeface, patternFillXml } from './drawingXml.js';
-import { DEFAULT_FONT, DEFAULT_TITLE_FONT } from './styles.js';
+import { readCssColor } from './cssColors.js';
+import {
+  buildLayerShape,
+  fillXml,
+  officeTypeface,
+  parseCssColor,
+  patternFillXml,
+} from './drawingXml.js';
+import { dimmedBlipXml, fitPicture, photoFraming, type PhotoLayer } from './pictureLayers.js';
+import { DEFAULT_FONT, DEFAULT_TITLE_FONT, SLIDE_HEIGHT, SLIDE_WIDTH } from './styles.js';
 
 const GROUP_SHAPE_PROPS =
   `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + `<p:grpSpPr/>`;
@@ -42,31 +49,24 @@ export function colorBackgroundXml(hex: string): string {
 
 /**
  * A full-bleed photo as the slide's background. `cover` crops the image to
- * the slide's 16:9 as CSS does — centred, trimming the overflowing axis —
- * so a portrait or square photo is not stretched; `fill` stretches.
+ * the slide's 16:9 where the player crops it, so a portrait or square photo
+ * is not stretched; `fill` stretches.
  */
 export function photoBackgroundXml(
   relId: string,
-  layer: ImageLayer,
+  layer: PhotoLayer,
   data: ArrayBuffer | Uint8Array,
 ): string {
-  let crop = '';
-  const size = layer.content.fit === 'cover' ? readImageDimensions(data) : null;
-  if (size && size.width > 0 && size.height > 0) {
-    const imageAspect = size.width / size.height;
-    const slideAspect = 16 / 9;
-    if (Math.abs(imageAspect - slideAspect) > 0.001) {
-      const trim =
-        imageAspect > slideAspect ? 1 - slideAspect / imageAspect : 1 - imageAspect / slideAspect;
-      const edge = Math.round((trim / 2) * 100000);
-      crop =
-        imageAspect > slideAspect
-          ? `<a:srcRect l="${edge}" r="${edge}"/>`
-          : `<a:srcRect t="${edge}" b="${edge}"/>`;
-    }
-  }
+  const size = readImageDimensions(data);
+  const slide = { x: 0, y: 0, width: SLIDE_WIDTH, height: SLIDE_HEIGHT };
+  const { fit } = layer.content;
+  const crop =
+    fit === 'cover'
+      ? fitPicture(slide, size, fit, photoFraming(layer, size)?.position).srcRect
+      : '';
   return backgroundXml(
-    `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${relId}"/>` +
+    `<a:blipFill dpi="0" rotWithShape="1">` +
+      (layer.dimmed ? dimmedBlipXml(relId) : `<a:blip r:embed="${relId}"/>`) +
       `${crop}<a:stretch><a:fillRect/></a:stretch></a:blipFill>`,
   );
 }
@@ -94,8 +94,8 @@ export function buildDeckLayoutXml(layout: DeckLayout): string {
 
 /** Whether a theme's background is darker than its text (`bg1` maps to a dark slot). */
 export function isDarkTheme(theme: Theme): boolean {
-  const background = toOoxmlHex(theme.colors.background, 'FFFFFF');
-  const text = toOoxmlHex(theme.colors.text, '000000');
+  const background = parseCssColor(theme.colors.background, 'FFFFFF').hex;
+  const text = parseCssColor(theme.colors.text, '000000').hex;
   return relativeLuminance(`#${background}`) < relativeLuminance(`#${text}`);
 }
 
@@ -148,16 +148,17 @@ export function buildDeckMasterXml(options: DeckMasterOptions): string {
  */
 export function buildDeckThemeXml(theme: Theme): string {
   const c = theme.colors;
-  const hex = (color: string | undefined, fallback: string) => toOoxmlHex(color, fallback);
   const dark = isDarkTheme(theme);
+  const hex = (color: string, fallback: string) => parseCssColor(color, fallback).hex;
   const background = hex(c.background, 'FFFFFF');
   const text = hex(c.text, '000000');
   const backgroundLight = hex(c.backgroundLight, background);
   const textMuted = hex(c.textMuted, text);
   const accents = [c.primary, c.secondary, c.highlight, c.warning]
     .concat(Object.values(theme.colorSchemes ?? {}).map((scheme) => scheme.accent))
-    .map((color) => (color ? toOoxmlHex(color, '') : ''))
-    .filter((color, index, all) => color && all.indexOf(color) === index);
+    .map((color) => (color ? readCssColor(color)?.hex : undefined))
+    .filter((color): color is string => !!color)
+    .filter((color, index, all) => all.indexOf(color) === index);
   // PowerPoint wants all six accents; repeat the theme's own when it has fewer.
   const distinct = accents.length > 0 ? [...accents] : [text];
   for (let index = accents.length; index < 6; index++) {

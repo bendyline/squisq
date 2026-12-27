@@ -1,24 +1,45 @@
 /**
  * Audio Mapping
  *
- * Associates audio segments (MP3 files) with document blocks.
+ * Associates narration audio files with document blocks.
  * Supports two modes:
  *
  * 1. **Explicit annotation**: Blocks with `{[audio=filename.mp3]}` in their
  *    heading annotation are directly mapped to that audio file.
  *
- * 2. **Auto-matching**: When no annotations exist but the container has MP3s
- *    with `.timing.json` files, matches MP3s to blocks by comparing the
- *    timing.json `sourceText` against block text content (word overlap).
- *    Falls back to filename-based matching (slugified title comparison).
+ * 2. **Auto-matching**: When no annotations exist but the container has audio,
+ *    matches files to blocks by comparing the `.timing.json` `sourceText`
+ *    against block text content (word overlap). A file without that sidecar,
+ *    or without a close match, is compared by filename (slugified title).
+ *
+ * The recordings become `audio.segments`, the clock the slides play to. A
+ * section without a recording has no place on that clock except inside the
+ * recording before it, so when one does not fit there, each recording is a
+ * timed clip of its own section instead and the others keep their reading time.
  */
 
-import type { Doc, Block, AudioSegment, AudioTimingData } from '../schemas/Doc.js';
+import type {
+  AudioSegment,
+  AudioTimingData,
+  Block,
+  CaptionTrack,
+  Doc,
+  DocDiagnostic,
+} from '../schemas/Doc.js';
 import { resolveMediaSchedule } from '../schemas/Media.js';
 import type { ContentContainer } from '../storage/ContentContainer.js';
+import { estimateNarrationDuration } from '../timing/narrationTiming.js';
+import { mediaKindForUrl } from '../markdown/mediaReference.js';
 import { extractPlainText } from '../markdown/utils.js';
 import { applyNarrationTiming } from './applyNarrationTiming.js';
-import { isAccessoryBlock, realChildren } from './accessoryBlocks.js';
+import { flattenContentBlocks, isAccessoryBlock, realChildren } from './accessoryBlocks.js';
+import {
+  flattenBlocks,
+  flattenRenderableBlocks,
+  getBlockBodyText,
+  withBlockDurations,
+} from './markdownToDoc.js';
+import { narrationOfSections, sectionsByRecording, timeByRecordings } from './recordingClock.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -119,11 +140,7 @@ function flattenForAudio(blocks: Block[]): Block[] {
   return result;
 }
 
-/**
- * Info about a narration audio file found in the container.
- *
- * Covers MP3/WebM/MP4/Ogg/M4A audio files, including browser-recorder output.
- */
+/** A narration audio file found in the container (see `discoverNarrationAudio`). */
 interface NarrationAudioInfo {
   /** Path in the container (e.g., "audio/narration-2026.webm"). */
   path: string;
@@ -133,36 +150,21 @@ interface NarrationAudioInfo {
   timing: AudioTimingData | null;
 }
 
-/**
- * File extensions that unambiguously denote audio anywhere in the
- * container. These predate the recorder feature.
- */
-const AUDIO_ONLY_EXTENSIONS = ['.mp3', '.wav', '.ogg', '.m4a'];
-
-/**
- * Extensions that could be audio or video — `.webm` and `.mp4` are the
- * containers `MediaRecorder` produces for browser-side narration, but
- * they're also used for video clips. Only treat them as narration when
- * they live under the `audio/` directory the recorder writes to.
- */
-const AMBIGUOUS_EXTENSIONS = ['.webm', '.mp4'];
-
-function isNarrationAudioPath(path: string): boolean {
-  const lower = path.toLowerCase();
-  if (AUDIO_ONLY_EXTENSIONS.some((ext) => lower.endsWith(ext))) return true;
-  if (AMBIGUOUS_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return lower.startsWith('audio/');
-  }
-  return false;
+function stripExtension(filename: string): string {
+  return filename.replace(/\.[^.]+$/, '');
 }
 
-/** Strip a known narration audio extension from a filename. */
-function stripAudioExtension(filename: string): string {
-  const lower = filename.toLowerCase();
-  for (const ext of [...AUDIO_ONLY_EXTENSIONS, ...AMBIGUOUS_EXTENSIONS]) {
-    if (lower.endsWith(ext)) return filename.slice(0, -ext.length);
-  }
-  return filename;
+/** Whether an `{[audio=…]}` value names a file: by its name, its path or the end of one. */
+function namesFile(audioRef: string, path: string): boolean {
+  return path === audioRef || path.endsWith(`/${audioRef}`);
+}
+
+/** The blocks whose heading names a recording, with the name each gives. */
+function audioAnnotations(blocks: Block[]): Array<{ block: Block; audioRef: string }> {
+  return flattenContentBlocks(blocks).flatMap((block) => {
+    const audioRef = block.templateOverrides?.audio;
+    return audioRef ? [{ block, audioRef }] : [];
+  });
 }
 
 // ── Core Functions ───────────────────────────────────────────────────
@@ -186,19 +188,26 @@ function parseConsolidatedTiming(data: ArrayBuffer): Record<string, AudioTimingD
 
 /**
  * Discover all narration audio files in a container and load their
- * timing data. Covers historical `.mp3`/`.wav`/`.ogg`/`.m4a` files
- * anywhere in the container plus `.webm`/`.mp4` files under `audio/`
- * (the destination the browser recorder writes to).
+ * timing data. Covers what `mediaKindForUrl` calls audio (`.webm`/`.mp4`
+ * only under `audio/`, the destination the browser recorder writes to) and
+ * any file in `named`, the `{[audio=…]}` values of the document.
  *
  * Checks for a consolidated timing.json first, then falls back to
  * per-file `.timing.json` sidecars.
  */
-async function discoverNarrationAudio(container: ContentContainer): Promise<NarrationAudioInfo[]> {
+async function discoverNarrationAudio(
+  container: ContentContainer,
+  named: readonly string[],
+): Promise<NarrationAudioInfo[]> {
   const files = await container.listFiles();
-  const audioFiles = files.filter((f) => isNarrationAudioPath(f.path));
+  const audioFiles = files.filter(
+    // A file name may hold a `#` or `?`, which would end the path of a URL.
+    (f) =>
+      mediaKindForUrl(f.path.replace(/[?#]/g, '_')) === 'audio' ||
+      named.some((ref) => namesFile(ref, f.path)),
+  );
   const results: NarrationAudioInfo[] = [];
 
-  // Try to load consolidated timing.json
   let consolidatedSections: Record<string, AudioTimingData> | null = null;
   const consolidatedData = await container.readFile('timing.json');
   if (consolidatedData) {
@@ -216,7 +225,7 @@ async function discoverNarrationAudio(container: ContentContainer): Promise<Narr
     // which duration and segment start) a recording gets. The longest
     // match is the most specific one, so it wins regardless of key order.
     if (consolidatedSections) {
-      const audioBase = stripAudioExtension(filename);
+      const audioBase = stripExtension(filename);
       let matchedName = '';
       for (const [sectionName, sectionTiming] of Object.entries(consolidatedSections)) {
         if (audioBase.endsWith(`-${sectionName}`) && sectionName.length > matchedName.length) {
@@ -241,52 +250,26 @@ async function discoverNarrationAudio(container: ContentContainer): Promise<Narr
   return results;
 }
 
-/**
- * Resolve audio from explicit `{[audio=filename.mp3]}` annotations on blocks.
- * Returns the matched pairs or an empty array if no annotations found.
- */
-function resolveFromAnnotations(
-  blocks: Block[],
-  audioFiles: NarrationAudioInfo[],
-): Array<{ block: Block; audio: NarrationAudioInfo }> {
-  const matches: Array<{ block: Block; audio: NarrationAudioInfo }> = [];
-  const flat = flattenForAudio(blocks);
-
-  for (const block of flat) {
-    const audioRef = block.templateOverrides?.audio;
-    if (!audioRef) continue;
-
-    // Find the narration file by filename (exact or suffix match).
-    const audio = audioFiles.find(
-      (m) => m.filename === audioRef || m.path === audioRef || m.path.endsWith(`/${audioRef}`),
-    );
-
-    if (audio) {
-      matches.push({ block, audio });
-    }
-  }
-
-  return matches;
+/** A block and the recording that narrates it. */
+interface NarrationMatch {
+  block: Block;
+  audio: NarrationAudioInfo;
 }
 
 /** Minimum similarity score to consider a content match. */
 const MIN_CONTENT_SIMILARITY = 0.35;
 
-/** Minimum similarity score for filename-based matching. */
-const MIN_FILENAME_SIMILARITY = 0.5;
+/** Score of a block whose slugified title is part of the filename. */
+const FILENAME_MATCH_SCORE = 0.6;
 
 /**
  * Auto-match narration files to blocks by content similarity.
  * Uses timing.json sourceText when available, falls back to filename matching.
  */
-function autoMatchBlocks(
-  blocks: Block[],
-  audioFiles: NarrationAudioInfo[],
-): Array<{ block: Block; audio: NarrationAudioInfo; score: number }> {
+function autoMatchBlocks(blocks: Block[], audioFiles: NarrationAudioInfo[]): NarrationMatch[] {
   const flat = flattenForAudio(blocks);
   if (flat.length === 0 || audioFiles.length === 0) return [];
 
-  // Score all (audio, block) pairs.
   const scoredPairs: Array<{
     block: Block;
     blockIndex: number;
@@ -305,18 +288,15 @@ function autoMatchBlocks(
 
       let score = 0;
 
-      // Primary: content similarity via timing.json sourceText
       if (audio.timing?.sourceText) {
         score = scoreTextSimilarity(audio.timing.sourceText, blockText);
       }
 
-      // Fallback: filename-based matching
       if (score < MIN_CONTENT_SIMILARITY && block.title) {
         const titleSlug = slugify(block.title);
-        const fileSlug = slugify(stripAudioExtension(audio.filename));
-        // Check if the title slug appears in the filename slug
+        const fileSlug = slugify(stripExtension(audio.filename));
         if (fileSlug.includes(titleSlug) && titleSlug.length >= 3) {
-          score = Math.max(score, MIN_FILENAME_SIMILARITY + 0.1);
+          score = Math.max(score, FILENAME_MATCH_SCORE);
         }
       }
 
@@ -330,16 +310,192 @@ function autoMatchBlocks(
   scoredPairs.sort((a, b) => b.score - a.score);
   const usedBlocks = new Set<number>();
   const usedAudio = new Set<number>();
-  const matches: Array<{ block: Block; audio: NarrationAudioInfo; score: number }> = [];
+  const matches: NarrationMatch[] = [];
 
   for (const pair of scoredPairs) {
     if (usedBlocks.has(pair.blockIndex) || usedAudio.has(pair.audioIndex)) continue;
     usedBlocks.add(pair.blockIndex);
     usedAudio.add(pair.audioIndex);
-    matches.push({ block: pair.block, audio: pair.audio, score: pair.score });
+    matches.push({ block: pair.block, audio: pair.audio });
   }
 
   return matches;
+}
+
+/** Length given to a recording when its timing sidecar does not say, in seconds. */
+const UNKNOWN_RECORDING_SECONDS = 30;
+
+/** The length its timing sidecar gives a recording. 0 is one that was never measured. */
+function measuredSeconds({ timing }: NarrationMatch['audio']): number | undefined {
+  return timing && timing.duration > 0 && Number.isFinite(timing.duration)
+    ? timing.duration
+    : undefined;
+}
+
+/** A very fast voice, in words per second (240 a minute). */
+const FASTEST_VOICE = 4;
+
+/** A recording and the sections up to the next one. */
+interface Reading {
+  match: NarrationMatch;
+  /** Its section, then the sub-sections it is long enough to have read. */
+  own: Block[];
+  /** The ones it may have read too. */
+  others: Block[];
+}
+
+/** What each recording reads. `matches` are in document order. */
+function readingsOf(
+  blocks: Block[],
+  matches: NarrationMatch[],
+): { before: Block[]; readings: Reading[] } {
+  const readings = matches.map((match): Reading => ({ match, own: [], others: [] }));
+  const before: Block[] = [];
+  let current: Reading | undefined;
+  let inside = new Set<Block>();
+  for (const section of flattenRenderableBlocks(blocks)) {
+    const reading = readings.find(({ match }) => match.block === section);
+    if (reading) {
+      current = reading;
+      inside = new Set([section, ...flattenBlocks(section.children ?? [])]);
+    }
+    if (current) (inside.has(section) ? current.own : current.others).push(section);
+    else before.push(section);
+  }
+  for (const { match, own, others } of readings) {
+    const fastest = own.reduce(
+      (sum, block) => sum + estimateNarrationDuration(getBlockBodyText(block), FASTEST_VOICE),
+      0,
+    );
+    if (fastest > (measuredSeconds(match.audio) ?? Infinity)) others.unshift(...own.splice(1));
+  }
+  return { before, readings };
+}
+
+const readingTime = (blocks: Block[]) => blocks.reduce((sum, { duration }) => sum + duration, 0);
+
+/**
+ * Whether the recordings can be the clock every section plays to: each section
+ * without one is part of a recorded section, or follows a recording long enough
+ * to have read it aloud too. A heading that holds the first recorded section is
+ * announced within it. A recording of unknown length stays the clock, which
+ * plays it to its end, whatever its real length.
+ */
+function recordingsCoverEverySection({ before, readings }: ReturnType<typeof readingsOf>): boolean {
+  if (readings.some(({ match }) => measuredSeconds(match.audio) === undefined)) return true;
+  const first = readings[0].match.block;
+  if (!before.every((block) => flattenBlocks(block.children ?? []).includes(first))) return false;
+  return readings.every(({ match, own, others }, index) => {
+    const shared = index === 0 ? [...before, ...others] : others;
+    if (own.length === 0 || shared.length === 0) return true;
+    return readingTime([...own, ...shared]) <= measuredSeconds(match.audio)!;
+  });
+}
+
+/**
+ * Each recording as a timed clip of its own section, which lasts as long as it
+ * does. Sub-sections it reads share that length.
+ */
+function playRecordingsAsClips(doc: Doc, readings: Reading[]): Doc {
+  const lengths = new Map<Block, number>();
+  const recordings = new Map<string, { src: string; duration: number; playsOn: boolean }>();
+  for (const { match, own } of readings) {
+    const duration = measuredSeconds(match.audio) ?? UNKNOWN_RECORDING_SECONDS;
+    const reading = readingTime(own);
+    for (const section of own) {
+      const share = reading > 0 ? section.duration / reading : 1 / own.length;
+      lengths.set(section, share * duration);
+    }
+    recordings.set(match.block.id, {
+      src: match.audio.path,
+      duration,
+      playsOn: own.length > 1,
+    });
+  }
+  const addClips = (blocks: Block[]): Block[] =>
+    blocks.map((block) => {
+      const recording = recordings.get(block.id);
+      return {
+        ...block,
+        ...(recording
+          ? {
+              media: [
+                ...(block.media ?? []),
+                {
+                  id: `${block.id}-narration`,
+                  src: recording.src,
+                  kind: 'audio' as const,
+                  startAt: 0,
+                  clipEnd: recording.duration,
+                  anchor: 'block' as const,
+                  ...(recording.playsOn ? { spillover: true } : {}),
+                },
+              ],
+            }
+          : {}),
+        ...(block.children ? { children: addClips(block.children) } : {}),
+      };
+    });
+  const timed = withBlockDurations(doc, lengths);
+  return {
+    ...timed,
+    blocks: addClips(timed.blocks),
+    // The section starts are the clock a transform style keeps its slides to.
+    presentationNarration: narrationOfSections(timed),
+  };
+}
+
+/** Captions written at reading speed, with each section's spread over its own recording. */
+function captionsOnRecordings(
+  captions: CaptionTrack,
+  blocks: Block[],
+  segments: AudioSegment[],
+): CaptionTrack {
+  // What each recording covers at reading speed.
+  const covered = sectionsByRecording(blocks, segments).map((sections) => ({
+    from: Math.min(...sections.map(({ startTime }) => startTime)),
+    to: Math.max(...sections.map(({ startTime, duration }) => startTime + duration)),
+  }));
+  const phrases = captions.phrases.map((phrase) => {
+    const audioSegment = covered.findIndex(
+      ({ from, to }) => phrase.startTime >= from && phrase.startTime < to,
+    );
+    if (audioSegment < 0) return phrase;
+    const { from, to } = covered[audioSegment];
+    const segment = segments[audioSegment];
+    const place = (time: number) =>
+      segment.startTime + ((Math.min(time, to) - from) / (to - from)) * segment.duration;
+    const move = <T extends { startTime: number; endTime: number }>(span: T): T => ({
+      ...span,
+      startTime: place(span.startTime),
+      endTime: place(span.endTime),
+    });
+    const words = phrase.words ? { words: phrase.words.map(move) } : {};
+    return { ...move(phrase), ...words, audioSegment };
+  });
+  return { ...captions, phrases };
+}
+
+/** The doc with a warning for each `{[audio=…]}` that names no file of the container. */
+function reportMissingRecordings(
+  doc: Doc,
+  annotations: ReturnType<typeof audioAnnotations>,
+  audioFiles: readonly NarrationAudioInfo[],
+): Doc {
+  const missing = annotations
+    .filter(({ audioRef }) => !audioFiles.some((file) => namesFile(audioRef, file.path)))
+    .map(({ block, audioRef }): DocDiagnostic => {
+      const line = block.sourceHeading?.position?.start.line;
+      return {
+        severity: 'warning',
+        code: 'missing-asset',
+        message: `Narration "${audioRef}" of block "${block.id}" was not found; the section plays without it`,
+        blockId: block.id,
+        ...(line != null ? { line } : {}),
+      };
+    })
+    .filter(({ message }) => !doc.diagnostics?.some((known) => known.message === message));
+  return missing.length ? { ...doc, diagnostics: [...(doc.diagnostics ?? []), ...missing] } : doc;
 }
 
 // ── Public API ───────────────────────────────────────────────────────
@@ -347,11 +503,13 @@ function autoMatchBlocks(
 /**
  * Resolve audio mapping for a Doc using a ContentContainer.
  *
- * Tries explicit `{[audio=filename.mp3]}` annotations first,
- * then falls back to auto-matching by content similarity.
+ * Uses the explicit `{[audio=filename.mp3]}` annotations, or, in a document
+ * that has none, auto-matching by content similarity.
  *
- * Returns a new Doc with `audio.segments` populated and blocks
- * assigned to the correct `audioSegment` indices.
+ * Returns a new Doc with `audio.segments` populated and blocks assigned to the
+ * correct `audioSegment` indices, each lasting as long as its part of the
+ * recording; when some sections have no recording and no room in the one before
+ * them, the recordings are clips on their own blocks (`block.media`) instead.
  *
  * @param doc - The source Doc (not mutated).
  * @param container - ContentContainer with narration and timing files.
@@ -368,7 +526,12 @@ export async function resolveAudioMapping(doc: Doc, container: ContentContainer)
   // same files by fuzzy text similarity can reorder or duplicate segments.
   if (doc.audio?.segments?.length > 0) return doc;
 
-  const audioFiles = await discoverNarrationAudio(container);
+  const annotations = audioAnnotations(doc.blocks);
+  const audioFiles = await discoverNarrationAudio(
+    container,
+    annotations.map(({ audioRef }) => audioRef),
+  );
+  doc = reportMissingRecordings(doc, annotations, audioFiles);
 
   // Files already playing through the media schedule (documentMedia /
   // block clips) must not ALSO be auto-mapped into audio.segments —
@@ -377,35 +540,36 @@ export async function resolveAudioMapping(doc: Doc, container: ContentContainer)
   const available = audioFiles.filter((f) => !scheduledSrcs.has(f.path));
   if (available.length === 0) return doc;
 
-  // Try annotations first
-  let matches = resolveFromAnnotations(doc.blocks, available);
+  let matches = annotations.flatMap(({ block, audioRef }): NarrationMatch[] => {
+    const audio = available.find((file) => namesFile(audioRef, file.path));
+    return audio ? [{ block, audio }] : [];
+  });
 
-  // Fall back to auto-matching if no annotations found. When narration
+  // Auto-match only a document that names no recording. When narration
   // timing was applied, content auto-matching is skipped — the take owns
   // the timeline, and fuzzy matches against other files would fight it.
-  if (matches.length === 0 && !narration.applied) {
-    matches = autoMatchBlocks(doc.blocks, available).map((m) => ({
-      block: m.block,
-      audio: m.audio,
-    }));
+  if (annotations.length === 0 && !narration.applied) {
+    matches = autoMatchBlocks(doc.blocks, available);
   }
 
   if (matches.length === 0) return doc;
 
   // Build audio segments in document order
-  // Sort matches by the block's position in the flattened tree
-  const flat = flattenForAudio(doc.blocks);
-  const blockOrder = new Map(flat.map((b, i) => [b.id, i]));
+  const blockOrder = new Map(flattenContentBlocks(doc.blocks).map((b, i) => [b.id, i]));
   matches.sort((a, b) => (blockOrder.get(a.block.id) ?? 0) - (blockOrder.get(b.block.id) ?? 0));
 
-  // Build segment list and assign indices
+  const reading = readingsOf(doc.blocks, matches);
+  if (!narration.applied && !recordingsCoverEverySection(reading)) {
+    return playRecordingsAsClips(doc, reading.readings);
+  }
+
   const segments: AudioSegment[] = [];
   const blockToSegment = new Map<string, number>();
   let startTime = 0;
 
   for (let i = 0; i < matches.length; i++) {
     const { block, audio } = matches[i];
-    const duration = audio.timing?.duration ?? 30; // Fallback duration if no timing
+    const duration = measuredSeconds(audio) ?? UNKNOWN_RECORDING_SECONDS;
 
     segments.push({
       src: audio.path,
@@ -418,16 +582,20 @@ export async function resolveAudioMapping(doc: Doc, container: ContentContainer)
     startTime += duration;
   }
 
-  // Deep clone blocks and assign audioSegment indices
-  const newBlocks = assignSegmentIndices(doc.blocks, blockToSegment);
-
-  return {
+  const recorded: Doc = {
     ...doc,
-    blocks: newBlocks,
-    // A narration take owns the overall duration; explicit per-block
-    // segments only ever extend it.
-    duration: narration.applied ? Math.max(doc.duration, startTime) : startTime,
+    blocks: assignSegmentIndices(doc.blocks, blockToSegment),
     audio: { segments },
+  };
+  // A narration take owns the block timeline and its captions; explicit
+  // per-block segments only ever extend it.
+  if (narration.applied) return { ...recorded, duration: Math.max(doc.duration, startTime) };
+  return {
+    ...timeByRecordings(recorded),
+    duration: startTime,
+    ...(doc.captions
+      ? { captions: captionsOnRecordings(doc.captions, recorded.blocks, segments) }
+      : {}),
   };
 }
 

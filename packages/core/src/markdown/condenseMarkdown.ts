@@ -1,5 +1,5 @@
 import { parseMarkdown } from './parse.js';
-import { getChildren, splitFrontmatterBlock } from './utils.js';
+import { getChildren, protectOpeningRule, splitFrontmatterBlock } from './utils.js';
 import type { MarkdownNode, MarkdownTable } from './types.js';
 
 interface Edit {
@@ -85,7 +85,7 @@ export function condenseMarkdownSource(source: string): string {
   const options = { frontmatter: false, parseHtml: false };
   const document = parseMarkdown(body, options);
   const edits: Edit[] = [];
-  const visit = (node: MarkdownNode): void => {
+  const visit = (node: MarkdownNode, before?: MarkdownNode): void => {
     if (node.type === 'table') {
       edits.push(...tableEdits(body, node));
       return;
@@ -95,10 +95,16 @@ export function condenseMarkdownSource(source: string): string {
       const end = node.position?.end.offset;
       if (start !== undefined && end !== undefined) {
         const marker = body.slice(start, end).match(/[-*_]/)?.[0];
-        if (marker) edits.push({ start, end, text: marker.repeat(3) });
+        // `---` right under a paragraph line would make that line a heading.
+        const underText =
+          before?.type === 'paragraph' &&
+          before.position?.end.line === node.position!.start.line - 1;
+        if (marker) {
+          edits.push({ start, end, text: (underText && marker === '-' ? '*' : marker).repeat(3) });
+        }
       }
     }
-    for (const child of getChildren(node)) visit(child);
+    getChildren(node).forEach((child, index, siblings) => visit(child, siblings[index - 1]));
   };
   visit(document);
   const parts: string[] = [];
@@ -112,7 +118,8 @@ export function condenseMarkdownSource(source: string): string {
   }
   if (!changed) return source;
   parts.push(body.slice(boundary));
-  const output = parts.join('');
+  const condensed = parts.join('');
+  const output = frontmatter === null ? protectOpeningRule(condensed) : condensed;
   const withoutPositions = (key: string, value: unknown): unknown =>
     key === 'position' ? undefined : value;
   if (

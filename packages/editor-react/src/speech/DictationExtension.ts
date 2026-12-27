@@ -14,7 +14,7 @@
  */
 
 import { Extension, type Editor } from '@tiptap/core';
-import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 interface DictationInterimState {
@@ -73,11 +73,6 @@ export const DictationExtension = Extension.create({
     ];
   },
 });
-
-/** The interim label currently shown in a Write-view state, or null. */
-export function dictationInterimLabel(state: EditorState): string | null {
-  return DICTATION_KEY.getState(state)?.label ?? null;
-}
 
 /**
  * Show (`label`) or hide (`null`) the interim widget. A no-op on a destroyed

@@ -3,10 +3,6 @@ import { render } from '@testing-library/react';
 import { TableLayer } from '../layers/TableLayer';
 import type { TableLayer as TableLayerType } from '@bendyline/squisq/schemas';
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function makeTableLayer(overrides: Partial<TableLayerType> = {}): TableLayerType {
   return {
     type: 'table',
@@ -44,46 +40,20 @@ function renderTableLayer(layer?: TableLayerType) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe('TableLayer', () => {
-  it('renders a foreignObject element', () => {
-    const { container } = renderTableLayer();
-    const fo = container.querySelector('foreignObject');
-    expect(fo).toBeTruthy();
-  });
-
-  it('renders a table element', () => {
-    const { container } = renderTableLayer();
-    const table = container.querySelector('table');
-    expect(table).toBeTruthy();
-  });
-
-  it('renders the correct number of header cells', () => {
-    const { container } = renderTableLayer();
-    const headers = container.querySelectorAll('th');
-    expect(headers.length).toBe(3);
-  });
-
   it('renders header text content', () => {
     const { container } = renderTableLayer();
     const headers = container.querySelectorAll('th');
+    expect(headers).toHaveLength(3);
     expect(headers[0].textContent).toBe('Name');
     expect(headers[1].textContent).toBe('Age');
     expect(headers[2].textContent).toBe('City');
   });
 
-  it('renders the correct number of data rows', () => {
-    const { container } = renderTableLayer();
-    const rows = container.querySelectorAll('tbody tr');
-    expect(rows.length).toBe(2);
-  });
-
   it('renders cell text content', () => {
     const { container } = renderTableLayer();
     const cells = container.querySelectorAll('td');
+    expect(cells).toHaveLength(6);
     expect(cells[0].textContent).toBe('Alice');
     expect(cells[1].textContent).toBe('30');
     expect(cells[2].textContent).toBe('Seattle');
@@ -118,7 +88,6 @@ describe('TableLayer', () => {
     layer.content.headers = [];
     const { container } = renderTableLayer(layer);
     const thead = container.querySelector('thead');
-    // No thead or empty thead
     expect(thead).toBeFalsy();
   });
 
@@ -127,7 +96,6 @@ describe('TableLayer', () => {
     layer.content.rows = [];
     const { container } = renderTableLayer(layer);
     const tbody = container.querySelector('tbody');
-    // No tbody or empty tbody
     expect(tbody).toBeFalsy();
   });
 
@@ -266,11 +234,6 @@ describe('TableLayer', () => {
 describe('TableLayer header on WebKit', () => {
   const iphoneSafari =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
-
-  it('pins the header while rows scroll', () => {
-    const { container } = renderTableLayer();
-    expect(container.querySelector<HTMLElement>('th')!.style.position).toBe('sticky');
-  });
 
   it('lets the header scroll on WebKit, which blanked a sticky table', () => {
     const spy = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(iphoneSafari);

@@ -1,11 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
-import {
-  createEmptyImageEditDoc,
-  readImageEditDoc,
-  writeImageEditDoc,
-} from '@bendyline/squisq/imageEdit';
+import { createEmptyImageEditDoc, writeImageEditDoc } from '@bendyline/squisq/imageEdit';
 import { useImageEditor } from '../imageEditor/useImageEditor';
 it('does not write the previous image document into a new container while it loads', async () => {
   const a = new MemoryContentContainer();
@@ -41,6 +37,5 @@ it('does not write the previous image document into a new container while it loa
     hook.unmount();
     blocked.mockRestore();
     writeB.mockRestore();
-    await readImageEditDoc(b);
   }
 });

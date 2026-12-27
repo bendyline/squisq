@@ -84,9 +84,11 @@ import { alertPanelColor, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex } from '../shared/footnotes.js';
 import { authoredImageSize, fitWithin, readImageDimensions } from '../shared/images.js';
+import { resolveReferences } from '../shared/references.js';
+import { containerBlocks } from '../shared/text.js';
 
 import { WinAnsiTracker } from './winAnsi.js';
-import { subsetSafeFontkit } from './fontkitSubset.js';
+import { subsetFont } from './fontkitSubset.js';
 import { breakBetweenCjk } from './lineBreaks.js';
 import {
   PdfTextRuns,
@@ -95,6 +97,7 @@ import {
   loadBundledUnicodeFonts,
   needsUnicodeFont,
   type PdfUnicodeFonts,
+  type StandardFonts as TextFonts,
   type UnicodeFaces,
 } from './unicodeText.js';
 import {
@@ -217,7 +220,7 @@ export async function markdownDocToPdf(
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
   // `{[…]}` block tags type content for the player; on a page they would print.
-  const tagged = withoutBlockTags(source);
+  const tagged = withoutBlockTags(resolveReferences(source));
   // The header and footer are drawn on every page in a last pass; the legacy
   // `:::docx-*` blocks they may come from are not body text.
   const running = resolveDocHeaderFooter(tagged);
@@ -228,7 +231,6 @@ export async function markdownDocToPdf(
   const now = options.now ?? new Date();
   const pdfDoc = await PDFDocument.create();
 
-  // Metadata
   if (options.title) pdfDoc.setTitle(options.title);
   if (options.author) pdfDoc.setAuthor(options.author);
   pdfDoc.setCreationDate(now);
@@ -254,6 +256,7 @@ export async function markdownDocToPdf(
     else console.warn(warning);
   }
 
+  for (const font of ctx.drawnFonts) await font.embed();
   const bytes = await pdfDoc.save();
   return bytes.buffer as ArrayBuffer;
 }
@@ -264,21 +267,15 @@ export async function markdownDocToPdf(
  * Convenience wrapper: Doc → MarkdownDocument → PDF.
  */
 export async function docToPdf(doc: Doc, options: PdfExportOptions = {}): Promise<ArrayBuffer> {
-  const markdownDoc = docToMarkdown(doc);
-  return markdownDocToPdf(markdownDoc, options);
+  const themeId = options.themeId ?? doc.themeId;
+  return markdownDocToPdf(docToMarkdown(doc), { ...options, themeId });
 }
 
 // ============================================
 // Export Context — tracks cursor, fonts, pages
 // ============================================
 
-interface FontSet {
-  regular: PDFFont;
-  bold: PDFFont;
-  italic: PDFFont;
-  boldItalic: PDFFont;
-  mono: PDFFont;
-  monoBold: PDFFont;
+interface FontSet extends TextFonts {
   icons: Partial<Record<IconFamily, PDFFont>>;
 }
 
@@ -291,6 +288,8 @@ interface RgbColor {
 interface ExportContext {
   pdfDoc: PDFDocument;
   fonts: FontSet;
+  /** The fonts used so far: a subset face joins the file only when it is one. */
+  drawnFonts: Set<PDFFont>;
   pageWidth: number;
   pageHeight: number;
   margin: number;
@@ -415,12 +414,9 @@ async function createExportContext(
   const icons: Partial<Record<IconFamily, PDFFont>> = {};
   const iconFamilies = collectInlineIconFamilies(doc);
   if (iconFamilies.size > 0) {
-    pdfDoc.registerFontkit(subsetSafeFontkit);
     await Promise.all(
       fontAwesomeFaces(iconFamilies).map(async (face) => {
-        icons[face.family] = await pdfDoc.embedFont(await fontAwesomeFontData(face), {
-          subset: true,
-        });
+        icons[face.family] = await subsetFont(pdfDoc, await fontAwesomeFontData(face));
       }),
     );
   }
@@ -433,7 +429,6 @@ async function createExportContext(
 
   const page = pdfDoc.addPage([pageWidth, pageHeight]);
 
-  // Resolve theme colors if themeId is set
   let colorText = COLOR_TEXT;
   let colorHeading = COLOR_HEADING;
   let colorLink = COLOR_LINK;
@@ -462,6 +457,7 @@ async function createExportContext(
   return {
     pdfDoc,
     fonts: { regular, bold, italic, boldItalic, mono, monoBold, icons },
+    drawnFonts: new Set(),
     pageWidth,
     pageHeight,
     margin,
@@ -485,7 +481,8 @@ async function createExportContext(
 // ============================================
 
 function ensureSpace(ctx: ExportContext, needed: number): void {
-  if (ctx.y - needed < ctx.bottomY) {
+  // What exactly fills the rest of a page can round to a hair below it.
+  if (ctx.y - needed < ctx.bottomY - 0.001) {
     newPage(ctx);
   }
 }
@@ -531,7 +528,7 @@ interface TextSpan {
 
 /**
  * Flatten an inline node tree into a flat list of TextSpans,
- * accumulating bold/italic/code state as we recurse.
+ * accumulating bold/italic state as we recurse.
  */
 function flattenInlines(
   nodes: MarkdownInlineNode[],
@@ -539,7 +536,6 @@ function flattenInlines(
   state: {
     bold: boolean;
     italic: boolean;
-    code: boolean;
     link?: string;
     color?: { r: number; g: number; b: number };
     strikethrough?: boolean;
@@ -551,20 +547,15 @@ function flattenInlines(
   for (const node of nodes) {
     switch (node.type) {
       case 'text': {
-        const font = state.code
-          ? state.bold
-            ? ctx.fonts.monoBold
-            : ctx.fonts.mono
-          : pickFont(ctx, state.bold, state.italic);
-        const baseSize = state.code ? CODE_FONT_SIZE : ctx.fontSize;
+        const font = pickFont(ctx, state.bold, state.italic);
         spans.push(
           ...textSpans(ctx, (node as MarkdownText).value, font, {
-            fontSize: state.vertAlign ? baseSize * VERT_ALIGN_SCALE : baseSize,
-            color: state.code ? COLOR_CODE_TEXT : (state.color ?? ctx.colors.text),
+            fontSize: state.vertAlign ? ctx.fontSize * VERT_ALIGN_SCALE : ctx.fontSize,
+            color: state.color ?? ctx.colors.text,
             link: state.link,
             strikethrough: state.strikethrough,
             ...(state.vertAlign
-              ? { baselineShift: vertAlignShift(state.vertAlign, baseSize) }
+              ? { baselineShift: vertAlignShift(state.vertAlign, ctx.fontSize) }
               : {}),
           }),
         );
@@ -604,11 +595,17 @@ function flattenInlines(
 
       case 'inlineCode': {
         spans.push(
-          ...textSpans(ctx, (node as MarkdownInlineCode).value, ctx.fonts.mono, {
-            fontSize: CODE_FONT_SIZE,
-            color: COLOR_CODE_TEXT,
-            link: state.link,
-          }),
+          ...textSpans(
+            ctx,
+            (node as MarkdownInlineCode).value,
+            state.bold ? ctx.fonts.monoBold : ctx.fonts.mono,
+            {
+              fontSize: CODE_FONT_SIZE,
+              color: COLOR_CODE_TEXT,
+              link: state.link,
+              strikethrough: state.strikethrough,
+            },
+          ),
         );
         break;
       }
@@ -695,9 +692,7 @@ function flattenInlines(
 
       case 'footnoteReference': {
         const ref = node as MarkdownFootnoteReference;
-        // A raised number, the way a printed footnote marker reads — the
-        // bracketed `[id]` this used to draw sat on the baseline and showed
-        // whatever identifier the source happened to use.
+        // A raised number, the way a printed footnote marker reads.
         const marker = ctx.footnotes
           ? String(ctx.footnotes.cite(ref.identifier).number)
           : (ref.label ?? ref.identifier);
@@ -711,7 +706,21 @@ function flattenInlines(
         break;
       }
 
-      // linkReference, imageReference, textDirective — render children or identifier
+      case 'mention':
+        spans.push(
+          ...textSpans(ctx, `@${node.displayName}`, pickFont(ctx, state.bold, state.italic), {
+            fontSize: ctx.fontSize,
+            color: state.color ?? ctx.colors.text,
+            link: state.link,
+          }),
+        );
+        break;
+
+      case 'imageReference':
+        spans.push(...flattenInlines([{ type: 'image', url: '', alt: node.alt }], ctx, state));
+        break;
+
+      // linkReference, textDirective — render children
       default: {
         const fallback = node as unknown as { children?: MarkdownInlineNode[]; value?: string };
         if (fallback.children) {
@@ -786,6 +795,7 @@ function drawTextLine(
   let x = at.x;
   for (const run of ctx.runs.split(text, font)) {
     if (run.text.length === 0) continue;
+    ctx.drawnFonts.add(run.font);
     ctx.page.drawText(run.text, {
       x,
       y: at.y,
@@ -811,7 +821,6 @@ function pickFont(ctx: ExportContext, bold: boolean, italic: boolean): PDFFont {
 /**
  * Word-wraps and draws a flat list of TextSpans within the given
  * available width, starting at ctx.y. Updates ctx.y after drawing.
- * Returns the y position after the last line.
  */
 function drawSpans(
   spans: TextSpan[],
@@ -821,7 +830,6 @@ function drawSpans(
 ): void {
   if (spans.length === 0) return;
 
-  // Split spans at \n and word boundaries, then wrap into lines
   const lines = wrapSpans(spans, availableWidth);
 
   for (const line of lines) {
@@ -838,8 +846,10 @@ function drawSpans(
  */
 function drawLineAt(ctx: ExportContext, line: TextSpan[], x0: number): void {
   let x = x0;
+  const lineBaseline = ctx.y - Math.max(...line.map((span) => span.fontSize));
   for (const span of line) {
-    const spanBaseline = ctx.y - span.fontSize + (span.baselineShift ?? 0);
+    const spanBaseline = lineBaseline + (span.baselineShift ?? 0);
+    ctx.drawnFonts.add(span.font);
     ctx.page.drawText(span.text, {
       x,
       y: spanBaseline, // pdf-lib y is baseline
@@ -850,7 +860,6 @@ function drawLineAt(ctx: ExportContext, line: TextSpan[], x0: number): void {
 
     const textWidth = drawnWidth(span.font, span.text, span.fontSize);
 
-    // Underline for links
     if (span.link) {
       const baseline = spanBaseline;
       ctx.page.drawLine({
@@ -875,7 +884,6 @@ function drawLineAt(ctx: ExportContext, line: TextSpan[], x0: number): void {
       ctx.page.node.addAnnot(annotation);
     }
 
-    // Strikethrough
     if (span.strikethrough) {
       const midY = spanBaseline + span.fontSize * 0.4;
       ctx.page.drawLine({
@@ -970,7 +978,6 @@ function drawRunningHeaderFooter(ctx: ExportContext, running: DocHeaderFooter, n
           let spans = flattenInlines(nodes, ctx, {
             bold: false,
             italic: false,
-            code: false,
             color,
           })
             .filter((span) => span.text !== '\n')
@@ -1006,7 +1013,6 @@ function wrapSpans(spans: TextSpan[], maxWidth: number): TextSpan[][] {
   let lineWidth = 0;
 
   for (const span of spans) {
-    // Handle explicit newlines
     if (span.text === '\n') {
       lines.push(currentLine);
       currentLine = [];
@@ -1022,7 +1028,6 @@ function wrapSpans(spans: TextSpan[], maxWidth: number): TextSpan[][] {
       const wordWidth = drawnWidth(span.font, word, span.fontSize);
 
       if (lineWidth + wordWidth > maxWidth && currentLine.length > 0 && word.trim().length > 0) {
-        // Wrap to next line
         lines.push(currentLine);
         currentLine = [];
         lineWidth = 0;
@@ -1165,15 +1170,16 @@ function renderBlock(
     case 'footnoteDefinition':
       // Printed with the others after the text: see renderFootnotesSection.
       break;
+    case 'containerDirective':
+      renderBlocks(containerBlocks(node), ctx, extraIndent);
+      break;
     default:
-      // containerDirective, leafDirective, definitionList, etc.
+      // leafDirective, definitionList, etc.
       // Render any children or value as best-effort
       renderFallbackBlock(node, ctx, extraIndent);
       break;
   }
 }
-
-// ---- Heading ----
 
 function renderHeading(
   node: MarkdownHeading,
@@ -1192,7 +1198,6 @@ function renderHeading(
   const spans = flattenInlines(node.children, ctx, {
     bold: true,
     italic: false,
-    code: false,
     color: ctx.colors.heading,
   });
 
@@ -1251,8 +1256,6 @@ function openingHeight(node: MarkdownBlockNode, ctx: ExportContext, extraIndent:
   }
 }
 
-// ---- Paragraph ----
-
 function renderParagraph(
   node: MarkdownParagraph,
   ctx: ExportContext,
@@ -1267,7 +1270,6 @@ function renderParagraph(
   const spans = flattenInlines(node.children, ctx, {
     bold: false,
     italic: false,
-    code: false,
     color: colorOverride,
   });
 
@@ -1291,7 +1293,7 @@ function renderImageParagraph(
   for (const imageNode of images) {
     const embedded = ctx.images.get(imageNode.url);
     if (!embedded) {
-      const note = flattenInlines([imageNode], ctx, { bold: false, italic: false, code: false });
+      const note = flattenInlines([imageNode], ctx, { bold: false, italic: false });
       drawSpans(note, ctx, width, x0);
       continue;
     }
@@ -1340,8 +1342,6 @@ function imageDrawSize(
     ctx.pageHeight - 2 * ctx.margin,
   );
 }
-
-// ---- Blockquote ----
 
 function renderBlockquote(node: MarkdownBlockquote, ctx: ExportContext, extraIndent: number): void {
   const barX = ctx.margin + extraIndent + 4;
@@ -1397,8 +1397,6 @@ function spanSince(
   return spans;
 }
 
-// ---- Alert ----
-
 /** What an alert keeps together: its title and the start of its first block. */
 function alertOpeningHeight(alert: MarkdownAlert, ctx: ExportContext, extraIndent: number): number {
   const line = ctx.fontSize * LINE_HEIGHT_FACTOR;
@@ -1427,7 +1425,6 @@ function renderAlert(alert: MarkdownAlert, ctx: ExportContext, extraIndent: numb
   const title = flattenInlines([{ type: 'text', value: alert.title }], ctx, {
     bold: true,
     italic: false,
-    code: false,
     color,
   });
   drawSpans(title, ctx, ctx.contentWidth - indent, ctx.margin + indent);
@@ -1460,8 +1457,6 @@ function renderAlert(alert: MarkdownAlert, ctx: ExportContext, extraIndent: numb
   ctx.y -= PARAGRAPH_SPACING;
 }
 
-// ---- List ----
-
 function renderList(
   node: MarkdownList,
   ctx: ExportContext,
@@ -1488,6 +1483,8 @@ function renderListItem(
   counter: number,
 ): void {
   const indent = extraIndent + depth * LIST_INDENT;
+  const [first] = item.children;
+  const picture = first?.type === 'paragraph' && drawnImages(first, ctx) ? first : undefined;
   const bullet = ordered ? `${counter}.` : BULLET_CHAR;
   const bulletFont = ctx.fonts.regular;
   // A task item (`- [ ]` / `- [x]`) draws its box instead of a bullet, as
@@ -1498,9 +1495,12 @@ function renderListItem(
     ? boxSize + drawnWidth(bulletFont, ' ', ctx.fontSize)
     : drawnWidth(bulletFont, bullet + ' ', ctx.fontSize);
 
-  // Draw bullet
+  const textIndent = indent + bulletWidth + 4;
+  const textWidth = ctx.contentWidth - textIndent;
+
   const lineHeight = ctx.fontSize * LINE_HEIGHT_FACTOR;
-  ensureSpace(ctx, lineHeight);
+  ensureSpace(ctx, Math.max(lineHeight, picture ? openingHeight(picture, ctx, textIndent) : 0));
+  const start = positionOf(ctx);
 
   const ink = rgb(ctx.colors.text.r, ctx.colors.text.g, ctx.colors.text.b);
   if (task) {
@@ -1536,18 +1536,13 @@ function renderListItem(
     });
   }
 
-  const textIndent = indent + bulletWidth + 4;
-  const textWidth = ctx.contentWidth - textIndent;
-
-  // Render children at the text indent
   let isFirstChild = true;
   for (const child of item.children) {
-    if (child.type === 'paragraph' && isFirstChild) {
+    if (child.type === 'paragraph' && isFirstChild && !picture) {
       // First paragraph: render on same line as bullet
       const spans = flattenInlines((child as MarkdownParagraph).children, ctx, {
         bold: false,
         italic: false,
-        code: false,
       });
       drawSpans(spans, ctx, textWidth, ctx.margin + textIndent);
       ctx.y -= PARAGRAPH_SPACING / 2;
@@ -1558,62 +1553,85 @@ function renderListItem(
     }
     isFirstChild = false;
   }
+
+  // An item without content still takes up its marker's line.
+  if (ctx.pdfDoc.getPageCount() - 1 === start.page && ctx.y > start.y - lineHeight) {
+    ctx.y = start.y - lineHeight - PARAGRAPH_SPACING / 2;
+  }
 }
 
-// ---- Code Block ----
+/**
+ * Draw source text (code, raw HTML, LaTeX) in monospace, one row per line and
+ * more for a line wider than `width`. The caller splits the text into lines
+ * BEFORE it is sanitized: the sanitizer maps a newline to a space.
+ */
+function drawSourceLines(
+  ctx: ExportContext,
+  lines: readonly string[],
+  x0: number,
+  width: number,
+): void {
+  const style = { fontSize: CODE_FONT_SIZE, color: COLOR_CODE_TEXT };
+  const lineH = CODE_FONT_SIZE * LINE_HEIGHT_FACTOR;
+  for (const line of lines) {
+    for (const row of breakSourceLine(textSpans(ctx, line, ctx.fonts.mono, style), width)) {
+      ensureSpace(ctx, lineH);
+      drawLineAt(ctx, row, x0);
+      ctx.y -= lineH;
+    }
+  }
+}
+
+/**
+ * One source line as rows that each fit `maxWidth`, every character kept,
+ * spaces and indentation included. A row ends after a space where it has one
+ * past its indentation, else in the middle of a word.
+ */
+function breakSourceLine(spans: TextSpan[], maxWidth: number): TextSpan[][] {
+  const lineWidth = spans.reduce((sum, s) => sum + drawnWidth(s.font, s.text, s.fontSize), 0);
+  if (lineWidth <= maxWidth) return [spans.filter((span) => span.text.length > 0)];
+
+  const clusters = spans.flatMap((span) =>
+    characterClusters(span.text).map((text) => ({ ...span, text })),
+  );
+  const rows: TextSpan[][] = [];
+  for (let start = 0; start < clusters.length;) {
+    let end = start;
+    let width = 0;
+    let indented = true;
+    let afterSpace = 0;
+    for (; end < clusters.length; end++) {
+      const { font, text, fontSize } = clusters[end]!;
+      width += drawnWidth(font, text, fontSize);
+      if (width > maxWidth && end > start && text !== ' ') break;
+      if (text !== ' ') indented = false;
+      else if (!indented) afterSpace = end + 1;
+    }
+    if (end < clusters.length && afterSpace > 0) end = afterSpace;
+    const row: TextSpan[] = [];
+    for (const cluster of clusters.slice(start, end)) {
+      const last = row[row.length - 1];
+      if (last?.font === cluster.font) last.text += cluster.text;
+      else row.push({ ...cluster });
+    }
+    rows.push(row);
+    start = end;
+  }
+  return rows;
+}
 
 function renderCodeBlock(node: MarkdownCodeBlock, ctx: ExportContext, extraIndent: number): void {
   const x0 = ctx.margin + extraIndent;
-  const _w = ctx.contentWidth - extraIndent;
-  // Split BEFORE sanitizing: the sanitizer maps a newline to a space, which
-  // would flatten the fence into one line if applied to the whole value.
   const lines = node.value.split('\n');
-  const lineH = CODE_FONT_SIZE * LINE_HEIGHT_FACTOR;
-  const totalHeight = lines.length * lineH + 12; // 12 = vertical padding
-
-  ensureSpace(ctx, Math.min(totalHeight, ctx.y - ctx.bottomY));
-
-  const _bgTop = ctx.y;
-
-  // Draw background first (we'll adjust after we know the final y)
-  const _bgStartY = ctx.y;
   ctx.y -= 6; // top padding
 
-  for (const line of lines) {
-    ensureSpace(ctx, lineH);
-    if (line.length > 0) {
-      drawTextLine(ctx, line, ctx.fonts.mono, {
-        x: x0 + 8,
-        y: ctx.y - CODE_FONT_SIZE,
-        size: CODE_FONT_SIZE,
-        color: COLOR_CODE_TEXT,
-      });
-    }
-    ctx.y -= lineH;
-  }
+  drawSourceLines(ctx, lines, x0 + 8, ctx.contentWidth - extraIndent - 8);
 
   ctx.y -= 6; // bottom padding
 
-  // Draw background rectangle (behind text — pdf-lib draws on top,
-  // so we could draw it first on a separate pass, but since we can't
-  // easily re-order, we leave it as a visual approximation).
-  // For a production implementation, you'd use a two-pass approach.
-  // Here we draw the bg rect at the saved position. Text drawn after
-  // will already be on the page. Since pdf-lib paints in order, we
-  // accept that the bg goes on top — but only if bg is on same page.
-  // A simpler approach: draw bg *before* text per page.
-
-  // Actually, let's use a cleaner approach: draw line by line with bg
-  // We already drew the text. For the background box, we'll just
-  // not draw it behind (it would overlay). This is a known limitation
-  // with pdf-lib's immediate mode. In practice the light grey bg makes
-  // text hard to read if drawn on top. So we skip the bg for now and
-  // rely on the monospace font to visually distinguish code.
-
+  // No background box: drawn after the text, it would cover it.
   ctx.y -= PARAGRAPH_SPACING;
 }
-
-// ---- Table ----
 
 function renderTable(node: MarkdownTable, ctx: ExportContext, extraIndent: number): void {
   if (node.children.length === 0) return;
@@ -1621,7 +1639,6 @@ function renderTable(node: MarkdownTable, ctx: ExportContext, extraIndent: numbe
   const x0 = ctx.margin + extraIndent;
   const tableWidth = ctx.contentWidth - extraIndent;
 
-  // Measure columns: get max width per column across all rows
   const numCols = Math.max(
     ...node.children.map((row) => (row as MarkdownTableRow).children.length),
   );
@@ -1634,7 +1651,6 @@ function renderTable(node: MarkdownTable, ctx: ExportContext, extraIndent: numbe
       flattenInlines((cell as MarkdownTableCell).children, ctx, {
         bold: isHeader,
         italic: false,
-        code: false,
       }),
     );
     return { isHeader, cells };
@@ -1649,76 +1665,82 @@ function renderTable(node: MarkdownTable, ctx: ExportContext, extraIndent: numbe
   );
 
   for (const { isHeader, cells } of rows) {
-    // Calculate row height
-    const rowCellHeights = cells.map((spans, colIdx) => {
-      const lines = wrapSpans(spans, colWidths[colIdx]! - 2 * TABLE_CELL_PAD_X);
-      return lines.length * ctx.fontSize * LINE_HEIGHT_FACTOR + 2 * TABLE_CELL_PAD_Y;
-    });
-    const rowHeight = Math.max(
-      ...rowCellHeights,
-      ctx.fontSize * LINE_HEIGHT_FACTOR + 2 * TABLE_CELL_PAD_Y,
+    const cellLines = cells.map((spans, colIdx) =>
+      wrapSpans(spans, colWidths[colIdx]! - 2 * TABLE_CELL_PAD_X),
     );
-
-    ensureSpace(ctx, rowHeight);
-
-    // Draw header background
-    if (isHeader) {
-      ctx.page.drawRectangle({
-        x: x0,
-        y: ctx.y - rowHeight,
-        width: tableWidth,
-        height: rowHeight,
-        color: rgb(COLOR_TABLE_HEADER_BG.r, COLOR_TABLE_HEADER_BG.g, COLOR_TABLE_HEADER_BG.b),
-      });
-    }
-
-    // Draw cell borders and text
-    for (let colIdx = 0; colIdx < numCols; colIdx++) {
-      const cellX = colX[colIdx]!;
-      const colWidth = colWidths[colIdx]!;
-
-      // Draw cell border
-      ctx.page.drawRectangle({
-        x: cellX,
-        y: ctx.y - rowHeight,
-        width: colWidth,
-        height: rowHeight,
-        borderColor: rgb(COLOR_TABLE_BORDER.r, COLOR_TABLE_BORDER.g, COLOR_TABLE_BORDER.b),
-        borderWidth: TABLE_BORDER_WIDTH,
-      });
-
-      const spans = cells[colIdx];
-      if (spans) {
-        // Draw text inside cell
-        const savedY = ctx.y;
-        ctx.y = ctx.y - TABLE_CELL_PAD_Y;
-
-        const cellAvailableWidth = colWidth - 2 * TABLE_CELL_PAD_X;
-        const wrappedLines = wrapSpans(spans, cellAvailableWidth);
-
-        for (const line of wrappedLines) {
-          let lx = cellX + TABLE_CELL_PAD_X;
-          for (const span of line) {
-            ctx.page.drawText(span.text, {
-              x: lx,
-              y: ctx.y - span.fontSize,
-              size: span.fontSize,
-              font: span.font,
-              color: rgb(span.color.r, span.color.g, span.color.b),
-            });
-            lx += drawnWidth(span.font, span.text, span.fontSize);
-          }
-          ctx.y -= getLineHeight(line);
-        }
-
-        ctx.y = savedY; // restore for next cell
+    let lineHeight = ctx.fontSize * LINE_HEIGHT_FACTOR;
+    let lineCount = 1;
+    for (const lines of cellLines) {
+      lineCount = Math.max(lineCount, lines.length);
+      for (const line of lines) {
+        if (line.length > 0) lineHeight = Math.max(lineHeight, getLineHeight(line));
       }
     }
 
-    ctx.y -= rowHeight;
+    // A row moves to the next page whole, unless no page can hold it: that one
+    // starts here and runs on over as many pages as it needs.
+    const padding = 2 * TABLE_CELL_PAD_Y;
+    const pageRoom = ctx.pageHeight - ctx.margin - ctx.bottomY;
+    const wholeHeight = lineCount * lineHeight + padding;
+    const fitsOnePage = wholeHeight <= pageRoom;
+    ensureSpace(ctx, fitsOnePage ? wholeHeight : lineHeight + padding);
+
+    for (let from = 0; from < lineCount;) {
+      if (from > 0) newPage(ctx);
+      const room = Math.floor((ctx.y - ctx.bottomY - padding) / lineHeight);
+      const to = fitsOnePage ? lineCount : Math.min(lineCount, from + Math.max(1, room));
+      const rowHeight = (to - from) * lineHeight + padding;
+
+      if (isHeader) {
+        ctx.page.drawRectangle({
+          x: x0,
+          y: ctx.y - rowHeight,
+          width: tableWidth,
+          height: rowHeight,
+          color: rgb(COLOR_TABLE_HEADER_BG.r, COLOR_TABLE_HEADER_BG.g, COLOR_TABLE_HEADER_BG.b),
+        });
+      }
+
+      const top = ctx.y;
+      for (let colIdx = 0; colIdx < numCols; colIdx++) {
+        const cellX = colX[colIdx]!;
+        const align = node.align?.[colIdx];
+
+        ctx.page.drawRectangle({
+          x: cellX,
+          y: top - rowHeight,
+          width: colWidths[colIdx]!,
+          height: rowHeight,
+          borderColor: rgb(COLOR_TABLE_BORDER.r, COLOR_TABLE_BORDER.g, COLOR_TABLE_BORDER.b),
+          borderWidth: TABLE_BORDER_WIDTH,
+        });
+
+        ctx.y = top - TABLE_CELL_PAD_Y;
+        for (const line of cellLines[colIdx]?.slice(from, to) ?? []) {
+          const spare = colWidths[colIdx]! - 2 * TABLE_CELL_PAD_X - visibleWidth(line);
+          const offset = align === 'right' ? spare : align === 'center' ? spare / 2 : 0;
+          drawLineAt(ctx, line, cellX + TABLE_CELL_PAD_X + offset);
+          ctx.y -= lineHeight;
+        }
+      }
+
+      ctx.y = top - rowHeight;
+      from = to;
+    }
   }
 
   ctx.y -= PARAGRAPH_SPACING;
+}
+
+/** The width of a wrapped line, without the spaces it was broken at. */
+function visibleWidth(line: TextSpan[]): number {
+  let width = 0;
+  let visible = 0;
+  for (const span of line) {
+    width += drawnWidth(span.font, span.text, span.fontSize);
+    if (span.text.trim().length > 0) visible = width;
+  }
+  return visible;
 }
 
 /**
@@ -1775,8 +1797,6 @@ function tableColumnWidths(rows: TextSpan[][][], tableWidth: number, numCols: nu
   );
 }
 
-// ---- Thematic Break ----
-
 function renderThematicBreak(ctx: ExportContext, extraIndent: number): void {
   ctx.y -= PARAGRAPH_SPACING;
   ensureSpace(ctx, 10);
@@ -1794,53 +1814,20 @@ function renderThematicBreak(ctx: ExportContext, extraIndent: number): void {
   ctx.y -= PARAGRAPH_SPACING;
 }
 
-// ---- HTML Block ----
-
 function renderHtmlBlock(node: MarkdownHtmlBlock, ctx: ExportContext, extraIndent: number): void {
   if (!node.rawHtml) return;
-  // Render raw HTML as monospace text (best effort). Split before sanitizing
-  // so line structure survives — see renderCodeBlock.
-  const lines = node.rawHtml.split('\n');
-  const x0 = ctx.margin + extraIndent;
-  for (const line of lines) {
-    if (line.trim().length === 0) continue;
-    const lineH = CODE_FONT_SIZE * LINE_HEIGHT_FACTOR;
-    ensureSpace(ctx, lineH);
-    drawTextLine(ctx, line, ctx.fonts.mono, {
-      x: x0,
-      y: ctx.y - CODE_FONT_SIZE,
-      size: CODE_FONT_SIZE,
-      color: COLOR_CODE_TEXT,
-    });
-    ctx.y -= lineH;
-  }
+  // Render raw HTML as monospace text (best effort).
+  const lines = node.rawHtml.split('\n').filter((line) => line.trim().length > 0);
+  drawSourceLines(ctx, lines, ctx.margin + extraIndent, ctx.contentWidth - extraIndent);
   ctx.y -= PARAGRAPH_SPACING;
 }
-
-// ---- Math Block ----
 
 function renderMathBlock(node: MarkdownMathBlock, ctx: ExportContext, extraIndent: number): void {
-  // Render LaTeX source in monospace as fallback. Split before sanitizing so
-  // line structure survives — see renderCodeBlock.
+  // Render LaTeX source in monospace as fallback.
   const lines = node.value.split('\n');
-  const x0 = ctx.margin + extraIndent;
-  for (const line of lines) {
-    const lineH = CODE_FONT_SIZE * LINE_HEIGHT_FACTOR;
-    ensureSpace(ctx, lineH);
-    if (line.length > 0) {
-      drawTextLine(ctx, line, ctx.fonts.mono, {
-        x: x0,
-        y: ctx.y - CODE_FONT_SIZE,
-        size: CODE_FONT_SIZE,
-        color: COLOR_CODE_TEXT,
-      });
-    }
-    ctx.y -= lineH;
-  }
+  drawSourceLines(ctx, lines, ctx.margin + extraIndent, ctx.contentWidth - extraIndent);
   ctx.y -= PARAGRAPH_SPACING;
 }
-
-// ---- Footnote Definition ----
 
 /** Space above the rule that opens the footnotes. */
 const FOOTNOTE_RULE_GAP = 12;
@@ -1867,14 +1854,10 @@ function renderFootnotesSection(ctx: ExportContext): void {
     color: rgb(COLOR_THEMATIC_BREAK.r, COLOR_THEMATIC_BREAK.g, COLOR_THEMATIC_BREAK.b),
   });
   ctx.y -= PARAGRAPH_SPACING;
-  for (const note of notes) renderFootnoteDefinition(note, ctx, 0);
+  for (const note of notes) renderFootnoteDefinition(note, ctx);
 }
 
-function renderFootnoteDefinition(
-  node: MarkdownFootnoteDefinition,
-  ctx: ExportContext,
-  extraIndent: number,
-): void {
+function renderFootnoteDefinition(node: MarkdownFootnoteDefinition, ctx: ExportContext): void {
   // Draw the reader-facing number, matching the marker in the prose.
   const number = ctx.footnotes?.numberFor(node.identifier);
   const label = number !== undefined ? `${number}.` : `[${node.identifier}]`;
@@ -1882,17 +1865,14 @@ function renderFootnoteDefinition(
   ensureSpace(ctx, lineH);
 
   drawTextLine(ctx, label, ctx.fonts.bold, {
-    x: ctx.margin + extraIndent,
+    x: ctx.margin,
     y: ctx.y - ctx.fontSize * 0.75,
     size: ctx.fontSize * 0.75,
     color: ctx.colors.link,
   });
 
-  // Render children indented
-  renderBlocks(node.children, ctx, extraIndent + LIST_INDENT);
+  renderBlocks(node.children, ctx, LIST_INDENT);
 }
-
-// ---- Fallback ----
 
 function renderFallbackBlock(
   node: MarkdownBlockNode,
@@ -1900,46 +1880,26 @@ function renderFallbackBlock(
   extraIndent: number,
 ): void {
   const fallback = node as unknown as {
+    type: string;
     children?: (MarkdownBlockNode | MarkdownInlineNode)[];
     value?: string;
   };
-  if (fallback.children && Array.isArray(fallback.children)) {
-    // Could be block children or inline children
-    if (fallback.children.length > 0 && typeof fallback.children[0]?.type === 'string') {
-      const firstType = fallback.children[0].type;
-      // Heuristic: if first child looks like an inline node, wrap as paragraph
-      const inlineTypes = new Set([
-        'text',
-        'strong',
-        'emphasis',
-        'delete',
-        'inlineCode',
-        'link',
-        'image',
-        'break',
-      ]);
-      if (inlineTypes.has(firstType)) {
-        const spans = flattenInlines(fallback.children as MarkdownInlineNode[], ctx, {
-          bold: false,
-          italic: false,
-          code: false,
-        });
-        drawSpans(spans, ctx, ctx.contentWidth - extraIndent, ctx.margin + extraIndent);
-        ctx.y -= PARAGRAPH_SPACING;
-        return;
-      }
+  if (fallback.children?.length) {
+    if (fallback.type === 'leafDirective' || fallback.type === 'definitionTerm') {
+      const spans = flattenInlines(fallback.children as MarkdownInlineNode[], ctx, {
+        bold: false,
+        italic: false,
+      });
+      drawSpans(spans, ctx, ctx.contentWidth - extraIndent, ctx.margin + extraIndent);
+      ctx.y -= PARAGRAPH_SPACING;
+      return;
     }
     renderBlocks(fallback.children as MarkdownBlockNode[], ctx, extraIndent);
   } else if (fallback.value && typeof fallback.value === 'string') {
-    const lineH = ctx.fontSize * LINE_HEIGHT_FACTOR;
-    ensureSpace(ctx, lineH);
-    drawTextLine(ctx, fallback.value, ctx.fonts.regular, {
-      x: ctx.margin + extraIndent,
-      y: ctx.y - ctx.fontSize,
-      size: ctx.fontSize,
-      color: ctx.colors.text,
-    });
-    ctx.y -= lineH + PARAGRAPH_SPACING;
+    const style = { fontSize: ctx.fontSize, color: ctx.colors.text };
+    const spans = textSpans(ctx, fallback.value, ctx.fonts.regular, style);
+    drawSpans(spans, ctx, ctx.contentWidth - extraIndent, ctx.margin + extraIndent);
+    ctx.y -= PARAGRAPH_SPACING;
   }
 }
 

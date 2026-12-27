@@ -1,7 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { Doc } from '@bendyline/squisq/schemas';
+import { DocControlsBottom } from '../DocControlsBottom';
 import { DocControlsCompact } from '../DocControlsCompact';
+import { DocControlsOverlay } from '../DocControlsOverlay';
+import { DocControlsSidebar } from '../DocControlsSidebar';
+import { DocControlsSlideshow } from '../DocControlsSlideshow';
 import { DocPlayer } from '../DocPlayer';
 import type { PlaybackControlsProps } from '../DocControlsOverlay';
 import type { PlaybackActions, PlaybackState } from '../types';
@@ -35,6 +41,47 @@ function actions(overrides: Partial<PlaybackActions> = {}): PlaybackActions {
 function controls(overrides: Partial<PlaybackControlsProps> = {}): PlaybackControlsProps {
   return { state, actions: actions(), blockMarkers: [], expandedBlocks: [], ...overrides };
 }
+
+describe('controls inside a form', () => {
+  const props = () => controls({ actions: actions({ toggleFullscreen: vi.fn() }) });
+  const slideNav = { nextSlide: vi.fn(), prevSlide: vi.fn(), goToSlide: vi.fn() };
+
+  it.each([
+    ['bottom', <DocControlsBottom key="c" {...props()} />],
+    ['compact', <DocControlsCompact key="c" {...props()} />],
+    ['overlay', <DocControlsOverlay key="c" {...props()} />],
+    ['sidebar', <DocControlsSidebar key="c" {...props()} />],
+    ['slideshow', <DocControlsSlideshow key="c" state={state} slideNav={slideNav} />],
+  ])('the %s controls do not submit it', (_name, element) => {
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    render(<form onSubmit={onSubmit}>{element}</form>);
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.length).toBeGreaterThan(1);
+    buttons.forEach((button) => fireEvent.click(button));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe('the sidebar and bottom strips', () => {
+  const styles = (name: string) =>
+    readFileSync(resolve(process.cwd(), 'packages/react/src/styles', name), 'utf8');
+
+  it.each([
+    ['sidebar', <DocControlsSidebar key="c" {...controls()} />],
+    ['bottom', <DocControlsBottom key="c" {...controls()} />],
+  ])('lays the %s strip and its buttons out from the package stylesheet', (_name, element) => {
+    expect(styles('index.css')).toContain('doc-controls.css');
+    const css = styles('doc-controls.css');
+    const { container } = render(element);
+    const styled = [container.firstElementChild!, ...container.querySelectorAll('button')];
+    expect(styled.length).toBeGreaterThan(2);
+    for (const { className } of styled) {
+      for (const name of className.split(/\s+/).filter(Boolean)) {
+        expect(css, name).toMatch(new RegExp(`\\.${name}\\b[^{}]*\\{`));
+      }
+    }
+  });
+});
 
 describe('DocControlsCompact', () => {
   it('lays the playback controls out in one row around an inline timeline', () => {

@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { SceneToolContext } from '../tools/SceneTool';
@@ -9,20 +8,11 @@ import { SceneViewport } from '../SceneViewport';
 import { DiagramEdges } from '../layers/DiagramEdges';
 
 function context(id = 'layer'): SceneToolContext {
-  const layer = {
-    id,
-    type: 'shape' as const,
-    position: { x: 0, y: 0, width: 20, height: 20 },
-    content: { shape: 'rect' as const },
-  };
   return {
     interaction: {},
-    viewport: { width: 100, height: 100 },
     transform: { tx: 0, ty: 0, scale: 1 },
-    layers: [layer],
-    edges: [],
     selection: new Set(),
-    hitItems: [{ id, layer, bounds: { x: 0, y: 0, width: 20, height: 20 } }],
+    hitItems: [{ id, bounds: { x: 0, y: 0, width: 20, height: 20 } }],
     screenToViewport: (x, y) => ({ x, y }),
     viewportToScreen: (x, y) => ({ x, y }),
     hit: () => id,

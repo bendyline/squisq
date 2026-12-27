@@ -5,13 +5,15 @@
 import { after, before, describe, it } from 'mocha';
 import { expect } from 'chai';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Doc } from '@bendyline/squisq/schemas';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { renderDocToMp4 } from '../api.js';
 import { detectFfmpegDetailed } from '../util/detectFfmpeg.js';
+import { createFfmpegPipeSink } from '../util/frameSink.js';
+import { runFfmpeg } from '../util/runFfmpeg.js';
 
 async function chromiumAvailable(): Promise<boolean> {
   try {
@@ -150,6 +152,57 @@ describe('native MP4 pipe e2e', function () {
     });
     expect(result.frameCount).to.equal(15);
     expect(mp4Duration(await readFile(outputPath))).to.be.closeTo(3, 0.25);
+  });
+
+  it('counts no frame past the end of the document', async () => {
+    // 2.2 * 25 is 55.00000000000001.
+    const doc: Doc = { ...twoSlideDoc(160, 90), duration: 2.2 };
+    doc.blocks[1].duration = 0.7;
+    const result = await renderDocToMp4(doc, new MemoryContentContainer(), {
+      // The memory transport makes the folder too.
+      outputPath: join(dir, 'made', 'memory.mp4'),
+      frameTransport: 'memory',
+      width: 160,
+      height: 90,
+      fps: 25,
+      quality: 'draft',
+    });
+    expect(result.frameCount).to.equal(55);
+    expect(mp4Duration(await readFile(result.outputPath))).to.be.closeTo(2.2, 0.001);
+  });
+
+  it('leaves an older file and nothing else behind when an encode is given up', async () => {
+    const folder = join(dir, 'stopped');
+    await mkdir(folder);
+    const outputPath = join(folder, 'tour.mp4');
+    await writeFile(outputPath, 'the older video');
+    const ffmpegPath = (await detectFfmpegDetailed())!.path;
+    const noise = join(dir, 'noise.png');
+    const source = 'nullsrc=s=640x360,geq=random(1)*255:128:128';
+    await runFfmpeg(ffmpegPath, ['-f', 'lavfi', '-i', source, '-frames:v', '1', noise], {
+      timeoutMs: 30_000,
+      failureMessage: 'noise',
+    });
+    const frame = await readFile(noise);
+
+    const sink = createFfmpegPipeSink({
+      ffmpegPath,
+      outputPath,
+      fps: 10,
+      width: 640,
+      height: 360,
+      quality: 'draft',
+      captureFormat: 'png',
+      audioPath: null,
+    });
+    // Until FFmpeg has opened its output there is nothing to clean up.
+    const untouched = async () =>
+      (await readdir(folder)).length === 1 && (await stat(outputPath)).size === 15;
+    while (await untouched()) await sink.write(frame, 5);
+    await sink.abort();
+
+    expect(await readdir(folder)).to.deep.equal(['tour.mp4']);
+    expect(await readFile(outputPath, 'utf8')).to.equal('the older video');
   });
 
   it('matches a clean MP4 after an image is replaced and recapture is interrupted', async () => {

@@ -40,7 +40,6 @@ export const SAMPLE_LABELS: Record<string, string> = {
   'video-embeds': 'Video embeds (YouTube, Vimeo…)',
   'svg-islands': 'SVG islands',
   'flashcards-demo': 'Flashcards & quiz',
-  'study-cards': 'Study cards',
 };
 
 /** Return the human-readable dropdown label for an inline sample. */
@@ -50,12 +49,8 @@ export function getSampleLabel(key: string): string {
 }
 
 /**
- * Category tree for the sample picker — rendered as `<optgroup>`s so the
- * native `<select>` contract every Playwright spec drives
- * (`selectOption(key)`) keeps working. Keys may name inline samples,
- * generated samples (`dataSamples.ts`), or content zips; anything left
- * uncategorized falls into a trailing "Other" group so a new sample can
- * never silently vanish from the picker.
+ * One category of the sample picker. Keys may name inline samples, generated
+ * samples (`dataSamples.ts`), or content zips.
  */
 export interface SampleGroup {
   label: string;
@@ -111,12 +106,9 @@ export const SAMPLE_GROUPS: SampleGroup[] = [
 ];
 
 export const SAMPLES: Record<string, string> = {
-  // Single-block fixture for E2E tests that drive the full export
-  // pipeline. Kept intentionally tiny -- one block hits the 3-second
-  // `minDuration` floor in markdownToDoc, which at 15 fps is ~45
-  // frames, so the encode finishes well inside the default Playwright
-  // timeout. Don't add anything that would inflate this -- it exists
-  // purely to keep `e2e/video-export.spec.ts` fast.
+  // Single-block fixture for E2E tests. A heading with no body lasts the
+  // 5-second default, ~75 frames at 15 fps, which keeps the full export in
+  // `e2e/video-export.spec.ts` fast: don't add anything that would inflate it.
   'e2e-tiny': `# Tiny\n`,
   // Two visibly different half-second blocks for proving that GIF export
   // produces multiple image frames without making the browser E2E expensive.
@@ -195,10 +187,6 @@ More text.
 
 End.
 `,
-  // Narrate-mode demo: opens straight into the teleprompter (frontmatter
-  // display-mode) with varied-length spoken prose -- short punchy lines and
-  // one long paragraph -- to exercise voice pacing, plus a list so list-item
-  // pauses show up. ~200 words keeps the script scrollable but quick to read.
   'svg-islands': `# SVG islands
 
 Put SVG markup in a code fence tagged \`svg\` and it shows as a picture -- in the document, on its slide, and in exports. Tag the fence \`xml\` to show the markup as code instead. Pasting raw \`<svg>\` markup into the Write view makes an island for you.
@@ -298,6 +286,10 @@ Mention [Sintel](https://youtu.be/eRsGyueVLvQ) in a sentence and it stays a link
 
 <iframe width="560" height="315" src="https://www.youtube.com/embed/aqz-KE-bpKQ?si=demo" title="YouTube video player" allowfullscreen></iframe>
 `,
+  // Narrate-mode demo: opens straight into the teleprompter (frontmatter
+  // display-mode) with varied-length spoken prose -- short punchy lines and
+  // one long paragraph -- to exercise voice pacing, plus a list so list-item
+  // pauses show up. ~200 words keeps the script scrollable but quick to read.
   'teleprompter-demo': `---
 title: Teleprompter Demo
 display-mode: narrate
@@ -322,10 +314,8 @@ Press start, take a breath, and begin reading. The highlighted word marks where 
 End on a steady, confident line. When you stop speaking, the prompter stops with you. That is the whole trick.
 `,
 
-  // Flashcards-mode demo: ordinary nested headings become reveal cards;
-  // study metadata is only needed to disambiguate multiple choice.
   // Study cards kept with each section ({[flashcard]} / {[quiz]} accessory
-  // blocks): Write › Study cards edits them, Use › Flashcards studies them.
+  // blocks): Edit › Study cards edits them, Use › Flashcards studies them.
   // The AI card under "How leaves work" records text the section no longer
   // says, so it shows as changed.
   'study-cards': `---
@@ -360,6 +350,8 @@ Roots anchor the plant and drink water from the soil. Fine root hairs give them 
 
 Fine root hairs.
 `,
+  // Flashcards-mode demo: ordinary nested headings become reveal cards;
+  // study metadata is only needed to disambiguate multiple choice.
   'flashcards-demo': `---
 title: Squisq Study Deck
 display-mode: flashcards
@@ -659,7 +651,7 @@ interface MarkdownDocument {
 
 ## Links and Images
 
-Visit [Squisq on GitHub](https://github.com/example/squisq) for more.
+Visit [Squisq on GitHub](https://github.com/bendyline/squisq) for more.
 
 ---
 
@@ -672,7 +664,7 @@ document-render-as: landscape
 
 # All Squisq Templates {[title]}
 
-A showcase of every built-in template.
+A showcase of built-in templates.
 
 ## Section One {[sectionHeader colorScheme=blue]}
 
@@ -721,6 +713,8 @@ Sometimes you just need one sentence that fills the entire screen.
 - Publish with confidence
 
 ## Photo Gallery {[photoGrid]}
+
+![A ridge at dusk](/docs/images/mountains.svg) ![Old-growth forest](/docs/images/forest.svg) ![Morning on the sea](/docs/images/ocean.svg) ![Boats in the harbor](/docs/images/harbor.svg)
 
 A grid layout for showcasing multiple images side by side.
 
@@ -1103,8 +1097,7 @@ renders as its own stat block without a heading above it.
 /**
  * Build a markdown doc that pre-defines a `hero` custom template in
  * frontmatter and uses it on a block. Computed at module init so the
- * base64-encoded definition is always in sync with the underlying
- * Layer array.
+ * serialized definition is always in sync with the Layer array.
  */
 function buildCustomTemplateDemo(): string {
   const heroLayers: Layer[] = [
@@ -1208,7 +1201,7 @@ function buildGalleryTemplateDemo(): string {
       position: { x: '6%', y: '38%', width: '26%', height: '46%' },
       content: { src: '{item:src}', alt: '{item}', fit: 'cover' },
       // Cloned once per image in the block body, laid out left-to-right.
-      repeat: { source: 'images', direction: 'row', gap: 24, max: 3 },
+      repeat: { source: 'images', direction: 'row', gap: 3, max: 3 },
     },
   ];
   const galleryDef: CustomTemplateDefinition = {

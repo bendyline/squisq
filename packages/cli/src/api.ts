@@ -25,14 +25,14 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve as resolvePath } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import type { Doc, MotionSpec } from '@bendyline/squisq/schemas';
 import { resolveMediaSchedule } from '@bendyline/squisq/schemas';
 import { flattenBlocks } from '@bendyline/squisq/doc';
-import { usesDynamicPresentation } from '@bendyline/squisq/transform';
-import type { DashboardStyleId } from '@bendyline/squisq/doc';
+import type { CoverSlidePlayback, DashboardStyleId } from '@bendyline/squisq/doc';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import type {
   DashboardResolutionId,
@@ -57,11 +57,14 @@ import type {
 import { detectFfmpegDetailed } from './util/detectFfmpeg.js';
 import { buildMixedAudioTrack } from './util/audioMix.js';
 import { CapturedFrameCollector } from './util/capturedFrameBudget.js';
-import { resolveAppliedCoverPreRoll } from './util/coverPreRoll.js';
+import { readReferencedFile } from './util/containerMedia.js';
+import { planCoverFrames, resolveAppliedCoverPreRoll } from './util/coverPreRoll.js';
+import type { CoverFramePlan } from './util/coverPreRoll.js';
 import { createMediaBudget } from './util/mediaBudget.js';
-import { GIF_EXPORT_DEFAULTS } from './util/nativeEncoder.js';
+import { GIF_EXPORT_DEFAULTS, framesToGifNative, framesToMp4Native } from './util/nativeEncoder.js';
 import { selectStandalonePlayerVariant } from './util/playerBundle.js';
 import { runFfmpeg } from './util/runFfmpeg.js';
+import { toSlideshowDoc } from './util/slideshowDoc.js';
 import {
   createFfmpegPipeSink,
   docRenderHash,
@@ -70,13 +73,14 @@ import {
   type CaptureFormat,
   type FrameSink,
 } from './util/frameSink.js';
+import { commandHandlesInterrupt } from './util/interrupt.js';
 import { createCliRegistry } from './registry.js';
 import type { GifFormatOptions, Mp4FormatOptions, PngFormatOptions } from './registry.js';
 
 /**
  * How long the standalone player may take to publish its render API. A render
  * page embeds every asset as base64, so a media-heavy story can take well over
- * the old 15 s to parse and mount.
+ * 15 s to parse and mount.
  */
 const RENDER_BOOT_TIMEOUT_MS = 60_000;
 /** Chromium JPEG quality for `captureFormat: 'jpeg'`; invisible after H.264 at normal/high CRF. */
@@ -110,7 +114,6 @@ function loadFullPlayerBundle(): Promise<string> {
   return fullPlayerBundlePromise;
 }
 
-// Re-export utility types and functions callers may need
 export type {
   GifDither,
   RenderFontFace,
@@ -149,10 +152,6 @@ export type CliConvertOptions = Omit<ConvertOptions, 'formatOptions'> & {
   };
 };
 
-// ── Format registry / convert() surface ───────────────────────────
-// Re-export the CLI's format registry factory plus the registry types and the
-// structured error, so `@bendyline/squisq-cli/api` is a one-stop programmatic
-// front door for both video rendering and document conversion.
 export { createCliRegistry } from './registry.js';
 export { ConversionError } from '@bendyline/squisq-formats';
 export type {
@@ -174,13 +173,13 @@ export type {
  *
  * This is a thin, pre-bound wrapper over `convert()` from
  * `@bendyline/squisq-formats`: it injects the CLI registry (which adds the
- * `mp4` and `gif` formats on top of every built-in exporter) and a default
- * `resolvePlayerScript` that lazily loads the standalone player IIFE bundle
- * (required for HTML/EPUB-style exports). Callers may override either via
- * `options`.
+ * `mp4`, `gif` and `png` formats on top of every built-in exporter) and a
+ * default `resolvePlayerScript` that lazily loads the standalone player IIFE
+ * bundle (required for the `html` and `htmlzip` exports). Callers may override
+ * either via `options`.
  *
  * @param source - A bytes / markdown / doc {@link ConvertSource}.
- * @param to - Target format id (`docx`, `pdf`, `pptx`, `html`, `mp4`, `gif`, …).
+ * @param to - Target format id (`docx`, `pdf`, `pptx`, `html`, `mp4`, `gif`, `png`, …).
  * @param options - Conversion options; `registry` and `resolvePlayerScript`
  *   default to the CLI's values but can be overridden.
  * @returns The encoded bytes plus mime type, suggested filename, and warnings.
@@ -283,11 +282,18 @@ export interface RenderDocToMp4Options {
   /**
    * Seconds of cover-slide pre-roll before the story starts (default: 0).
    *
-   * Note: the `squisq video` CLI defaults its `--cover-preroll` flag to 2
-   * seconds; this programmatic API deliberately defaults to 0 so library
+   * Note: `squisq video` without `--cover-preroll` uses the document's cover
+   * settings, else 2 seconds; this programmatic API deliberately defaults to 0 so library
    * callers get exactly the duration they ask for.
    */
   coverPreRoll?: number;
+
+  /**
+   * Whether the story waits for the cover (`preroll`, the default) or starts
+   * underneath it (`overlay`): the cover then hides the first `coverPreRoll`
+   * seconds of the story, and the video is no longer than the story.
+   */
+  coverPlayback?: CoverSlidePlayback;
 
   /**
    * Font files to embed in the capture page. It loads nothing from the
@@ -322,6 +328,8 @@ export interface RenderDocToGifOptions {
   motion?: MotionSpec | null;
   /** Seconds of cover-slide pre-roll (default: 0). */
   coverPreRoll?: number;
+  /** See {@link RenderDocToMp4Options.coverPlayback}. */
+  coverPlayback?: CoverSlidePlayback;
   /** Render layer animations and block transitions (default: false). */
   animationsEnabled?: boolean;
   /** Number of repeats; 0 loops forever and -1 disables looping. */
@@ -358,11 +366,25 @@ export interface RenderDocToMp4Result {
   /** Duration of the rendered video in seconds (including pre-roll). */
   duration: number;
 
+  /**
+   * Seconds of cover the video opens with before the story: add it to a story
+   * time (a caption, a chapter) to get the video's. 0 when the document has no
+   * cover of its own or the cover plays over the story.
+   */
+  coverPreRoll: number;
+
   /** Number of frames captured. */
   frameCount: number;
 
   /** Output file path. */
   outputPath: string;
+
+  /**
+   * Non-fatal fidelity warnings: audio files the container does not hold or
+   * FFmpeg cannot decode, GIF's lack of audio, and the hosts of outside files
+   * (map tiles, linked pictures) that a render does not fetch.
+   */
+  warnings: string[];
 
   /** Frames supplied by a resumed spool instead of a capture (pipe transport). */
   reusedFrameCount?: number;
@@ -374,10 +396,7 @@ export interface RenderDocToMp4Result {
 }
 
 /** Result returned by renderDocToGif. */
-export interface RenderDocToGifResult extends RenderDocToMp4Result {
-  /** Non-fatal fidelity warnings, including GIF's lack of audio. */
-  warnings: string[];
-}
+export type RenderDocToGifResult = RenderDocToMp4Result;
 
 /** Minimal standalone-player contract used inside Playwright's page realm. */
 interface BrowserRenderAPI {
@@ -410,6 +429,7 @@ interface CaptureDocFramesOptions {
   captionStyle?: 'standard' | 'social';
   motion?: MotionSpec | null;
   coverPreRoll: number;
+  coverPlayback?: CoverSlidePlayback;
   animationsEnabled: boolean;
   fonts?: readonly RenderFontFace[];
   onProgress?: (phase: string, percent: number) => void;
@@ -417,8 +437,9 @@ interface CaptureDocFramesOptions {
 
 interface CapturedDocFrames {
   frames: Uint8Array[];
-  totalDuration: number;
-  appliedCoverPreRoll: number;
+  /** See {@link refusedRequestWarnings}. */
+  warnings: string[];
+  plan: DocFramePlan;
   ffmpegPath: string;
 }
 
@@ -427,6 +448,15 @@ interface RenderPageSession {
   page: import('playwright-core').Page;
   renderAPI: import('playwright-core').JSHandle<BrowserRenderAPI>;
   renderPageHash?: string;
+  /** Hosts of the outside requests the page made and the route guard refused. */
+  refusedHosts: ReadonlySet<string>;
+}
+
+/** What to tell the author when the page asked for files a render does not fetch. */
+function refusedRequestWarnings({ refusedHosts }: RenderPageSession): string[] {
+  if (refusedHosts.size === 0) return [];
+  const hosts = [...refusedHosts].sort().join(', ');
+  return [`Outside requests are not made while rendering; left out: ${hosts}`];
 }
 
 interface RenderPageOptions {
@@ -457,6 +487,44 @@ interface RenderPageOptions {
   /** Font files embedded in the render page. */
   fonts?: readonly RenderFontFace[];
   onProgress?: (phase: string, percent: number) => void;
+}
+
+/** Characters of the render page sent at a time; one DevTools message holds about 100 MB. */
+const PAGE_PART_CHARS = 16 * 1024 * 1024;
+
+/**
+ * Fill the blank page as `page.setContent` does, but in parts, so a page with
+ * more media than one DevTools message can carry still loads.
+ */
+async function writePage(
+  page: import('playwright-core').Page,
+  html: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await page.evaluate(() => {
+    document.open();
+  });
+  for (let at = 0; at < html.length;) {
+    signal?.throwIfAborted();
+    let end = at + PAGE_PART_CHARS;
+    // Keep the two halves of an emoji in one part.
+    if ((html.charCodeAt(end) & 0xfc00) === 0xdc00) end += 1;
+    await page.evaluate(
+      (part) => {
+        document.write(part);
+      },
+      html.slice(at, end),
+    );
+    at = end;
+  }
+  await page.evaluate(async () => {
+    const loaded = new Promise((resolve) => {
+      window.addEventListener('load', resolve, { once: true });
+    });
+    document.close();
+    if (document.readyState !== 'complete') await loaded;
+  });
+  signal?.throwIfAborted();
 }
 
 /**
@@ -494,7 +562,7 @@ async function withRenderPage<T>(
   const images = new Map<string, ArrayBuffer>();
   for (const imgPath of collectImagePaths(doc)) {
     signal?.throwIfAborted();
-    const data = await container.readFile(imgPath);
+    const data = await readReferencedFile(container, imgPath);
     signal?.throwIfAborted();
     if (data) {
       budget.admit(imgPath, data);
@@ -508,12 +576,11 @@ async function withRenderPage<T>(
   if (includeAudio) {
     for (const seg of doc.audio?.segments ?? []) {
       signal?.throwIfAborted();
-      const data = await container.readFile(seg.src);
+      const data = await readReferencedFile(container, seg.src);
       signal?.throwIfAborted();
       if (data) {
         budget.admit(seg.src, data);
         audio.set(seg.src, data);
-        audio.set(seg.name, data);
       }
     }
   }
@@ -527,7 +594,7 @@ async function withRenderPage<T>(
   for (const src of mediaSrcs) {
     signal?.throwIfAborted();
     if (images.has(src)) continue;
-    const data = await container.readFile(src);
+    const data = await readReferencedFile(container, src);
     signal?.throwIfAborted();
     if (data) {
       budget.admit(src, data);
@@ -568,6 +635,7 @@ async function withRenderPage<T>(
   try {
     browser = await chromium.launch({
       headless: true,
+      handleSIGINT: !commandHandlesInterrupt(),
       // Keyframe animations must be sampled by the main thread: the
       // compositor rasterises a transforming layer differently depending on
       // whether it caught the animation running, which made mid-motion stills
@@ -596,18 +664,22 @@ async function withRenderPage<T>(
   try {
     const page = await browser.newPage({ viewport: { width, height } });
     const pageErrors: string[] = [];
+    const refusedHosts = new Set<string>();
     page.on('pageerror', (err) => pageErrors.push(err.message));
     // The render HTML already embeds every container asset as data. A document
     // must not be able to turn the CLI/CI host into an SSRF client by naming a
     // loopback, private-network, metadata, file, or arbitrary remote URL.
     await page.route('**/*', async (route) => {
       const url = route.request().url();
-      if (/^(?:about:|blob:|data:)/i.test(url)) await route.continue();
-      else await route.abort('blockedbyclient');
+      if (/^(?:about:|blob:|data:)/i.test(url)) {
+        await route.continue();
+        return;
+      }
+      if (/^https?:/i.test(url)) refusedHosts.add(new URL(url).host);
+      await route.abort('blockedbyclient');
     });
     signal?.throwIfAborted();
-    await page.setContent(renderHtml, { waitUntil: 'load' });
-    signal?.throwIfAborted();
+    await writePage(page, renderHtml, signal);
     await page.waitForTimeout(500);
     signal?.throwIfAborted();
     try {
@@ -662,7 +734,7 @@ async function withRenderPage<T>(
           'Rebuild the CLI player bundle (npm run build:cli) so the render page can pin its viewport.',
       );
     }
-    return await fn({ page, renderAPI, renderPageHash });
+    return await fn({ page, renderAPI, renderPageHash, refusedHosts });
   } finally {
     signal?.removeEventListener('abort', handleAbort);
     await renderAPI?.dispose().catch(() => undefined);
@@ -684,17 +756,31 @@ interface DocFrameVisit {
 
 interface DocFrameLoopOptions {
   fps: number;
-  coverPreRoll: number;
   captureFormat: CaptureFormat;
   signal?: AbortSignal;
   onProgress?: (phase: string, percent: number) => void;
 }
 
-interface DocFrameLoopResult {
+interface DocFramePlan extends CoverFramePlan {
+  /** Seconds of video, the cover's own time included. */
   totalDuration: number;
-  appliedCoverPreRoll: number;
-  totalFrames: number;
-  preRollFrameCount: number;
+}
+
+/** Ask the mounted player how long the story is and whether it has a cover, and plan the frames. */
+async function planDocFrames(
+  { renderAPI }: RenderPageSession,
+  options: { fps: number; coverPreRoll: number; coverPlayback?: CoverSlidePlayback },
+  signal?: AbortSignal,
+): Promise<DocFramePlan> {
+  const { fps, coverPreRoll, coverPlayback = 'preroll' } = options;
+  const docDuration = await renderAPI.evaluate((api) => api.getDuration());
+  signal?.throwIfAborted();
+  if (docDuration <= 0) throw new Error('Document has zero duration — nothing to render');
+  const hasCover =
+    coverPreRoll > 0 ? await renderAPI.evaluate((api) => api.hasCoverBlock()) : false;
+  const coverSeconds = resolveAppliedCoverPreRoll(coverPreRoll, hasCover);
+  const plan = planCoverFrames(docDuration, fps, coverSeconds, coverPlayback);
+  return { ...plan, totalDuration: docDuration + plan.storyOffset };
 }
 
 /** Locate ffmpeg or explain how to install it. Runs before any browser work. */
@@ -723,32 +809,24 @@ async function requireFfmpeg(signal?: AbortSignal): Promise<string> {
  */
 async function iterateDocFrames(
   session: RenderPageSession,
+  plan: DocFramePlan,
   options: DocFrameLoopOptions,
   visit: (frame: DocFrameVisit, capture: () => Promise<Uint8Array>) => Promise<void>,
-): Promise<DocFrameLoopResult> {
+): Promise<void> {
   const { page, renderAPI } = session;
-  const { fps, coverPreRoll, captureFormat, signal, onProgress } = options;
+  const { fps, captureFormat, signal, onProgress } = options;
+  const { coverFrames, firstStoryFrame, storyFrames, totalFrames } = plan;
   const screenshot = (): Promise<Uint8Array> =>
     captureFormat === 'jpeg'
       ? page.screenshot({ type: 'jpeg', quality: JPEG_CAPTURE_QUALITY })
       : page.screenshot({ type: 'png' });
 
-  const docDuration = await renderAPI.evaluate((api) => api.getDuration());
-  signal?.throwIfAborted();
-  if (docDuration <= 0) throw new Error('Document has zero duration — nothing to render');
-
-  const hasCover =
-    coverPreRoll > 0 ? await renderAPI.evaluate((api) => api.hasCoverBlock()) : false;
-  const appliedCoverPreRoll = resolveAppliedCoverPreRoll(coverPreRoll, hasCover);
-  const storyFrameCount = Math.ceil(docDuration * fps);
-  const preRollFrameCount = Math.ceil(appliedCoverPreRoll * fps);
-  const totalFrames = preRollFrameCount + storyFrameCount;
   onProgress?.('capturing frames', 20);
 
-  if (preRollFrameCount > 0) {
+  if (coverFrames > 0) {
     signal?.throwIfAborted();
     await visit(
-      { index: 0, time: 0, isCover: true, repeat: preRollFrameCount, totalFrames },
+      { index: 0, time: 0, isCover: true, repeat: coverFrames, totalFrames },
       async () => {
         await renderAPI.evaluate((api) => api.showCover());
         await page.waitForTimeout(100);
@@ -761,31 +839,19 @@ async function iterateDocFrames(
   }
 
   const progressEvery = Math.max(1, Math.floor(fps / 2));
-  for (let i = 0; i < storyFrameCount; i++) {
+  for (let i = firstStoryFrame; i < storyFrames; i++) {
     signal?.throwIfAborted();
     const time = frameTimeSeconds(i, fps);
-    await visit(
-      { index: preRollFrameCount + i, time, isCover: false, repeat: 1, totalFrames },
-      async () => {
-        await renderAPI.evaluate((api, t: number) => api.seekTo(t), time);
-        signal?.throwIfAborted();
-        return screenshot();
-      },
-    );
-    if (i % progressEvery === 0 || i === storyFrameCount - 1) {
-      onProgress?.(
-        'capturing frames',
-        20 + Math.round(((preRollFrameCount + i + 1) / totalFrames) * 60),
-      );
+    const index = coverFrames + i - firstStoryFrame;
+    await visit({ index, time, isCover: false, repeat: 1, totalFrames }, async () => {
+      await renderAPI.evaluate((api, t: number) => api.seekTo(t), time);
+      signal?.throwIfAborted();
+      return screenshot();
+    });
+    if (i % progressEvery === 0 || i === storyFrames - 1) {
+      onProgress?.('capturing frames', 20 + Math.round(((index + 1) / totalFrames) * 60));
     }
   }
-
-  return {
-    totalDuration: docDuration + appliedCoverPreRoll,
-    appliedCoverPreRoll,
-    totalFrames,
-    preRollFrameCount,
-  };
 }
 
 /**
@@ -797,21 +863,11 @@ async function captureDocFrames(
   container: ContentContainer,
   options: CaptureDocFramesOptions,
 ): Promise<CapturedDocFrames> {
-  const {
-    fps,
-    width,
-    height,
-    captionStyle,
-    motion,
-    coverPreRoll,
-    animationsEnabled,
-    fonts,
-    onProgress,
-    signal,
-  } = options;
+  const { fps, width, height, captionStyle, motion, animationsEnabled, fonts, onProgress, signal } =
+    options;
 
   signal?.throwIfAborted();
-  resolveAppliedCoverPreRoll(coverPreRoll, true);
+  resolveAppliedCoverPreRoll(options.coverPreRoll, true);
   // The ffmpeg gate stays ahead of any browser work for the video/GIF paths.
   // The dashboard PNG path never enters this function, so it needs Chromium
   // only — do not move this check into `withRenderPage`.
@@ -834,9 +890,11 @@ async function captureDocFrames(
         onProgress,
       },
       async (session) => {
-        const loop = await iterateDocFrames(
+        const plan = await planDocFrames(session, options, signal);
+        await iterateDocFrames(
           session,
-          { fps, coverPreRoll, captureFormat: 'png', signal, onProgress },
+          plan,
+          { fps, captureFormat: 'png', signal, onProgress },
           async (frame, capture) => {
             capturedFrames.throwIfAborted(signal);
             const bytes = await capture();
@@ -846,14 +904,13 @@ async function captureDocFrames(
         );
         return {
           frames: capturedFrames.release(),
-          totalDuration: loop.totalDuration,
-          appliedCoverPreRoll: loop.appliedCoverPreRoll,
+          warnings: refusedRequestWarnings(session),
+          plan,
           ffmpegPath,
         };
       },
     );
   } catch (err: unknown) {
-    capturedFrames.clear();
     signal?.throwIfAborted();
     throw err;
   }
@@ -880,7 +937,7 @@ async function renderDocToMp4Piped(
 ): Promise<RenderDocToMp4Result> {
   const { signal, onProgress } = options;
   const { fps, quality, width, height, captureFormat } = render;
-  const coverPreRoll = options.coverPreRoll ?? 0;
+  const { coverPreRoll = 0, coverPlayback } = options;
   resolveAppliedCoverPreRoll(coverPreRoll, true);
   if (options.resume && !options.framesDir) {
     throw new Error('resume requires framesDir so there is a spool to resume from');
@@ -898,8 +955,9 @@ async function renderDocToMp4Piped(
   let audioWritten = false;
   let sink: FrameSink | null = null;
   let reusedFrameCount = 0;
+  let warnings: string[] = [];
   try {
-    const { loop, activeSink, frameFilesDir } = await withRenderPage(
+    const { plan, activeSink, frameFilesDir } = await withRenderPage(
       doc,
       container,
       {
@@ -929,26 +987,26 @@ async function renderDocToMp4Piped(
                 motion: motion === null ? null : JSON.stringify(motion),
                 animationsEnabled,
                 coverPreRoll,
+                ...(coverPlayback === 'overlay' ? { coverPlayback } : {}),
                 captureFormat,
                 ...(options.fonts?.length ? { fontsHash: fontsRenderHash(options.fonts) } : {}),
               },
               options.resume === true,
             )
           : null;
-        const hasCover =
-          coverPreRoll > 0 ? await session.renderAPI.evaluate((api) => api.hasCoverBlock()) : false;
-        const appliedCoverPreRoll = resolveAppliedCoverPreRoll(coverPreRoll, hasCover);
+        const plan = await planDocFrames(session, { fps, coverPreRoll, coverPlayback }, signal);
         onProgress?.('mixing audio', 18);
-        const encodingAudio = await buildMixedAudioTrack(
+        const mixed = await buildMixedAudioTrack(
           doc,
           container,
           ffmpegPath,
-          appliedCoverPreRoll,
+          plan.storyOffset,
           signal,
         );
+        warnings = mixed.warnings;
         signal?.throwIfAborted();
-        if (encodingAudio) {
-          await writeFile(audioPath, encodingAudio);
+        if (mixed.bytes) {
+          await writeFile(audioPath, mixed.bytes);
           audioWritten = true;
         }
         const pipe = createFfmpegPipeSink({
@@ -963,9 +1021,10 @@ async function renderDocToMp4Piped(
           signal,
         });
         sink = pipe;
-        const result = await iterateDocFrames(
+        await iterateDocFrames(
           session,
-          { fps, coverPreRoll, captureFormat, signal, onProgress },
+          plan,
+          { fps, captureFormat, signal, onProgress },
           async (frame, capture) => {
             const started = Date.now();
             let bytes: Uint8Array;
@@ -989,7 +1048,8 @@ async function renderDocToMp4Piped(
             });
           },
         );
-        return { loop: result, activeSink: pipe, frameFilesDir: store?.dir };
+        warnings = [...warnings, ...refusedRequestWarnings(session)];
+        return { plan, activeSink: pipe, frameFilesDir: store?.dir };
       },
     );
     onProgress?.('encoding video', 85);
@@ -997,9 +1057,11 @@ async function renderDocToMp4Piped(
     signal?.throwIfAborted();
     onProgress?.('done', 100);
     return {
-      duration: loop.totalDuration,
+      duration: plan.totalDuration,
+      coverPreRoll: plan.storyOffset,
       frameCount: activeSink.frameCount,
       outputPath,
+      warnings,
       reusedFrameCount,
       ...(framesDir ? { framesDir, frameFilesDir } : {}),
     };
@@ -1049,6 +1111,8 @@ export interface RenderDashboardPngResult {
   height: number;
   /** Absolute path written, when `outputPath` was requested. */
   outputPath?: string;
+  /** Hosts of outside files (map tiles, linked pictures) that a render does not fetch. */
+  warnings: string[];
 }
 
 /** Options for rendering the managed cover as a standalone PNG. */
@@ -1069,6 +1133,8 @@ export interface RenderCoverPngResult {
   width: number;
   height: number;
   outputPath?: string;
+  /** Hosts of outside files (linked pictures) that a render does not fetch. */
+  warnings: string[];
 }
 
 /** Render a Doc's managed cover to a PNG with the canonical headless renderer. */
@@ -1084,7 +1150,7 @@ export async function renderDocCoverToPng(
     throw new Error('Cover PNG dimensions must be integers of at least 64 pixels');
   }
   options.signal?.throwIfAborted();
-  const bytes = await withRenderPage(
+  const { bytes, warnings } = await withRenderPage(
     doc,
     container,
     {
@@ -1097,13 +1163,15 @@ export async function renderDocCoverToPng(
       fonts: options.fonts,
       onProgress: options.onProgress,
     },
-    async ({ page, renderAPI }) => {
+    async (session) => {
+      const { page, renderAPI } = session;
       options.onProgress?.('rendering cover', 50);
       await renderAPI.evaluate((api) => api.showCover());
       await page.waitForTimeout(100);
       options.signal?.throwIfAborted();
       options.onProgress?.('capturing image', 85);
-      return page.screenshot({ type: 'png' });
+      const bytes = await page.screenshot({ type: 'png' });
+      return { bytes, warnings: refusedRequestWarnings(session) };
     },
   );
   let writtenPath: string | undefined;
@@ -1114,7 +1182,7 @@ export async function renderDocCoverToPng(
     writtenPath = absolute;
   }
   options.onProgress?.('done', 100);
-  return { bytes, width, height, ...(writtenPath ? { outputPath: writtenPath } : {}) };
+  return { bytes, width, height, warnings, ...(writtenPath ? { outputPath: writtenPath } : {}) };
 }
 
 /**
@@ -1146,7 +1214,7 @@ export async function renderDocToDashboardPng(
   // Dimension conflicts and bounds fail here, before any browser work.
   const dimensions = resolveDashboardDimensions({ resolution, width, height });
 
-  const bytes = await withRenderPage(
+  const { bytes, warnings } = await withRenderPage(
     doc,
     container,
     {
@@ -1160,7 +1228,8 @@ export async function renderDocToDashboardPng(
       fonts,
       onProgress,
     },
-    async ({ page, renderAPI }) => {
+    async (session) => {
+      const { page, renderAPI } = session;
       onProgress?.('rendering dashboard', 50);
       signal?.throwIfAborted();
       // The dashboard render API's seekTo resolves once fonts and images
@@ -1170,7 +1239,8 @@ export async function renderDocToDashboardPng(
       await page.waitForTimeout(100);
       signal?.throwIfAborted();
       onProgress?.('capturing image', 85);
-      return await page.screenshot({ type: 'png' });
+      const bytes = await page.screenshot({ type: 'png' });
+      return { bytes, warnings: refusedRequestWarnings(session) };
     },
   );
 
@@ -1186,6 +1256,7 @@ export async function renderDocToDashboardPng(
     bytes,
     width: dimensions.width,
     height: dimensions.height,
+    warnings,
     ...(writtenPath ? { outputPath: writtenPath } : {}),
   };
 }
@@ -1197,16 +1268,7 @@ export async function renderDocToMp4(
   options: RenderDocToMp4Options,
 ): Promise<RenderDocToMp4Result> {
   options.signal?.throwIfAborted();
-  if (
-    (Object.prototype.hasOwnProperty.call(doc.frontmatter ?? {}, 'squisq-presentation') ||
-      usesDynamicPresentation(doc)) &&
-    !doc.presentationApplied
-  ) {
-    const { resolveAudioMapping, buildPreviewDoc } = await import('@bendyline/squisq/doc');
-    doc = buildPreviewDoc(await resolveAudioMapping(doc, container));
-  }
-  const presentationError = doc.diagnostics?.find((item) => item.code === 'presentation-invalid');
-  if (presentationError) throw new Error(presentationError.message);
+  doc = await toSlideshowDoc(doc, container);
   const fps = options.fps ?? 30;
   const quality = options.quality ?? 'normal';
   const orientation = options.orientation ?? 'landscape';
@@ -1231,6 +1293,7 @@ export async function renderDocToMp4(
   if (options.framesDir || options.resume || options.onFrame) {
     throw new Error('framesDir, resume, and onFrame require the pipe frame transport');
   }
+  await mkdir(dirname(resolvePath(options.outputPath)), { recursive: true });
   const capture = await captureDocFrames(doc, container, {
     fps,
     width: dimensions.width,
@@ -1238,45 +1301,42 @@ export async function renderDocToMp4(
     captionStyle: options.captionStyle === 'off' ? undefined : options.captionStyle,
     motion: options.motion ?? null,
     coverPreRoll: options.coverPreRoll ?? 0,
+    coverPlayback: options.coverPlayback,
     animationsEnabled: options.animationsEnabled ?? true,
     fonts: options.fonts,
     onProgress: options.onProgress,
     signal: options.signal,
   });
-  const frameCount = capture.frames.length;
-  try {
-    options.onProgress?.('encoding video', 80);
-    options.signal?.throwIfAborted();
-    const encodingAudio = await buildMixedAudioTrack(
-      doc,
-      container,
-      capture.ffmpegPath,
-      capture.appliedCoverPreRoll,
-      options.signal,
-    );
-    options.signal?.throwIfAborted();
-    const { framesToMp4Native } = await import('./util/nativeEncoder.js');
-    await framesToMp4Native(capture.ffmpegPath, capture.frames, encodingAudio, options.outputPath, {
-      fps,
-      quality,
-      orientation,
-      width: dimensions.width,
-      height: dimensions.height,
-      signal: options.signal,
-      onProgress: (percent, phase) =>
-        options.onProgress?.(`encoding: ${phase}`, 80 + Math.round(percent * 0.2)),
-    });
-    options.signal?.throwIfAborted();
-    options.onProgress?.('done', 100);
-    options.signal?.throwIfAborted();
-    return {
-      duration: capture.totalDuration,
-      frameCount,
-      outputPath: options.outputPath,
-    };
-  } finally {
-    capture.frames.length = 0;
-  }
+  options.onProgress?.('encoding video', 80);
+  options.signal?.throwIfAborted();
+  const mixed = await buildMixedAudioTrack(
+    doc,
+    container,
+    capture.ffmpegPath,
+    capture.plan.storyOffset,
+    options.signal,
+  );
+  options.signal?.throwIfAborted();
+  await framesToMp4Native(capture.ffmpegPath, capture.frames, mixed.bytes, options.outputPath, {
+    fps,
+    quality,
+    orientation,
+    width: dimensions.width,
+    height: dimensions.height,
+    signal: options.signal,
+    onProgress: (percent, phase) =>
+      options.onProgress?.(`encoding: ${phase}`, 80 + Math.round(percent * 0.2)),
+  });
+  options.signal?.throwIfAborted();
+  options.onProgress?.('done', 100);
+  options.signal?.throwIfAborted();
+  return {
+    duration: capture.plan.totalDuration,
+    coverPreRoll: capture.plan.storyOffset,
+    frameCount: capture.frames.length,
+    outputPath: options.outputPath,
+    warnings: [...mixed.warnings, ...capture.warnings],
+  };
 }
 
 /** Render a Doc + media container to a silent animated GIF. */
@@ -1288,7 +1348,7 @@ export async function renderDocToGif(
   options.signal?.throwIfAborted();
   const fps = options.fps ?? GIF_EXPORT_DEFAULTS.fps;
   if (!Number.isFinite(fps) || fps <= 0 || fps > 100) {
-    throw new RangeError('GIF FPS must be a finite number between 1 and 100.');
+    throw new RangeError('GIF FPS must be a finite number above 0 and at most 100.');
   }
   const orientation = options.orientation ?? 'landscape';
   const portrait = orientation === 'portrait';
@@ -1308,6 +1368,8 @@ export async function renderDocToGif(
     bayerScale: options.bayerScale,
   });
 
+  doc = await toSlideshowDoc(doc, container);
+  await mkdir(dirname(resolvePath(options.outputPath)), { recursive: true });
   const capture = await captureDocFrames(doc, container, {
     fps,
     width,
@@ -1315,52 +1377,51 @@ export async function renderDocToGif(
     captionStyle: options.captionStyle === 'off' ? undefined : (options.captionStyle ?? 'standard'),
     motion: options.motion ?? null,
     coverPreRoll: options.coverPreRoll ?? 0,
+    coverPlayback: options.coverPlayback,
     animationsEnabled: options.animationsEnabled ?? false,
     fonts: options.fonts,
     onProgress: options.onProgress,
     signal: options.signal,
   });
-  const frameCount = capture.frames.length;
-  try {
-    options.onProgress?.('encoding GIF', 80);
-    options.signal?.throwIfAborted();
-    const { framesToGifNative } = await import('./util/nativeEncoder.js');
-    await framesToGifNative(capture.ffmpegPath, capture.frames, options.outputPath, {
-      fps,
-      orientation,
-      width,
-      height,
-      loop: options.loop,
-      maxColors: options.maxColors,
-      dither: options.dither,
-      bayerScale: options.bayerScale,
-      signal: options.signal,
-      onProgress: (percent, phase) =>
-        options.onProgress?.(`encoding: ${phase}`, 80 + Math.round(percent * 0.2)),
-    });
-    options.signal?.throwIfAborted();
-    options.onProgress?.('done', 100);
-    options.signal?.throwIfAborted();
+  options.onProgress?.('encoding GIF', 80);
+  options.signal?.throwIfAborted();
+  await framesToGifNative(capture.ffmpegPath, capture.frames, options.outputPath, {
+    fps,
+    orientation,
+    width,
+    height,
+    loop: options.loop,
+    maxColors: options.maxColors,
+    dither: options.dither,
+    bayerScale: options.bayerScale,
+    signal: options.signal,
+    onProgress: (percent, phase) =>
+      options.onProgress?.(`encoding: ${phase}`, 80 + Math.round(percent * 0.2)),
+  });
+  options.signal?.throwIfAborted();
+  options.onProgress?.('done', 100);
+  options.signal?.throwIfAborted();
 
-    const hasAudio =
-      (doc.audio?.segments?.length ?? 0) > 0 ||
-      resolveMediaSchedule(doc).some((clip) => clip.kind === 'audio');
-    return {
-      duration: capture.totalDuration,
-      frameCount,
-      outputPath: options.outputPath,
-      warnings: hasAudio ? ['Animated GIF does not support audio; audio tracks were omitted.'] : [],
-    };
-  } finally {
-    capture.frames.length = 0;
-  }
+  const hasAudio =
+    (doc.audio?.segments ?? []).some((segment) => !!segment.src) ||
+    resolveMediaSchedule(doc).some((clip) => clip.kind === 'audio');
+  return {
+    duration: capture.plan.totalDuration,
+    coverPreRoll: capture.plan.storyOffset,
+    frameCount: capture.frames.length,
+    outputPath: options.outputPath,
+    warnings: [
+      ...(hasAudio ? ['Animated GIF does not support audio; audio tracks were omitted.'] : []),
+      ...capture.warnings,
+    ],
+  };
 }
 
 // ── Thumbnail extraction ──────────────────────────────────────────
 
 /** A thumbnail size specification. */
 export interface ThumbnailSpec {
-  /** Label for the thumbnail (used in filename: `{slug}-{width}x{height}.jpg`). */
+  /** Label for the thumbnail, used in error messages only. */
   name: string;
   /** Output width in pixels. */
   width: number;
@@ -1392,9 +1453,6 @@ export interface ExtractThumbnailsOptions {
  */
 export async function extractThumbnails(options: ExtractThumbnailsOptions): Promise<void> {
   const { videoPath, outputDir, slug, sizes, force, signal } = options;
-  const { existsSync } = await import('node:fs');
-  const { rm } = await import('node:fs/promises');
-  const { isAbsolute, relative, resolve, sep } = await import('node:path');
 
   signal?.throwIfAborted();
   if (
@@ -1414,9 +1472,9 @@ export async function extractThumbnails(options: ExtractThumbnailsOptions): Prom
     }
   }
 
-  const resolvedOutputDir = resolve(outputDir);
+  const resolvedOutputDir = resolvePath(outputDir);
   const outputPaths = sizes.map((thumb) => {
-    const outputPath = resolve(resolvedOutputDir, `${slug}-${thumb.width}x${thumb.height}.jpg`);
+    const outputPath = resolvePath(resolvedOutputDir, `${slug}-${thumb.width}x${thumb.height}.jpg`);
     const rel = relative(resolvedOutputDir, outputPath);
     if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
       throw new TypeError('Thumbnail output path must remain inside outputDir.');

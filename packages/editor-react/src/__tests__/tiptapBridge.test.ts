@@ -8,14 +8,7 @@ import TableHeader from '@tiptap/extension-table-header';
 import TableRow from '@tiptap/extension-table-row';
 import { MarkdownEscape } from '../MarkdownEscape';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
-
-// ---------------------------------------------------------------------------
-// markdownToTiptap
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Inline code spans that cross a soft line break
-// ---------------------------------------------------------------------------
+import { throughEditor } from './testEditors';
 
 describe('markdownToTiptap — wrapped inline code spans', () => {
   it('stitches a code span that a hard wrap split across two lines', () => {
@@ -67,10 +60,7 @@ describe('markdownToTiptap — wrapped inline code spans', () => {
     const src =
       'an ECS `rigidbody` component (`{body: "dynamic"|\n' +
       '  "kinematicPosition", mass}`) is the source.';
-    const editor = new Editor({ extensions: [StarterKit, Link], content: markdownToTiptap(src) });
-    const out = tiptapToMarkdown(editor.getHTML());
-    editor.destroy();
-    expect(out.trim()).toBe(
+    expect(throughEditor(src, [StarterKit, Link]).trim()).toBe(
       'an ECS `rigidbody` component (`{body: "dynamic"| "kinematicPosition", mass}`) is the source.',
     );
   });
@@ -80,12 +70,6 @@ describe('markdownToTiptap', () => {
   it('returns empty paragraph for empty input', () => {
     expect(markdownToTiptap('')).toBe('<p></p>');
     expect(markdownToTiptap('   ')).toBe('<p></p>');
-  });
-
-  it('converts a plain paragraph', () => {
-    const html = markdownToTiptap('Hello world');
-    expect(html).toContain('<p>');
-    expect(html).toContain('Hello world');
   });
 
   it('preserves extra blank lines as empty paragraphs', () => {
@@ -108,16 +92,6 @@ describe('markdownToTiptap', () => {
     expect(markdownToTiptap('# Title')).toContain('<h1');
     expect(markdownToTiptap('## Subtitle')).toContain('<h2');
     expect(markdownToTiptap('### Section')).toContain('<h3');
-  });
-
-  it('converts bold text', () => {
-    const html = markdownToTiptap('This is **bold** text');
-    expect(html).toContain('<strong>bold</strong>');
-  });
-
-  it('converts italic text', () => {
-    const html = markdownToTiptap('This is *italic* text');
-    expect(html).toContain('<em>italic</em>');
   });
 
   it('recovers mark boundary whitespace emitted by older bridge versions', () => {
@@ -178,17 +152,6 @@ describe('markdownToTiptap', () => {
   it('converts strikethrough text', () => {
     const html = markdownToTiptap('This is ~~deleted~~ text');
     expect(html).toContain('<s>deleted</s>');
-  });
-
-  it('converts inline code', () => {
-    const html = markdownToTiptap('Use `console.log` here');
-    expect(html).toContain('<code>console.log</code>');
-  });
-
-  it('converts links', () => {
-    const html = markdownToTiptap('Visit [Example](https://example.com)');
-    expect(html).toContain('href="https://example.com"');
-    expect(html).toContain('Example');
   });
 
   it('preserves inline code in a link label', () => {
@@ -275,6 +238,23 @@ describe('markdownToTiptap', () => {
     expect(back.trim()).toBe(md);
   });
 
+  it.each(['list', 'timeline', 'tree', 'matrix'])('keeps the block tag {[%s]} as text', (name) => {
+    const md = `Put {[${name}]} on a heading`;
+    expect(markdownToTiptap(md)).not.toContain('data-icon=');
+    expect(tiptapToMarkdown(markdownToTiptap(md)).trim()).toBe(md);
+  });
+
+  it.each(['https://example.social/@ann', 'mailto:ann@example.com', 'tel:+15551234'])(
+    'reads a link to %s after an @ as a link',
+    (url) => {
+      const md = `By @[Ann](${url}).`;
+      const html = markdownToTiptap(md);
+      expect(html).toContain(`href="${url}"`);
+      expect(html).not.toContain('data-mention');
+      expect(tiptapToMarkdown(html).trim()).toBe(md);
+    },
+  );
+
   it('converts images', () => {
     const html = markdownToTiptap('![Logo](logo.png)');
     expect(html).toContain('alt="Logo"');
@@ -330,13 +310,6 @@ describe('markdownToTiptap', () => {
     expect(html).toContain('data-checked="true"');
   });
 
-  it('converts blockquotes', () => {
-    const md = '> This is a quote';
-    const html = markdownToTiptap(md);
-    expect(html).toContain('<blockquote>');
-    expect(html).toContain('This is a quote');
-  });
-
   it('groups consecutive quote lines into one visual blockquote', () => {
     const html = markdownToTiptap('> A wise quote\n> -- Ada');
     expect(html.match(/<blockquote>/g)).toHaveLength(1);
@@ -379,19 +352,10 @@ describe('markdownToTiptap', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// tiptapToMarkdown
-// ---------------------------------------------------------------------------
-
 describe('tiptapToMarkdown', () => {
   it('returns empty string for empty paragraph', () => {
     expect(tiptapToMarkdown('')).toBe('');
     expect(tiptapToMarkdown('<p></p>')).toBe('');
-  });
-
-  it('converts a paragraph to plain text', () => {
-    const md = tiptapToMarkdown('<p>Hello world</p>');
-    expect(md).toContain('Hello world');
   });
 
   it('preserves empty paragraphs as extra blank lines', () => {
@@ -416,16 +380,6 @@ describe('tiptapToMarkdown', () => {
     expect(tiptapToMarkdown('<h3>Section</h3>')).toContain('### Section');
   });
 
-  it('converts strong tags to bold markdown', () => {
-    const md = tiptapToMarkdown('<p>This is <strong>bold</strong> text</p>');
-    expect(md).toContain('**bold**');
-  });
-
-  it('converts em tags to italic markdown', () => {
-    const md = tiptapToMarkdown('<p>This is <em>italic</em> text</p>');
-    expect(md).toContain('*italic*');
-  });
-
   it('moves mark boundary whitespace outside markdown delimiters', () => {
     const md = tiptapToMarkdown(
       '<p><strong>Implication: </strong>A massive change and <em>an italic aside </em>follow.</p>',
@@ -447,11 +401,6 @@ describe('tiptapToMarkdown', () => {
     expect(md).toContain('~~deleted~~');
   });
 
-  it('converts code tags to inline code', () => {
-    const md = tiptapToMarkdown('<p>Use <code>foo</code> here</p>');
-    expect(md).toContain('`foo`');
-  });
-
   it('converts images regardless of attribute order', () => {
     // TipTap's default Image extension renders `src` before `alt`. The
     // tiptapToMarkdown parser previously required `alt` first and
@@ -464,11 +413,6 @@ describe('tiptapToMarkdown', () => {
     expect(srcFirst).toContain('![xyz](attachments/xyz.png)');
     const srcOnly = tiptapToMarkdown('<p><img src="attachments/nm.png"></p>');
     expect(srcOnly).toContain('![](attachments/nm.png)');
-  });
-
-  it('converts links', () => {
-    const md = tiptapToMarkdown('<p><a href="https://example.com">Example</a></p>');
-    expect(md).toContain('[Example](https://example.com)');
   });
 
   it('converts code blocks with language', () => {
@@ -507,12 +451,6 @@ describe('tiptapToMarkdown', () => {
     expect(md).toContain('x = 1');
   });
 
-  it('converts blockquotes', () => {
-    const md = tiptapToMarkdown('<blockquote><p>A wise quote</p></blockquote>');
-    expect(md).toContain('> ');
-    expect(md).toContain('A wise quote');
-  });
-
   it('keeps adjacent blockquote nodes on adjacent markdown lines', () => {
     const md = tiptapToMarkdown(
       '<blockquote><p>A wise quote</p></blockquote><blockquote><p>-- Ada</p></blockquote>',
@@ -523,18 +461,6 @@ describe('tiptapToMarkdown', () => {
   it('converts horizontal rules', () => {
     const md = tiptapToMarkdown('<p>Before</p><hr><p>After</p>');
     expect(md).toContain('---');
-  });
-
-  it('converts unordered lists', () => {
-    const md = tiptapToMarkdown('<ul><li><p>Alpha</p></li><li><p>Beta</p></li></ul>');
-    expect(md).toContain('- Alpha');
-    expect(md).toContain('- Beta');
-  });
-
-  it('converts ordered lists', () => {
-    const md = tiptapToMarkdown('<ol><li><p>First</p></li><li><p>Second</p></li></ol>');
-    expect(md).toContain('1. First');
-    expect(md).toContain('2. Second');
   });
 
   it('converts task lists, preserving checked state and text', () => {
@@ -721,49 +647,8 @@ describe('tiptapToMarkdown', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Round-trip tests
-// ---------------------------------------------------------------------------
-
 describe('round-trip: markdownToTiptap → tiptapToMarkdown', () => {
   const roundTrip = (md: string) => tiptapToMarkdown(markdownToTiptap(md));
-
-  it('preserves plain text', () => {
-    expect(roundTrip('Hello world')).toContain('Hello world');
-  });
-
-  it('preserves headings', () => {
-    const result = roundTrip('## My Heading');
-    expect(result).toContain('## My Heading');
-  });
-
-  it('preserves bold text', () => {
-    expect(roundTrip('Some **bold** here')).toContain('**bold**');
-  });
-
-  it('preserves italic text', () => {
-    expect(roundTrip('Some *italic* here')).toContain('*italic*');
-  });
-
-  it('preserves inline code', () => {
-    expect(roundTrip('Use `code` here')).toContain('`code`');
-  });
-
-  it('preserves code blocks', () => {
-    const md = '```js\nconst x = 1;\n```';
-    const result = roundTrip(md);
-    expect(result).toContain('```js');
-    expect(result).toContain('const x = 1;');
-  });
-
-  it('preserves links', () => {
-    const result = roundTrip('Click [here](https://example.com)');
-    expect(result).toContain('[here](https://example.com)');
-  });
-
-  it('preserves blockquotes', () => {
-    expect(roundTrip('> Important note')).toContain('> Important note');
-  });
 
   it('does not add a blank line before a quote attribution', () => {
     const md = [
@@ -793,15 +678,7 @@ describe('round-trip: markdownToTiptap → tiptapToMarkdown', () => {
 
   // Tiptap's own normalization is part of the round trip the Write view
   // performs on open, so these go through a real editor.
-  const throughEditor = (md: string): string => {
-    const editor = new Editor({
-      extensions: [StarterKit, MarkdownEscape],
-      content: markdownToTiptap(md),
-    });
-    const out = tiptapToMarkdown(editor.getHTML());
-    editor.destroy();
-    return out;
-  };
+  const throughWrite = (md: string) => throughEditor(md, [StarterKit, MarkdownEscape]);
 
   it('keeps a multi-paragraph quote as one quote', () => {
     const md = [
@@ -814,18 +691,18 @@ describe('round-trip: markdownToTiptap → tiptapToMarkdown', () => {
     const html = markdownToTiptap(md);
     expect(html.match(/<blockquote>/g)).toHaveLength(1);
     expect(html).not.toContain('<p>&gt;</p>');
-    expect(throughEditor(md)).toBe(md + '\n');
+    expect(throughWrite(md)).toBe(md + '\n');
   });
 
   it('keeps a two-space hard break inside its paragraph', () => {
     const md = '**Date:** May 20, 2026  \n**Event Date:** Friday, October 10';
     expect(markdownToTiptap(md).match(/<p>/g)).toHaveLength(1);
     expect(markdownToTiptap(md)).toContain('<br>');
-    expect(throughEditor(md)).toBe(md + '\n');
+    expect(throughWrite(md)).toBe(md + '\n');
   });
 
   it('reads a backslash hard break, but not an escaped backslash', () => {
-    expect(throughEditor('line one\\\nline two')).toBe('line one  \nline two\n');
+    expect(throughWrite('line one\\\nline two')).toBe('line one  \nline two\n');
     expect(markdownToTiptap('ends in a backslash \\\\\nnext').match(/<p>/g)).toHaveLength(2);
   });
 
@@ -852,18 +729,18 @@ describe('round-trip: markdownToTiptap → tiptapToMarkdown', () => {
       const md = 'Croissants are \\$3.50 and muffins \\$4.00.';
       expect(markdownToTiptap(md)).toContain('<span data-md-escape="">$</span>3.50');
       expect(visibleText(md)).toBe('Croissants are $3.50 and muffins $4.00.');
-      expect(throughEditor(md)).toBe(`${md}\n`);
+      expect(throughWrite(md)).toBe(`${md}\n`);
     });
 
     it('leaves an unescaped dollar exactly as written', () => {
-      expect(throughEditor('Total: $175.00')).toBe('Total: $175.00\n');
+      expect(throughWrite('Total: $175.00')).toBe('Total: $175.00\n');
     });
 
     it('keeps a hashtag line and a heading marker literal', () => {
       expect(visibleText('\\#RiseAndCrumb #BakeryLife')).toBe('#RiseAndCrumb #BakeryLife');
-      expect(throughEditor('\\#RiseAndCrumb #BakeryLife')).toBe('\\#RiseAndCrumb #BakeryLife\n');
+      expect(throughWrite('\\#RiseAndCrumb #BakeryLife')).toBe('\\#RiseAndCrumb #BakeryLife\n');
       expect(markdownToTiptap('\\# Not a heading')).not.toContain('<h1');
-      expect(throughEditor('\\# Not a heading')).toBe('\\# Not a heading\n');
+      expect(throughWrite('\\# Not a heading')).toBe('\\# Not a heading\n');
     });
 
     it('keeps escaped brackets from becoming a link', () => {
@@ -873,7 +750,7 @@ describe('round-trip: markdownToTiptap → tiptapToMarkdown', () => {
       expect(html).not.toContain('>not a link</a>');
       expect(html.match(/<a /g)).toHaveLength(1);
       expect(html).toContain('data-autolink="bare">https://example.com</a>)');
-      expect(throughEditor(md)).toBe(`${md}\n`);
+      expect(throughWrite(md)).toBe(`${md}\n`);
     });
 
     it('round-trips escapes in table cells, headings, list items and link labels', () => {
@@ -900,34 +777,22 @@ describe('round-trip: markdownToTiptap → tiptapToMarkdown', () => {
       expect(out).toContain('[\\$5 deal](https://example.com/deal)');
     });
 
-    it('leaves escapes inside code spans and link destinations alone', () => {
-      expect(throughEditor('Run `echo \\$HOME` now.')).toBe('Run `echo \\$HOME` now.\n');
+    it('leaves escapes inside code spans alone and decodes them in link destinations', () => {
+      expect(throughWrite('Run `echo \\$HOME` now.')).toBe('Run `echo \\$HOME` now.\n');
       const linked = 'A [deal](https://example.com/a\\$b) today.';
-      expect(markdownToTiptap(linked)).toContain('href="https://example.com/a\\$b"');
+      expect(markdownToTiptap(linked)).toContain('href="https://example.com/a$b"');
     });
 
     it('keeps a literal backslash in front of punctuation', () => {
       // `\\$5`: an escaped backslash, then a bare dollar.
       expect(visibleText('A path \\\\$5')).toBe('A path \\$5');
-      expect(throughEditor('A path \\\\$5')).toBe('A path \\\\$5\n');
-      expect(throughEditor('Saved in C:\\temp now')).toBe('Saved in C:\\temp now\n');
+      expect(throughWrite('A path \\\\$5')).toBe('A path \\\\$5\n');
+      expect(throughWrite('Saved in C:\\temp now')).toBe('Saved in C:\\temp now\n');
     });
 
     it('re-escapes only punctuation typed inside the mark', () => {
       expect(tiptapToMarkdown('<p><span data-md-escape="">$5</span></p>')).toBe('\\$5\n');
     });
-  });
-
-  it('preserves unordered lists', () => {
-    const result = roundTrip('- Alpha\n- Beta');
-    expect(result).toContain('- Alpha');
-    expect(result).toContain('- Beta');
-  });
-
-  it('preserves ordered lists', () => {
-    const result = roundTrip('1. First\n2. Second');
-    expect(result).toContain('1. First');
-    expect(result).toContain('2. Second');
   });
 
   it('keeps a quiz card’s question, ticked choice and explanation as written', () => {
@@ -948,13 +813,6 @@ describe('round-trip: markdownToTiptap → tiptapToMarkdown', () => {
       'Sugar.',
     ].join('\n');
     expect(roundTrip(quiz).trim()).toBe(quiz);
-  });
-
-  it('preserves task lists with mixed checked state', () => {
-    const result = roundTrip('- [ ] buy milk\n- [x] walk dog');
-    expect(result).toContain('- [ ] buy milk');
-    expect(result).toContain('- [x] walk dog');
-    expect(result).not.toContain('- [x] buy milk');
   });
 
   it('preserves extra blank lines between paragraphs exactly', () => {

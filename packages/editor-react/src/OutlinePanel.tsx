@@ -17,13 +17,19 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { Block, Doc } from '@bendyline/squisq/schemas';
+import type { Block, CustomTemplateDefinition, Doc } from '@bendyline/squisq/schemas';
 import { flattenBlocks, hasTemplate, pruneAccessoryBlocks } from '@bendyline/squisq/doc';
 import { extractPlainText } from '@bendyline/squisq/markdown';
+import { useDocCustomTemplates } from './customTemplates/useDocCustomTemplates';
 import { useEditorContext } from './EditorContext';
 import { templateLabel } from './TemplatePicker';
 import { usePreviewSettingsOptional } from './PreviewControls';
-import { moveHeadingSectionInSource, type OutlineDropPlacement } from './outlineSource';
+import {
+  bumpHeadingLevelsInSource,
+  moveHeadingSectionInSource,
+  type OutlineDropPlacement,
+} from './outlineSource';
+import { blockAnchors, blockStartLine } from './useHeadingLayout';
 
 /**
  * Responsive default width for the outline pane, used when no fixed `width`
@@ -96,6 +102,8 @@ export function OutlinePanel({
     monacoEditor,
     tiptapEditor,
   } = useEditorContext();
+  // Keeps its identity until the frontmatter changes, unlike `doc`'s own list.
+  const { docTemplates } = useDocCustomTemplates();
   // The card follows the outline only while Write shows one block at a time;
   // Source shows the whole file in every layout, as Document layout does.
   const cardLayout = layoutMode === 'block' && blockScoped;
@@ -169,7 +177,7 @@ export function OutlinePanel({
     const focusEditor = current.presentation !== 'sheet';
 
     if (current.cardLayout) {
-      const line = block.sourceHeading?.position?.start.line;
+      const line = blockStartLine(block);
       if (typeof line === 'number') {
         current.goToBlockByLine(line);
         current.onNavigate?.();
@@ -181,11 +189,11 @@ export function OutlinePanel({
       const wrapper = paneRef.current ? findEditorWrapper(paneRef.current) : null;
       const wysiwygContainer = wrapper?.querySelector<HTMLElement>('.squisq-wysiwyg-container');
       if (!wysiwygContainer) return;
-      const headings = wysiwygContainer.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6');
       const blocks = current.doc ? flattenBlocks(current.doc.blocks) : [];
       const index = blocks.findIndex((candidate) => candidate.id === block.id);
-      if (index < 0 || index >= headings.length) return;
-      headings[index].scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const anchor = blockAnchors(blocks, wysiwygContainer)[index];
+      if (!anchor) return;
+      anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
       if (focusEditor && current.tiptapEditor) {
         try {
           current.tiptapEditor.chain().focus().run();
@@ -198,7 +206,7 @@ export function OutlinePanel({
     }
 
     if (current.activeView === 'raw' && current.monacoEditor) {
-      const line = block.sourceHeading?.position?.start.line;
+      const line = blockStartLine(block);
       if (typeof line === 'number') {
         current.monacoEditor.revealLineInCenter(line);
         current.monacoEditor.setPosition({ lineNumber: line, column: 1 });
@@ -208,9 +216,9 @@ export function OutlinePanel({
     }
   }, []);
 
-  // Promote / demote the row's heading by rewriting just the `#` prefix
-  // on the heading line. Falls through when the new depth would leave the
-  // legal H1–H6 range, so the buttons disable themselves at the edges.
+  // Promote / demote the row's heading by rewriting just its marker. Falls
+  // through when the new depth would leave the legal H1–H6 range, so the
+  // buttons disable themselves at the edges.
   // Both editor surfaces resync from `markdownSource` automatically.
   const changeHeadingLevel = useCallback(
     (outlineBlock: Block, delta: number) => {
@@ -372,6 +380,7 @@ export function OutlinePanel({
       ) : (
         <OutlineTree
           blocks={outlineBlocks}
+          customTemplates={docTemplates}
           activeBlockId={activeBlockId}
           draggedBlockId={draggedBlockId}
           dropTarget={dropTarget}
@@ -392,6 +401,7 @@ export function OutlinePanel({
 
 interface OutlineTreeProps {
   blocks: Block[];
+  customTemplates: CustomTemplateDefinition[];
   activeBlockId: string | null;
   draggedBlockId: string | null;
   dropTarget: OutlineDropTarget | null;
@@ -422,6 +432,7 @@ const OutlineTree = memo(function OutlineTree({ blocks, ...nodeProps }: OutlineT
 function OutlineNode({
   block,
   parentId,
+  customTemplates,
   activeBlockId,
   draggedBlockId,
   dropTarget,
@@ -435,6 +446,7 @@ function OutlineNode({
 }: {
   block: Block;
   parentId: string | null;
+  customTemplates: CustomTemplateDefinition[];
   activeBlockId: string | null;
   draggedBlockId: string | null;
   dropTarget: OutlineDropTarget | null;
@@ -452,7 +464,8 @@ function OutlineNode({
   const text = heading ? extractPlainText(heading).trim() : '';
   const annotation = heading?.templateAnnotation;
   const tplName = annotation?.template;
-  const showChip = tplName && hasTemplate(tplName);
+  const showChip =
+    tplName && (hasTemplate(tplName) || customTemplates.some((t) => t.name === tplName));
   const isActive = block.id === activeBlockId;
   const canPromote = !!heading && depth > 1;
   const canDemote = !!heading && depth < 6;
@@ -504,7 +517,9 @@ function OutlineNode({
           )}
           <span className="squisq-outline-row-text">{text || '(untitled)'}</span>
           {showChip && (
-            <span className="squisq-outline-template-chip">{templateLabel(tplName!)}</span>
+            <span className="squisq-outline-template-chip">
+              {templateLabel(tplName!, customTemplates)}
+            </span>
           )}
         </button>
         {heading && (
@@ -557,6 +572,7 @@ function OutlineNode({
               key={child.id}
               block={child}
               parentId={block.id}
+              customTemplates={customTemplates}
               activeBlockId={activeBlockId}
               draggedBlockId={draggedBlockId}
               dropTarget={dropTarget}
@@ -583,8 +599,8 @@ function OutlineNode({
  * in Raw mode it watches Monaco's cursor line. The Preview surface has
  * no cursor concept and reports `null`.
  *
- * The lookup mirrors the heading-pairing logic in `useHeadingLayout`:
- * the Nth heading in document order maps to `flattenBlocks(doc.blocks)[N]`.
+ * The Nth top-level heading in the Write view is the Nth block with a
+ * heading; text before the first heading is a block without one.
  */
 function useActiveOutlineBlockId(): string | null {
   const { doc, activeView, tiptapEditor, monacoEditor } = useEditorContext();
@@ -619,8 +635,8 @@ function useActiveOutlineBlockId(): string | null {
         seen += 1;
         if (offset <= from) lastIndex = seen;
       });
-      const block = lastIndex >= 0 ? flatBlocksRef.current[lastIndex] : null;
-      setActiveId(outlineIdOf(block));
+      const headed = flatBlocksRef.current.filter((block) => block.sourceHeading);
+      setActiveId(outlineIdOf(headed[lastIndex]));
     };
 
     update();
@@ -730,47 +746,10 @@ function outlineIdOf(block: Block | null | undefined): string | null {
   return block.accessoryBlock ? (block.accessoryBlock.of ?? null) : block.id;
 }
 
-/**
- * {@link bumpHeadingLevelInSource} for several lines at once — all or none:
- * null when any would leave H1–H6.
- */
-function bumpHeadingLevelsInSource(
-  source: string,
-  lines: readonly number[],
-  delta: number,
-): string | null {
-  let next: string | null = source;
-  for (const line of lines) {
-    next = bumpHeadingLevelInSource(next, line, delta);
-    if (next == null) return null;
-  }
-  return next;
-}
-
 function hasAnyHeading(blocks: Block[]): boolean {
   for (const b of blocks) {
     if (b.sourceHeading) return true;
     if (b.children && hasAnyHeading(b.children)) return true;
   }
   return false;
-}
-
-/**
- * Rewrites just the leading `#` run on the given 1-based line, shifting
- * the heading depth by `delta`. Returns `null` when the line isn't an
- * ATX heading or the resulting depth would fall outside 1–6. Leaves the
- * rest of the line (including any `{[template]}` annotation) untouched.
- */
-function bumpHeadingLevelInSource(source: string, line: number, delta: number): string | null {
-  const lines = source.split('\n');
-  const idx = line - 1;
-  if (idx < 0 || idx >= lines.length) return null;
-  const original = lines[idx];
-  const match = original.match(/^(#{1,6})(\s|$)/);
-  if (!match) return null;
-  const currentDepth = match[1].length;
-  const newDepth = currentDepth + delta;
-  if (newDepth < 1 || newDepth > 6) return null;
-  lines[idx] = '#'.repeat(newDepth) + original.slice(currentDepth);
-  return lines.join('\n');
 }

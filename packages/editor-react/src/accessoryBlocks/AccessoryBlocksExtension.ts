@@ -57,7 +57,7 @@ export const ACCESSORY_HIDDEN_CLASS = 'squisq-accessory-block-node--hidden';
 const ROW_CLASS = 'squisq-accessory-row';
 const ROW_KEY_ATTRIBUTE = 'data-accessory-run';
 
-type AccessoryMeta = { toggle: number } | { expand: number } | { collapse: number };
+type AccessoryMeta = { toggle: number } | { expand: number };
 
 function isOpen(state: AccessoryBlocksState, run: AccessoryRun): boolean {
   return state.open.has(run.from);
@@ -93,19 +93,6 @@ export function toggleAccessoryRun(view: EditorView, key: string): void {
       .setMeta(ACCESSORY_BLOCKS_KEY, { toggle: run.from } satisfies AccessoryMeta)
       .setMeta('addToHistory', false),
   );
-}
-
-/** Open the run containing `pos`, if it is folded — for code that moves the caret there. */
-export function revealAccessoryBlockAt(view: EditorView, pos: number): boolean {
-  const state = ACCESSORY_BLOCKS_KEY.getState(view.state);
-  const run = state?.runs.find((item) => pos >= item.from && pos < item.to);
-  if (!state || !run || isOpen(state, run)) return false;
-  view.dispatch(
-    view.state.tr
-      .setMeta(ACCESSORY_BLOCKS_KEY, { expand: run.from } satisfies AccessoryMeta)
-      .setMeta('addToHistory', false),
-  );
-  return true;
 }
 
 /** "Slide summaries (3)": what a run holds, by the accessory registry. */
@@ -256,8 +243,7 @@ export const AccessoryBlocksExtension = Extension.create({
             const runs = tr.docChanged ? computeAccessoryRuns(tr.doc) : prev.runs;
             const open = openAfter(prev, tr, runs);
             if (meta) {
-              const at =
-                'toggle' in meta ? meta.toggle : 'expand' in meta ? meta.expand : meta.collapse;
+              const at = 'toggle' in meta ? meta.toggle : meta.expand;
               const run = runs.find((item) => item.from === at);
               const wanted = 'toggle' in meta ? !open.has(at) : 'expand' in meta;
               if (run && wanted) open.set(at, run.key);
@@ -311,12 +297,14 @@ export const AccessoryBlocksExtension = Extension.create({
             if (!selection.empty || !selection.$from.parent.isTextblock) return false;
             const { $from } = selection;
             const backward = event.key === 'Backspace';
-            if (
-              $from.depth !== 1 ||
-              $from.parentOffset !== (backward ? 0 : $from.parent.content.size)
-            )
-              return false;
-            const edge = backward ? $from.before() : $from.after();
+            // The very start or end of a top-level block, through any list items
+            // or quotes the line is in: Delete joins the next block into those too.
+            const nesting = $from.depth - 1;
+            const atEdge = backward
+              ? $from.pos === $from.start(1) + nesting
+              : $from.pos === $from.end(1) - nesting;
+            if (!atEdge) return false;
+            const edge = backward ? $from.before(1) : $from.after(1);
             const plugin = ACCESSORY_BLOCKS_KEY.getState(view.state);
             const run = plugin?.runs.find((item) =>
               backward ? item.to === edge : item.from === edge,
@@ -334,5 +322,3 @@ export const AccessoryBlocksExtension = Extension.create({
     ];
   },
 });
-
-export default AccessoryBlocksExtension;

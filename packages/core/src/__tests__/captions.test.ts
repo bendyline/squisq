@@ -128,6 +128,61 @@ describe('buildCaptionTrack', () => {
     expect(track.phrases[track.phrases.length - 1]?.endTime).toBe(19.95);
   });
 
+  it('keeps the words before a closing mark that has no text of its own', () => {
+    const words =
+      'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen';
+    const timed = (count: number) =>
+      buildCaptionTrack([
+        {
+          segment: { ...segment, startTime: 0, duration: 20 },
+          timing: {
+            sourceText: words,
+            duration: 16,
+            bookmarks: [
+              ...words
+                .split(' ')
+                .slice(0, count)
+                .map((word, i) => ({
+                  id: `w${i}`,
+                  time: i,
+                  charOffset: words.indexOf(word),
+                  textFragment: word,
+                })),
+              { id: 'end', time: count + 0.5, charOffset: words.length },
+            ],
+          },
+        },
+      ]).phrases;
+    expect(timed(15).map((phrase) => phrase.text)[1]).toBe('fourteen fifteen');
+    expect(timed(8)).toMatchObject([{ text: 'one two three four five six seven eight' }]);
+    expect(timed(8)[0]!.words![7]).toMatchObject({ startTime: 7, endTime: 8.5 });
+  });
+
+  it('estimates the same times whatever stands between the sentences', () => {
+    const sentences = Array.from(
+      { length: 12 },
+      (_, i) => `Sentence ${'abcdefghijkl'[i]} has exactly ten plain words in it now.`,
+    );
+    const minute = { ...segment, startTime: 0, duration: 60 };
+    for (const gap of [' ', '\n', '\n\n', '\n\n\n\n', '  ']) {
+      const { phrases } = buildCaptionTrack([{ segment: minute, text: sentences.join(gap) }]);
+      phrases.forEach((phrase, i) => expect(phrase.startTime).toBeCloseTo(i * 5, 5));
+      expect(phrases).toHaveLength(12);
+    }
+  });
+
+  it('splits a long sentence into phrases, at a clause mark when it has one', () => {
+    const words = (count: number) => Array.from({ length: count }, (_, i) => `word${i}`).join(' ');
+    const texts = (text: string) =>
+      buildCaptionTrack([{ segment: { ...segment, duration: 30 }, text }]).phrases.map(
+        (phrase) => phrase.text,
+      );
+    const plain = texts(`${words(40)}.`);
+    expect(plain.map((text) => text.split(' ').length)).toEqual([10, 10, 10, 10]);
+    expect(plain.join(' ')).toBe(`${words(40)}.`);
+    expect(texts(`${words(8)}, ${words(12)}.`)).toEqual([`${words(8)},`, `${words(12)}.`]);
+  });
+
   it('omits generatedAt unless the caller supplies a deterministic value', () => {
     const track = buildCaptionTrack([{ segment, text: 'Short narration.' }]);
     expect(track).not.toHaveProperty('generatedAt');

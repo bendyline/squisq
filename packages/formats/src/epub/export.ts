@@ -7,9 +7,6 @@
  * a package manifest (content.opf), and a navigation document (toc.xhtml).
  * Content is split into chapters at H1/H2 heading boundaries.
  *
- * Uses JSZip for packaging (already a dependency), escapeXml from the
- * OOXML utils, and image utilities from the HTML exporter.
- *
  * @example
  * ```ts
  * import { markdownDocToEpub } from '@bendyline/squisq-formats/epub';
@@ -30,18 +27,15 @@ import {
   resolveFontFamily,
   taskMarker,
 } from '@bendyline/squisq/schemas';
-import { resolveThemeForDoc } from '@bendyline/squisq/doc';
+import { docToMarkdown, resolveThemeForDoc } from '@bendyline/squisq/doc';
 import type {
   MarkdownDocument,
   MarkdownBlockNode,
   MarkdownInlineNode,
-  MarkdownHeading,
-  MarkdownParagraph,
   MarkdownListItem,
+  MarkdownNode,
   MarkdownTable,
-  MarkdownTableRow,
   MarkdownTableCell,
-  MarkdownInlineIcon,
 } from '@bendyline/squisq/markdown';
 import {
   isHtmlLineBreak,
@@ -52,12 +46,13 @@ import {
 } from '@bendyline/squisq/markdown';
 import { alertColorCss, alertHtml, hasAlerts, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
-import { FootnoteIndex, footnoteIds } from '../shared/footnotes.js';
+import { resolveReferences } from '../shared/references.js';
+import { FootnoteIndex, footnoteIds, idSafe } from '../shared/footnotes.js';
 import { exportImageBytes, svgIslandsAsImages } from '../shared/svgIslands.js';
 import { escapeXml } from '../ooxml/xmlUtils.js';
 import { inferMimeType, extractFilename } from '../html/imageUtils.js';
 import { imageSizeAttributes } from '../shared/images.js';
-import { extractPlainText } from '../shared/text.js';
+import { containerBlocks, extractPlainText, stripHtmlTags } from '../shared/text.js';
 import {
   collectInlineIconFamilies,
   fontAwesomeFaces,
@@ -101,7 +96,7 @@ export interface EpubExportOptions {
    * Each segment's duration and startTime are used to build SMIL timing.
    */
   audioSegments?: AudioSegment[];
-  /** Total document duration in seconds (used for Media Overlay metadata) */
+  /** Total narration in seconds, for the Media Overlay metadata (default: the chapters' sum) */
   totalDuration?: number;
 }
 
@@ -117,7 +112,7 @@ export async function markdownDocToEpub(
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
   // `{[…]}` block tags type content for the player; in a book they would print.
-  const sourceDoc = withoutBlockTags(authoredDoc);
+  const sourceDoc = withoutBlockTags(resolveReferences(authoredDoc));
   // SVG islands ship as image files like any other picture: each usable
   // ```svg fence becomes an image of core's sanitized re-serialization.
   const themeId = options.themeId ?? readFrontmatterThemeId(sourceDoc.frontmatter);
@@ -135,13 +130,11 @@ export async function markdownDocToEpub(
   const uuid = createEpubUuid();
   const embeddedIconFonts = fontAwesomeFaces(collectInlineIconFamilies(doc));
 
-  // Split document into chapters
   const chapters = splitIntoChapters(doc.children);
   // One index for the whole book: footnote numbers must not restart per chapter,
   // and a definition often sits in a different chapter from its citation.
   const footnoteIndex = new FootnoteIndex(doc);
-  const citedAnywhere = new Set<string>();
-  collectCitedIdentifiers(doc.children, citedAnywhere);
+  const citedAnywhere = withNotesTheyCite(citedIdentifiers(doc.children), footnoteIndex);
   const uncitedFootnotes = footnoteIndex
     .ordered()
     .filter((fn) => fn.definition && !citedAnywhere.has(fn.identifier))
@@ -159,6 +152,12 @@ export async function markdownDocToEpub(
       // so the reader shows its alt text, when it is not a usable SVG).
       const attached = options.images?.get(src);
       const data = islandImages.get(src)?.data ?? (attached && exportImageBytes(src, attached));
+      if (attached && !data) {
+        console.warn(
+          `[squisq] markdownDocToEpub: left out "${src}", an SVG that is malformed or too large — ` +
+            'the book shows its alt text instead.',
+        );
+      }
       if (data) {
         const filename = uniqueFilename(safeArchiveBasename(src, 'image'), usedImageNames);
         usedImageNames.add(filename);
@@ -171,16 +170,13 @@ export async function markdownDocToEpub(
   // theme (`squisq-theme` / legacy), mirroring the other export formats.
   const css = generateStylesheet(themeId, doc, options.themeRegistry, embeddedIconFonts);
 
-  // Build the ZIP
   const zip = new JSZip();
 
   // mimetype must be first entry, stored (not compressed)
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
 
-  // META-INF/container.xml
   zip.file('META-INF/container.xml', CONTAINER_XML);
 
-  // OEBPS/styles.css
   zip.file('OEBPS/styles.css', css);
 
   // OEBPS/fonts/* — only the Font Awesome faces used by this book.
@@ -188,7 +184,6 @@ export async function markdownDocToEpub(
     zip.file(`OEBPS/fonts/${face.fileStem}.otf`, await fontAwesomeFontData(face));
   }
 
-  // OEBPS/images/*
   for (const [, img] of resolvedImages) {
     options.signal?.throwIfAborted();
     zip.file(`OEBPS/images/${img.filename}`, img.data);
@@ -280,8 +275,6 @@ export async function markdownDocToEpub(
       if (audioFile) {
         chapterAudio.push({
           audioFilename: audioFile.filename,
-          clipStart: 0,
-          clipEnd: seg.duration,
           duration: seg.duration,
         });
       } else {
@@ -291,11 +284,11 @@ export async function markdownDocToEpub(
   }
 
   // OEBPS/chapters/*.xhtml + optional SMIL overlays
+  const headings = headingTargets(chapters);
   const chapterFiles: ChapterFileInfo[] = [];
   for (let i = 0; i < chapters.length; i++) {
     const chap = chapters[i];
-    const num = String(i + 1).padStart(3, '0');
-    const id = `chapter-${num}`;
+    const id = chapterId(i);
     const filename = `${id}.xhtml`;
     const audioInfo = chapterAudio[i] ?? null;
 
@@ -310,6 +303,7 @@ export async function markdownDocToEpub(
       audioInfo !== null,
       footnoteIndex,
       isLastChapter ? uncitedFootnotes : [],
+      headings,
     );
     zip.file(`OEBPS/chapters/${filename}`, xhtml);
 
@@ -333,7 +327,6 @@ export async function markdownDocToEpub(
   // OEBPS/toc.xhtml (EPUB 3 nav)
   zip.file('OEBPS/toc.xhtml', generateTocXhtml(chapterFiles, title));
 
-  // OEBPS/content.opf
   zip.file(
     'OEBPS/content.opf',
     generateContentOpf({
@@ -370,11 +363,10 @@ export async function markdownDocToEpub(
  * EPUB 3 Media Overlays are generated for narrated playback.
  */
 export async function docToEpub(doc: Doc, options: EpubExportOptions = {}): Promise<ArrayBuffer> {
-  const { docToMarkdown } = await import('@bendyline/squisq/doc');
   const markdownDoc = docToMarkdown(doc);
 
-  // Thread audio segment metadata from the Doc into options
-  const epubOptions: EpubExportOptions = { ...options };
+  // Thread the Doc's theme and audio segment metadata into options
+  const epubOptions: EpubExportOptions = { ...options, themeId: options.themeId ?? doc.themeId };
   if (doc.audio?.segments?.length && !epubOptions.audioSegments) {
     epubOptions.audioSegments = doc.audio.segments;
   }
@@ -404,9 +396,60 @@ interface ChapterFileInfo {
 
 interface ChapterAudioInfo {
   audioFilename: string;
-  clipStart: number;
-  clipEnd: number;
   duration: number;
+}
+
+function chapterId(index: number): string {
+  return `chapter-${String(index + 1).padStart(3, '0')}`;
+}
+
+interface HeadingTarget {
+  node: MarkdownNode;
+  id: string;
+  file: string;
+}
+
+/**
+ * The element id for a heading's own id: as written, unless it is no XML name
+ * or could be the id of a note, a narrated block or another heading.
+ */
+function headingElementId(own: string): string {
+  return /^(?!p\d+$|fn-|fnref-|h-)[A-Za-z_][\w.-]*$/.test(own) ? own : `h-${idSafe(own)}`;
+}
+
+/**
+ * The headings that carry an id of their own (`{#install}`), by that id. The
+ * first of two headings with one id gets the links.
+ */
+function headingTargets(chapters: readonly Chapter[]): Map<string, HeadingTarget> {
+  const targets = new Map<string, HeadingTarget>();
+  chapters.forEach((chapter, index) => {
+    const file = `${chapterId(index)}.xhtml`;
+    const visit = (nodes: readonly MarkdownNode[]): void => {
+      for (const node of nodes) {
+        // A note is printed where it is cited, which can be another chapter.
+        if (node.type === 'footnoteDefinition') continue;
+        const own = node.type === 'heading' ? node.attributes?.id : undefined;
+        if (own && !targets.has(own)) targets.set(own, { node, id: headingElementId(own), file });
+        if ('children' in node && node.children) visit(node.children as MarkdownNode[]);
+      }
+    };
+    visit(chapter.nodes);
+  });
+  return targets;
+}
+
+/** Where a link in the book leads: a `#id` to the chapter that holds the heading. */
+function linkTarget(url: string, headings: EpubRenderCtx['headings']): string {
+  if (!headings || !url.startsWith('#')) return url;
+  let own = url.slice(1);
+  try {
+    own = decodeURIComponent(own);
+  } catch {
+    // A bare `%` is part of the id.
+  }
+  const target = headings.get(own);
+  return target ? `${target.file}#${target.id}` : url;
 }
 
 function splitIntoChapters(nodes: MarkdownBlockNode[]): Chapter[] {
@@ -416,18 +459,16 @@ function splitIntoChapters(nodes: MarkdownBlockNode[]): Chapter[] {
 
   for (const node of nodes) {
     if (node.type === 'heading' && node.depth <= 2) {
-      // Flush previous chapter
       if (currentNodes.length > 0) {
         chapters.push({ title: currentTitle, nodes: currentNodes });
       }
-      currentTitle = extractHeadingText(node);
+      currentTitle = extractPlainText(node.children);
       currentNodes = [node];
     } else {
       currentNodes.push(node);
     }
   }
 
-  // Flush remaining
   if (currentNodes.length > 0) {
     chapters.push({ title: currentTitle, nodes: currentNodes });
   }
@@ -438,10 +479,6 @@ function splitIntoChapters(nodes: MarkdownBlockNode[]): Chapter[] {
   }
 
   return chapters;
-}
-
-function extractHeadingText(heading: MarkdownHeading): string {
-  return extractPlainText(heading.children);
 }
 
 // ── Image Collection ──────────────────────────────────────────────
@@ -457,6 +494,7 @@ function collectDocImages(nodes: MarkdownBlockNode[]): Set<string> {
         break;
       case 'blockquote':
       case 'containerDirective':
+      case 'footnoteDefinition':
         node.children.forEach(walkBlock);
         break;
       case 'list':
@@ -490,15 +528,28 @@ function collectDocImages(nodes: MarkdownBlockNode[]): Set<string> {
 type ImageMap = Map<string, { data: ArrayBuffer; mime: string; filename: string }>;
 
 /**
- * Render one chapter's XHTML, reporting the element IDs actually emitted.
- *
- * The ID list is returned rather than recomputed by the SMIL generator on
- * purpose: any second traversal that has to predict which nodes render an ID
- * is a copy of this function's logic, and the two WILL drift (they did — SMIL
- * counted nodes that `blockToXhtml` renders as nothing, producing `<text>`
- * refs to IDs that exist nowhere in the XHTML, which fails epubcheck).
- * Reporting the real IDs makes the drift unrepresentable.
+ * Every footnote identifier cited in `nodes`, at any depth. A definition among
+ * them is a note of its own, so what it cites does not count.
  */
+function citedIdentifiers(nodes: readonly unknown[], into = new Set<string>()): Set<string> {
+  for (const raw of nodes) {
+    const node = raw as { type?: string; identifier?: string; children?: unknown[] };
+    if (node?.type === 'footnoteDefinition') continue;
+    if (node?.type === 'footnoteReference' && node.identifier) into.add(node.identifier);
+    if (Array.isArray(node?.children)) citedIdentifiers(node.children, into);
+  }
+  return into;
+}
+
+/** The cited notes, plus the notes those cite, and so on. */
+function withNotesTheyCite(cited: Iterable<string>, index: FootnoteIndex): Set<string> {
+  const definitions = new Map(index.ordered().map((fn) => [fn.identifier, fn.definition]));
+  const all = new Set(cited);
+  // A Set also visits what is added to it while it is walked.
+  for (const identifier of all) citedIdentifiers(definitions.get(identifier)?.children ?? [], all);
+  return all;
+}
+
 /**
  * A chapter's footnotes as an EPUB 3 `<aside epub:type="footnotes">`.
  *
@@ -507,35 +558,18 @@ type ImageMap = Map<string, { data: ArrayBuffer; mime: string; filename: string 
  * wherever the markdown author happened to write it. Numbering comes from the
  * DOCUMENT-wide index, so a note first cited in chapter 3 keeps its number.
  */
-/** Every footnote identifier the prose actually cites, at any depth. */
-function collectCitedIdentifiers(nodes: readonly unknown[], into: Set<string>): void {
-  for (const raw of nodes) {
-    const node = raw as { type?: string; identifier?: string; children?: unknown[] };
-    if (node?.type === 'footnoteReference' && node.identifier) into.add(node.identifier);
-    if (Array.isArray(node?.children)) collectCitedIdentifiers(node.children, into);
-  }
-}
-
 function renderFootnotesXhtml(identifiers: readonly string[], ctx: EpubRenderCtx): string {
   const index = ctx.footnotes;
   if (!index || identifiers.length === 0) return '';
-  const seen = new Set<string>();
-  const notes = index
-    .ordered()
-    .filter(
-      (fn) =>
-        identifiers.includes(fn.identifier) && !seen.has(fn.identifier) && seen.add(fn.identifier),
-    );
+  const wanted = withNotesTheyCite(identifiers, index);
+  const notes = index.ordered().filter((fn) => wanted.has(fn.identifier));
   if (notes.length === 0) return '';
   const items = notes.map((fn) => {
     const { def } = footnoteIds(fn.identifier);
     const body = fn.definition
       ? fn.definition.children.map((c) => blockToXhtml(c, ctx)).join('')
       : '';
-    return (
-      `<li id="${escapeXml(def)}" epub:type="footnote">` +
-      `<span class="squisq-footnote-num">${fn.number}.</span> ${body}</li>`
-    );
+    return `<li value="${fn.number}" id="${escapeXml(def)}" epub:type="footnote">${body}</li>`;
   });
   return (
     `\n<aside class="squisq-footnotes" epub:type="footnotes"><hr/>\n<ol>\n` +
@@ -544,6 +578,10 @@ function renderFootnotesXhtml(identifiers: readonly string[], ctx: EpubRenderCtx
   );
 }
 
+/**
+ * Render one chapter's XHTML, with the element IDs actually emitted: a node
+ * that renders to nothing gets none, so the SMIL overlay must not predict them.
+ */
 function renderChapterXhtml(
   nodes: MarkdownBlockNode[],
   bookTitle: string,
@@ -551,14 +589,15 @@ function renderChapterXhtml(
   addIds = false,
   footnotes?: FootnoteIndex,
   trailingFootnotes: readonly string[] = [],
+  headings?: EpubRenderCtx['headings'],
 ): { xhtml: string; ids: string[] } {
   const ids: string[] = [];
-  const nextId = () => {
-    const id = `p${ids.length + 1}`;
+  const nextId = (own?: string) => {
+    const id = own ?? `p${ids.length + 1}`;
     ids.push(id);
     return id;
   };
-  const ctx: EpubRenderCtx = { images, footnotes, cited: new Set<string>() };
+  const ctx: EpubRenderCtx = { images, footnotes, headings, cited: new Set<string>() };
   const rendered = nodes.map((n) => blockToXhtml(n, ctx, addIds ? nextId : undefined)).join('\n');
   // Footnotes cited in THIS chapter, plus any the caller could not place.
   const body = rendered + renderFootnotesXhtml([...(ctx.cited ?? []), ...trailingFootnotes], ctx);
@@ -579,35 +618,37 @@ ${body}
 
 /**
  * What the XHTML renderers need threaded through the whole node walk.
- *
- * Was a bare `ImageMap`; footnotes need per-chapter citation state alongside
- * it, and widening the one threaded value beats adding a parallel parameter to
- * every renderer.
  */
 interface EpubRenderCtx {
   images: ImageMap;
   /** Document-wide numbering, so numbers stay coherent across chapters. */
   footnotes?: FootnoteIndex;
+  /** The headings of the whole book that a `#id` link can lead to. */
+  headings?: ReadonlyMap<string, HeadingTarget>;
   /** Identifiers cited while rendering the CURRENT chapter. */
   cited?: Set<string>;
 }
 
-function blockToXhtml(node: MarkdownBlockNode, ctx: EpubRenderCtx, nextId?: () => string): string {
-  // Allocate the ID LAZILY — only the branches that actually emit `idAttr`
-  // should consume one. Allocating eagerly here burned an ID for node types
-  // that render to '' (footnoteDefinition, containerDirective, …), which is
-  // what left the SMIL overlay pointing at IDs that were never written.
+function blockToXhtml(
+  node: MarkdownBlockNode,
+  ctx: EpubRenderCtx,
+  nextId?: (own?: string) => string,
+): string {
+  // Allocate the ID lazily: a node that renders to '' must not consume one,
+  // or the SMIL overlay points at an ID that was never written.
   let cached: string | undefined;
-  const idAttr = (): string => {
-    if (!nextId) return '';
-    cached ??= ` id="${nextId()}"`;
+  const idAttr = (own?: string): string => {
+    if (!nextId) return own ? ` id="${own}"` : '';
+    cached ??= ` id="${nextId(own)}"`;
     return cached;
   };
 
   switch (node.type) {
     case 'heading': {
       const tag = `h${node.depth}`;
-      return `<${tag}${idAttr()}>${inlinesToXhtml(node.children, ctx)}</${tag}>`;
+      const target = node.attributes?.id && ctx.headings?.get(node.attributes.id);
+      const own = target && target.node === node ? target.id : undefined;
+      return `<${tag}${idAttr(own)}>${inlinesToXhtml(node.children, ctx)}</${tag}>`;
     }
 
     case 'paragraph':
@@ -616,7 +657,13 @@ function blockToXhtml(node: MarkdownBlockNode, ctx: EpubRenderCtx, nextId?: () =
     case 'blockquote':
     case 'containerDirective': {
       const alert = readAlert(node);
-      if (!alert && node.type === 'containerDirective') return '';
+      if (!alert && node.type === 'containerDirective') {
+        // Word's running header and footer have no place on a book's pages.
+        if (node.name === 'docx-header' || node.name === 'docx-footer') return '';
+        return containerBlocks(node)
+          .map((c) => blockToXhtml(c, ctx, nextId))
+          .join('\n');
+      }
       const attributes = idAttr();
       const body = `\n${node.children.map((c) => blockToXhtml(c, ctx, nextId)).join('\n')}\n`;
       return alert
@@ -626,8 +673,8 @@ function blockToXhtml(node: MarkdownBlockNode, ctx: EpubRenderCtx, nextId?: () =
 
     case 'list': {
       const tag = node.ordered ? 'ol' : 'ul';
-      const startAttr =
-        node.ordered && node.start && node.start !== 1 ? ` start="${node.start}"` : '';
+      const start = node.start ?? 1;
+      const startAttr = node.ordered && start !== 1 ? ` start="${start}"` : '';
       const items = node.children.map((item) => listItemToXhtml(item, ctx)).join('\n');
       return `<${tag}${idAttr()}${startAttr}>\n${items}\n</${tag}>`;
     }
@@ -641,11 +688,13 @@ function blockToXhtml(node: MarkdownBlockNode, ctx: EpubRenderCtx, nextId?: () =
       return `<hr${idAttr()}/>`;
 
     case 'table':
-      return tableToXhtml(node as MarkdownTable, ctx, idAttr());
+      return tableToXhtml(node, ctx, idAttr());
 
-    case 'htmlBlock':
+    case 'htmlBlock': {
       // Strip HTML tags for XHTML safety — raw HTML may not be well-formed XML
-      return `<p${idAttr()}>${escapeXml(node.rawHtml.replace(/<[^>]+>/g, ''))}</p>`;
+      const text = stripHtmlTags(node.rawHtml).trim();
+      return text ? `<p${idAttr()}>${escapeXml(text)}</p>` : '';
+    }
 
     case 'math':
       return `<p${idAttr()} class="math">${escapeXml(node.value)}</p>`;
@@ -667,7 +716,7 @@ function listItemToXhtml(item: MarkdownListItem, ctx: EpubRenderCtx): string {
   if (first?.type !== 'paragraph') {
     return `${open}${box}${item.children.map((c) => blockToXhtml(c, ctx)).join('\n')}</li>`;
   }
-  const lead = `${box}${inlinesToXhtml((first as MarkdownParagraph).children, ctx)}`;
+  const lead = `${box}${inlinesToXhtml(first.children, ctx)}`;
   // Unwrap single <p> inside <li> for cleaner output
   if (rest.length === 0) return `${open}${lead}</li>`;
   return `${open}<p>${lead}</p>\n${rest.map((c) => blockToXhtml(c, ctx)).join('\n')}</li>`;
@@ -690,7 +739,7 @@ function tableToXhtml(table: MarkdownTable, ctx: EpubRenderCtx, idAttr = ''): st
   const thead = `<thead><tr>${headerRow.children.map((c, i) => cellToXhtml(c, 'th', i)).join('')}</tr></thead>`;
   const tbody =
     bodyRows.length > 0
-      ? `<tbody>${bodyRows.map((row: MarkdownTableRow) => `<tr>${row.children.map((c, i) => cellToXhtml(c, 'td', i)).join('')}</tr>`).join('')}</tbody>`
+      ? `<tbody>${bodyRows.map((row) => `<tr>${row.children.map((c, i) => cellToXhtml(c, 'td', i)).join('')}</tr>`).join('')}</tbody>`
       : '';
 
   return `<table${idAttr}>${thead}${tbody}</table>`;
@@ -737,7 +786,7 @@ function inlineToXhtml(node: MarkdownInlineNode, ctx: EpubRenderCtx): string {
       return `<code>${escapeXml(node.value)}</code>`;
 
     case 'link': {
-      const href = sanitizeUrl(node.url, 'link');
+      const href = sanitizeUrl(linkTarget(node.url, ctx.headings), 'link');
       if (!href) return inlinesToXhtml(node.children, ctx);
       const titleAttr = node.title ? ` title="${escapeXml(node.title)}"` : '';
       return `<a href="${escapeXml(href)}"${titleAttr}>${inlinesToXhtml(node.children, ctx)}</a>`;
@@ -746,8 +795,14 @@ function inlineToXhtml(node: MarkdownInlineNode, ctx: EpubRenderCtx): string {
     case 'image': {
       const alt = escapeXml(node.alt ?? '');
       const resolved = ctx.images.get(node.url);
-      const safeSrc = resolved ? `../images/${resolved.filename}` : sanitizeUrl(node.url, 'media');
+      const safeSrc = resolved
+        ? archiveHref('../images', resolved.filename)
+        : sanitizeUrl(node.url, 'media');
       if (!safeSrc) return alt;
+      // A file that was not supplied is not in the book.
+      if (!resolved && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(safeSrc)) {
+        return `<em>[Image: ${alt || escapeXml(node.url)}]</em>`;
+      }
       const src = escapeXml(safeSrc);
       return `<img src="${src}" alt="${alt}"${imageSizeAttributes(node)}/>`;
     }
@@ -762,15 +817,30 @@ function inlineToXhtml(node: MarkdownInlineNode, ctx: EpubRenderCtx): string {
       // `<br>` is how a table cell breaks a line. Other tags are stripped for
       // XHTML safety.
       if (isHtmlLineBreak(node.rawHtml)) return '<br/>';
-      return escapeXml(node.rawHtml.replace(/<[^>]+>/g, ''));
+      return escapeXml(stripHtmlTags(node.rawHtml));
 
     case 'inlineIcon': {
-      const icon = node as MarkdownInlineIcon;
-      const glyph = fontAwesomeGlyph(icon.family, icon.name);
+      const glyph = fontAwesomeGlyph(node.family, node.name);
       return glyph
-        ? `<span class="squisq-fa-${icon.family}">${escapeXml(glyph)}</span>`
-        : escapeXml(`{[${icon.token}]}`);
+        ? `<span class="squisq-fa-${node.family}">${escapeXml(glyph)}</span>`
+        : escapeXml(`{[${node.token}]}`);
     }
+
+    // References without a definition, and nodes only the player draws: their
+    // words are still the author's.
+    case 'linkReference':
+      return inlinesToXhtml(node.children, ctx);
+
+    case 'textDirective':
+      return node.children.length > 0
+        ? inlinesToXhtml(node.children, ctx)
+        : escapeXml(`:${node.name}`);
+
+    case 'imageReference':
+      return escapeXml(node.alt ?? '');
+
+    case 'mention':
+      return escapeXml(`@${node.displayName}`);
 
     default:
       return '';
@@ -804,18 +874,25 @@ function createEpubUuid(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Flatten an external path to a safe archive basename. */
+/**
+ * Flatten an external path to a safe archive basename. Percent-escapes are
+ * decoded, since a reader decodes a URL before it looks for the entry, and
+ * the characters EPUB forbids in entry names become `_`.
+ */
 function safeArchiveBasename(path: string, fallback: string): string {
-  const filename = extractFilename(path.replace(/\\/g, '/'));
-  const safe = Array.from(filename, (character) => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    return character === '\\' || character === '/' || codePoint < 0x20 || codePoint === 0x7f
-      ? '_'
-      : character;
-  })
-    .join('')
-    .trim();
+  let filename = extractFilename(path.replace(/\\/g, '/'));
+  try {
+    filename = decodeURIComponent(filename);
+  } catch {
+    // A bare `%` is part of the name.
+  }
+  const safe = filename.replace(/[\p{Cc}\p{Cs}"*/:<>?\\|]/gu, '_').trim();
   return !safe || safe === '.' || safe === '..' ? fallback : safe;
+}
+
+/** The URL, as an attribute value, of an archive entry in `directory`. */
+function archiveHref(directory: string, filename: string): string {
+  return `${directory}/${encodeURIComponent(filename)}`;
 }
 
 /**
@@ -860,8 +937,7 @@ function generateSmil(
   audioInfo: ChapterAudioInfo,
   elementIds: readonly string[],
 ): string {
-  // A chapter with no addressable elements gets no pars — emitting one that
-  // referenced a nonexistent `#p1` is precisely the bug being fixed.
+  // A chapter with no addressable elements gets no pars.
   if (elementIds.length === 0) {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <smil xmlns="http://www.w3.org/ns/SMIL" xmlns:epub="http://www.idpf.org/2007/ops" version="3.0">
@@ -877,12 +953,12 @@ function generateSmil(
   const pars: string[] = [];
 
   for (let i = 0; i < elementIds.length; i++) {
-    const clipStart = formatTime(audioInfo.clipStart + i * clipDuration, true);
-    const clipEnd = formatTime(audioInfo.clipStart + (i + 1) * clipDuration, true);
+    const clipStart = formatTime(i * clipDuration, true);
+    const clipEnd = formatTime((i + 1) * clipDuration, true);
     pars.push(
       `    <par id="par-${i + 1}">` +
         `\n      <text src="${chapterFilename}#${escapeXml(elementIds[i]!)}"/>` +
-        `\n      <audio src="../audio/${escapeXml(audioInfo.audioFilename)}" clipBegin="${clipStart}" clipEnd="${clipEnd}"/>` +
+        `\n      <audio src="${archiveHref('../audio', audioInfo.audioFilename)}" clipBegin="${clipStart}" clipEnd="${clipEnd}"/>` +
         `\n    </par>`,
     );
   }
@@ -897,12 +973,15 @@ ${pars.join('\n')}
 </smil>`;
 }
 
+/** A SMIL clock value; `fractional` writes the milliseconds of a whole second too. */
 function formatTime(seconds: number, fractional = false): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  const sPart = fractional ? s.toFixed(3).padStart(6, '0') : String(Math.floor(s)).padStart(2, '0');
-  return `${h}:${String(m).padStart(2, '0')}:${sPart}`;
+  // Rounded before it is split, or 59.9996 s would read 0:00:60.000.
+  const ms = Math.round(seconds * 1000);
+  const pad = (value: number, length = 2) => String(value).padStart(length, '0');
+  const fraction = fractional || ms % 1000 !== 0 ? `.${pad(ms % 1000, 3)}` : '';
+  const totalSeconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  return `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(totalSeconds % 60)}${fraction}`;
 }
 
 // ── Package Documents ─────────────────────────────────────────────
@@ -945,9 +1024,8 @@ function generateContentOpf(params: OpfParams): string {
     iconFonts,
   } = params;
   const modified = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-  const hasOverlays = chapters.some((c) => c.smilFilename);
+  const narrated = chapters.filter((c) => c.smilFilename);
 
-  // Manifest items
   const manifestItems: string[] = [
     '    <item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
     '    <item id="css" href="styles.css" media-type="text/css"/>',
@@ -995,7 +1073,6 @@ function generateContentOpf(params: OpfParams): string {
     if (chap.smilFilename) usedManifestIds.add(`${chap.id}-overlay`);
   }
 
-  // Audio files in manifest
   if (audioFiles) {
     const usedAudioNames = new Set<string>();
     for (const af of audioFiles) {
@@ -1003,7 +1080,7 @@ function generateContentOpf(params: OpfParams): string {
       usedAudioNames.add(af.filename);
       const audioId = uniqueManifestId('audio', af.filename, usedManifestIds);
       manifestItems.push(
-        `    <item id="${audioId}" href="audio/${escapeXml(af.filename)}" media-type="${af.mime}"/>`,
+        `    <item id="${audioId}" href="${archiveHref('audio', af.filename)}" media-type="${af.mime}"/>`,
       );
     }
   }
@@ -1014,7 +1091,7 @@ function generateContentOpf(params: OpfParams): string {
     usedFilenames.add(img.filename);
     const imgId = uniqueManifestId('img', img.filename, usedManifestIds);
     manifestItems.push(
-      `    <item id="${imgId}" href="images/${escapeXml(img.filename)}" media-type="${img.mime}"/>`,
+      `    <item id="${imgId}" href="${archiveHref('images', img.filename)}" media-type="${img.mime}"/>`,
     );
   }
 
@@ -1028,7 +1105,6 @@ function generateContentOpf(params: OpfParams): string {
   }
   const spineItems = spineEntries.join('\n');
 
-  // Metadata
   const metaParts = [
     `    <dc:identifier id="uid">urn:uuid:${uuid}</dc:identifier>`,
     `    <dc:title>${escapeXml(title)}</dc:title>`,
@@ -1039,9 +1115,19 @@ function generateContentOpf(params: OpfParams): string {
   if (description) metaParts.push(`    <dc:description>${escapeXml(description)}</dc:description>`);
   if (publisher) metaParts.push(`    <dc:publisher>${escapeXml(publisher)}</dc:publisher>`);
 
-  // Media Overlay metadata
-  if (hasOverlays && totalDuration) {
-    metaParts.push(`    <meta property="media:duration">${formatTime(totalDuration)}</meta>`);
+  if (narrated.length > 0) {
+    // EPUB 3 asks for the duration of every overlay, and of them all together.
+    let sum = 0;
+    for (const chap of narrated) {
+      const duration = chap.duration ?? 0;
+      sum += duration;
+      metaParts.push(
+        `    <meta property="media:duration" refines="#${chap.id}-overlay">${formatTime(duration)}</meta>`,
+      );
+    }
+    metaParts.push(
+      `    <meta property="media:duration">${formatTime(totalDuration || sum)}</meta>`,
+    );
     metaParts.push('    <meta property="media:active-class">epub-media-overlay-active</meta>');
   }
 

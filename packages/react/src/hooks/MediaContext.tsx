@@ -63,12 +63,19 @@ export interface UseMediaUrlOptions {
   staticSvg?: boolean;
 }
 
+export interface MediaUrlState {
+  /** The resolved URL, `''` while there is none. */
+  url: string;
+  /** Still being read, so an empty `url` does not mean blocked or missing yet. */
+  pending: boolean;
+}
+
 /**
  * Hook to resolve a media URL via the MediaProvider (if available).
  * Only provider-less paths use basePath-based resolution; a failed workspace
  * lookup stays unresolved instead of requesting the same path from the page origin.
  *
- * Returns the resolved URL string. Updates when the provider or path changes.
+ * Returns the resolved URL. Updates when the provider or path changes.
  *
  * An SVG image (`logo.svg`, or an SVG `data:` URL) resolves to core's
  * sanitized re-serialization of it — never the file as written — exactly as
@@ -77,11 +84,11 @@ export interface UseMediaUrlOptions {
  * @param relativePath - Relative media path from the document (e.g., 'hero.jpg')
  * @param basePath - Fallback base path for URL construction
  */
-export function useMediaUrl(
+export function useMediaUrlState(
   relativePath: string,
   basePath: string,
   options: UseMediaUrlOptions = {},
-): string {
+): MediaUrlState {
   const provider = useMediaProvider();
   const resourcePolicy = useResourcePolicy();
 
@@ -154,12 +161,20 @@ export function useMediaUrl(
 
   // When provider is not needed, return fallback directly to avoid
   // the one-frame delay from the initial useState → useEffect cycle
-  const url = !needsProvider
-    ? fallback
-    : resolved?.path === safePath &&
-        resolved.provider === provider &&
-        resolved.policy === resourcePolicy
-      ? resolved.url
-      : '';
-  return useSanitizedSvgImage(url, isSvg, { static: options.staticSvg === true }) ?? '';
+  const settled =
+    resolved?.path === safePath &&
+    resolved.provider === provider &&
+    resolved.policy === resourcePolicy;
+  const url = !needsProvider ? fallback : settled ? resolved.url : '';
+  const image = useSanitizedSvgImage(url, isSvg, { static: options.staticSvg === true });
+  return { url: image ?? '', pending: (needsProvider && !settled) || image === undefined };
+}
+
+/** The URL alone of `useMediaUrlState`. */
+export function useMediaUrl(
+  relativePath: string,
+  basePath: string,
+  options: UseMediaUrlOptions = {},
+): string {
+  return useMediaUrlState(relativePath, basePath, options).url;
 }

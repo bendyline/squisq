@@ -17,6 +17,7 @@ import { markdownDocToPdf } from '../pdf/export';
 import { docToPptx, markdownDocToPptx } from '../pptx/export';
 import { SVG_BLIP_EXT_URI } from '../shared/officeSvgBlip';
 import { exportImageBytes, isSvgImageEntry } from '../shared/svgIslands';
+import { PNG } from './pngFixture';
 
 const LOGO =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" onload="alert(1)"><script>alert(2)</script><image href="https://evil.example/t.png"/><rect width="120" height="60" fill="#2a7"/></svg>';
@@ -27,14 +28,6 @@ const SANITIZED = (() => {
 })();
 const MARKDOWN = '# Brand\n\n![Logo](images/logo.svg)\n';
 
-/** A valid 1×1 PNG. */
-const PNG = Uint8Array.from(
-  atob(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  ),
-  (char) => char.charCodeAt(0),
-);
-
 function bytes(text: string): ArrayBuffer {
   const encoded = new TextEncoder().encode(text);
   const out = new Uint8Array(encoded.length);
@@ -44,16 +37,6 @@ function bytes(text: string): ArrayBuffer {
 
 function text(data: ArrayBuffer | Uint8Array | undefined): string {
   return new TextDecoder().decode(data);
-}
-
-/** A Blob's bytes (jsdom's Blob has no `arrayBuffer()`). */
-function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
 }
 
 function dataUrl(svg: string): string {
@@ -117,7 +100,7 @@ describe('HTML', () => {
       playerScript: '/* player */',
       images: new Map([['images/logo.svg', bytes(LOGO)]]),
     });
-    const zip = await JSZip.loadAsync(await blobToArrayBuffer(blob));
+    const zip = await JSZip.loadAsync(blob);
     expect(await zip.file('images/logo.svg')!.async('string')).toBe(SANITIZED);
   });
 });

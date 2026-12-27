@@ -125,13 +125,16 @@ type PageSizes = Map<number, { width: number; height: number }>;
  */
 function pageSizes(lines: RunningLineCandidate[]): PageSizes {
   const sizes: PageSizes = new Map();
-  const rights = lines.flatMap((line) => line.items.map((item) => item.x + item.width));
-  const lefts = lines.flatMap((line) => line.items.map((item) => item.x));
-  const ys = lines.map((line) => line.y);
-  const estimate = {
-    width: Math.max(1, ...rights) + Math.max(0, Math.min(...lefts)),
-    height: Math.max(1, ...ys) + Math.max(0, Math.min(...ys)),
-  };
+  let [left, right, bottom, top] = [Infinity, 1, Infinity, 1];
+  for (const line of lines) {
+    bottom = Math.min(bottom, line.y);
+    top = Math.max(top, line.y);
+    for (const item of line.items) {
+      left = Math.min(left, item.x);
+      right = Math.max(right, item.x + item.width);
+    }
+  }
+  const estimate = { width: right + Math.max(0, left), height: top + Math.max(0, bottom) };
   for (const line of lines) {
     if (sizes.has(line.page) && !(line.pageWidth && line.pageHeight)) continue;
     sizes.set(

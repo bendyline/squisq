@@ -2,8 +2,9 @@
  * Sortable, human-readable timestamps for version filenames.
  *
  * Format: ISO 8601 basic, UTC, second precision, `Z` suffix —
- * e.g. `20260430T152030Z`. Lexicographic order matches chronological order,
- * so `listFiles` returns versions in time order without parsing.
+ * e.g. `20260430T152030Z`. Lexicographic order matches chronological order.
+ * File names do not sort this way when two versions share a second: the `-2`
+ * name comes first.
  */
 
 const TIMESTAMP_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
@@ -30,15 +31,17 @@ export function formatVersionTimestamp(date: Date): string {
 
 /**
  * Parse a version timestamp string back to a Date. Returns null if the input
- * doesn't match the expected format.
+ * doesn't match the expected format or names a date that does not exist.
  */
 export function parseVersionTimestamp(stamp: string): Date | null {
   const m = TIMESTAMP_RE.exec(stamp);
   if (!m) return null;
-  const [, y, mo, d, h, mi, s] = m;
-  const ms = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
-  if (Number.isNaN(ms)) return null;
-  return new Date(ms);
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+  // `Date.UTC` reads the years 0-99 as 1900-1999, and rolls a 30 February over.
+  const date = new Date(0);
+  date.setUTCFullYear(y, mo - 1, d);
+  date.setUTCHours(h, mi, s);
+  return formatVersionTimestamp(date) === stamp ? date : null;
 }
 
 /**

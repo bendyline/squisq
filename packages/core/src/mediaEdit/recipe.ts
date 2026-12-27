@@ -387,11 +387,12 @@ export function mediaEditValuesFromAttributes(
 // ── Render key ──────────────────────────────────────────────────────
 
 /**
- * 64-bit FNV-1a over UTF-16 code units, as 16 hex digits. Synchronous so pure
- * code (schedules, paths) can derive keys; this names cache files, it is not
- * a security boundary.
+ * Two 32-bit hashes over UTF-16 code units, FNV-1a and a multiply/xor-shift
+ * mix, as 16 hex digits. Synchronous so pure code (schedules, paths) can derive
+ * keys; this names cache files, it is not a security boundary. A change here
+ * orphans the files already in `.mediaEdits/`.
  */
-function fnv1a64Hex(text: string): string {
+function twoHash64Hex(text: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193 ^ 0x5bd1e995;
   for (let i = 0; i < text.length; i++) {
@@ -419,5 +420,5 @@ export function canonicalMediaFx(fx: MediaFxChain): string {
 
 /** 12 hex digits naming a derived file after the text that decides its content. */
 export function mediaRecipeHash(text: string): string {
-  return fnv1a64Hex(text).slice(0, 12);
+  return twoHash64Hex(text).slice(0, 12);
 }

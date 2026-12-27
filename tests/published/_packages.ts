@@ -1,7 +1,8 @@
 /**
  * Shared registry of public Squisq packages for the
- * `tests/published/` suite. Drives the loops in each test file so
- * adding a new published package only requires touching this file.
+ * `tests/published/` suite. Drives the loops in each test file, so a
+ * new published package is added here (and to `PACKED_SIZE_BUDGETS`
+ * in packageShape.test.ts).
  */
 
 import { readFileSync } from 'node:fs';
@@ -26,6 +27,7 @@ export interface PackageJson {
   version: string;
   private?: boolean;
   exports?: Record<string, ExportValue>;
+  dependencies?: Record<string, string>;
   main?: string;
   module?: string;
   types?: string;
@@ -68,7 +70,7 @@ export function loadPublicPackages(): PublicPackage[] {
 /**
  * Flatten an `exports` map into one entry per concrete file the
  * resolver could land on. Handles both shorthand (`"./styles":
- * "./src/styles/index.css"`) and conditional-export object forms
+ * "./dist/styles/index.css"`) and conditional-export object forms
  * (`{ types, import, default }`).
  */
 export interface ExportLeaf {

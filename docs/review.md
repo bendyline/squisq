@@ -15,8 +15,8 @@ a span replacement cannot represent.
 So review adds three things proofing does not have: **streaming**,
 **cancellation**, and **block structure**.
 
-Proofing is not deprecated and nothing about it changes. A `ProofingProvider`
-is adapted into this pipeline, so there is one renderer rather than two.
+Proofing is not deprecated and nothing about it changes. A host can run a
+`ProofingProvider` through this pipeline with an adapter.
 
 ## The contract
 
@@ -61,8 +61,11 @@ const houseStyle: ReviewProvider = {
 
 Four details carry weight.
 
-**`id` is a namespace.** It prefixes decoration keys and groups the panel, so
-two providers reporting the same span never collide.
+**`id` is a namespace.** It prefixes finding ids and groups the panel, so two
+providers reporting the same span never collide. It is also how the editor
+recognizes a provider: a `reviewProviders` array, or an adapter in it, may be a
+new object on every render, and findings carry over to the entry with the same
+`id`.
 
 **`debounceMs` is per provider**, because the right answer differs by an order
 of magnitude. Proofing re-runs 450 ms after a keystroke. A model that takes
@@ -93,11 +96,10 @@ const providers = [createProofingReviewProvider(harperProvider), houseStyle];
 ```
 
 The adapter joins the blocks the way proofing's own orchestration does, lints
-once, and maps each finding back to its block. Linting joined rather than block
-by block is deliberate: a grammar engine reads across a paragraph boundary, and
-a per-block call would lose every finding that spans one. A finding that
-straddles the join belongs to no block and is dropped, because it is an artefact
-of joining rather than something the author wrote.
+once, and maps each finding back to its block, so a pass costs one engine call
+rather than one per block. A finding that straddles the join belongs to no block
+and is dropped, because it is an artefact of joining rather than something the
+author wrote.
 
 The adapter does not own the provider's lifetime. A host that passed an instance
 keeps its warm engine across shell remounts, exactly as before.
@@ -136,8 +138,9 @@ into Tiptap or Monaco to get it. `useEditorContext()` exposes:
   wrong paragraph, so it returns nothing instead. Anchor on a finding's
   `blockKey` where you need the block in both views.
 - `selectionVersion` — a counter bumped on every selection change, so a toolbar
-  can gate on "is there a selection" without subscribing to editor internals or
-  re-rendering on every keystroke inside one.
+  can gate on "is there a selection" without subscribing to editor internals.
+  It is part of the context value, so each bump re-renders the context's
+  consumers.
 
 ## Applying edits to the source
 
@@ -148,8 +151,9 @@ finding, an inserted diagram — applies them with:
   against `markdownSource`, applied as **one undo step** in both views. Source
   view edits Monaco's model in place, so the cursor, scroll and undo history
   survive; Write view loads the result as a minimal change, so untouched
-  diagrams and canvases do not remount and the caret stays put. It applies
-  nothing and returns false in Preview, outside the Document layout, for
+  diagrams and canvases do not remount and the caret stays put. In Preview the
+  editor mounted behind it takes the edits. It applies nothing and returns
+  false while Write is scoped to one block, with no editor mounted, for
   overlapping or out-of-range edits, or when the source no longer equals
   `baseSource`. `replaceAll` uses the same path when it can.
 - `insertBlockAfterCursor(markdown | builder, { placement })` — one undoable
@@ -176,18 +180,24 @@ edits outside a mounted editor.
 ```
 
 Absent or empty means no review at all: nothing is scheduled and no provider is
-constructed, the same capability-injection semantics as `proofing`.
+constructed, the same capability-injection semantics as `proofing`. An entry may
+also be a factory: the editor makes that provider and disposes it with the
+shell. It never disposes an instance, which is the host's.
 
 Each provider is scheduled independently — its own debounce, its own
-single-flight pass, its own abort. A change arriving mid-pass coalesces into
-exactly one trailing pass rather than queueing one per keystroke, and a pass
-whose document moved under it is discarded rather than drawn.
+single-flight pass, its own abort. A change arriving mid-pass aborts it and
+restarts the debounce, so a burst of edits ends in exactly one trailing pass.
+`changedBlockKeys` in the request compares with that provider's own last
+completed pass.
 
 Findings render three ways: as marks in whichever surface can place them, in a
 grouped panel docked beside the editor, and through `useReviewState()` for a
 host that wants to render its own. The panel groups by provider rather than
 merging into one document-ordered list, because a spelling mistake and "this
-section buries its point" interleaved by position read as noise.
+section buries its point" interleaved by position read as noise. Clicking a
+finding goes to it, in Source view when the Write view has no mark for it.
+Dismissing one calls the provider's `dismissFinding`; the panel offers no Dismiss
+for a provider without that method.
 
 ## Where marks can be drawn
 
@@ -202,11 +212,7 @@ exactly once**. An ambiguous match draws nothing, deliberately: marking a
 different paragraph than the one reviewed is worse than marking none, and the
 panel still lists the finding with navigation.
 
-## Status
-
-Implemented: the contract, the proofing adapter, the panel slot, the selection
-actions, the fourth hue, multi-provider scheduling, both decoration surfaces,
-and the grouped panel.
+## Current limits
 
 Proofing still runs on its own pipeline rather than through `reviewProviders`.
 The adapter exists and is tested, so the migration is available whenever it is
@@ -214,5 +220,5 @@ wanted; until then the two coexist, with review registering its own plugin key
 and its own decorations. Hover cards are Monaco's in Source view and absent in
 Write view, where proofing has a bespoke tooltip that review does not yet share.
 Applying a suggestion from the panel is not wired — the decoration lookup
-(`reviewDecorationById`) that makes it safe after edits is exported and tested,
-but no UI calls it yet.
+(`reviewDecorationById`) that makes it safe after edits is exported, but no UI
+calls it yet.

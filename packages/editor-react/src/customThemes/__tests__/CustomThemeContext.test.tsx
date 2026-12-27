@@ -4,8 +4,6 @@
  * `applyTheme` copying a library theme into the doc for self-sufficiency.
  */
 
-// @vitest-environment jsdom
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -36,6 +34,14 @@ describe('CustomThemeContext', () => {
     });
     expect(result.current!.allThemes.map((x) => x.id).sort()).toEqual(['lib', 'shared']);
     expect(result.current!.allThemes.find((x) => x.id === 'shared')!.name).toBe('Doc Shared');
+  });
+
+  it('lists a theme saved to the library elsewhere on the page', () => {
+    const { result } = renderHook(() => useCustomThemes(), { wrapper: makeWrapper([]) });
+    act(() => void saveLibraryTheme(t('new')));
+    expect(result.current!.allThemes.map((x) => x.id)).toEqual(['new']);
+    act(() => clearThemeLibrary());
+    expect(result.current!.allThemes).toEqual([]);
   });
 
   it('upsertDocTheme calls onDocThemesChange with the appended list', () => {

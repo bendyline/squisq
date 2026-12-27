@@ -32,6 +32,38 @@ const ASPECTS: ReadonlyArray<{ label: string; ratio: number | null }> = [
 
 type Handle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
 
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/**
+ * Move one corner of `crop` by a fraction of the frame while the opposite
+ * corner stays put. `heightPerWidth` keeps a chosen aspect.
+ */
+function resizeCrop(
+  crop: MediaCrop,
+  handle: Exclude<Handle, 'move'>,
+  dx: number,
+  dy: number,
+  heightPerWidth: number | null,
+): MediaCrop {
+  const west = handle === 'nw' || handle === 'sw';
+  const north = handle === 'nw' || handle === 'ne';
+  const right = crop.x + crop.w;
+  const bottom = crop.y + crop.h;
+  const roomX = west ? right : 1 - crop.x;
+  const roomY = north ? bottom : 1 - crop.y;
+  let w = crop.w + (west ? -dx : dx);
+  let h = crop.h + (north ? -dy : dy);
+  if (heightPerWidth === null) {
+    w = clamp(w, MIN_EDGE, roomX);
+    h = clamp(h, MIN_EDGE, roomY);
+  } else {
+    const widest = Math.min(roomX, roomY / heightPerWidth);
+    w = clamp(w, Math.min(widest, MIN_EDGE * Math.max(1, 1 / heightPerWidth)), widest);
+    h = w * heightPerWidth;
+  }
+  return { x: west ? right - w : crop.x, y: north ? bottom - h : crop.y, w, h };
+}
+
 function clampCrop(crop: MediaCrop): MediaCrop {
   const w = Math.min(1, Math.max(MIN_EDGE, crop.w));
   const h = Math.min(1, Math.max(MIN_EDGE, crop.h));
@@ -55,11 +87,17 @@ export function MediaEditFrameSection({ item, draft, onChange }: MediaEditFrameS
   const [aspect, setAspect] = useState<number | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const crop = draft.crop ?? FULL;
+  // A drag outlives the render it began in, and a pause search can add cuts meanwhile.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   const setCrop = useCallback(
-    (next: MediaCrop) => onChange({ ...draft, crop: normalizeMediaCrop(clampCrop(next)) }),
-    [draft, onChange],
+    (next: MediaCrop) =>
+      onChange({ ...draftRef.current, crop: normalizeMediaCrop(clampCrop(next)) }),
+    [onChange],
   );
+
+  const heightPerWidth = aspect != null && frame ? frame.w / frame.h / aspect : null;
 
   const startDrag = (handle: Handle) => (event: ReactPointerEvent<HTMLElement>) => {
     const stage = stageRef.current;
@@ -69,33 +107,26 @@ export function MediaEditFrameSection({ item, draft, onChange }: MediaEditFrameS
     const bounds = stage.getBoundingClientRect();
     const origin = { x: event.clientX, y: event.clientY };
     const start = crop;
-    const pixelRatio = frame ? frame.w / frame.h : 1;
+    const { pointerId } = event;
     const onMove = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
       const dx = (e.clientX - origin.x) / bounds.width;
       const dy = (e.clientY - origin.y) / bounds.height;
-      if (handle === 'move') {
-        setCrop({ ...start, x: start.x + dx, y: start.y + dy });
-        return;
-      }
-      const left = handle === 'nw' || handle === 'sw' ? start.x + dx : start.x;
-      const right = handle === 'ne' || handle === 'se' ? start.x + start.w + dx : start.x + start.w;
-      const top = handle === 'nw' || handle === 'ne' ? start.y + dy : start.y;
-      const bottom =
-        handle === 'sw' || handle === 'se' ? start.y + start.h + dy : start.y + start.h;
-      let next: MediaCrop = { x: left, y: top, w: right - left, h: bottom - top };
-      if (aspect != null) {
-        // Keep the preset's pixel aspect: height follows width.
-        const h = (next.w * pixelRatio) / aspect;
-        next = { ...next, h, y: handle === 'nw' || handle === 'ne' ? bottom - h : top };
-      }
-      setCrop(next);
+      setCrop(
+        handle === 'move'
+          ? { ...start, x: start.x + dx, y: start.y + dy }
+          : resizeCrop(start, handle, dx, dy, heightPerWidth),
+      );
     };
-    const onUp = () => {
+    const onEnd = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
   };
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
@@ -110,7 +141,7 @@ export function MediaEditFrameSection({ item, draft, onChange }: MediaEditFrameS
     const [dx, dy] = step;
     setCrop(
       event.shiftKey
-        ? { ...crop, w: crop.w + dx, h: crop.h + dy }
+        ? resizeCrop(crop, 'se', heightPerWidth ? dx + dy / heightPerWidth : dx, dy, heightPerWidth)
         : { ...crop, x: crop.x + dx, y: crop.y + dy },
     );
   };

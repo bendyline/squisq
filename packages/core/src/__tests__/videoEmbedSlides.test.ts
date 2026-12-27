@@ -6,34 +6,19 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { getBlockBodyText, markdownToDoc, materializeBlockLayers } from '../doc/index';
+import { getBlockBodyText, markdownToDoc } from '../doc/index';
 import { buildPreviewDoc } from '../doc/buildPreviewDoc';
 import { materializePageSections } from '../doc/page/materializePageSection.js';
 import { parseMarkdown } from '../markdown/index';
 import { validateDocSchema } from '../schemas/validateDoc';
-import type { DocBlock, Layer, TextLayer, VideoEmbedLayer } from '../schemas/index';
+import type { Layer, TextLayer, VideoEmbedLayer } from '../schemas/index';
+import { layerText as text, slideLayers } from './materializeTestUtils';
 
 const YT = 'dQw4w9WgXcQ';
 const WATCH = `https://www.youtube.com/watch?v=${YT}`;
 
-function slideLayers(markdown: string, index = 0): Layer[] {
-  const doc = markdownToDoc(parseMarkdown(markdown), {
-    articleId: 'video-slides',
-    generateCoverBlock: false,
-  });
-  const slide = buildPreviewDoc(doc).blocks[index] as DocBlock;
-  return materializeBlockLayers(slide, { persistentLayers: false }).layers;
-}
-
 function embeds(layers: Layer[]): VideoEmbedLayer[] {
   return layers.filter((layer): layer is VideoEmbedLayer => layer.type === 'videoEmbed');
-}
-
-function text(layers: Layer[]): string {
-  return layers
-    .filter((layer): layer is TextLayer => layer.type === 'text')
-    .map((layer) => `${layer.content.text}\n${layer.content.html ?? ''}`)
-    .join('\n');
 }
 
 describe('hosted videos on slides', () => {

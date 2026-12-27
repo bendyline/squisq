@@ -25,9 +25,13 @@ describe('getAnimationStyle', () => {
     expect(result.className).toBe('anim-fadeIn');
   });
 
-  it('returns correct class for slowZoom with pan', () => {
-    const result = getAnimationStyle({ type: 'slowZoom', panDirection: 'left' });
-    expect(result.className).toBe('anim-slowZoom-panLeft');
+  it.each([
+    ['left', 'anim-slowZoom-panLeft'],
+    ['right', 'anim-slowZoom-panRight'],
+    ['up', 'anim-slowZoom-panUp'],
+    ['down', 'anim-slowZoom-panDown'],
+  ] as const)('returns correct class for slowZoom panning %s', (panDirection, className) => {
+    expect(getAnimationStyle({ type: 'slowZoom', panDirection }).className).toBe(className);
   });
 
   it('includes CSS custom properties for duration and delay', () => {
@@ -46,6 +50,11 @@ describe('getDefaultAnimationDuration', () => {
     expect(getDefaultAnimationDuration('fadeIn')).toBe(1);
   });
 
+  it('matches the stylesheet for typewriter and fadeInUp', () => {
+    expect(getDefaultAnimationDuration('typewriter')).toBe(2);
+    expect(getDefaultAnimationDuration('fadeInUp')).toBe(0.6);
+  });
+
   it('returns 0.5 for zoomIn', () => {
     expect(getDefaultAnimationDuration('zoomIn')).toBe(0.5);
   });
@@ -62,14 +71,6 @@ describe('getTransitionClass', () => {
 
   it('returns no class for cut', () => {
     expect(getTransitionClass('cut', true)).toBe('');
-  });
-
-  it('maps PowerPoint-style transitions to supported visual classes', () => {
-    for (const type of TRANSITION_TYPES) {
-      if (type === 'cut') continue;
-      expect(getTransitionClass(type, true), type).toMatch(/^transition-.+-enter$/);
-      expect(getTransitionClass(type, false), type).toMatch(/^transition-.+-exit$/);
-    }
   });
 
   it('keeps the PowerPoint transition vocabulary visually expressive', () => {

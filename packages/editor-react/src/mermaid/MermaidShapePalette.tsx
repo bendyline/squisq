@@ -13,7 +13,7 @@ const PALETTE_MAX_HEIGHT = 520;
 const PALETTE_GAP = 6;
 const VIEWPORT_GUTTER = 8;
 
-interface PalettePosition extends CSSProperties {
+export interface MermaidPopoverPosition extends CSSProperties {
   position: 'fixed';
   top: number;
   left: number;
@@ -24,7 +24,7 @@ interface PalettePosition extends CSSProperties {
 
 export function MermaidShapePalette({ selected, onPick, onClose }: MermaidShapePaletteProps) {
   const [query, setQuery] = useState('');
-  const [position, setPosition] = useState<PalettePosition | null>(null);
+  const [position, setPosition] = useState<MermaidPopoverPosition | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,13 +34,17 @@ export function MermaidShapePalette({ selected, onPick, onClose }: MermaidShapeP
       if (ref.current && !ref.current.contains(target)) onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      // The topmost surface is the one that closes, not a maximized canvas too.
+      event.stopPropagation();
+      onClose();
     };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    // Capture phase: a canvas inside the document keeps these events to itself.
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [onClose]);
 
@@ -96,7 +100,7 @@ export function MermaidShapePalette({ selected, onPick, onClose }: MermaidShapeP
         Math.min(preferredLeft, viewportWidth - width - VIEWPORT_GUTTER),
       );
 
-      const next: PalettePosition = {
+      const next: MermaidPopoverPosition = {
         position: 'fixed',
         top: Math.round(top),
         left: Math.round(left),
@@ -141,7 +145,7 @@ export function MermaidShapePalette({ selected, onPick, onClose }: MermaidShapeP
         className="squisq-mermaid-shape-search"
         type="search"
         value={query}
-        placeholder="Search 48 Mermaid shapes…"
+        placeholder={`Search ${MERMAID_FLOWCHART_SHAPES.length} Mermaid shapes…`}
         autoFocus
         onChange={(event) => setQuery(event.target.value)}
       />
@@ -241,5 +245,3 @@ function MermaidShapeThumb({ shape }: { shape: MermaidFlowchartShapeId }) {
     </svg>
   );
 }
-
-export default MermaidShapePalette;

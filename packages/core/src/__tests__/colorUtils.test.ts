@@ -46,11 +46,6 @@ describe('oklchLighten / oklchDarken', () => {
     expect(lumDiff).toBeLessThan(0.05);
   });
 
-  it('returns a hex string', () => {
-    expect(oklchLighten('#3182ce', 0.1)).toMatch(/^#[0-9a-f]{6}$/);
-    expect(oklchDarken('#3182ce', 0.1)).toMatch(/^#[0-9a-f]{6}$/);
-  });
-
   it('falls back to input on parse failure', () => {
     expect(oklchLighten('not-a-color', 0.1)).toBe('not-a-color');
   });

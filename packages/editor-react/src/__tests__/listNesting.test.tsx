@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Increase / decrease a list item's level from the toolbar and the context
  * menu — the visible counterparts of Tab / Shift+Tab.
  */
@@ -21,6 +19,7 @@ import {
   listNesting,
   outdentListItem,
 } from '../toolbar/tiptapToolbar';
+import './resizeObserverStub';
 
 function makeEditor(content: string): Editor {
   return new Editor({
@@ -114,20 +113,6 @@ function ContextProbe() {
 
 beforeEach(() => {
   currentContext = null;
-  if (typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
-    });
-  }
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
 });
 
 describe('<Toolbar> list level controls', () => {
@@ -135,7 +120,7 @@ describe('<Toolbar> list level controls', () => {
     const editor = makeEditor(BULLETS);
     caretIn(editor, 'b');
     render(
-      <EditorProvider initialMarkdown="- a\n- b\n\nafter" initialView="wysiwyg">
+      <EditorProvider initialMarkdown={'- a\n- b\n\nafter'} initialView="wysiwyg">
         <Toolbar />
         <ContextProbe />
       </EditorProvider>,

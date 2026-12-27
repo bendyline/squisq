@@ -17,7 +17,13 @@ import type { CodeBlockCopyHandler } from '../MarkdownRenderer';
 export interface PageViewContextValue {
   theme: Theme;
   pageStyle: ThemePageStyle;
+  /** Prefix for the relative media of covers, templates and media sections. */
   basePath: string;
+  /**
+   * Prefix for the relative media that Markdown content draws: the `basePath`
+   * the host set. Unset, those paths stay relative to the page itself.
+   */
+  markdownBasePath?: string;
   viewport: ViewportConfig;
   /** Options for `materializeBlockLayers` inside canvas embeds. */
   renderContext: MaterializeBlockLayersOptions;

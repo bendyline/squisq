@@ -12,6 +12,7 @@
  */
 
 import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
@@ -20,6 +21,8 @@ import { convert } from '../registry/convert';
 import { markdownDocToXlsx } from '../xlsx/export';
 import { xlsxToContainer, xlsxToTables } from '../xlsx/import';
 import { markdownDocsToPlainHtmlBundle } from '../html/plainHtmlBundle';
+import { drawnText, pageContent } from './pdfFixtures';
+import { zipPart, zipText } from './zipFixtures';
 
 function bigTableMarkdown(rows: number): string {
   const lines = [
@@ -72,10 +75,7 @@ describe('materializeDataReferences → XLSX export', () => {
 
 describe('plain HTML bundle sidecar carry', () => {
   it('writes a linked data sidecar at its authored path', async () => {
-    // Built via the environment's own Uint8Array (not Node's TextEncoder):
-    // jszip type-sniffs with instanceof, which fails across jsdom/Node realms.
-    const csvBytes = Uint8Array.from('Region,Revenue\nNorth,1200\n', (c) => c.charCodeAt(0))
-      .buffer as ArrayBuffer;
+    const csvBytes = new TextEncoder().encode('Region,Revenue\nNorth,1200\n').buffer as ArrayBuffer;
     const docs: Record<string, string> = {
       'report.md': [
         '# Report',
@@ -93,15 +93,7 @@ describe('plain HTML bundle sidecar carry', () => {
       readDocument: async (p: string) => docs[p] ?? null,
       readBinary: async (p: string) => binaries[p] ?? null,
     });
-    // jsdom's Blob has no arrayBuffer(); read via FileReader like the
-    // sibling bundle tests do.
-    const bytes = await new Promise<Uint8Array>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsArrayBuffer(blob);
-    });
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await JSZip.loadAsync(blob);
 
     const entry = zip.file('report_files/data/q3.csv');
     expect(entry).not.toBeNull();
@@ -133,27 +125,45 @@ describe('data references in converted documents', () => {
     };
   }
 
-  async function partsOf(bytes: Uint8Array, pattern: RegExp): Promise<string> {
-    const zip = await JSZip.loadAsync(bytes);
-    const names = Object.keys(zip.files).filter((name) => pattern.test(name));
-    return (await Promise.all(names.map((name) => zip.file(name)!.async('string')))).join('\n');
-  }
-
   it('Word, PDF and EPUB show the first rows and how many there are', async () => {
     const docx = await convert(await source(), 'docx');
-    const xml = await partsOf(docx.bytes, /^word\/document\.xml$/);
+    const xml = await zipPart(docx.bytes, 'word/document.xml');
     expect(xml).toContain('Row 100');
     expect(xml).not.toContain('Row 101');
     expect(xml).toContain('Showing 100 of 150 rows.');
 
     const epub = await convert(await source(), 'epub');
-    const xhtml = await partsOf(epub.bytes, /\.xhtml$/);
+    const xhtml = await zipText(epub.bytes, /\.xhtml$/);
     expect(xhtml).toContain('Row 100');
     expect(xhtml).not.toContain('Row 101');
+    expect(xhtml).toContain('Showing 100 of 150 rows.');
     expect(epub.warnings.join('\n')).toContain('shows its first rows');
 
     const pdf = await convert(await source(), 'pdf');
+    const text = (await PDFDocument.load(pdf.bytes))
+      .getPages()
+      .map(pageContent)
+      .map(drawnText)
+      .join();
+    expect(text).toContain('Row 100');
+    expect(text).not.toContain('Row 101');
+    expect(text).toContain('Showing 100 of 150 rows.');
     expect(pdf.warnings.join('\n')).not.toContain('could not be embedded');
+  });
+
+  it('PDF sets the header of the table apart, as it does for a table in the text', async () => {
+    const drawing = async (markdown: string, container?: MemoryContentContainer) => {
+      const { bytes } = await convert({ kind: 'markdown', markdown, container }, 'pdf');
+      return pageContent((await PDFDocument.load(bytes)).getPages()[0]!);
+    };
+    const container = new MemoryContentContainer();
+    await container.writeFile('data/d.csv', new TextEncoder().encode('Name,Qty\nBolt,4\n'));
+    const inline = await drawing('# d\n\n| Name | Qty |\n| --- | --- |\n| Bolt | 4 |\n');
+    const referenced = await drawing('# d {[dataTable src=data/d.csv]}\n', container);
+    // The band behind the header row is the page's only fill.
+    const fills = (content: string) => content.match(/^f$/gm)?.length ?? 0;
+    expect(fills(inline)).toBeGreaterThan(0);
+    expect(fills(referenced)).toBe(fills(inline));
   });
 
   it("single-file HTML fills the player's preview", async () => {

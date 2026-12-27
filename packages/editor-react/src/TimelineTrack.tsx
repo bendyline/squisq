@@ -195,10 +195,9 @@ interface DragState {
   preview: number;
   commit: (seconds: number) => void;
   /**
-   * Optional click action: run on pointer-up when the press did NOT travel past
-   * {@link DRAG_THRESHOLD_PX}. A bare click must never `commit` — for an
-   * embedded `<video>` that silently rewrote it into a `{[video …]}` annotation.
-   * It selects / seeks instead.
+   * Optional click action: run on pointer-up when the press stayed within
+   * `threshold`. Such a press must never `commit`, which can rewrite the clip's
+   * source line; it selects / seeks instead.
    */
   onClick?: () => void;
   /** True once the pointer moved past the click threshold — i.e. a real drag. */
@@ -274,6 +273,7 @@ export function TimelineTrack({
     colorScheme,
     mediaEditRenders,
     openMediaEdit,
+    readOnly,
   } = useEditorContext();
   const processedAudio = useProcessedAudio(mediaEditRenders);
   // Prefer the caller's (narration-timed) doc for geometry; fall back to the raw
@@ -481,14 +481,12 @@ export function TimelineTrack({
   // Move a clip's start to an absolute timeline position. If the new start
   // lands in a different block, the clip's annotation relocates to that block
   // (rebuilt from `spec`); within the same block it's a minimal `startAt` edit.
-  // `extraPatch` carries non-position edits (e.g. clipEnd) for the same-block case.
   const moveClipToTime = useCallback(
     (
       sourceLine: number | undefined,
       currentBlockId: string | undefined,
       spec: ClipSpec,
       newAbsStart: number,
-      extraPatch?: { clipEnd?: number },
     ) => {
       if (sourceLine == null) return;
       const target = blockAtTime(newAbsStart);
@@ -497,23 +495,17 @@ export function TimelineTrack({
       const startAt = Math.max(0, newAbsStart - target.startTime);
       if (currentBlockId === target.id) {
         // Same block → in-place edit, preserving any extra params on the line.
-        const next = setMediaClipInSource(markdownSource, sourceLine, { startAt, ...extraPatch });
+        const next = setMediaClipInSource(markdownSource, sourceLine, { startAt });
         if (next) setMarkdownSource(next);
         return;
       }
-      const next = placeClipInBlock(
-        markdownSource,
-        sourceLine,
-        targetLine,
-        extraPatch?.clipEnd != null ? { ...spec, clipEnd: extraPatch.clipEnd } : spec,
-        startAt,
-      );
+      const next = placeClipInBlock(markdownSource, sourceLine, targetLine, spec, startAt);
       if (next) setMarkdownSource(next);
     },
     [blockAtTime, markdownSource, setMarkdownSource],
   );
 
-  // Time or relocate a body-embedded media element. Inline `<video>`/`<audio>`
+  // Relocate a body-embedded media element. Inline `<video>`/`<audio>`
   // elements keep their HTML representation and receive data-squisq timing
   // attributes; other embed forms continue to use media annotations.
   const placeEmbeddedClip = useCallback(
@@ -597,9 +589,7 @@ export function TimelineTrack({
       if (!d || !owns(d, e)) return;
       clearLongPress();
       if (!d.moved) {
-        // A click, not a drag: never mutate the source. Committing here is what
-        // silently turned an embedded <video> into a {[video …]} tag. Run the
-        // optional select/seek action instead and drop the drag.
+        // A click, not a drag: never commit.
         d.onClick?.();
         setDrag(null);
         return;
@@ -675,6 +665,10 @@ export function TimelineTrack({
       if (e.button > 0) return;
       e.preventDefault();
       e.stopPropagation();
+      if (readOnly) {
+        opts?.onClick?.();
+        return;
+      }
       // Position drags (moving a clip) floor at 0; length drags floor at MIN_DURATION.
       const floor =
         opts?.floor ?? (kind === 'clip-move' || kind === 'embed-move' ? 0 : MIN_DURATION);
@@ -708,12 +702,10 @@ export function TimelineTrack({
         onClick: opts?.onClick,
       });
     },
-    [clearLongPress],
+    [clearLongPress, readOnly],
   );
 
-  // Non-destructive click on a timeline clip: move the playhead to its start and
-  // select its owning block (mirrors clicking a block bar). Never edits source,
-  // so clicking a recording no longer rewrites its <video> into a tag.
+  // A click on a timeline clip: move the playhead to its start and select its owning block.
   const selectClipAt = useCallback(
     (time: number, blockId?: string) => {
       seek(time);
@@ -734,7 +726,6 @@ export function TimelineTrack({
       const heading = markdownSource.split('\n')[itemMenu.sourceLine - 1] ?? '';
       itemMenuTarget = {
         kind: 'block',
-        key: block.id,
         title: block.title ?? block.id,
         duration: block.duration,
         explicitDuration: pinned.duration != null,
@@ -755,7 +746,6 @@ export function TimelineTrack({
     const raw = clip ? rawClipById.get(clip.segment?.groupId ?? clip.id) : undefined;
     itemMenuTarget = {
       kind: 'video',
-      key: itemMenu.id,
       title: timelineMediaLabel(itemMenu.src, 'video'),
       placement: itemMenu.embedded ? 'content' : (clip?.placement ?? 'default'),
       canUseContentPlacement: itemMenu.embedded || raw?.origin?.format === 'html',
@@ -863,6 +853,7 @@ export function TimelineTrack({
                       <BlockThumbnail
                         visual={visualByBlock.get(b.id)!}
                         viewport={PREVIEW_VIEWPORT}
+                        basePath={basePath}
                         mediaProvider={mediaProvider}
                       />
                     </div>
@@ -891,7 +882,7 @@ export function TimelineTrack({
                     />
                   )}
                   <span className="squisq-timeline-block-label">{b.title ?? b.id}</span>
-                  {line != null && (
+                  {!readOnly && line != null && (
                     <button
                       type="button"
                       className="squisq-timeline-item-menu-trigger"
@@ -1040,7 +1031,7 @@ export function TimelineTrack({
                         aria-hidden
                       />
                     ))}
-                    {c.kind === 'video' && c.sourceLine != null && (
+                    {!readOnly && c.kind === 'video' && c.sourceLine != null && (
                       <button
                         type="button"
                         className="squisq-timeline-item-menu-trigger squisq-timeline-item-menu-trigger--clip"
@@ -1103,16 +1094,21 @@ export function TimelineTrack({
                 const length = timing.absoluteEnd - timing.absoluteStart;
                 const sourceIn = timing.sourceIn ?? 0;
                 const startAt = Math.max(0, m.startAt ?? 0);
-                const authoredLength = m.clipEnd == null ? null : Math.max(0, m.clipEnd - sourceIn);
+                const authoredLength =
+                  m.clipEnd == null
+                    ? null
+                    : createMediaTimeMap({
+                        clipStart: sourceIn,
+                        clipEnd: m.clipEnd,
+                        cuts: m.edits?.cuts,
+                      }).playedDuration;
                 const previewBlockRemainder = Math.max(0, previewWidth(i) / pxPerSecond - startAt);
                 const previewLength =
                   authoredLength == null
                     ? previewBlockRemainder
                     : Math.min(authoredLength, previewBlockRemainder);
-                let left = previewLeft(i);
-                let clipWidth = previewWidth(i);
-                left += startAt * pxPerSecond;
-                clipWidth = Math.max(previewLength * pxPerSecond, 4);
+                let left = previewLeft(i) + startAt * pxPerSecond;
+                let clipWidth = Math.max(previewLength * pxPerSecond, 4);
                 if (drag?.targetId === id && drag.kind === 'embed-move') {
                   left = drag.preview * pxPerSecond;
                 } else if (drag?.targetId === id && drag.kind === 'embed-right') {
@@ -1124,6 +1120,7 @@ export function TimelineTrack({
                   ...(m.clipStart != null ? { clipStart: m.clipStart } : {}),
                   ...(m.clipEnd != null ? { clipEnd: m.clipEnd } : {}),
                 };
+                const editable = m.sourceLine != null && !m.inText;
                 return (
                   <div
                     key={`embedded:${id}`}
@@ -1137,23 +1134,22 @@ export function TimelineTrack({
                           ? ' squisq-timeline-clip--lifted'
                           : ''
                       }`}
-                      style={{ left, width: clipWidth }}
-                      title={`${m.src} — drag to time / move between blocks`}
+                      style={{ left, width: clipWidth, ...(editable ? {} : { cursor: 'default' }) }}
+                      title={
+                        m.inText
+                          ? `${m.src} — put the link in a paragraph of its own to time it here`
+                          : `${m.src} — drag to time / move between blocks`
+                      }
+                      onClick={editable ? undefined : () => selectClipAt(absStart, b.id)}
                       onPointerDown={(e) =>
-                        m.sourceLine != null &&
+                        editable &&
                         beginDrag(
                           e,
                           'embed-move',
                           id,
                           absStart,
-                          (newAbsStart) => {
-                            placeEmbeddedClip(
-                              m.sourceLine,
-                              { ...spec, clipEnd: sourceIn + length },
-                              newAbsStart,
-                            );
-                          },
-                          { onClick: () => selectClipAt(b.startTime, b.id) },
+                          (newAbsStart) => placeEmbeddedClip(m.sourceLine, spec, newAbsStart),
+                          { onClick: () => selectClipAt(absStart, b.id) },
                         )
                       }
                     >
@@ -1168,7 +1164,7 @@ export function TimelineTrack({
                       <span className="squisq-timeline-clip-label">
                         {timelineMediaLabel(m.src, m.kind)}
                       </span>
-                      {m.kind === 'video' && m.sourceLine != null && (
+                      {!readOnly && m.kind === 'video' && editable && (
                         <button
                           type="button"
                           className="squisq-timeline-item-menu-trigger squisq-timeline-item-menu-trigger--clip"
@@ -1193,16 +1189,24 @@ export function TimelineTrack({
                           …
                         </button>
                       )}
-                      {m.sourceLine != null && (
+                      {editable && (
                         <span
                           className="squisq-timeline-edge squisq-timeline-edge--right"
                           onPointerDown={(e) =>
                             beginDrag(e, 'embed-right', id, length, (len) => {
-                              placeEmbeddedClip(
-                                m.sourceLine,
-                                { ...spec, clipEnd: sourceIn + len },
-                                absStart,
+                              // The bar shows played length, which leaves out cuts.
+                              const clipEnd = createMediaTimeMap({
+                                clipStart: sourceIn,
+                                cuts: m.edits?.cuts,
+                              }).playedToSource(len);
+                              const next = placeClipInBlock(
+                                markdownSource,
+                                m.sourceLine!,
+                                null,
+                                { ...spec, clipEnd },
+                                startAt,
                               );
+                              if (next) setMarkdownSource(next);
                             })
                           }
                         />
@@ -1301,10 +1305,20 @@ export function TimelineTrack({
           }}
           onVideoPatch={(patch: MediaClipPatch) => {
             if (itemMenu.kind !== 'video') return;
-            const next = setMediaClipInSource(markdownSource, itemMenu.sourceLine, patch);
+            const line = itemMenu.sourceLine;
+            let next = setMediaClipInSource(markdownSource, line, patch);
+            if (!next && patch.placement && patch.placement !== 'content') {
+              // A link cannot keep a placement, so it becomes a media tag, as on a drag.
+              const spec: ClipSpec = { kind: 'video', src: itemMenu.src };
+              const tagged = placeClipInBlock(markdownSource, line, null, spec, 0);
+              next = tagged && setMediaClipInSource(tagged, line, patch);
+            }
             if (next) setMarkdownSource(next);
           }}
-          {...(itemMenu.kind === 'video' && mediaEditRenders
+          {...(itemMenu.kind === 'video' &&
+          mediaEditRenders &&
+          // A link cannot keep an edit until a placement has made it a tag.
+          setMediaClipInSource(markdownSource, itemMenu.sourceLine, {}) !== null
             ? {
                 onEditMedia: () =>
                   openMediaEdit({
@@ -1334,8 +1348,5 @@ function formatClock(seconds: number): string {
 
 function formatDur(seconds: number): string {
   const s = Math.round(seconds * 10) / 10;
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  const rem = Math.round(s - m * 60);
-  return `${m}:${String(rem).padStart(2, '0')}`;
+  return s < 60 ? `${s}s` : formatClock(Math.round(s));
 }

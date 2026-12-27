@@ -46,7 +46,7 @@ export const GRAPH_NODE_METRICS = {
   /** Height of a node with a label only, and with a label plus a detail line. */
   height: 28,
   heightWithDetail: 40,
-  /** Width of a badge per character beyond its padding, and the room for a toggle chevron. */
+  /** Total horizontal padding of a badge around its text, and the room for a toggle chevron. */
   badgePadding: 10,
   toggleWidth: 16,
 } as const;

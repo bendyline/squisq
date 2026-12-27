@@ -1,11 +1,10 @@
 /**
  * PreviewPanel
  *
- * Renders a live preview of the current markdown document as a slideshow
- * using the DocPlayer component from @bendyline/squisq-react. The
- * markdown → player-Doc conversion is delegated to the shared
- * `buildPreviewDoc` helper so live preview and the export pipeline stay
- * in sync.
+ * Renders the current markdown document in the active Use mode (slideshow,
+ * video, page, document, narrate, flashcards or dashboard) or in print
+ * preview. The markdown → player-Doc conversion is delegated to the shared
+ * `buildPreviewDoc` helper so live preview and exports stay in sync.
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -35,6 +34,7 @@ import { useEditorContext } from './EditorContext';
 import { usePreviewSettings } from './PreviewControls';
 import { usePreviewProjection } from './usePreviewProjection';
 import { documentTitleFromFileName } from './buildPreviewDoc';
+import { frontmatterText } from './frontmatterSettings';
 import { buildDocumentPreviewMarkdown } from './buildDocumentPreviewMarkdown';
 import { PlainHtmlPreview } from './PlainHtmlPreview';
 import { TeleprompterView } from './teleprompter/TeleprompterView';
@@ -78,8 +78,6 @@ export type FlashcardStudyCallbacks = Pick<
   FlashcardViewProps,
   'onAnswer' | 'onRate' | 'onComplete'
 >;
-
-// ── Component ──────────────────────────────────────────────────────
 
 /** DocPlayer's slideshow controls, drawn in the status bar's view region. */
 function renderStatusBarSlideControls(controls: SlideshowControlsProps) {
@@ -130,8 +128,10 @@ export function PreviewPanel({
     mediaRevision,
     wikiLinks,
     setMarkdownSource,
+    getMarkdownSource,
     bumpMediaRevision,
     allowRecording,
+    readOnly,
     colorScheme,
     fileName,
     fenceRenderers,
@@ -178,10 +178,6 @@ export function PreviewPanel({
   // Transform runs on the ORIGINAL doc (which has block.contents with
   // markdown body text) so the content extractor can analyze it.
   // Then buildPreviewDoc converts the result for DocPlayer.
-  //
-  // Audio mapping is async (reads container files), so we use a two-phase
-  // approach: first build the base doc synchronously, then resolve audio
-  // in an effect and update the state.
   const previewProjection = usePreviewProjection(
     doc,
     activeTransformStyle,
@@ -431,7 +427,7 @@ export function PreviewPanel({
         <PlainHtmlPreview
           markdown={documentMarkdown}
           wikiLinks={wikiLinks}
-          title={(contentDoc?.frontmatter?.title as string | undefined) ?? undefined}
+          title={frontmatterText(contentDoc?.frontmatter?.title)}
           mediaProvider={mediaProvider}
           mediaRevision={mediaRevision}
           container={workspaceContainer ?? null}
@@ -452,18 +448,17 @@ export function PreviewPanel({
         <TeleprompterView
           doc={doc}
           theme={activeTheme}
-          workspaceContainer={workspaceContainer ?? null}
-          basePath={basePath}
           presentationTarget={
             presentation?.activeTarget === 'window' ? presentation.popupRoot : null
           }
           toolbarTarget={viewControlsInStatusBar ? statusBarViewTarget : null}
           recording={
-            allowRecording && mediaProvider
+            allowRecording && !readOnly && mediaProvider
               ? {
                   mediaProvider,
                   container: workspaceContainer ?? null,
                   markdownSource,
+                  getMarkdownSource,
                   setMarkdownSource,
                   bumpMediaRevision,
                 }

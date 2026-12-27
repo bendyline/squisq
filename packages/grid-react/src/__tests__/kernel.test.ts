@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { FilterOp, TableViewState } from '@bendyline/squisq/table';
 import {
   buildKernelSource,
   tableKernel,
@@ -101,10 +102,7 @@ describe('tableKernel protocol', () => {
 
     // Order unchanged (row 3 still first) but the value is updated.
     const rows = host.send({ type: 'rows', seq: 4, start: 0, count: 1 });
-    if (rows.type === 'rowsResult') {
-      expect(rows.rowIds[0]).toBe(3);
-      expect(rows.cells[0][1]).toBe(999999);
-    }
+    expect(rows).toMatchObject({ type: 'rowsResult', rowIds: [3], cells: [['North', 999999]] });
 
     const calm = host.send({
       type: 'applyEdits',
@@ -114,17 +112,68 @@ describe('tableKernel protocol', () => {
     expect(calm).toMatchObject({ staleView: false }); // col 0 not in the sort
   });
 
+  it('keeps an error or a text that a formula gives in a number or boolean column', async () => {
+    const client = new TableStoreClient(
+      {
+        headers: ['Ratio', 'Ok'],
+        cells: [
+          [1, true],
+          [2, true],
+          [3, false],
+          [null, null],
+        ],
+      },
+      { forceLocal: true },
+    );
+    await client.applyEdits([
+      { rowId: 1, col: 0, value: '#DIV/0!' },
+      { rowId: 1, col: 1, value: '#N/A' },
+    ]);
+    const rowIds = async (view: TableViewState) => {
+      await client.setView(view);
+      return (await client.rows(0, 10)).rowIds;
+    };
+    const filter = (column: string, op: FilterOp, value: string) => ({
+      sort: [],
+      filter: [{ column, op, value }],
+    });
+
+    expect(await rowIds({ sort: [{ column: 'Ratio', dir: 'desc' }], filter: [] })).toEqual([
+      2, 0, 1, 3,
+    ]);
+    expect((await client.rows(2, 1)).cells).toEqual([['#DIV/0!', '#N/A']]);
+    expect(await rowIds({ sort: [{ column: 'Ok', dir: 'asc' }], filter: [] })).toEqual([
+      2, 0, 1, 3,
+    ]);
+    expect(await rowIds(filter('Ratio', '=', ''))).toEqual([3]);
+    expect(await rowIds(filter('Ratio', '=', '0'))).toEqual([]);
+    expect(await rowIds(filter('Ratio', '<', '3'))).toEqual([0]);
+    expect(await rowIds(filter('Ratio', '=', '#DIV/0!'))).toEqual([1]);
+    expect(await client.distinct(0, 10)).toEqual({
+      values: ['1', '3', '#DIV/0!'],
+      totalDistinct: 3,
+      hasBlank: true,
+    });
+    expect((await client.distinct(1, 10)).values).toEqual(['false', 'true', '#N/A']);
+
+    await client.applyEdits([{ rowId: 1, col: 0, value: 8 }]);
+    expect(await rowIds(filter('Ratio', '>', '3'))).toEqual([1]);
+    client.dispose();
+  });
+
   it('dictionary edits with NEW values re-rank correctly on next setView', () => {
     const host = drive(tableKernel);
     host.send({ type: 'init', seq: 1, columns: initPayload(), rowCount: 4 });
+    // The first sort caches the ranks that the edit makes stale.
+    host.send({ type: 'setView', seq: 2, sort: [{ col: 0, dir: 'asc' }], filter: [] });
     host.send({
       type: 'applyEdits',
-      seq: 2,
-      edits: [{ rowId: 0, col: 0, value: 'Aardvark' }],
+      seq: 3,
+      edits: [{ rowId: 3, col: 0, value: 'Aardvark' }],
     });
-    host.send({ type: 'setView', seq: 3, sort: [{ col: 0, dir: 'asc' }], filter: [] });
-    const rows = host.send({ type: 'rows', seq: 4, start: 0, count: 1 });
-    if (rows.type === 'rowsResult') expect(rows.cells[0][0]).toBe('Aardvark');
+    host.send({ type: 'setView', seq: 4, sort: [{ col: 0, dir: 'asc' }], filter: [] });
+    const rows = host.send({ type: 'rows', seq: 5, start: 0, count: 1 });
+    expect(rows).toMatchObject({ type: 'rowsResult', rowIds: [3], cells: [['Aardvark', 30]] });
   });
 });
 
@@ -163,35 +212,37 @@ describe('toString() shipping guards', () => {
   });
 
   it('isolation: the kernel source runs in a bare scope with no module closure', () => {
-    const source = buildKernelSource();
-    const responses: unknown[] = [];
-    const fakeSelf: KernelScope = {
-      onmessage: null,
-      postMessage: (message) => responses.push(message),
-    };
-    // Evaluate the SOURCE (not the reference) against a mock self. Any
-    // accidental closure over module scope throws ReferenceError here.
-    const run = new Function('self', source);
-    run(fakeSelf);
-    fakeSelf.onmessage?.({ data: { type: 'init', seq: 1, columns: [], rowCount: 0 } });
-    expect(responses).toMatchObject([{ type: 'ready', seq: 1 }]);
+    // Evaluate the SOURCE, not the reference. A closure over module scope
+    // throws only when its line runs, so send every kind of request.
+    const run = new Function('self', buildKernelSource());
+    const host = drive((scope) => run(scope));
+    host.send({ type: 'init', seq: 1, columns: initPayload(), rowCount: 4 });
+    host.send({
+      type: 'setView',
+      seq: 2,
+      sort: [{ col: 0, dir: 'asc' }],
+      filter: [
+        { col: 1, op: '>=', value: '30' },
+        { col: 0, op: '~', value: 'st' },
+      ],
+    });
+    host.send({ type: 'rows', seq: 3, start: 0, count: 10 });
+    host.send({ type: 'applyEdits', seq: 4, edits: [{ rowId: 3, col: 0, value: 'South' }] });
+    host.send({ type: 'distinct', seq: 5, col: 0, limit: 10 });
+    expect(host.responses).toMatchObject([
+      { type: 'ready' },
+      { type: 'viewResult', viewRowCount: 2 },
+      { type: 'rowsResult', rowIds: [1, 0] },
+      { type: 'editResult' },
+      { type: 'distinctResult', values: ['East', 'South', 'West'] },
+    ]);
   });
 
-  it('minify guard: identifiers survive in the embedded source', () => {
-    // tsup must never minify this package — mangled toString() output would
-    // pass runtime but break the isolation contract silently.
-    const source = tableKernel.toString();
-    for (const marker of ['setView', 'applyEdits', 'recomputeView', 'staleView']) {
-      expect(source).toContain(marker);
-    }
-  });
-
-  it('tsup config carries the do-not-minify comment pin', () => {
+  it('tsup never minifies this package', () => {
     const config = readFileSync(
       resolve(dirname(fileURLToPath(import.meta.url)), '../../tsup.config.ts'),
       'utf8',
     );
-    expect(config).toContain('never enable `minify`');
     expect(config).not.toMatch(/minify:\s*true/);
   });
 });

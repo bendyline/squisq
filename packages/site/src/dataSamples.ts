@@ -15,8 +15,6 @@ export interface GeneratedSample {
   build: () => Promise<{ markdown: string; container: ContentContainer }>;
 }
 
-const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-
 /** Tiny deterministic LCG so the demo data is stable across loads. */
 function makeRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -156,7 +154,7 @@ async function buildXlsxFormulas(): Promise<{ markdown: string; container: Conte
 
   const container = new MemoryContentContainer();
   const src = 'economics_files/data/products.xlsx';
-  await container.writeFile(src, bytes, XLSX_MIME);
+  await container.writeFile(src, bytes);
 
   const markdown = [
     '# Product economics (live formulas)',

@@ -44,8 +44,8 @@ export const MEDIA_BAKE_ENGINE = 'squisq-media-bake/1';
 export const MEDIA_BAKE_MANIFEST_VERSION = 1;
 
 /**
- * Fade applied on each side of a cut so the join does not click. The player
- * and the export mix use the same length.
+ * Fade applied on each side of a cut so the join does not click. The export
+ * mix uses the same length; the live player does not fade joins.
  */
 export const MEDIA_CUT_EDGE_FADE_SEC = 0.01;
 
@@ -332,8 +332,8 @@ export interface MediaBakeAudioStage {
 /**
  * What a recipe's timeline ops do to sound: drop the cut ranges, close the
  * gaps, apply the gain and the two fades, and fade each join a few
- * milliseconds either side so it does not click — the same result the player
- * and the export mix produce live.
+ * milliseconds either side so it does not click — the same result as the
+ * export mix.
  */
 export function createMediaBakeAudioStage(
   options: MediaBakeAudioStageOptions,
@@ -341,8 +341,12 @@ export function createMediaBakeAudioStage(
   const { ranges, sampleRate } = options;
   const gain = options.gainDb ? Math.pow(10, options.gainDb / 20) : 1;
   const totalFrames = ranges.reduce((sum, [start, end]) => sum + (end - start), 0);
-  const fadeIn = Math.min(totalFrames, Math.round((options.fadeInSec ?? 0) * sampleRate));
-  const fadeOut = Math.min(totalFrames, Math.round((options.fadeOutSec ?? 0) * sampleRate));
+  // Fades that do not both fit are shortened in proportion, as the player and the export do.
+  const wantIn = (options.fadeInSec ?? 0) * sampleRate;
+  const wantOut = (options.fadeOutSec ?? 0) * sampleRate;
+  const fit = wantIn + wantOut > totalFrames ? totalFrames / (wantIn + wantOut) : 1;
+  const fadeIn = Math.round(wantIn * fit);
+  const fadeOut = Math.round(wantOut * fit);
   const edge = Math.max(1, Math.round(MEDIA_CUT_EDGE_FADE_SEC * sampleRate));
   // Played frame at which each interior join falls.
   const joins: number[] = [];

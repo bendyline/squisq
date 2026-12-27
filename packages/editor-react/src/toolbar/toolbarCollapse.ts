@@ -1,17 +1,9 @@
 /**
  * Which toolbar items move into the ··· menu when the row runs out of room.
  *
- * The toolbar used to collapse positionally: everything right of the first
- * button that didn't fit went into the menu. Insert is the last button in
- * the row, so it was always the FIRST thing to disappear, followed by the
- * lists and headings, while Superscript, Subscript, Inline code and the
- * host's document chrome all stayed put. That is backwards for most writers:
- * Insert is the only way to reach tables, images and links, and it has no
- * keyboard shortcut.
- *
- * Items now collapse by priority instead, in TOOLBAR_COLLAPSE_ORDER, while
- * the visible ones keep their usual left-to-right order — which now opens
- * with Insert, ahead of Bold and Italic.
+ * Items collapse by priority, in TOOLBAR_COLLAPSE_ORDER, while the visible
+ * ones keep their left-to-right order. Insert goes last: it is the only way
+ * to reach tables, images and links, and it has no keyboard shortcut.
  *
  * The document actions (Document settings, Custom layouts, Version history
  * and the host's own — AI, read aloud, export…) take part as ONE item. They

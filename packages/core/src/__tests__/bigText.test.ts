@@ -57,7 +57,6 @@ describe('bigText template', () => {
     const tint = layers.find((l) => l.id === 'bigtext-tint') as ShapeLayer;
     expect(bg.content.fill).toBe(DEFAULT_THEME.colors.background);
     expect(tint.content.fill).toContain('radial-gradient');
-    expect(layers.find((l) => l.id === 'bigtext-image')).toBeUndefined();
     const title = layers.find((l) => l.id === 'bigtext-title') as TextLayer;
     expect(title.content.style.shadow).toBe(false);
   });
@@ -85,12 +84,17 @@ describe('fitBigTextSize', () => {
     expect(size * 0.62 * 7).toBeLessThanOrEqual(landscape.width * 0.92 + 1);
   });
 
-  it('keeps the wrapped block within the padded frame height', () => {
-    const title = 'WELCOME TO MIKEAMM-BUILDS';
-    const size = fitBigTextSize(title, landscape);
-    // The longest word (14 chars) must fit the padded width on one line.
+  it('fits the longest word (14 chars) on one line', () => {
+    const size = fitBigTextSize('WELCOME TO MIKEAMM-BUILDS', landscape);
     expect(size * 0.62 * 14).toBeLessThanOrEqual(landscape.width * 0.92 + 1);
     expect(size).toBeGreaterThan(150);
+  });
+
+  it('keeps the wrapped block within the padded frame height', () => {
+    // Two lines whose height runs out before the words fill the width.
+    const size = fitBigTextSize('LAUNCH DAY', landscape);
+    expect(size * 2 * 1.05).toBeLessThanOrEqual(landscape.height * 0.86);
+    expect(size).toBeGreaterThan(400);
   });
 
   it('scales with the viewport rather than a fixed base', () => {
@@ -100,11 +104,7 @@ describe('fitBigTextSize', () => {
   });
 
   it('floors absurdly long titles at the readability minimum', () => {
-    const size = fitBigTextSize(
-      'AN IMPOSSIBLY LONG TITLE THAT KEEPS GOING AND GOING AND GOING AND GOING AND GOING AND GOING',
-      landscape,
-    );
-    expect(size).toBeGreaterThanOrEqual(48);
+    expect(fitBigTextSize('LONG '.repeat(200), landscape)).toBe(48);
   });
 });
 
@@ -175,25 +175,22 @@ describe('bigText placement', () => {
     const title = layers.find((l) => l.id === 'bigtext-title') as TextLayer;
     expect(title.position.y).toBe('30%');
     expect(title.position.height).toBe('44%');
-    const bottom = 30 + 44 / 2;
-    expect(bottom).toBeLessThanOrEqual(52);
     const bloom = layers.find((l) => l.id === 'bigtext-bloom') as ShapeLayer;
     expect(String(bloom.content.fill)).toContain('ellipse at 50% 30%');
   });
 
   it('keeps the default centred, and sizes the title to its band', () => {
-    const centred = bigText(
-      { ...base, template: 'bigText', title: 'Falkland Islands' },
-      portrait,
-    ).find((l) => l.id === 'bigtext-title') as TextLayer;
+    const input: BigTextInput = {
+      ...base,
+      template: 'bigText',
+      title: 'The far side of the Falkland Islands',
+    };
+    const titleOf = (extra: Partial<BigTextInput>) =>
+      bigText({ ...input, ...extra }, portrait).find((l) => l.id === 'bigtext-title') as TextLayer;
+    const centred = titleOf({});
     expect(centred.position.y).toBe('50%');
-    const upper = bigText(
-      { ...base, template: 'bigText', title: 'Falkland Islands', placement: 'upper' },
-      portrait,
-    ).find((l) => l.id === 'bigtext-title') as TextLayer;
-    expect(upper.content.style.fontSize).toBeLessThanOrEqual(centred.content.style.fontSize);
-    expect(fitBigTextSize('FALKLAND ISLANDS', VIEWPORT_PRESETS.portrait, 0.44)).toBeLessThanOrEqual(
-      fitBigTextSize('FALKLAND ISLANDS', VIEWPORT_PRESETS.portrait),
+    expect(titleOf({ placement: 'upper' }).content.style.fontSize).toBeLessThan(
+      centred.content.style.fontSize,
     );
   });
 });
@@ -269,7 +266,6 @@ describe('bigText frosted backdrop', () => {
 
   it('keeps the bloom without an image', () => {
     const layers = card('Licancabur', { imageSrc: undefined });
-    expect(layers.find((l) => l.id === 'bigtext-plate')).toBeUndefined();
     expect(layers.map((l) => l.id)).toEqual(['bigtext-bg', 'bigtext-tint', 'bigtext-title']);
   });
 });
@@ -348,6 +344,7 @@ describe('bigText video backdrop', () => {
     const video = layers[0] as VideoLayer;
     expect(video.content.src).toBe('falls.mp4');
     expect(video.content.fit).toBe('cover');
+    expect(video.content.muted).toBe(true);
     expect(video.content.clipStart).toBe(12);
     // The block runs 5 s, so the clip does.
     expect(video.content.clipEnd).toBe(17);

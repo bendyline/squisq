@@ -32,9 +32,8 @@ export function TooltipLayer() {
   // pointer leaves it: a click is a decision, and the hint left hanging over
   // whatever it opened (a menu, a new view) only got in the way.
   const pressedTargetRef = useRef<HTMLElement | null>(null);
-  // Touch screens follow a tap with emulated mouse events, which used to
-  // raise a tooltip nothing would ever take down. Hover hints are for
-  // pointers that hover.
+  // Touch screens follow a tap with emulated mouse events, and no hover end
+  // to take a tooltip down. Hover hints are for pointers that hover.
   const lastPointerWasTouchRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -127,17 +126,14 @@ export function TooltipLayer() {
       hide();
     };
 
-    const handleScroll = () => hide();
-    const handleBlur = () => hide();
-
     // Capture phase: a control that stops propagation must not leave its
     // tooltip behind.
     document.addEventListener('pointerover', handlePointer, true);
     document.addEventListener('pointerdown', handlePress, true);
     document.addEventListener('mouseover', handleOver);
     document.addEventListener('mouseout', handleOut);
-    document.addEventListener('scroll', handleScroll, true);
-    window.addEventListener('blur', handleBlur);
+    document.addEventListener('scroll', hide, true);
+    window.addEventListener('blur', hide);
 
     return () => {
       clearTimer();
@@ -145,8 +141,8 @@ export function TooltipLayer() {
       document.removeEventListener('pointerdown', handlePress, true);
       document.removeEventListener('mouseover', handleOver);
       document.removeEventListener('mouseout', handleOut);
-      document.removeEventListener('scroll', handleScroll, true);
-      window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('scroll', hide, true);
+      window.removeEventListener('blur', hide);
     };
   }, []);
 

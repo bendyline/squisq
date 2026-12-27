@@ -1,10 +1,7 @@
 /**
  * Shared jsdom doubles for the recorder tests.
  *
- * `MediaRecorder` and `MediaStream` do not exist in jsdom, so every recorder
- * test has to stand them up. These were duplicated inline across the suite;
- * keeping one copy means a change to the fake's contract (a new callback, a
- * new track kind) is made once rather than drifting between files.
+ * `MediaRecorder` and `MediaStream` do not exist in jsdom.
  */
 import { vi } from 'vitest';
 import type { MediaProvider } from '@bendyline/squisq/schemas';
@@ -39,6 +36,7 @@ export class FakeMediaRecorder {
   ondataavailable: ((e: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
   onerror: ((e: unknown) => void) | null = null;
+  private stopListeners: (() => void)[] = [];
   mimeType: string;
   constructor(
     public stream: FakeStream,
@@ -56,18 +54,51 @@ export class FakeMediaRecorder {
     this.state = 'inactive';
     this.ondataavailable?.({ data: new Blob(['take'], { type: this.mimeType }) });
     this.onstop?.();
+    for (const listener of this.stopListeners) listener();
+  }
+  addEventListener(type: string, listener: () => void) {
+    if (type === 'stop') this.stopListeners.push(listener);
+  }
+  removeEventListener() {}
+}
+
+/** Enough of an AudioContext for the prompter's microphone analysis. */
+export class FakeAudioContext {
+  state = 'running';
+  sampleRate = 48000;
+  destination = {};
+  close = async () => undefined;
+  createMediaStreamSource() {
+    return { connect() {}, disconnect() {} };
+  }
+  createScriptProcessor() {
+    return { connect() {}, disconnect() {}, onaudioprocess: null };
+  }
+  createGain() {
+    return { gain: { value: 0 }, connect() {}, disconnect() {} };
   }
 }
 
 /** A `MediaProvider` whose `addMedia` echoes back the requested path. */
-export function fakeMediaProvider(): MediaProvider {
+export function fakeMediaProvider(overrides: Partial<MediaProvider> = {}): MediaProvider {
   return {
     resolveUrl: vi.fn(async (path: string) => path),
     listMedia: vi.fn(async () => []),
     addMedia: vi.fn(async (name: string) => name),
     removeMedia: vi.fn(async () => undefined),
     dispose: vi.fn(),
+    ...overrides,
   };
+}
+
+/** One `enumerateDevices()` entry; pass a `groupId` for a second physical device. */
+export function fakeDevice(
+  deviceId: string,
+  kind: MediaDeviceKind,
+  label = '',
+  groupId = 'g',
+): MediaDeviceInfo {
+  return { deviceId, kind, label, groupId, toJSON: () => ({}) };
 }
 
 /** Install the jsdom globals every recorder test needs. Call from `beforeEach`. */

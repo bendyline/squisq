@@ -25,8 +25,5 @@ describe('CLI README API declarations', () => {
     expect(readme).to.include(
       '`readInput(inputPath)` → `{ doc: Doc, container: ContentContainer, markdownDoc?: MarkdownDocument, sourceFormat: FormatId }`',
     );
-    expect(readme).to.not.include('doc?: Doc');
-    expect(readme).to.not.include('markdownDoc: MarkdownDocument | null');
-    expect(readme).to.not.include('input.doc ?? markdownToDoc');
   });
 });

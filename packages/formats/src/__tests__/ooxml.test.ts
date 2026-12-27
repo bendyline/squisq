@@ -19,10 +19,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// ============================================
-// XML Utilities
-// ============================================
-
 describe('escapeXml', () => {
   it('escapes all five XML entities', () => {
     expect(escapeXml('a & b < c > d " e \' f')).toBe('a &amp; b &lt; c &gt; d &quot; e &apos; f');
@@ -34,6 +30,10 @@ describe('escapeXml', () => {
 
   it('returns plain text unchanged', () => {
     expect(escapeXml('hello world')).toBe('hello world');
+  });
+
+  it('leaves out characters XML cannot hold', () => {
+    expect(escapeXml('a\u000bb\u0001c\ud800\tz\u{1F9F1}')).toBe('a\nbc\tz\u{1F9F1}');
   });
 });
 
@@ -95,10 +95,6 @@ describe('xmlDeclaration', () => {
     expect(xmlDeclaration()).toBe('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>');
   });
 });
-
-// ============================================
-// Package Writer + Reader Round-Trip
-// ============================================
 
 describe('createPackage / openPackage round-trip', () => {
   it('rejects unsafe authored part paths', () => {

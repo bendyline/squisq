@@ -239,27 +239,13 @@ describe('EditorContextMenu', () => {
   });
 
   describe('while the content scrolls', () => {
-    function rect(left: number, top: number, right: number, bottom: number): DOMRect {
-      return {
-        left,
-        top,
-        right,
-        bottom,
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top,
-        toJSON: () => ({}),
-      };
-    }
-
     /** Make the content a 400×200 scroller at (0, 50) whose offset tests can move. */
     function scrollableContent(): { content: HTMLElement; scrollTo: (top: number) => void } {
       const content = document.querySelector<HTMLElement>('.squisq-editor-content')!;
       let scrollTop = 0;
       Object.defineProperty(content, 'scrollTop', { configurable: true, get: () => scrollTop });
       content.style.overflow = 'auto';
-      content.getBoundingClientRect = () => rect(0, 50, 400, 250);
+      content.getBoundingClientRect = () => new DOMRect(0, 50, 400, 200);
       return {
         content,
         scrollTo: (top: number) => {
@@ -346,6 +332,132 @@ describe('EditorContextMenu', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: innerHeight });
       if (scrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', scrollHeight);
     }
+  });
+
+  it('opens at the caret for the menu key and keeps the selection', async () => {
+    const editor = makeTableEditor();
+    editor.commands.setContent('<p>One two</p><p>Three four</p>');
+    editor.commands.setTextSelection({ from: 5, to: 8 });
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 1, inside: -1 });
+    vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({
+      left: 50,
+      right: 50,
+      top: -700,
+      bottom: -680,
+    });
+    render(<TableHarness editor={editor} />);
+
+    fireEvent.keyDown(editor.view.dom, { key: 'F10', shiftKey: true });
+
+    const menu = await screen.findByRole('menu');
+    expect(screen.getByRole('menuitem', { name: /^Copy/ })).toHaveProperty('disabled', false);
+    const { from, to } = editor.state.selection;
+    expect([from, to]).toEqual([5, 8]);
+    // The caret is scrolled far above the window; the menu is not.
+    expect(menu.style.left).toBe('50px');
+    expect(Number.parseFloat(menu.style.top)).toBeGreaterThanOrEqual(0);
+    editor.destroy();
+  });
+
+  it('offers the table actions for the menu key in a cell', async () => {
+    const editor = makeTableEditor();
+    editor.commands.setTextSelection(tableCellPositions(editor)[4]! + 2);
+    vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ left: 0, right: 0, top: 0, bottom: 9 });
+    render(<TableHarness editor={editor} />);
+    fireEvent.keyDown(editor.view.dom, { key: 'ContextMenu' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete this row' }));
+    await waitFor(() => expect(tableRowCount(editor)).toBe(2));
+    expect(editor.getText()).not.toContain('B2');
+    editor.destroy();
+  });
+
+  describe('in the Source view', () => {
+    const position = (lineNumber: number, column: number) => ({ lineNumber, column });
+
+    /** A Monaco editor over one text, with `Two` on line 2 selected. */
+    function mountSource() {
+      const dom = document.createElement('div');
+      const input = dom.appendChild(document.createElement('textarea'));
+      let text = 'One\nTwo\nThree';
+      const offsetAt = (at: { lineNumber: number; column: number }) =>
+        text
+          .split('\n')
+          .slice(0, at.lineNumber - 1)
+          .reduce((sum, line) => sum + line.length + 1, at.column - 1);
+      const selection = {
+        isEmpty: () => false,
+        getStartPosition: () => position(2, 1),
+        getEndPosition: () => position(2, 4),
+      };
+      const setPosition = vi.fn();
+      const editor = {
+        getDomNode: () => dom,
+        getSelection: () => selection,
+        getPosition: () => position(2, 4),
+        getScrolledVisiblePosition: () => ({ top: 20, left: 30, height: 18 }),
+        getTargetAtClientPoint: () => ({ position: position(3, 1) }),
+        getModel: () => ({
+          getEOL: () => '\n',
+          getOffsetAt: offsetAt,
+          getPositionAt: (offset: number) => offset,
+          getValueInRange: () => 'Two',
+        }),
+        executeEdits: (_source: string, [edit]: { text: string }[]) => {
+          // Monaco writes every line ending as the model's own.
+          text = text.replace('Two', edit!.text.replace(/\r\n?/g, '\n'));
+        },
+        setPosition,
+        focus: vi.fn(),
+      };
+      function MonacoMount() {
+        const host = useRef<HTMLDivElement>(null);
+        const rootRef = useRef<HTMLDivElement>(null);
+        const { setMonacoEditor } = useEditorContext();
+        useEffect(() => {
+          host.current!.append(dom);
+          setMonacoEditor(editor as unknown as Parameters<typeof setMonacoEditor>[0]);
+        }, [setMonacoEditor]);
+        return (
+          <EditorContextMenuProvider rootRef={rootRef}>
+            <div ref={rootRef}>
+              <div ref={host} className="squisq-editor-content" />
+            </div>
+          </EditorContextMenuProvider>
+        );
+      }
+      render(
+        <EditorProvider initialMarkdown={text} initialView="raw">
+          <MonacoMount />
+        </EditorProvider>,
+      );
+      // Monaco's container has a command for Shift+F10 and stops the key there.
+      dom.parentElement!.addEventListener('keydown', (event) => {
+        if (event.key === 'F10') event.stopPropagation();
+      });
+      return { input, setPosition, text: () => text };
+    }
+
+    it.each([{ key: 'F10', shiftKey: true }, { key: 'ContextMenu' }])(
+      'opens at the caret for %o and keeps the selection',
+      async (key) => {
+        const { input, setPosition } = mountSource();
+        fireEvent.keyDown(input, key);
+        const menu = await screen.findByRole('menu');
+        expect(screen.getByRole('menuitem', { name: /^Copy/ })).toHaveProperty('disabled', false);
+        expect(setPosition).not.toHaveBeenCalled();
+        expect(menu.style.left).toBe('30px');
+      },
+    );
+
+    it('puts the caret after pasted lines whose endings are not the document’s', async () => {
+      readText.mockResolvedValue('a\r\nb\r\n');
+      const { input, setPosition, text } = mountSource();
+      fireEvent.keyDown(input, { key: 'ContextMenu' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: /^Paste/ }));
+      await waitFor(() => expect(setPosition).toHaveBeenCalled());
+      expect(text()).toBe('One\na\nb\n\nThree');
+      expect(setPosition).toHaveBeenCalledWith('One\na\nb\n'.length);
+    });
   });
 
   it('disables destructive clipboard actions in a read-only editor', async () => {

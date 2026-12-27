@@ -45,6 +45,7 @@ export function isSafeConditionRegex(pattern: string): boolean {
 
     if (ch === '(') {
       groups.push({ hasQuantifier: false, hasAlternation: false });
+      if (pattern.startsWith('?:', index + 1)) index += 2;
       continue;
     }
     if (ch === '|') {

@@ -38,7 +38,7 @@ export function asciiDiagramToTemplateData(diagram: AsciiDiagram): {
   nodes: DiagramTemplateNode[];
   edges: DiagramTemplateEdge[];
 } {
-  const nodes: DiagramTemplateNode[] = diagram.nodes.map((n) => ({
+  const nodes: SizedTemplateNode[] = diagram.nodes.map((n) => ({
     id: n.id,
     label: n.label,
     ...asciiCellToCanvas(n.col, n.row),
@@ -58,6 +58,8 @@ export function asciiDiagramToTemplateData(diagram: AsciiDiagram): {
   return { nodes, edges };
 }
 
+type SizedTemplateNode = DiagramTemplateNode & { w: number; h: number };
+
 interface EdgeAnchorPair {
   sourceAnchor: DiagramEdgeAnchor;
   targetAnchor: DiagramEdgeAnchor;
@@ -69,7 +71,7 @@ interface EdgeAnchorPair {
  * fan-in ports still spread across the target face to keep arrivals legible.
  */
 function inferEdgeAnchors(
-  nodes: readonly DiagramTemplateNode[],
+  nodes: readonly SizedTemplateNode[],
   edges: readonly AsciiDiagramEdge[],
 ): EdgeAnchorPair[] {
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
@@ -82,14 +84,10 @@ function inferEdgeAnchors(
         targetAnchor: { side: 'left' as const, offset: 0.5 },
       };
     }
-    const sourceW = source.w ?? ASCII_CHAR_W * 12;
-    const sourceH = source.h ?? ASCII_CHAR_H * 3;
-    const targetW = target.w ?? ASCII_CHAR_W * 12;
-    const targetH = target.h ?? ASCII_CHAR_H * 3;
-    const dx = target.x + targetW / 2 - (source.x + sourceW / 2);
-    const dy = target.y + targetH / 2 - (source.y + sourceH / 2);
-    const horizontalDistance = Math.abs(dx) / Math.max(1, (sourceW + targetW) / 2);
-    const verticalDistance = Math.abs(dy) / Math.max(1, (sourceH + targetH) / 2);
+    const dx = target.x + target.w / 2 - (source.x + source.w / 2);
+    const dy = target.y + target.h / 2 - (source.y + source.h / 2);
+    const horizontalDistance = Math.abs(dx) / Math.max(1, (source.w + target.w) / 2);
+    const verticalDistance = Math.abs(dy) / Math.max(1, (source.h + target.h) / 2);
     if (verticalDistance >= horizontalDistance) {
       return dy >= 0
         ? {
@@ -112,23 +110,26 @@ function inferEdgeAnchors(
         };
   });
 
+  const trunks = alignFanOutSides(pairs, edges, nodes);
   distributeOffsets(pairs, edges, nodes, 'source');
   distributeOffsets(pairs, edges, nodes, 'target');
-  coalesceAlignedFanOutAnchors(pairs, edges, nodes);
+  for (const index of trunks) pairs[index].sourceAnchor.offset = 0.5;
   return pairs;
 }
 
 /**
  * When every target in a fan-out sits wholly on the same side of its source,
- * preserve the bus/trunk topology visible in the ASCII art. Centered matching
- * ports make `connectorPath('orthogonal', ...)` share the initial segment and
- * crossbar instead of drawing a bundle of unrelated elbows.
+ * preserve the bus/trunk topology visible in the ASCII art: all its edges leave
+ * by that side. Leaving from one centered port then makes
+ * `connectorPath('orthogonal', ...)` share the initial segment and crossbar
+ * instead of drawing a bundle of unrelated elbows. Returns those edges' indexes.
  */
-function coalesceAlignedFanOutAnchors(
+function alignFanOutSides(
   pairs: EdgeAnchorPair[],
   edges: readonly AsciiDiagramEdge[],
-  nodes: readonly DiagramTemplateNode[],
-): void {
+  nodes: readonly SizedTemplateNode[],
+): number[] {
+  const aligned: number[] = [];
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const groups = new Map<string, number[]>();
   edges.forEach((edge, index) => {
@@ -142,15 +143,13 @@ function coalesceAlignedFanOutAnchors(
     const source = nodeById.get(sourceId);
     const targets = indexes
       .map((index) => nodeById.get(edges[index].target))
-      .filter((node): node is DiagramTemplateNode => node !== undefined);
+      .filter((node): node is SizedTemplateNode => node !== undefined);
     if (!source || targets.length !== indexes.length) continue;
 
-    const sourceW = source.w ?? ASCII_CHAR_W * 12;
-    const sourceH = source.h ?? ASCII_CHAR_H * 3;
-    const sourceRight = source.x + sourceW;
-    const sourceBottom = source.y + sourceH;
-    const targetRight = (target: DiagramTemplateNode) => target.x + (target.w ?? ASCII_CHAR_W * 12);
-    const targetBottom = (target: DiagramTemplateNode) => target.y + (target.h ?? ASCII_CHAR_H * 3);
+    const sourceRight = source.x + source.w;
+    const sourceBottom = source.y + source.h;
+    const targetRight = (target: SizedTemplateNode) => target.x + target.w;
+    const targetBottom = (target: SizedTemplateNode) => target.y + target.h;
 
     let sourceSide: DiagramEdgeAnchor['side'] | undefined;
     let targetSide: DiagramEdgeAnchor['side'] | undefined;
@@ -174,8 +173,10 @@ function coalesceAlignedFanOutAnchors(
         sourceAnchor: { side: sourceSide, offset: 0.5 },
         targetAnchor: { side: targetSide, offset: 0.5 },
       };
+      aligned.push(index);
     }
   }
+  return aligned;
 }
 
 function distributeOffsets(
@@ -227,10 +228,8 @@ export function asciiDiagramFromTemplateData(
     const { col, row } = canvasToAsciiCell(n.x, n.y);
     const labelLines = n.label.length > 0 ? n.label.split('\n') : [];
     const innerW = labelLines.reduce((w, l) => Math.max(w, l.length), 0);
-    const wCols =
-      typeof n.w === 'number' ? Math.max(3, Math.round(n.w / ASCII_CHAR_W)) : innerW + 4;
-    const hRows =
-      typeof n.h === 'number' ? Math.max(3, Math.round(n.h / ASCII_CHAR_H)) : labelLines.length + 2;
+    const wCols = typeof n.w === 'number' ? Math.round(n.w / ASCII_CHAR_W) : innerW + 4;
+    const hRows = typeof n.h === 'number' ? Math.round(n.h / ASCII_CHAR_H) : labelLines.length + 2;
     return {
       id: n.id,
       label: n.label,

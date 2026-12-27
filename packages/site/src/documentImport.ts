@@ -48,7 +48,6 @@ export interface DocumentImportResult {
    * caller should not swap the editor's workspace container for an empty one.
    */
   container: ContentContainer | null;
-  formatLabel: string;
 }
 
 // ── Supported formats ──────────────────────────────────────────────
@@ -73,8 +72,6 @@ export const IMPORTABLE_DOCUMENT_EXTENSIONS = [
   'dbk',
 ] as const;
 
-export type ImportableDocumentExtension = (typeof IMPORTABLE_DOCUMENT_EXTENSIONS)[number];
-
 const IMPORTABLE = new Set<string>(IMPORTABLE_DOCUMENT_EXTENSIONS);
 
 /** Lowercased extension without the leading dot ("Report.DocX" → "docx"). */
@@ -82,6 +79,17 @@ export function extensionOf(fileName: string): string {
   const base = fileName.replace(/\\/g, '/').split('/').pop() ?? fileName;
   const dot = base.lastIndexOf('.');
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+}
+
+/**
+ * The Markdown that shows an uploaded picture. Built from the tree, because a
+ * file name may hold spaces, parentheses or brackets.
+ */
+export function imageMarkdown(fileName: string, path: string): string {
+  return stringifyMarkdown({
+    type: 'document',
+    children: [{ type: 'paragraph', children: [{ type: 'image', url: path, alt: fileName }] }],
+  });
 }
 
 /** Whether {@link importDocumentFile} can handle a file with this name. */
@@ -138,12 +146,12 @@ export async function importDocumentFile(
     await container.writeDocument(markdown, plan.markdownFilename);
     await container.writeFile(plan.sidecarPath, buffer, 'application/vnd.apache.parquet');
     report('finishing', 'Parquet');
-    return { markdown, container, formatLabel: 'Parquet' };
+    return { markdown, container };
   }
 
   const { defaultRegistry } = await import('@bendyline/squisq-formats/registry');
-  // `.tsv` rides the CSV importer with a tab delimiter; the registry keeps
-  // only `.csv` so export-by-extension semantics stay untouched.
+  // `.tsv` rides the CSV importer; the registry keeps only `.csv` so
+  // export-by-extension semantics stay untouched.
   const definition = defaultRegistry().byExtension(ext === 'tsv' ? 'csv' : ext);
   if (!definition || (!definition.importContainer && !definition.importDoc)) {
     throw new Error(`No importer is registered for .${ext} files.`);
@@ -163,24 +171,20 @@ export async function importDocumentFile(
   const importOptions = {
     formatOptions: {
       xlsx: { sourceName: file.name },
-      csv: {
-        sourceName: file.name,
-        ...(ext === 'tsv' ? { delimiter: '\t' } : {}),
-        ...(ext === 'csv' || ext === 'tsv' ? { sidecar: 'always' as const } : {}),
-      },
+      csv: { sourceName: file.name, sidecar: 'always' as const },
     },
   };
 
   if (definition.importContainer) {
     const container = await definition.importContainer(buffer, importOptions);
     report('finishing', formatLabel);
-    return { markdown: (await container.readDocument()) ?? '', container, formatLabel };
+    return { markdown: (await container.readDocument()) ?? '', container };
   }
 
   // importDoc is guaranteed present by the capability guard above.
   const markdownDoc = await definition.importDoc!(buffer, importOptions);
   report('finishing', formatLabel);
-  return { markdown: stringifyMarkdown(markdownDoc), container: null, formatLabel };
+  return { markdown: stringifyMarkdown(markdownDoc), container: null };
 }
 
 // ── Error reporting ────────────────────────────────────────────────
@@ -201,7 +205,9 @@ export function describeImportError(err: unknown, fileName: string): string {
       : '';
 
   switch (code) {
+    // The second is the ZIP reader's own code for a damaged archive.
     case 'invalid-input':
+    case 'invalid-archive':
       return `${fileName} could not be read — it may be corrupt or not really a document of that type.`;
     case 'unsupported-input':
       return `${fileName} is in a format this site can export to but not import from.`;

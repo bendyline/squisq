@@ -1,11 +1,9 @@
-/** @vitest-environment jsdom */
-
 /**
  * Orchestration contract, driven through `ProofingRoot` with a FAKE
  * provider injected via the `proofing` prop (the designed mock seam —
  * no module mocks). Pins: no engine bytes until a doc is active with
- * proofing effective; the frontmatter and host-default opt-outs; the
- * 450 ms debounce; squiggle decorations landing in a real Tiptap
+ * proofing effective; the frontmatter and host-default opt-outs; a
+ * re-lint after an edit; squiggle decorations landing in a real Tiptap
  * editor; native-spellcheck suppression; ignore/dictionary frontmatter
  * writes; and factory-vs-instance disposal.
  */
@@ -15,26 +13,16 @@ import { Editor } from '@tiptap/core';
 import Link from '@tiptap/extension-link';
 import StarterKit from '@tiptap/starter-kit';
 import { useEffect } from 'react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProofFinding } from '@bendyline/squisq/proof';
 import { EditorProvider, useEditorContext } from '../../EditorContext';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { HeadingWithTemplate } from '../../TemplateAnnotation';
 import { ProofingExtension } from '../ProofingExtension';
 import { ProofingRoot, useProofingState } from '../ProofingContext';
+import { ProofingPanel } from '../ProofingPanel';
 import type { ProofingState } from '../useProofing';
 import type { ProofingDocumentRef, ProofingIgnoreStore, ProofingProvider } from '../types';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
-});
 
 interface FakeProvider extends ProofingProvider {
   setupCalls: number;
@@ -48,6 +36,8 @@ interface FakeProvider extends ProofingProvider {
   ignoredJson: string | null;
   clearIgnoredCalls: number;
   importedIgnored: string[];
+  /** Dialects the engine was switched to, in order. */
+  dialects: string[];
   /** Findings the next lint() returns (offsets into the linted text). */
   nextFindings: (text: string) => ProofFinding[];
 }
@@ -62,6 +52,7 @@ function makeFakeProvider(options: { hasAppDictionary?: boolean } = {}): FakePro
     ignoredJson: null,
     clearIgnoredCalls: 0,
     importedIgnored: [],
+    dialects: [],
     hasAppDictionary: options.hasAppDictionary,
     nextFindings: (text) => {
       // One spelling finding on every literal "teh" in the linted text —
@@ -117,7 +108,9 @@ function makeFakeProvider(options: { hasAppDictionary?: boolean } = {}): FakePro
       provider.clearIgnoredCalls += 1;
       provider.ignoredJson = null;
     },
-    async setDialect() {},
+    async setDialect(dialect) {
+      provider.dialects.push(dialect);
+    },
     dispose() {
       provider.disposed = true;
     },
@@ -173,6 +166,7 @@ interface MountOptions {
   ignoreStore?: ProofingIgnoreStore | null;
   articleId?: string;
   fileName?: string;
+  readOnly?: boolean;
   /** The host's link delegate, as `EditorShell` hands it to `ProofingRoot`. */
   onLinkClick?: (href: string) => boolean | undefined;
 }
@@ -206,16 +200,18 @@ function mount(options: MountOptions = {}) {
     <EditorProvider
       initialMarkdown={current.markdown ?? DEFAULT_MD}
       initialView="wysiwyg"
-      proofing={provider}
+      proofing={current.capability ?? provider}
       proofingDefaultEnabled={current.proofingDefaultEnabled}
       proofingSpellingEnabled={current.proofingSpellingEnabled}
       proofingGrammarEnabled={current.proofingGrammarEnabled}
       proofingIgnoreStore={current.ignoreStore}
       articleId={current.articleId}
       fileName={current.fileName}
+      readOnly={current.readOnly}
     >
       <ProofingRoot onLinkClick={current.onLinkClick}>
         <Harness />
+        <ProofingPanel />
       </ProofingRoot>
     </EditorProvider>
   );
@@ -235,8 +231,17 @@ async function flush(): Promise<void> {
 afterEach(() => {
   lastState = null;
   lastSource = '';
-  vi.useRealTimers();
 });
+
+const card = () => document.querySelector<HTMLElement>('.squisq-proof-tooltip');
+const squiggle = () =>
+  tiptap!.view.dom.querySelector<HTMLElement>('[data-proof-id]') as HTMLElement;
+
+/** The first squiggle is drawn. */
+async function ready(): Promise<void> {
+  await vi.waitFor(() => expect(lastState?.findings.length).toBe(1));
+  await vi.waitFor(() => expect(squiggle()).toBeTruthy());
+}
 
 describe('activation', () => {
   it('sets up and lints when a capability is present (default on)', async () => {
@@ -289,9 +294,7 @@ describe('activation', () => {
   it('applies squiggle decorations to the Tiptap editor', async () => {
     mount();
     await vi.waitFor(() => expect(lastState?.findings.length).toBe(1));
-    // The decoration wraps "teh" — resolve it from the live plugin state.
-    const html = tiptap!.view.dom.innerHTML;
-    expect(html).toContain('squisq-proof-underline--spelling');
+    expect(tiptap!.view.dom.innerHTML).toContain('squisq-proof-underline--spelling');
   });
 
   it('suppresses native spellcheck only while ready', async () => {
@@ -452,6 +455,128 @@ describe('disposal ownership', () => {
   });
 });
 
+describe('a provider the host replaces', () => {
+  it('is set up and lints the document in place of the previous one', async () => {
+    const { update } = mount();
+    await ready();
+    const next = makeFakeProvider();
+    next.nextFindings = () => [];
+    update({ capability: next });
+    await vi.waitFor(() => expect(next.lintCalls.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(lastState?.findings).toHaveLength(0));
+    expect(lastState?.status).toBe('ready');
+  });
+});
+
+describe('a lint pass', () => {
+  /** Change the source and wait for the pass that follows. */
+  async function editAndLint(fake: FakeProvider, source: string): Promise<void> {
+    const passes = fake.lintCalls.length;
+    act(() => editSource(source));
+    await vi.waitFor(() => expect(fake.lintCalls.length).toBeGreaterThan(passes), {
+      timeout: 2000,
+    });
+    await flush();
+  }
+
+  it('starts 450 ms after the last edit, once', async () => {
+    const { provider } = mount();
+    const fake = provider as FakeProvider;
+    await ready();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const passes = fake.lintCalls.length;
+    act(() => editSource(`${lastSource}\nOne.\n`));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const lastEdit = performance.now();
+    act(() => editSource(`${lastSource}\nTwo.\n`));
+    await vi.waitFor(() => expect(fake.lintCalls.length).toBeGreaterThan(passes), {
+      timeout: 2000,
+      interval: 10,
+    });
+    expect(performance.now() - lastEdit).toBeGreaterThan(400);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(fake.lintCalls).toHaveLength(passes + 1);
+  });
+
+  it('that fails is reported with a Retry, not as a clean document', async () => {
+    const fake = makeFakeProvider();
+    const { lint } = fake;
+    fake.lint = async () => {
+      throw new Error('engine trapped');
+    };
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mount({ capability: fake });
+    await vi.waitFor(() => expect(lastState?.errorMessage).toBe('engine trapped'));
+    act(() => lastState!.setPanelVisible(true));
+    const panel = document.querySelector('.squisq-proof-panel')!;
+    expect(panel.textContent).toContain('The text could not be checked.');
+    expect(panel.textContent).not.toContain('No issues found.');
+
+    fake.lint = lint;
+    act(() => panel.querySelector<HTMLButtonElement>('.squisq-proof-panel-retry')!.click());
+    await vi.waitFor(() => expect(lastState?.findings).toHaveLength(1));
+    expect(panel.querySelector('.squisq-proof-panel-retry')).toBeNull();
+    vi.mocked(console.warn).mockRestore();
+  });
+
+  it('follows the document’s dialect, back to the default included', async () => {
+    const fake = makeFakeProvider();
+    Object.assign(fake, { defaultDialect: 'Canadian' });
+    mount({
+      capability: fake,
+      markdown: `---\nsquisq-proof-dialect: British\n---\n\n${DEFAULT_MD}`,
+    });
+    await ready();
+    expect(fake.dialects).toEqual(['British']);
+    await editAndLint(fake, DEFAULT_MD);
+    await vi.waitFor(() => expect(fake.dialects).toEqual(['British', 'Canadian']));
+  });
+
+  it('keeps the suggestions menu on its word, and closes it when the word is gone', async () => {
+    const { provider } = mount();
+    const fake = provider as FakeProvider;
+    await ready();
+    const menu = () => document.querySelector('.squisq-proof-menu');
+    act(() => lastState!.openMenu({ findingId: lastState!.findings[0].id, x: 10, y: 10 }));
+
+    await editAndLint(fake, `${lastSource}\nAnother paragraph.\n`);
+    expect(menu()).not.toBeNull();
+    expect(lastState!.menuAnchor?.findingId).toBe(lastState!.findings[0].id);
+
+    act(() => void tiptap!.commands.setContent('<p>All is well.</p>'));
+    await editAndLint(fake, 'All is well.\n');
+    expect(menu()).toBeNull();
+    expect(lastState!.menuAnchor).toBeNull();
+  });
+
+  it('leaves Next and Previous where they were, a corrected word included', async () => {
+    const { provider } = mount({ markdown: 'teh one, teh two, teh three, teh four.\n' });
+    const fake = provider as FakeProvider;
+    await vi.waitFor(() => expect(lastState?.findings).toHaveLength(4));
+    // jsdom has no layout to scroll by.
+    tiptap!.setOptions({ editorProps: { handleScrollToSelection: () => true } });
+    const active = () =>
+      lastState!.findings.findIndex((finding) => finding.id === lastState!.activeFindingId);
+    act(() => lastState!.nextFinding());
+    act(() => lastState!.nextFinding());
+    expect(active()).toBe(1);
+
+    await editAndLint(fake, `${lastSource}\nMore.\n`);
+    expect(active()).toBe(1);
+
+    // Type the second one right: three are left, and the next is now the second.
+    act(() => void tiptap!.commands.insertContent('the'));
+    await editAndLint(fake, `${lastSource}\nAnd more.\n`);
+    expect(lastState!.findings).toHaveLength(3);
+    act(() => lastState!.nextFinding());
+    expect(active()).toBe(1);
+    act(() => void tiptap!.commands.insertContent('the'));
+    await editAndLint(fake, `${lastSource}\nAnd still more.\n`);
+    act(() => lastState!.prevFinding());
+    expect(active()).toBe(0);
+  });
+});
+
 describe('apply suggestion', () => {
   it('replaces the squiggled text in one transaction', async () => {
     mount();
@@ -464,6 +589,26 @@ describe('apply suggestion', () => {
     );
     // Optimistically removed from the published list.
     expect(lastState?.findings).toHaveLength(0);
+  });
+});
+
+describe('a read-only document', () => {
+  it('is checked, but no suggestion or word is written into it', async () => {
+    mount({ readOnly: true });
+    await vi.waitFor(() => expect(lastState?.findings).toHaveLength(1));
+    const { id } = lastState!.findings[0]!;
+    const text = tiptap!.getText();
+    const source = lastSource;
+
+    act(() => lastState!.applySuggestion(id, 0));
+    act(() => lastState!.addToDocWordList(id));
+    await flush();
+    expect(tiptap!.getText()).toBe(text);
+    expect(lastSource).toBe(source);
+
+    act(() => lastState!.openMenu({ findingId: id, x: 0, y: 0 }));
+    const items = [...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent);
+    expect(items).toEqual(['Ignore', 'Add to dictionary']);
   });
 });
 
@@ -517,6 +662,37 @@ describe('dictionary scopes', () => {
     await vi.waitFor(() =>
       expect(lastSource).toContain('squisq-proof-dictionary: Squisq, Noord, teh'),
     );
+  });
+
+  it('keeps what was typed, and the other words added, while the engine is busy', async () => {
+    const fake = makeFakeProvider();
+    const answers: Array<() => void> = [];
+    fake.addWords = (words) =>
+      new Promise((resolve) => {
+        answers.push(() => {
+          fake.sessionWords.push(...words);
+          resolve();
+        });
+      });
+    const teh = fake.nextFindings;
+    fake.nextFindings = (text) => {
+      const at = text.indexOf('wrod');
+      const [first] = teh(text);
+      return at < 0 || !first
+        ? teh(text)
+        : [first, { ...first, id: `${first.id}w`, start: at, end: at + 4, originalText: 'wrod' }];
+    };
+    mount({ capability: fake, markdown: 'This is teh wrod.\n' });
+    await vi.waitFor(() => expect(lastState?.findings).toHaveLength(2));
+    const [first, second] = lastState!.findings;
+    act(() => lastState!.addToDocWordList(first!.id));
+    act(() => lastState!.addToDocWordList(second!.id));
+    act(() => editSource('This is teh wrod. Typed meanwhile.\n'));
+
+    await act(async () => answers.splice(0).forEach((answer) => answer()));
+
+    expect(lastSource).toContain('This is teh wrod. Typed meanwhile.');
+    expect(lastSource).toContain('squisq-proof-dictionary: teh, wrod');
   });
 
   it('reports the app dictionary as unavailable when the host wired no storage', async () => {
@@ -606,14 +782,102 @@ describe('ignore', () => {
   });
 });
 
+describe('ignoring with one engine behind two mounted documents', () => {
+  /** A provider whose ids, like harper's, are live only for its latest pass. */
+  function makeEngine() {
+    const fake = makeFakeProvider();
+    let ignored = new Set<string>();
+    let pass = 0;
+    let live = new Map<string, string>();
+    fake.lint = async (text) => {
+      pass += 1;
+      live = new Map();
+      const findings = ['teh', 'adn', 'foo'].flatMap((word): ProofFinding[] => {
+        const start = text.indexOf(word);
+        if (start < 0 || ignored.has(word)) return [];
+        const id = `${pass}:${word}`;
+        live.set(id, word);
+        return [
+          {
+            id,
+            start,
+            end: start + word.length,
+            category: 'spelling',
+            kind: 'Typo',
+            message: 'Unknown word',
+            originalText: word,
+            suggestions: [],
+          },
+        ];
+      });
+      return findings;
+    };
+    fake.ignoreFinding = async (id) => {
+      const word = live.get(id);
+      if (word) ignored.add(word);
+    };
+    fake.exportIgnored = async () => JSON.stringify([...ignored].sort());
+    fake.importIgnored = async (json) => {
+      ignored = new Set([...ignored, ...(JSON.parse(json) as string[])]);
+    };
+    fake.clearIgnored = async () => {
+      ignored = new Set();
+    };
+    return fake;
+  }
+
+  it('ignores the finding and keeps each document’s own dismissals', async () => {
+    const { store, saved } = makeIgnoreStore();
+    saved.set('a.md', '["adn"]');
+    saved.set('b.md', '["foo"]');
+    const engine = makeEngine();
+    const shared = { capability: engine, ignoreStore: store };
+    mount({ ...shared, markdown: 'Only teh and adn here.\n', articleId: 'a', fileName: 'a.md' });
+    await vi.waitFor(() =>
+      expect(lastState?.findings.map((finding) => finding.originalText)).toEqual(['teh']),
+    );
+    const documentA = lastState!;
+    mount({ ...shared, markdown: 'Also adn and foo.\n', articleId: 'b', fileName: 'b.md' });
+    await vi.waitFor(() =>
+      expect(lastState?.findings.map((finding) => finding.originalText)).toEqual(['adn']),
+    );
+
+    await act(async () => documentA.ignoreFinding(documentA.findings[0]!.id));
+
+    await vi.waitFor(() => expect(saved.get('a.md')).toBe('["adn","teh"]'));
+    expect(saved.get('b.md')).toBe('["foo"]');
+  });
+
+  it('saves nothing when this document’s dismissals cannot be restored', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { store, saved } = makeIgnoreStore();
+    saved.set('a.md', '["adn"]');
+    const engine = makeEngine();
+    let failing = false;
+    const load = store.load.bind(store);
+    store.load = (doc) => {
+      if (failing) throw new Error('storage offline');
+      return load(doc);
+    };
+    const shared = { capability: engine, ignoreStore: store };
+    mount({ ...shared, markdown: 'Only teh and adn here.\n', articleId: 'a', fileName: 'a.md' });
+    await vi.waitFor(() => expect(lastState?.findings).toHaveLength(1));
+    const documentA = lastState!;
+    mount({ ...shared, markdown: 'Also foo.\n', articleId: 'b', fileName: 'b.md' });
+    await vi.waitFor(() => expect(lastState?.findings[0]?.originalText).toBe('foo'));
+
+    failing = true;
+    await act(async () => documentA.ignoreFinding(documentA.findings[0]!.id));
+    await flush();
+    expect(saved.get('a.md')).toBe('["adn"]');
+    warn.mockRestore();
+  });
+});
+
 describe('hover card', () => {
   /** Dwell / grace constants in `useProofing`, plus slack for the timer. */
   const OPEN_MS = 300;
   const CLOSE_MS = 260;
-
-  const card = () => document.querySelector<HTMLElement>('.squisq-proof-tooltip');
-  const squiggle = () =>
-    tiptap!.view.dom.querySelector<HTMLElement>('[data-proof-id]') as HTMLElement;
 
   async function wait(ms: number): Promise<void> {
     await act(async () => {
@@ -629,18 +893,13 @@ describe('hover card', () => {
 
   /** Hover the squiggle and wait out the dwell. */
   async function openCard(): Promise<HTMLElement> {
-    await vi.waitFor(() => expect(lastState?.findings.length).toBe(1));
-    await vi.waitFor(() => expect(squiggle()).toBeTruthy());
+    await ready();
     move(squiggle());
     await wait(OPEN_MS + 40);
     const element = card();
     expect(element).toBeTruthy();
     return element as HTMLElement;
   }
-
-  afterEach(() => {
-    tiptap = null;
-  });
 
   it('opens after the dwell with the suggestion as a button', async () => {
     mount();
@@ -764,9 +1023,6 @@ describe('hover card', () => {
 describe('tap card', () => {
   const LINK_MD = '# Title\n\nSee [teh](https://example.com/the) page.\n';
 
-  const card = () => document.querySelector<HTMLElement>('.squisq-proof-tooltip');
-  const squiggle = () =>
-    tiptap!.view.dom.querySelector<HTMLElement>('[data-proof-id]') as HTMLElement;
   const linkButton = () =>
     card()?.querySelector<HTMLButtonElement>('.squisq-proof-tooltip-link button') ?? null;
 
@@ -791,15 +1047,6 @@ describe('tap card', () => {
     });
     return event;
   }
-
-  async function ready(): Promise<void> {
-    await vi.waitFor(() => expect(lastState?.findings.length).toBe(1));
-    await vi.waitFor(() => expect(squiggle()).toBeTruthy());
-  }
-
-  afterEach(() => {
-    tiptap = null;
-  });
 
   it('a finger on a squiggle raises the card at once, with no dwell', async () => {
     mount();
@@ -1040,9 +1287,6 @@ describe('tap card', () => {
 });
 
 describe('right-click', () => {
-  const squiggle = () =>
-    tiptap!.view.dom.querySelector<HTMLElement>('[data-proof-id]') as HTMLElement;
-
   /** Document position just inside the first "teh". */
   function tehPos(): number {
     let found = -1;
@@ -1052,11 +1296,6 @@ describe('right-click', () => {
       }
     });
     return found;
-  }
-
-  async function ready(): Promise<void> {
-    await vi.waitFor(() => expect(lastState?.findings.length).toBe(1));
-    await vi.waitFor(() => expect(squiggle()).toBeTruthy());
   }
 
   /** A `contextmenu` as `pointerType` would make it, at a point on the squiggle. */
@@ -1074,10 +1313,6 @@ describe('right-click', () => {
     });
     return event;
   }
-
-  afterEach(() => {
-    tiptap = null;
-  });
 
   it('names the squiggled finding under a point in the Write view', async () => {
     mount();
@@ -1101,6 +1336,25 @@ describe('right-click', () => {
     const event = rightClick('mouse');
     expect(event.defaultPrevented).toBe(false);
     expect(document.querySelector('.squisq-proof-menu')).toBeNull();
+  });
+
+  it('fits the suggestions menu into a short window, where it scrolls and stays open', async () => {
+    const innerHeight = vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(300);
+    const scrollHeight = vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockReturnValue(320);
+    mount();
+    await ready();
+    act(() => lastState!.openMenu({ findingId: lastState!.findings[0].id, x: 40, y: 150 }));
+    const menu = () => document.querySelector<HTMLElement>('.squisq-proof-menu');
+    await vi.waitFor(() => expect(menu()!.style.top).toBe('8px'));
+    expect(menu()!.style.maxHeight).toBe('284px');
+    act(() => void menu()!.dispatchEvent(new Event('scroll')));
+    expect(menu()).not.toBeNull();
+    act(() => void document.dispatchEvent(new Event('scroll')));
+    expect(menu()).toBeNull();
+    innerHeight.mockRestore();
+    scrollHeight.mockRestore();
   });
 
   it('still answers a finger’s long press with the suggestions menu', async () => {
@@ -1188,7 +1442,6 @@ describe('view switches', () => {
       // Regression: the panel read "No issues found" and the squiggles were
       // gone, while the misspelling was still in the text.
       await vi.waitFor(() => expect(lastState?.findings).toHaveLength(1));
-      expect(lastState?.findingsView).toBe('wysiwyg');
       await vi.waitFor(() =>
         expect(tiptap!.view.dom.innerHTML).toContain('squisq-proof-underline--spelling'),
       );

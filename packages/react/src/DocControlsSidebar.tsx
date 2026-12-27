@@ -9,14 +9,7 @@
  * Does NOT contain the scrubber/progress bar (that stays in the video via
  * DocPlayer's showScrubber prop).
  *
- * The sidebar stretches to match the full height of the video and has rounded
- * corners on the right side to create a connected "tab" appearance.
- *
- * Related Files:
- * - DocPlayerWithSidebar.tsx -- Wrapper that composes player + sidebar
- * - DocPlayer.tsx -- Core player (renders with showScrubber=true)
- * - PlayPauseIcon.tsx -- Shared play/pause glyph, with the loading ring
- * - types.ts -- PlaybackState/PlaybackActions interfaces
+ * Styled by styles/doc-controls.css, as DocControlsBottom is.
  */
 
 import type { PlaybackState, PlaybackActions } from './types';
@@ -31,8 +24,8 @@ interface DocControlsSidebarProps {
 export function DocControlsSidebar({ state, actions }: DocControlsSidebarProps) {
   return (
     <div className="doc-controls-sidebar">
-      {/* Restart button */}
       <button
+        type="button"
         className="sidebar-ctrl-btn"
         onClick={actions.restart}
         title="Restart"
@@ -43,8 +36,8 @@ export function DocControlsSidebar({ state, actions }: DocControlsSidebarProps) 
         </svg>
       </button>
 
-      {/* Play/Pause button */}
       <button
+        type="button"
         className="sidebar-ctrl-btn sidebar-play-btn"
         onClick={actions.toggle}
         aria-label={state.isPlaying ? 'Pause' : 'Play'}
@@ -60,14 +53,13 @@ export function DocControlsSidebar({ state, actions }: DocControlsSidebarProps) 
         <div className="sidebar-time-total">{formatTime(state.totalDuration)}</div>
       </div>
 
-      {/* Segment indicator */}
       <div className="sidebar-segment">
         {state.currentBlockIndex + 1}/{state.totalBlocks}
       </div>
 
-      {/* Caption mode cycle */}
       {state.hasCaptions && (
         <button
+          type="button"
           className={`sidebar-ctrl-btn ${state.captionMode !== 'off' ? 'sidebar-ctrl-btn--active' : ''}`}
           onClick={() => actions.cycleCaptionMode()}
           title={
@@ -85,9 +77,9 @@ export function DocControlsSidebar({ state, actions }: DocControlsSidebarProps) 
         </button>
       )}
 
-      {/* Fullscreen toggle */}
       {actions.toggleFullscreen && (
         <button
+          type="button"
           className={`sidebar-ctrl-btn ${state.isFullscreen ? 'sidebar-ctrl-btn--active' : ''}`}
           onClick={actions.toggleFullscreen}
           title={state.isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}

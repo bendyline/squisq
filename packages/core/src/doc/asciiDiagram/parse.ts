@@ -30,13 +30,13 @@ import {
   isVert,
   type ArrowDirection,
 } from './chars.js';
+import { uniqueId } from '../uniqueId.js';
 import type { AsciiDiagram, AsciiDiagramEdge, AsciiDiagramNode } from './types.js';
 
 /** Internal stats consumed by the detector (loose-content ratio etc.). */
 export interface AsciiParseStats {
   totalNonSpaceCells: number;
   looseNonSpaceCells: number;
-  hasWideChars: boolean;
   /** Nodes recovered from real traced boxes. */
   boxNodes: number;
   /** Nodes recovered from bare rail-attached text (see {@link findRailLabels}). */
@@ -51,8 +51,6 @@ export interface Rect {
 }
 
 interface ParsedBox extends Rect {
-  /** Title embedded in the top border (`┌── Title ──┐`), if any. */
-  borderTitle?: string;
   parentIdx: number;
   labelLines: string[];
   id: string;
@@ -67,11 +65,12 @@ interface ParsedBox extends Rect {
 
 const MAX_TITLE_RUN = 60;
 /**
- * Widest run of label cells a `──label──` bridge (or a `│ label` side label)
- * can span. This is a PARSER capability, so the renderer imports it rather
- * than keeping its own copy: art embedding a label wider than this re-parses
- * as two unglued runs, and both halves are dropped as `dangling-edge` — the
- * edge disappears. See `edgeLabelFitsBridge` in `render.ts`.
+ * Widest run of label cells a `──label──` bridge can span. This is a PARSER
+ * capability, so the renderer imports it rather than keeping its own copy:
+ * art embedding a label wider than this re-parses as two unglued runs, and
+ * both halves are dropped as `dangling-edge` — the edge disappears. See
+ * `edgeLabelFitsBridge` in `render.ts`. A wider `│ label` side label is still
+ * read, but counts as loose text for the detector.
  */
 export const MAX_BRIDGE_GAP = 40;
 const MAX_LOOSE_WARNINGS = 10;
@@ -87,6 +86,9 @@ const MAX_LOOSE_WARNINGS = 10;
 const MAX_WALL_GAP = 3;
 /** Larger side-wall gap budget for the opt-in repair pass (badly-drawn art). */
 const REPAIR_WALL_GAP = 10;
+
+/** Words in any script, not only Latin. */
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /** True crossings: vertical and horizontal runs pass through independently. */
 const CROSS_CHARS = new Set(['┼', '╋', '╬', '╫', '╪']);
@@ -167,18 +169,23 @@ export function parseAsciiDiagramWithStats(text: string): {
       );
       for (let r = box.r0 + 1; r < minChildR0; r++) {
         for (let c = box.c0 + 1; c <= box.c1 - 1; c++) {
-          const ch = grid[r][c];
-          if (ch !== ' ' && !isLineChar(ch) && arrowDirection(ch) === null) mask[r * W + c] = 1;
+          if (grid[r][c] !== ' ' && !isRoutingCell(grid, r, c)) mask[r * W + c] = 1;
         }
       }
     }
   }
 
   // ---- Edges ---------------------------------------------------------------
-  const { edges, edgeCells } = extractEdges(grid, mask, perimeterOwners, boxes, warnings);
+  const { edges, edgeCells, weakLabelCells, drawnCells, unusedLabels } = extractEdges(
+    grid,
+    mask,
+    perimeterOwners,
+    boxes,
+    warnings,
+  );
 
   // ---- Loose text ---------------------------------------------------------
-  let looseNonSpaceCells = 0;
+  let looseNonSpaceCells = weakLabelCells;
   const looseRuns: string[] = [];
   for (let r = 0; r < H; r++) {
     let run = '';
@@ -210,6 +217,11 @@ export function parseAsciiDiagramWithStats(text: string): {
     warnings.push(`loose-text (+${looseRuns.length - MAX_LOOSE_WARNINGS} more)`);
   }
 
+  const notes = [
+    ...readNotes(grid, (r, c) => mask[r * W + c] === 1 || drawnCells.has(r * W + c)),
+    ...unusedLabels,
+  ];
+
   // ---- Assemble -----------------------------------------------------------
   const nodes: AsciiDiagramNode[] = boxes
     .map((box) => {
@@ -227,9 +239,47 @@ export function parseAsciiDiagramWithStats(text: string): {
     .sort((a, b) => a.row - b.row || a.col - b.col);
 
   return {
-    diagram: { nodes, edges, style, warnings },
-    stats: { totalNonSpaceCells, looseNonSpaceCells, hasWideChars, boxNodes, railNodes },
+    diagram: { nodes, edges, style, ...(notes.length > 0 ? { notes } : {}), warnings },
+    stats: { totalNonSpaceCells, looseNonSpaceCells, boxNodes, railNodes },
   };
+}
+
+/**
+ * The words no box or edge uses, one entry per run, without the stray lines
+ * and arrowheads around them.
+ */
+function readNotes(grid: string[][], used: (r: number, c: number) => boolean): string[] {
+  return grid.flatMap((row, r) =>
+    row
+      .map((ch, c) => (used(r, c) ? '\n' : ch))
+      .join('')
+      .split(/\n+|\s{2,}/)
+      .map(trimDrawing)
+      .filter(hasWords),
+  );
+}
+
+/** Drop the pieces of line and the arrowheads at either end of a text run. */
+export function trimDrawing(text: string): string {
+  const isDrawing = (token: string): boolean => !hasWords(token) && token !== '-';
+  const tokens = text.split(/\s+/).filter((token) => token.length > 0);
+  while (tokens.length > 0 && isDrawing(tokens[0])) tokens.shift();
+  while (tokens.length > 0 && isDrawing(tokens[tokens.length - 1])) tokens.pop();
+  // Unicode drawing can also touch the words (`──auth──►`); a `-` there is text.
+  const chars = Array.from(tokens.join(' '));
+  let start = 0;
+  let end = chars.length;
+  while (start < end && isUnicodeStructural(chars[start])) start++;
+  while (end > start && isUnicodeStructural(chars[end - 1])) end--;
+  return chars.slice(start, end).join('').trim();
+}
+
+/** More than line chars, arrowheads and spaces. */
+export function hasWords(text: string): boolean {
+  if (/^[vV]$/.test(text)) return false;
+  return Array.from(text).some(
+    (ch) => !/[\s<>^]/.test(ch) && !isLineChar(ch) && arrowDirection(ch) === null,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +345,7 @@ function detectStyle(grid: string[][]): 'unicode' | 'ascii' {
 // ---------------------------------------------------------------------------
 
 export interface TracedRect extends Rect {
+  /** Title embedded in the top border (`┌── Title ──┐`), if any. */
   borderTitle?: string;
 }
 
@@ -351,24 +402,16 @@ function traceBoxFrom(grid: string[][], r0: number, c0: number, repair = false):
   // -- Top border walk: collect every closing-corner CANDIDATE.
   //
   // The walk deliberately reads no meaning into the cells between the
-  // corners — the title is recovered per-candidate by `scanBorderTitle`
-  // below, from the span the candidate actually encloses. (The previous
-  // "one embedded title run" walk had to classify each cell as border /
-  // arrow / title as it went, and any second run — which is all a hyphen
-  // in `co-op` is, since `-` is a flat border char — ended the walk before
-  // a corner was ever collected, silently dropping the box.)
+  // corners: `-` is a flat border char, so a hyphen in a title (`co-op`)
+  // would end it early. `scanBorderTitle` reads each candidate's title below.
   const trCandidates: number[] = [];
   for (let c = c0 + 1; c < W; c++) {
     const ch = grid[r0][c];
     if (isTrCorner(ch)) {
       trCandidates.push(c);
-      // A corner with a side wall under it definitively closes the border
-      // (unchanged behaviour for every well-formed box). One WITHOUT a wall
-      // under it is either ragged art or a corner glyph sitting inside a
-      // title — keep scanning so the real corner is still found. Candidates
-      // stay in ascending order and the first that closes wins, so this can
-      // only rescue boxes that used to be lost, never re-shape a box that
-      // already traced.
+      // A corner with a side wall under it closes the border. One without is
+      // ragged art or a corner glyph inside a title, so keep scanning; the
+      // candidates are ascending and the first that closes wins.
       if (isSideBorderChar(grid[r0 + 1]?.[c] ?? ' ')) break;
       continue;
     }
@@ -386,7 +429,7 @@ function traceBoxFrom(grid: string[][], r0: number, c0: number, repair = false):
     if (c1 < c0 + 2) continue; // minimum width 3
 
     // -- Title enclosed by this candidate (`┌── Title ──┐`), if any.
-    const titleScan = scanBorderTitle(grid[r0], c0, c1);
+    const titleScan = scanBorderTitle(grid[r0], grid[r0 + 1], c0, c1);
     if (!titleScan.ok) continue; // unbounded text across the border → not a box
 
     // -- Right wall for this candidate.
@@ -442,11 +485,13 @@ function traceBoxFrom(grid: string[][], r0: number, c0: number, repair = false):
  *
  * `ok: false` rejects the candidate outright: an over-long span of
  * non-border cells is prose crossing the row, not a title, and must not be
- * allowed to close a phantom box (the old walk got this for free by ending
- * at the first stray run).
+ * allowed to close a phantom box. A long title is still a title when border
+ * runs out of both corners into it and no other box's corner stands inside
+ * the span.
  */
 function scanBorderTitle(
   row: string[],
+  rowBelow: string[] | undefined,
   c0: number,
   c1: number,
 ): { ok: true; title?: string } | { ok: false } {
@@ -456,12 +501,27 @@ function scanBorderTitle(
   while (lo <= hi && isFiller(row[lo])) lo++;
   while (hi >= lo && isFiller(row[hi])) hi--;
   if (lo > hi) return { ok: true }; // all border: an untitled box
-  if (hi - lo + 1 > MAX_TITLE_RUN) return { ok: false };
+  if (hi - lo + 1 > MAX_TITLE_RUN) {
+    if (lo === c0 + 1 || hi === c1 - 1) return { ok: false };
+    for (let c = lo; c <= hi; c++) {
+      const corner = isAnyCorner(row[c]) || isPlus(row[c]);
+      if (corner && isSideBorderChar(rowBelow?.[c] ?? ' ')) return { ok: false };
+    }
+  }
   const title = row
     .slice(lo, hi + 1)
     .join('')
     .trim();
   return title.length > 0 ? { ok: true, title } : { ok: true };
+}
+
+/** True when a side-border char sits within `win` columns of `col` on `row`. */
+function hasSideBorderNear(row: string[], col: number, win: number): boolean {
+  for (let c = col - win; c <= col + win; c++) {
+    const ch = row[c];
+    if (ch !== undefined && isSideBorderChar(ch)) return true;
+  }
+  return false;
 }
 
 /**
@@ -473,15 +533,6 @@ function scanBorderTitle(
  * caller still requires the intersecting BL/BR corners and a solid bottom
  * border, so the gap tolerance can't invent a box out of empty columns.
  */
-/** True when a side-border char sits within `win` columns of `col` on `row`. */
-function hasSideBorderNear(row: string[], col: number, win: number): boolean {
-  for (let c = col - win; c <= col + win; c++) {
-    const ch = row[c];
-    if (ch !== undefined && isSideBorderChar(ch)) return true;
-  }
-  return false;
-}
-
 function walkSideWall(
   grid: string[][],
   col: number,
@@ -582,7 +633,7 @@ function buildBoxes(grid: string[][], rects: TracedRect[], warnings: string[]): 
 
   const hasChildren = sorted.map((_, i) => parentIdx.includes(i));
 
-  const usedIds = new Map<string, number>();
+  const usedIds = new Set<string>();
   const boxes: ParsedBox[] = sorted.map((rect, i) => {
     const labelLines: string[] = [];
     if (rect.borderTitle) labelLines.push(rect.borderTitle);
@@ -600,19 +651,36 @@ function buildBoxes(grid: string[][], rects: TracedRect[], warnings: string[]): 
       for (let r = rect.r0 + 1; r < minChildR0; r++) {
         const rowText = grid[r]
           .slice(rect.c0 + 1, rect.c1)
-          .map((ch) => (isLineChar(ch) || arrowDirection(ch) !== null ? ' ' : ch))
+          .map((ch, i) => (isRoutingCell(grid, r, rect.c0 + 1 + i) ? ' ' : ch))
           .join('')
           .trim();
         if (rowText.length > 0) labelLines.push(rowText);
       }
     }
-    const base = slugify(labelLines[0] ?? '');
-    const count = usedIds.get(base) ?? 0;
-    usedIds.set(base, count + 1);
-    const id = count === 0 ? base : `${base}-${count + 1}`;
+    const id = uniqueId(slugify(labelLines[0] ?? ''), usedIds);
     return { ...rect, parentIdx: parentIdx[i], labelLines, id };
   });
   return boxes;
+}
+
+/**
+ * Is the drawing char at `(r, c)`, above a container's children, an edge
+ * passing through its label rows? One that continues nothing (`read-only`,
+ * `stdin | out`) is label text.
+ */
+function isRoutingCell(grid: string[][], r: number, c: number): boolean {
+  const drawing = (rr: number, cc: number): boolean => {
+    const ch = grid[rr]?.[cc];
+    return ch !== undefined && (isLineChar(ch) || arrowDirection(ch) !== null);
+  };
+  if (!drawing(r, c)) return false;
+  if (drawing(r + 1, c) && !isHoriz(grid[r][c])) return true;
+  if (drawing(r - 1, c) && !isHoriz(grid[r][c]) && !isHoriz(grid[r - 1][c])) return true;
+  let lo = c;
+  let hi = c;
+  while (drawing(r, lo - 1)) lo--;
+  while (drawing(r, hi + 1)) hi++;
+  return hi - lo >= 2;
 }
 
 /**
@@ -625,7 +693,7 @@ function buildBoxes(grid: string[][], rects: TracedRect[], warnings: string[]): 
  * (a divider), so it is what this test reads. Without it, a label made
  * entirely of dashes would be silently swallowed as a rule.
  */
-function isDividerRow(rowText: string): boolean {
+export function isDividerRow(rowText: string): boolean {
   if (rowText.length === 0 || rowText !== rowText.trim()) return false;
   let sawLine = false;
   for (const ch of rowText) {
@@ -865,7 +933,7 @@ function findRailLabels(grid: string[][], boxes: readonly ParsedBox[]): ParsedBo
     );
 
   const candidates = runs.filter(
-    (run) => /[a-z0-9]/i.test(run.text) && !abutsRail(run) && !spillsFromBox(run),
+    (run) => LETTER_OR_DIGIT.test(run.text) && !abutsRail(run) && !spillsFromBox(run),
   );
 
   // ---- Merge vertically stacked runs into one multi-line label -----------
@@ -914,8 +982,7 @@ function findRailLabels(grid: string[][], boxes: readonly ParsedBox[]): ParsedBo
       }),
     );
 
-  const usedIds = new Map<string, number>();
-  for (const box of boxes) usedIds.set(box.id, (usedIds.get(box.id) ?? 0) + 1);
+  const usedIds = new Set(boxes.map((box) => box.id));
 
   const out: ParsedBox[] = [];
   for (const group of groups) {
@@ -925,9 +992,6 @@ function findRailLabels(grid: string[][], boxes: readonly ParsedBox[]): ParsedBo
     const r1 = group[group.length - 1].row;
     const c0 = Math.min(...group.map((run) => run.c0));
     const c1 = Math.max(...group.map((run) => run.c1));
-    const base = slugify(labelLines[0]);
-    const count = usedIds.get(base) ?? 0;
-    usedIds.set(base, count + 1);
     out.push({
       r0,
       c0,
@@ -935,7 +999,7 @@ function findRailLabels(grid: string[][], boxes: readonly ParsedBox[]): ParsedBo
       c1,
       parentIdx: -1,
       labelLines,
-      id: count === 0 ? base : `${base}-${count + 1}`,
+      id: uniqueId(slugify(labelLines[0]), usedIds),
       emit: railRect({ r0, c0, r1, c1 }, labelLines.length, boxes.length === 0),
     });
   }
@@ -951,13 +1015,33 @@ interface EdgeCellInfo {
   bridgeLabel?: string;
 }
 
+/** Text standing one space off a vertical cell. */
+interface SideLabel {
+  text: string;
+  /** Every cell the text covers, inner spaces included. */
+  cells: number[];
+  /**
+   * A sentence, or a mark with no word in it. Still the edge's label, but no
+   * evidence of a diagram: the detector goes on counting it as loose text.
+   */
+  weak: boolean;
+}
+
 function extractEdges(
   grid: string[][],
   mask: Uint8Array,
   perimeterOwners: Map<number, number[]>,
   boxes: ParsedBox[],
   warnings: string[],
-): { edges: AsciiDiagramEdge[]; edgeCells: Set<number> } {
+): {
+  edges: AsciiDiagramEdge[];
+  edgeCells: Set<number>;
+  weakLabelCells: number;
+  /** The cells of the edges and labels in `edges`: not those of a line that joins nothing. */
+  drawnCells: Set<number>;
+  /** Labels embedded in an edge that already has one. */
+  unusedLabels: string[];
+} {
   const H = grid.length;
   const W = H > 0 ? grid[0].length : 0;
 
@@ -996,6 +1080,15 @@ function extractEdges(
       let runEnd = c;
       while (runEnd + 1 < W && cells.has(r * W + runEnd + 1) && isHoriz(grid[r][runEnd + 1])) {
         runEnd++;
+      }
+      // A hyphen inside a word (`read-only`) is not the near end of a line.
+      if (
+        runEnd === c &&
+        LETTER_OR_DIGIT.test(grid[r][c - 1] ?? '') &&
+        LETTER_OR_DIGIT.test(grid[r][c + 1] ?? '')
+      ) {
+        c++;
+        continue;
       }
       // Candidate gap after the run.
       let g = runEnd + 1;
@@ -1045,6 +1138,25 @@ function extractEdges(
         c = runEnd + 1;
       }
     }
+  }
+
+  // -- Side labels: a text run one space off a vertical cell, to its right
+  // (`│ born`) or left (`born │`), the way labels attach to vertical drops.
+  // Read before the components are built: drawing chars that are label text
+  // (`stdin | out`) leave `cells` here, so they can neither end the label nor
+  // stand as an edge of their own.
+  const sideLabels = new Map<number, SideLabel[]>();
+  for (const idx of [...cells.keys()].sort((a, b) => a - b)) {
+    const r = Math.floor(idx / W);
+    const c = idx % W;
+    const info = cells.get(idx);
+    if (!info || info.bridgeLabel !== undefined || !isVert(grid[r][c])) continue;
+    const found = ([1, -1] as const)
+      .map((dir) => readSideLabel(grid, mask, perimeterOwners, cells, r, c, dir))
+      .filter((label): label is SideLabel => label !== null);
+    if (found.length === 0) continue;
+    sideLabels.set(idx, found);
+    for (const label of found) for (const cell of label.cells) cells.delete(cell);
   }
 
   // -- Connected components (4-connectivity), with cross cells (`┼`)
@@ -1314,6 +1426,9 @@ function extractEdges(
   let mergedParallel = false;
   const looseComponents = new Set<number>();
   const sideLabelCells = new Set<number>();
+  const weakLabelCells = new Set<number>();
+  const drawnCells = new Set<number>();
+  const unusedLabels: string[] = [];
 
   for (const [componentIdx, component] of components.entries()) {
     if (mergedInto[componentIdx] !== componentIdx) continue;
@@ -1333,9 +1448,8 @@ function extractEdges(
     }
     if (dangling) warnings.push('dangling-edge');
 
-    // Label: first bridge in the component, else a side label — a text run
-    // sitting one space to the right of one of the component's vertical
-    // cells (`│ born`), the way labels attach to vertical drops.
+    // Label: first bridge in the component, else the topmost side label (the
+    // right side of a cell before its left).
     const bridgeLabels: string[] = [];
     for (const idx of component) {
       const info = cells.get(idx) as EdgeCellInfo;
@@ -1343,59 +1457,22 @@ function extractEdges(
         bridgeLabels.push(info.bridgeLabel);
       }
     }
-    // A label run stops at a box border, an arrow, or a structural line —
-    // but an ASCII hyphen (`-`) inside a word (`on-fail`, `read-only`) is
-    // label text, not a line, so it's allowed. The leading-space gate keeps
-    // real lines (which abut the `│` directly) from being read as labels.
-    const isLabelStop = (ch: string): boolean =>
-      (isLineChar(ch) && ch !== '-') || arrowDirection(ch) !== null;
-    const hasAlnum = (s: string): boolean => /[a-z0-9]/i.test(s);
-
     let label = bridgeLabels[0];
     if (!label) {
-      // Try the right side (`│ born`) then the left side (`born │`) of
-      // each vertical cell, topmost-first.
-      outer: for (const idx of component) {
-        const r = Math.floor(idx / W);
-        const c = idx % W;
-        if (!isVert(grid[r][c])) continue;
-        if ((grid[r][c + 1] ?? '') === ' ') {
-          let end = c + 2;
-          let run = '';
-          while (end < W) {
-            const ch = grid[r][end];
-            if (mask[r * W + end] || isLabelStop(ch)) break;
-            if (ch === ' ' && (grid[r][end + 1] ?? ' ') === ' ') break;
-            run += ch;
-            end++;
-          }
-          const clean = run.trim().replace(/^-+|-+$/g, '');
-          if (clean.length > 0 && clean.length <= MAX_BRIDGE_GAP && hasAlnum(clean)) {
-            label = clean;
-            for (let lc = c + 2; lc < end; lc++) sideLabelCells.add(r * W + lc);
-            break outer;
-          }
-        }
-        if ((grid[r][c - 1] ?? '') === ' ') {
-          let start = c - 2;
-          let run = '';
-          while (start >= 0) {
-            const ch = grid[r][start];
-            if (mask[r * W + start] || isLabelStop(ch)) break;
-            if (ch === ' ' && (grid[r][start - 1] ?? ' ') === ' ') break;
-            run = ch + run;
-            start--;
-          }
-          const clean = run.trim().replace(/^-+|-+$/g, '');
-          if (clean.length > 0 && clean.length <= MAX_BRIDGE_GAP && hasAlnum(clean)) {
-            label = clean;
-            for (let lc = start + 1; lc <= c - 2; lc++) sideLabelCells.add(r * W + lc);
-            break outer;
-          }
+      const beside = component.flatMap((idx) => sideLabels.get(idx) ?? []);
+      const side = beside.find((candidate) => !candidate.weak) ?? beside[0];
+      if (side) {
+        label = side.text;
+        for (const cell of side.cells) {
+          sideLabelCells.add(cell);
+          drawnCells.add(cell);
+          if (side.weak && grid[Math.floor(cell / W)][cell % W] !== ' ') weakLabelCells.add(cell);
         }
       }
     }
     if (bridgeLabels.length > 1) warnings.push('multiple-edge-labels');
+    unusedLabels.push(...bridgeLabels.slice(1));
+    for (const idx of component) drawnCells.add(idx);
 
     const pushEdge = (sourceIdx: number, targetIdx: number, directed: boolean) => {
       const edge: AsciiDiagramEdge = {
@@ -1464,7 +1541,13 @@ function extractEdges(
     }
   }
   for (const idx of sideLabelCells) edgeCells.add(idx);
-  return { edges, edgeCells };
+  return {
+    edges,
+    edgeCells,
+    weakLabelCells: weakLabelCells.size,
+    drawnCells,
+    unusedLabels,
+  };
 }
 
 /**
@@ -1528,20 +1611,135 @@ function isStructuralInGap(
 }
 
 /**
+ * Read the label beside the vertical cell at `(r, c)`: the text run one space
+ * off it to the right (`dir` 1) or left (-1). The run ends at a double space,
+ * a box, another edge's embedded label, or drawing chars that go somewhere
+ * (see {@link isLineBesideText}); any other drawing char is label text, so
+ * `stdin | out`, `yes → no` and `--force` are read whole.
+ */
+function readSideLabel(
+  grid: string[][],
+  mask: Uint8Array,
+  perimeterOwners: Map<number, number[]>,
+  cells: Map<number, EdgeCellInfo>,
+  r: number,
+  c: number,
+  dir: 1 | -1,
+): SideLabel | null {
+  const W = grid[0].length;
+  const at = (col: number): string => grid[r][col] ?? ' ';
+  if (at(c + dir) !== ' ') return null;
+  const drawn = (col: number): boolean => isDrawnCell(grid, cells, r, col);
+  let stop = c + 2 * dir;
+  while (stop >= 0 && stop < W) {
+    const idx = r * W + stop;
+    if (mask[idx] || cells.get(idx)?.bridgeLabel !== undefined) break;
+    if (at(stop) === ' ' && at(stop + dir) === ' ') break;
+    if (!drawn(stop)) {
+      stop += dir;
+      continue;
+    }
+    let far = stop;
+    while (drawn(far + dir)) far += dir;
+    const [lo, hi] = dir > 0 ? [stop, far] : [far, stop];
+    if (isLineBesideText(grid, perimeterOwners, cells, r, lo, hi)) break;
+    stop = far + dir;
+  }
+  const [lo, hi] = dir > 0 ? [c + 2, stop - 1] : [stop + 1, c - 2];
+  const run = grid[r].slice(lo, hi + 1).join('');
+  const text = run.trim();
+  if (!isSideLabelText(text)) return null;
+  const from = lo + (run.length - run.trimStart().length);
+  const length = Array.from(text).length;
+  return {
+    text,
+    cells: Array.from({ length }, (_, i) => r * W + from + i),
+    weak: length > MAX_BRIDGE_GAP || !LETTER_OR_DIGIT.test(text),
+  };
+}
+
+/** Side-label text says something: more than line chars, or a `+`/`-` mark. */
+export function isSideLabelText(text: string): boolean {
+  return hasWords(text) || /^(?:\+{1,2}|-{1,2}|[vV])$/.test(text);
+}
+
+/** A line or arrow cell, leaving out embedded labels and the `v` of a word under a line. */
+function isDrawnCell(
+  grid: string[][],
+  cells: Map<number, EdgeCellInfo>,
+  r: number,
+  c: number,
+): boolean {
+  if (c < 0 || c >= grid[0].length) return false;
+  const info = cells.get(r * grid[0].length + c);
+  if (!info || info.bridgeLabel !== undefined) return false;
+  const inWord = [c - 1, c + 1].some((near) => LETTER_OR_DIGIT.test(grid[r][near] ?? ''));
+  return !(inWord && /[vV^]/.test(grid[r][c]));
+}
+
+/**
+ * Do the drawing chars at `lo..hi`, met while reading the text beside a
+ * vertical cell, belong to the drawing? They do when they go somewhere: a
+ * line above or below continues them, they span the whole gap between two
+ * borders, or an end meets a box or an embedded label.
+ */
+function isLineBesideText(
+  grid: string[][],
+  perimeterOwners: Map<number, number[]>,
+  cells: Map<number, EdgeCellInfo>,
+  r: number,
+  lo: number,
+  hi: number,
+): boolean {
+  const W = grid[0].length;
+  const blank = (rr: number, cc: number): boolean => (grid[rr]?.[cc] ?? ' ') === ' ';
+  const box = (rr: number, cc: number): boolean =>
+    cc >= 0 && cc < W && perimeterOwners.has(rr * W + cc);
+  const line = (rr: number, cc: number): boolean => isDrawnCell(grid, cells, rr, cc);
+  const flat = (rr: number, cc: number): boolean => {
+    const arrow = cells.get(rr * W + cc)?.arrow;
+    return isHoriz(grid[rr][cc]) || arrow === 'left' || arrow === 'right';
+  };
+  for (let c = lo; c <= hi; c++) {
+    if (flat(r, c)) continue;
+    if ([r - 1, r + 1].some((rr) => line(rr, c) && !flat(rr, c))) return true;
+    const arrow = cells.get(r * W + c)?.arrow ?? null;
+    if (!isVert(grid[r][c]) && arrow === null) continue;
+    if ([r - 1, r + 1].every((rr) => box(rr, c) || line(rr, c))) return true;
+    const ahead = arrow === 'up' ? -1 : arrow === 'down' ? 1 : 0;
+    if (ahead !== 0 && (box(r + ahead, c) || (blank(r + ahead, c) && box(r + 2 * ahead, c)))) {
+      return true;
+    }
+  }
+  return (
+    [
+      [lo, -1],
+      [hi, 1],
+    ] as const
+  ).some(
+    ([end, dir]) =>
+      box(r, end + dir) ||
+      (end + dir >= 0 &&
+        end + dir < W &&
+        cells.get(r * W + end + dir)?.bridgeLabel !== undefined) ||
+      (blank(r, end + dir) && box(r, end + 2 * dir)),
+  );
+}
+
+/**
  * ASCII arrow chars count only when a line reaches them from behind: a
  * matching line char, or a `+` turn that a line runs into. The renderer draws
  * a connector's last turn directly behind its arrowhead when the target is
  * close (`+` above `v`), so reading back what it drew needs the turn. A `+`
  * that belongs to a box, or that no line reaches (`A + B`), is not a turn —
- * a caption starting with `v` under a box corner stays text. Callers that
- * cannot say where the boxes are (`isBoxCell` omitted) accept only a line.
+ * a caption starting with `v` under a box corner stays text.
  */
-function asciiArrowGate(
+export function asciiArrowGate(
   grid: string[][],
   r: number,
   c: number,
   dir: ArrowDirection,
-  isBoxCell?: (r: number, c: number) => boolean,
+  isBoxCell: (r: number, c: number) => boolean,
 ): boolean {
   const [br, bc] =
     dir === 'down'
@@ -1554,7 +1752,6 @@ function asciiArrowGate(
   const vertical = dir === 'down' || dir === 'up';
   const behind = grid[br]?.[bc];
   if (behind !== undefined && (vertical ? isVert(behind) : isHoriz(behind))) return true;
-  if (!isBoxCell) return false;
   const line = (lr: number, lc: number, test: (ch: string) => boolean): boolean => {
     const ch = grid[lr]?.[lc];
     return ch !== undefined && test(ch) && !isBoxCell(lr, lc);

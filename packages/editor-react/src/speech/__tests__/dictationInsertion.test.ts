@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * Literal insertion of dictated phrases + the interim caret indicator. Pins:
  * the spacing rule; that markdown-looking speech stays literal text in a real
@@ -20,11 +18,7 @@ import {
   needsTrailingSpace,
   normalizeDictatedText,
 } from '../dictationInsertion';
-import {
-  DictationExtension,
-  dictationInterimLabel,
-  setDictationInterim,
-} from '../DictationExtension';
+import { DictationExtension, setDictationInterim } from '../DictationExtension';
 import { createMonacoDictationInterim } from '../monacoDictationInterim';
 import { dictationInterimText } from '../useDictationController';
 
@@ -165,7 +159,6 @@ describe('Write view interim widget', () => {
     const widget = ed.view.dom.querySelector('.squisq-dictation-interim');
     expect(widget?.textContent).toBe('Listening…');
     expect(widget?.getAttribute('contenteditable')).toBe('false');
-    expect(dictationInterimLabel(ed.state)).toBe('Listening…');
     expect(ed.getHTML()).toBe(html);
     expect(onUpdate).not.toHaveBeenCalled();
     expect(undoDepth(ed.state)).toBe(depth);

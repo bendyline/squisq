@@ -95,8 +95,13 @@ describe('firstBlockBodyLine', () => {
     expect(firstBlockBodyLine(['---', 'title: X', '---', '', '## Two', 'Body'])).toBe(5);
   });
 
-  it('ignores a heading-shaped line inside a fenced code block', () => {
-    expect(firstBlockBodyLine(['```sh', '# not a heading', '```', '', '# Real', 'Body'])).toBe(5);
+  it('stays above content that comes before the first heading', () => {
+    expect(firstBlockBodyLine(['Intro.', '', '# Title', 'Body'])).toBe(0);
+    expect(firstBlockBodyLine(['```sh', '# not a heading', '```', '', '# Real', 'Body'])).toBe(0);
+  });
+
+  it('lands just after an underlined title', () => {
+    expect(firstBlockBodyLine(['Title', '=====', '', 'Intro.', '', '## Section'])).toBe(2);
   });
 
   it('falls back to the top of a heading-less document', () => {
@@ -130,7 +135,41 @@ describe('insertDocumentNarration', () => {
     const retake = documentNarrationVideoTag('video/take-2.webm', 9);
     const twice = insertDocumentNarration(once, [retake]);
     expect(twice).toBe(`# Title\n\n${retake}\n\nIntro.\n`);
-    expect(twice).not.toContain('video/take.webm');
+  });
+
+  it.each(['audio/take-[1].webm', 'Plan [draft]_files/audio/narration-1.webm'])(
+    'plays and replaces an audio take saved as %s',
+    (path) => {
+      const tagsFor = (relativePath: string) =>
+        buildDocumentNarrationTags({ ...audioResult(), relativePath });
+      const first = insertDocumentNarration('# One\n\nBody.\n', tagsFor(path));
+      expect(markdownToDoc(parseMarkdown(first)).documentMedia?.map((clip) => clip.src)).toEqual([
+        path,
+      ]);
+
+      const second = insertDocumentNarration(first, tagsFor('audio/narration-2.webm'));
+      expect(second).toBe(
+        '# One\n\n{[audio src=audio/narration-2.webm anchor=document]}\n\nBody.\n',
+      );
+    },
+  );
+
+  it('replaces the previous take after text was added above the title', () => {
+    const recorded = insertDocumentNarration('# Title\n\nBody.\n', [tag]);
+    const retake = documentNarrationVideoTag('video/take-2.webm', 9);
+    expect(insertDocumentNarration(`Intro.\n\n${recorded}`, [retake])).toBe(
+      `${retake}\n\nIntro.\n\n# Title\n\nBody.\n`,
+    );
+  });
+
+  it('replaces a take that an older version wrote under the first # heading of an underlined document', () => {
+    const older = documentNarrationVideoTag('video/narration-20260101-101500.webm', 9);
+    const source = `Title\n=====\n\nIntro.\n\n## Section\n\n${older}\n\nBody.\n`;
+    expect(insertDocumentNarration(source, [tag])).toBe(
+      `Title\n=====\n\n${tag}\n\nIntro.\n\n## Section\n\nBody.\n`,
+    );
+    const music = source.replace(older, '{[audio src=audio/music.webm anchor=document]}');
+    expect(insertDocumentNarration(music, [tag])).toContain('audio/music.webm');
   });
 
   it('replaces a previous dual pair with a single solo take', () => {
@@ -145,7 +184,6 @@ describe('insertDocumentNarration', () => {
     const authored =
       '# Title\n\n<video src="video/demo.webm" controls width="480"></video>\n\nIntro.\n';
     const next = insertDocumentNarration(authored, [tag]);
-    expect(next).toContain('<video src="video/demo.webm" controls width="480"></video>');
     expect(next).toBe(
       `# Title\n\n${tag}\n\n<video src="video/demo.webm"` +
         ' controls width="480"></video>\n\nIntro.\n',
@@ -165,11 +203,12 @@ describe('insertDocumentNarration', () => {
 });
 
 describe('round trip through markdownToDoc', () => {
-  it('produces a document-anchored clip that starts when playback starts', () => {
-    const source = insertDocumentNarration(
-      '# First\n\nIntro.\n\n# Second\n\nMore.\n',
-      buildDocumentNarrationTags(videoResult(42.5)),
-    );
+  it.each([
+    ['a heading', '# First\n\nIntro.\n\n# Second\n\nMore.\n'],
+    ['an underlined heading', 'First\n=====\n\nIntro.\n\n## Second\n\nMore.\n'],
+    ['text', 'Intro before the title.\n\n# Title\n\nBody.\n'],
+  ])('starts with playback in a document that opens with %s', (_opening, markdown) => {
+    const source = insertDocumentNarration(markdown, buildDocumentNarrationTags(videoResult(42.5)));
     const doc = markdownToDoc(parseMarkdown(source));
     expect(doc.documentMedia).toHaveLength(1);
     const clip = doc.documentMedia![0];

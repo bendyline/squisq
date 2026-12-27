@@ -47,6 +47,20 @@ describe('Headings and features summaries', () => {
     expect(markdown).not.toContain('prose');
   });
 
+  it.each([
+    ['clip.mp4', true],
+    ['https://example.org/clip.MP4?download=1#t=30', true],
+    ['player.html?file=clip.mp4', false],
+    ['notes.html#clip.mp4', false],
+    ['audio/take.webm', false],
+  ])('keeps a link to %s as a video: %s', (url, kept) => {
+    const { doc } = applyTransform(
+      source(`# Demo\n\nWatch [the demo](${url}) first.\n`),
+      'headings-and-features',
+    );
+    expect(JSON.stringify(doc.blocks[0].contents ?? []).includes(url)).toBe(kept);
+  });
+
   it('works for single-word headings and visual-only sections', () => {
     const doc = source('# Intro\n\n## Photo\n\n![A feature](photo.png)\n\n## End');
     const slides = buildPreviewDoc(applyTransform(doc, 'headings-and-features').doc).blocks;
@@ -400,6 +414,23 @@ describe('Minimal content summaries', () => {
     expect(layers(slides[0]).some((layer) => layer.type === 'image')).toBe(true);
     expect(result.startBlock?.subtitle?.split(/\s+/).length).toBeLessThanOrEqual(24);
     expect(JSON.stringify(doc)).toBe(before);
+  });
+
+  it.each([
+    [
+      'Dr. Smith leads the harbor program. She joined early.',
+      'Dr. Smith leads the harbor program.',
+    ],
+    ['U.S. exports climbed again. Ports reopened.', 'U.S. exports climbed again.'],
+    [
+      'The harbor hired Dr. Smith to lead it! She accepted.',
+      'The harbor hired Dr. Smith to lead it!',
+    ],
+  ])('keeps the first sentence of "%s" whole', (body, sentence) => {
+    const { doc } = applyTransform(source(`# Staff\n\n${body}\n`), 'minimal');
+    expect(doc.blocks[0].contents).toEqual([
+      { type: 'paragraph', children: [{ type: 'text', value: sentence }] },
+    ]);
   });
 
   it('keeps a pasted picture once and never prints its file-name alt text', () => {

@@ -14,7 +14,7 @@ describe('RawEditor loading surface theme', () => {
 
   it('gives the dark shell Monaco-matching fallback colors', () => {
     expect(chrome).toMatch(
-      /:where\(\[data-theme='dark'\]\)\s*\{[^}]*--squisq-editor-background:\s*#1e1e1e;[^}]*--squisq-editor-foreground:\s*#d4d4d4;/s,
+      /:where\(\[data-theme='dark'\]\)[^{]*\{[^}]*--squisq-editor-background:\s*#1e1e1e;[^}]*--squisq-editor-foreground:\s*#d4d4d4;/s,
     );
   });
 

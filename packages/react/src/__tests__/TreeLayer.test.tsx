@@ -3,11 +3,7 @@ import { render } from '@testing-library/react';
 import { TreeLayer } from '../layers/TreeLayer';
 import type { TreeLayer as TreeLayerType } from '@bendyline/squisq/schemas';
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function makeTreeLayer(overrides: Partial<TreeLayerType> = {}): TreeLayerType {
+function makeTreeLayer(): TreeLayerType {
   return {
     type: 'tree',
     id: 'test-tree',
@@ -32,7 +28,6 @@ function makeTreeLayer(overrides: Partial<TreeLayerType> = {}): TreeLayerType {
       },
     },
     position: { x: '10%', y: '10%', width: '80%', height: '80%' },
-    ...overrides,
   } as TreeLayerType;
 }
 
@@ -45,10 +40,6 @@ function renderTreeLayer(layer?: TreeLayerType) {
     </svg>,
   );
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe('TreeLayer', () => {
   it('renders a foreignObject with the tree markup', () => {

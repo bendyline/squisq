@@ -16,6 +16,8 @@ interface SourceHeading {
   depth: number;
   parentLine: number | null;
   start: number;
+  /** Where the heading itself ends, its underline included. */
+  textEnd: number;
   end: number;
 }
 
@@ -97,6 +99,53 @@ export function moveHeadingSectionInSource(
   return next;
 }
 
+/**
+ * Shift the headings that start on `headingLines` by `delta` levels, leaving
+ * the rest of each heading (its text and any `{[template]}` annotation) alone.
+ * All or none: null when a line starts no heading or a level would leave
+ * H1–H6.
+ */
+export function bumpHeadingLevelsInSource(
+  source: string,
+  headingLines: readonly number[],
+  delta: number,
+): string | null {
+  const headings = readSourceHeadings(source);
+  if (!headings) return null;
+  let next = source;
+  // From the last heading up, so the earlier offsets stay valid.
+  for (const line of [...headingLines].sort((a, b) => b - a)) {
+    const heading = headings.find((candidate) => candidate.line === line);
+    const depth = (heading?.depth ?? 0) + delta;
+    if (!heading || depth < 1 || depth > 6) return null;
+    const after = next.slice(heading.textEnd);
+    next =
+      next.slice(0, heading.start) +
+      headingAtDepth(next.slice(heading.start, heading.textEnd), depth) +
+      after;
+  }
+  return next;
+}
+
+/** `heading`, `# ATX` or underlined, at another level. */
+function headingAtDepth(heading: string, depth: number): string {
+  const atx = /^(\s*)#{1,6}(?=\s|$)/.exec(heading);
+  if (atx) return atx[1] + '#'.repeat(depth) + heading.slice(atx[0].length);
+  const underline = /(?:\r\n|\r|\n)[ \t]*[=-]+[ \t]*$/;
+  if (depth <= 2) {
+    return heading.replace(underline, (line) => line.replace(/[=-]/g, depth === 1 ? '=' : '-'));
+  }
+  // Only two levels can be underlined; the others need the text on one line,
+  // where closing `#`s would count as part of the marker.
+  const text = heading
+    .replace(underline, '')
+    .trim()
+    // The line break may be a hard one, with a backslash.
+    .replace(/\s*\\?(?:\r\n|\r|\n)\s*/g, ' ')
+    .replace(/(\s)(#+)$/, '$1\\$2');
+  return `${'#'.repeat(depth)} ${text}`;
+}
+
 /** Parse source headings and derive their parent + complete-section range. */
 function readSourceHeadings(source: string): SourceHeading[] | null {
   try {
@@ -109,8 +158,10 @@ function readSourceHeadings(source: string): SourceHeading[] | null {
       if (node.type !== 'heading' || !node.position) continue;
 
       const line = node.position.start.line;
+      const { end } = node.position;
       const start = lineStarts[line - 1];
-      if (start == null) return null;
+      const endLineStart = lineStarts[end.line - 1];
+      if (start == null || endLineStart == null) return null;
 
       while (stack.length > 0 && stack[stack.length - 1].depth >= node.depth) {
         stack.pop();
@@ -121,6 +172,7 @@ function readSourceHeadings(source: string): SourceHeading[] | null {
         depth: node.depth,
         parentLine: stack[stack.length - 1]?.line ?? null,
         start,
+        textEnd: endLineStart + end.column - 1,
         end: source.length,
       };
       headings.push(heading);

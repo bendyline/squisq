@@ -1,4 +1,4 @@
-/** Curated starter gallery for the diagram grammars supported by Mermaid 11.16. */
+/** Curated starter gallery for the diagram grammars supported by Mermaid 11.17. */
 
 export type MermaidDiagramCategory = 'Structure' | 'Planning' | 'Data';
 

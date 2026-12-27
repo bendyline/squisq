@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InitialBuildBarrier } from '../scripts/run-dev.mjs';
+import rootPackage from '../package.json';
+import { InitialBuildBarrier, PACKAGE_WATCHERS } from '../scripts/run-dev.mjs';
+
+describe('PACKAGE_WATCHERS', () => {
+  it('watches every package that the dev build builds, in the same order', () => {
+    const built = [...rootPackage.scripts['build:dev'].matchAll(/npm run build:([\w-]+)/g)];
+    expect(PACKAGE_WATCHERS.map((watcher) => watcher.command)).toEqual(
+      built.map((match) => `npm:dev:packages:${match[1]}`),
+    );
+  });
+});
 
 describe('InitialBuildBarrier', () => {
   it('waits for every package ESM build and ignores other build formats', async () => {

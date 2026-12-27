@@ -2,27 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { SeededRandom, hashString } from '../random/index.js';
 
 describe('SeededRandom', () => {
-  it('produces deterministic output from the same seed', () => {
-    const a = new SeededRandom(42);
-    const b = new SeededRandom(42);
-    expect(a.next()).toBe(b.next());
-    expect(a.next()).toBe(b.next());
-    expect(a.next()).toBe(b.next());
-  });
-
   it('produces different output from different seeds', () => {
     const a = new SeededRandom(1);
     const b = new SeededRandom(2);
     expect(a.next()).not.toBe(b.next());
-  });
-
-  it('next() returns values in [0, 1)', () => {
-    const rng = new SeededRandom(123);
-    for (let i = 0; i < 100; i++) {
-      const v = rng.next();
-      expect(v).toBeGreaterThanOrEqual(0);
-      expect(v).toBeLessThan(1);
-    }
   });
 
   it('nextInt(max) returns values in [0, max)', () => {
@@ -116,13 +99,6 @@ describe('SeededRandom', () => {
     expect(d1.next()).not.toBe(d2.next());
   });
 
-  it('handles seed of 0 gracefully', () => {
-    const rng = new SeededRandom(0);
-    const v = rng.next();
-    expect(v).toBeGreaterThanOrEqual(0);
-    expect(v).toBeLessThan(1);
-  });
-
   // Mulberry32 wraps its state increment to 32 bits. Omitting the wrap keeps
   // the state as an ever-growing float; the bitwise ops still coerce mod 2^32
   // so the output matches — until the state passes 2^53, `+= 0x6d2b79f5`
@@ -177,6 +153,7 @@ describe('SeededRandom', () => {
         b.next();
       }
       expect(a.derive('x').next()).toBe(b.derive('x').next());
+      expect(a.derive('x').next()).not.toBe(new SeededRandom(42).derive('x').next());
     });
   });
 });

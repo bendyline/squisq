@@ -88,7 +88,7 @@ export function blankProtectedSpans(
   let cursor = 0;
   for (const range of blanked) {
     out += text.slice(cursor, range.start);
-    out += text.slice(range.start, range.end).replace(/[^\n]/g, ' ');
+    out += text.slice(range.start, range.end).replace(/[^\r\n]/g, ' ');
     cursor = range.end;
   }
   out += text.slice(cursor);
@@ -125,9 +125,11 @@ function fencedCodeRanges(text: string): ProofRange[] {
   for (;;) {
     const newline = text.indexOf('\n', lineStart);
     const lineEnd = newline === -1 ? text.length : newline;
-    const match = FENCE_RE.exec(text.slice(lineStart, lineEnd));
+    const match = FENCE_RE.exec(text.slice(lineStart, lineEnd).replace(/\r$/, ''));
     if (!open) {
-      if (match) open = { start: lineStart, marker: match[2] };
+      // An info string with a backtick in it makes the line inline code, not a fence.
+      if (match && !(match[2][0] === '`' && match[3].includes('`')))
+        open = { start: lineStart, marker: match[2] };
     } else if (
       match &&
       // A closing fence is the same character, at least as long, and bare.
@@ -145,6 +147,8 @@ function fencedCodeRanges(text: string): ProofRange[] {
   return ranges;
 }
 
+const BACKTICK_RUN_OR_BLANK_LINE_RE = /`+|\n[ \t]*\r?(?=\n)/g;
+
 /**
  * Inline code spans in `text[from, to)`, delimiters included. Follows the
  * CommonMark rule that a closing backtick run must be EXACTLY as long as the
@@ -153,37 +157,17 @@ function fencedCodeRanges(text: string): ProofRange[] {
  * a literal backtick that blanks nothing.
  */
 function collectInlineCodeRanges(text: string, from: number, to: number, out: ProofRange[]): void {
-  let i = from;
-  let openStart = -1;
-  let openLength = 0;
-  while (i < to) {
-    if (text[i] === '`') {
-      let run = 1;
-      while (i + run < to && text[i + run] === '`') run++;
-      if (openStart < 0) {
-        openStart = i;
-        openLength = run;
-      } else if (run === openLength) {
-        out.push({ start: openStart, end: i + run });
-        openStart = -1;
-        openLength = 0;
-      }
-      i += run;
-      continue;
+  const marks = [...text.slice(from, to).matchAll(BACKTICK_RUN_OR_BLANK_LINE_RE)];
+  for (let i = 0; i < marks.length; i++) {
+    const opener = marks[i][0];
+    if (opener[0] !== '`') continue;
+    for (let j = i + 1; j < marks.length && marks[j][0][0] === '`'; j++) {
+      if (marks[j][0].length !== opener.length) continue;
+      out.push({ start: from + marks[i].index, end: from + marks[j].index + opener.length });
+      i = j;
+      break;
     }
-    if (openStart >= 0 && text[i] === '\n' && startsBlankLine(text, i + 1, to)) {
-      openStart = -1;
-      openLength = 0;
-    }
-    i++;
   }
-}
-
-/** Whether the line beginning at `index` is blank (or the region ends there). */
-function startsBlankLine(text: string, index: number, to: number): boolean {
-  let i = index;
-  while (i < to && (text[i] === ' ' || text[i] === '\t')) i++;
-  return i >= to || text[i] === '\n';
 }
 
 /** Keep only findings whose span does not intersect any blanked range. */

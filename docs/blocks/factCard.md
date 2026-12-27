@@ -81,8 +81,7 @@ The accent image itself comes from the first image in the body.
 ## Tips
 
 - Write the heading as a complete claim — "Salt marshes outpace forests", not "Salt marshes".
-- Always write an explanation. A heading-only Fact Card repeats the fact in the explanation slot on
-  a slide.
+- Always write an explanation. A heading-only Fact Card is just one large line on an empty slide.
 - On a [dashboard](../guide/display-modes.md#dashboard), a short card renders with larger type to
   fill its cell.
 - In [page view](../guide/display-modes.md#page), the card becomes a callout with the fact as its

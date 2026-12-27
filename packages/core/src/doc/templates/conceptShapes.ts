@@ -52,6 +52,7 @@ import {
   connector,
   entrance,
   fitRamp,
+  holdsItem,
   frame,
   itemText,
   itemsOf,
@@ -210,7 +211,7 @@ export function statsBlock(input: StatsBlockInput, context: TemplateContext): La
     () => Math.max(0, cellH - figureH - unitH - captionGap),
   );
   const measures = captions.map((caption) => measureItem(caption, sizes, cellW));
-  const captionH = Math.max(0, ...measures.map((m) => (Number.isFinite(m.height) ? m.height : 0)));
+  const captionH = Math.max(0, ...measures.map((m) => m.height));
   const groupH = Math.min(cellH, figureH + unitH + captionGap + captionH);
   const gridH = rows * groupH + (rows - 1) * rowGap;
   const gridTop = area.top + Math.max(0, (H - gridH) * 0.38);
@@ -341,13 +342,7 @@ function tiers(
       ).sizes
     : undefined;
   const listH = listed
-    ? items.reduce(
-        (sum, item) => {
-          const height = measureItem(item, listed, listW).height;
-          return sum + (Number.isFinite(height) ? height : 0);
-        },
-        rowGap * (n - 1),
-      )
+    ? items.reduce((sum, item) => sum + measureItem(item, listed, listW).height, rowGap * (n - 1))
     : 0;
   const shapeH = Math.round(
     portrait ? Math.max(H * 0.36, Math.min(H * 0.5, H - listH - listGap)) : H,
@@ -408,7 +403,7 @@ function tiers(
       ),
     );
     const m = measures[index]!;
-    const height = Number.isFinite(m.height) ? m.height : tierH;
+    const { height } = m;
     const middle = top + (y0 + y1) / 2;
     const parts: Part[] = [];
     let blockTop: number;
@@ -603,7 +598,7 @@ export function hubBlock(input: HubBlockInput, context: TemplateContext): Layer[
     const from = hubR + dot * 0.35;
     const to = length - dot / 2 - dot * 0.15;
     const m = measures[index]!;
-    const height = Number.isFinite(m.height) ? m.height : 0;
+    const { height } = m;
     const width = labelW(index);
     const left = onLeft ? x - dot / 2 - gap - width : x + dot / 2 + gap;
     const top = Math.min(
@@ -674,11 +669,16 @@ function secondColor(accent: string, context: TemplateContext): string {
 
 /**
  * Two sets as overlapping circles: each set's label inside its own side, its
- * detail beside it, and what the two share (an item labelled `Both:` or
- * `Shared:`) beneath, tied to the overlap. A portrait frame lists the three
+ * detail beside it, and what the two share (`overlap`, or an item labelled
+ * `Both:` or `Shared:`) beneath, tied to the overlap. A portrait frame lists the three
  * under the circles.
  */
-export function vennBlock(input: VennBlockInput, context: TemplateContext): Layer[] {
+export function vennBlock(block: VennBlockInput, context: TemplateContext): Layer[] {
+  const given = block.overlap?.trim();
+  const input =
+    given && vennOverlapIndex(itemsOf(block)) < 0
+      ? { ...block, items: [...block.items, `Both: ${given}`] }
+      : block;
   const crowded = asListWhenCrowded(input, context);
   if (crowded) return crowded;
   const all = itemsOf(input);
@@ -751,7 +751,7 @@ export function vennBlock(input: VennBlockInput, context: TemplateContext): Laye
         0.3,
       ),
     ];
-    rowTop += (Number.isFinite(m.height) ? m.height : firstLine) + rowGap;
+    rowTop += m.height + rowGap;
     return parts;
   };
 
@@ -825,7 +825,6 @@ export function vennBlock(input: VennBlockInput, context: TemplateContext): Laye
       if (item.detail) {
         const detail: ConceptItem = { label: '', detail: item.detail };
         const m = measureItem(detail, sizes, sideW);
-        const height = Number.isFinite(m.height) ? m.height : 0;
         const left = side === 0 ? area.left : area.right - sideW;
         parts.push(
           ...words(
@@ -835,7 +834,7 @@ export function vennBlock(input: VennBlockInput, context: TemplateContext): Laye
               m,
               sizes,
               left,
-              Math.max(area.top, cy - height / 2),
+              Math.max(area.top, cy - m.height / 2),
               sideW,
               side === 0 ? 'right' : 'left',
               context,
@@ -957,9 +956,8 @@ export function matrixBlock(input: MatrixBlockInput, context: TemplateContext): 
   // Four ideas have the whole stage between them, so their words may set a
   // step or two larger than a row of cards before they fill their cells.
   const roomy = MATRIX_SCALES.find((scale) =>
-    items.every(
-      (item) =>
-        measureItem(item, ramp(context, scale), cellW - pad * 2).height <= (cellH - chrome) * 0.7,
+    items.every((item) =>
+      holdsItem(item, ramp(context, scale), cellW - pad * 2, (cellH - chrome) * 0.7),
     ),
   );
   const sizes = roomy

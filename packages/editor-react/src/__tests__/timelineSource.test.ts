@@ -61,6 +61,26 @@ describe('setBlockDurationInSource', () => {
     expect(durationOf(next, 0)).toBe(9);
   });
 
+  it.each([
+    ['a title', 'Title\n=====\n\nBody.\n', 'Title {[duration=9]}\n=====\n\nBody.\n'],
+    ['a section', 'Part {#p}\n---\n\nBody.\n', 'Part {#p} {[duration=9]}\n---\n\nBody.\n'],
+    [
+      'Windows lines',
+      ' A\r\n long title\r\n===\r\n',
+      ' A\r\n long title {[duration=9]}\r\n===\r\n',
+    ],
+  ])('writes and clears the duration of an underlined heading: %s', (_name, source, expected) => {
+    const next = setBlockDurationInSource(source, 1, 9)!;
+    expect(next).toBe(expected);
+    expect(durationOf(next, 0)).toBe(9);
+    expect(setBlockDurationInSource(next, 1, null)).toBe(source);
+  });
+
+  it('keeps an underlined heading whole when its tag had a line of its own', () => {
+    const source = 'Title\n{[duration=5]}\n===\n\nBody.\n';
+    expect(setBlockDurationInSource(source, 1, null)).toBe('Title\n===\n\nBody.\n');
+  });
+
   it('clears explicit duration to restore automatic timing', () => {
     const src = '# Intro {#intro duration=5} {[title duration=9 color=blue]}\n\nBody.\n';
     const next = setBlockDurationInSource(src, 1, null)!;
@@ -70,6 +90,37 @@ describe('setBlockDurationInSource', () => {
 
   it('returns null for a non-heading line', () => {
     expect(setBlockDurationInSource('not a heading\n', 1, 5)).toBeNull();
+  });
+
+  it.each([
+    [
+      'a tag written before the id',
+      '## CEO {[factCard]} {#ceo}',
+      '## CEO {[factCard duration=5]} {#ceo}',
+    ],
+    ['a closed heading', '## CEO ##', '## CEO {[duration=5]}'],
+    [
+      'other settings, quoted as written',
+      "## CEO {[factCard fact='1' note duration=3 x=y]}",
+      "## CEO {[factCard fact='1' note duration=5 x=y]}",
+    ],
+    ['Windows line endings', '## CEO\r', '## CEO {[duration=5]}\r'],
+    [
+      'Windows line endings after a tag',
+      '## CEO {[factCard]}\r',
+      '## CEO {[factCard duration=5]}\r',
+    ],
+  ])('keeps the rest of the line: %s', (_, heading, expected) => {
+    const next = setBlockDurationInSource(`${heading}\n\nBody.\n`, 1, 5)!;
+    expect(next).toBe(`${expected}\n\nBody.\n`);
+    const [block] = markdownToDoc(parseMarkdown(next), { articleId: 't' }).blocks;
+    expect(block.title).toBe('CEO');
+    expect(block.duration).toBe(5);
+  });
+
+  it('leaves a heading with nothing to clear as written', () => {
+    const src = '## CEO ##\r\n\r\nBody.\r\n';
+    expect(setBlockDurationInSource(src, 1, null)).toBe(src);
   });
 });
 
@@ -89,6 +140,13 @@ describe('other block properties in timeline source', () => {
     });
     expect(next).toBe('# Intro {[transition=fade transitionDuration=0.7]}\n');
   });
+});
+
+it('sets the start time and the transition of an underlined heading', () => {
+  expect(setBlockStartTimeInSource('Title\n===\n', 1, 4)).toBe('Title {[startTime=4]}\n===\n');
+  expect(
+    setBlockTransitionInSource('Title\n===\n', 1, { type: 'fade', direction: '', duration: '' }),
+  ).toBe('Title {[transition=fade]}\n===\n');
 });
 
 describe('setMediaClipInSource', () => {
@@ -112,6 +170,19 @@ describe('setMediaClipInSource', () => {
     const withSpill = setMediaClipInSource(src, 3, { spillover: true })!;
     const removed = setMediaClipInSource(withSpill, 3, { spillover: null })!;
     expect(removed).not.toContain('spillover');
+  });
+
+  it('keeps Windows line endings and settings it does not know', () => {
+    const source = "{[audio src=a.mp3 startAt=2 note='x y' loud]}\r\n\r\n# B\r\n";
+    expect(setMediaClipInSource(source, 1, { startAt: 3 })).toBe(
+      source.replace('startAt=2', 'startAt=3'),
+    );
+  });
+
+  it('replaces a start time written as startTime', () => {
+    expect(setMediaClipInSource('{[audio src=a.mp3 startTime=5]}', 1, { startAt: 3 })).toBe(
+      '{[audio src=a.mp3 startAt=3]}',
+    );
   });
 
   it('returns null for a non-media line', () => {
@@ -249,5 +320,84 @@ describe('placeClipInBlock', () => {
     expect(next).toContain('data-squisq-audio-clip-end="4"');
     expect(next).not.toContain('{[audio');
     expect(next.indexOf('<audio')).toBeGreaterThan(next.indexOf('# Two'));
+  });
+
+  it('times a video written inside a sentence and keeps the sentence', () => {
+    const inline = '# One\n\nLook: <video src="x.mp4"></video> now.\n\n# Two\n\nbody\n';
+    const video = { kind: 'video' as const, src: 'x.mp4' };
+    expect(placeClipInBlock(inline, 3, 1, video, 1)).toBe(
+      '# One\n\nLook: <video src="x.mp4" data-squisq-video-start-at="1"></video> now.\n\n# Two\n\nbody\n',
+    );
+    expect(placeClipInBlock(inline, 3, 5, video, 0)).toBe(
+      '# One\n\nLook:  now.\n\n# Two\n\n<video src="x.mp4"></video>\n\nbody\n',
+    );
+  });
+
+  it('times the element the clip names when a line holds several', () => {
+    const two = '# One\n\n<video src="a.mp4"></video> <video src="b.mp4"></video>\n';
+    expect(placeClipInBlock(two, 3, 1, { kind: 'video', src: 'b.mp4' }, 1)).toBe(
+      '# One\n\n<video src="a.mp4"></video> <video src="b.mp4" data-squisq-video-start-at="1"></video>\n',
+    );
+  });
+
+  it.each([
+    'See the [demo](demo.mp4) for the details.',
+    '- [demo](demo.mp4)',
+    '> [demo](demo.mp4)',
+    '[demo](demo.mp4)\nMore text',
+  ])('refuses to time a link among other text: %s', (line) => {
+    const source = `# One\n\n${line}\n\n# Two\n\nbody\n`;
+    const link = { kind: 'video' as const, src: 'demo.mp4', clipEnd: 3 };
+    expect(placeClipInBlock(source, 3, 1, link, 1)).toBeNull();
+    expect(placeClipInBlock(source, 3, line.includes('\n') ? 6 : 5, link, 1)).toBeNull();
+  });
+
+  it('turns a link on its own line into a clip tag that keeps the link text', () => {
+    const source = '# One\n\n[Watch the keynote](demo.mp4)\n\nText.\n';
+    const next = placeClipInBlock(source, 3, 1, { kind: 'video', src: 'demo.mp4' }, 1)!;
+    expect(next).toBe(
+      '# One\n\n{[video src=demo.mp4 startAt=1 title="Watch the keynote"]}\n\nText.\n',
+    );
+    const doc = markdownToDoc(parseMarkdown(next), { articleId: 't' });
+    expect(doc.blocks[0].media).toHaveLength(1);
+  });
+
+  it('keeps a clip in place when a code sample above it has a # line', () => {
+    const source =
+      '# Setup\n\n```bash\n# install\n```\n\n<video src="a.mp4" controls></video>\n\n# Next\n';
+    expect(placeClipInBlock(source, 7, 1, { kind: 'video', src: 'a.mp4', clipEnd: 5 }, 0)).toBe(
+      source.replace(' controls>', ' controls data-squisq-video-clip-end="5">'),
+    );
+  });
+
+  it('keeps a clip in place under a heading underlined with =', () => {
+    const source = 'Setup\n=====\n\n<video src="a.mp4"></video>\n\nNext\n====\n\nbody\n';
+    const video = { kind: 'video' as const, src: 'a.mp4' };
+    expect(placeClipInBlock(source, 4, 1, { ...video, clipEnd: 5 }, 0)).toBe(
+      source.replace('"a.mp4">', '"a.mp4" data-squisq-video-clip-end="5">'),
+    );
+    expect(placeClipInBlock(source, 4, 6, video, 0)).toBe(
+      'Setup\n=====\n\n\nNext\n====\n\n<video src="a.mp4"></video>\n\nbody\n',
+    );
+  });
+
+  it('moves a whole multi-line element to another block', () => {
+    const element = '<video controls>\n  <source src="a.mp4">\n</video>';
+    const source = `# One\n\n${element}\n\nText.\n\n# Two\n\nbody\n`;
+    const next = placeClipInBlock(source, 3, 9, { kind: 'video', src: 'a.mp4' }, 2)!;
+    expect(next).toBe(
+      `# One\n\n\nText.\n\n# Two\n\n${element.replace('controls', 'controls data-squisq-video-start-at="2"')}\n\nbody\n`,
+    );
+  });
+
+  it.each([
+    ['annotation', '{[audio src=a.mp3 note="take 2"]}'],
+    ['HTML element', '<audio src="a.mp3"></audio>'],
+  ])('keeps the text under the target heading apart from a moved %s', (_, clip) => {
+    const source = `# One\r\n\r\n${clip}\r\n\r\n# Two\r\nBody **text**\r\n`;
+    const next = placeClipInBlock(source, 3, 5, { kind: 'audio', src: 'a.mp3' }, 0)!;
+    expect(next).toBe(`# One\r\n\r\n\r\n# Two\r\n\r\n${clip}\r\n\r\nBody **text**\r\n`);
+    const [, two] = markdownToDoc(parseMarkdown(next), { articleId: 't' }).blocks;
+    expect((two.media?.length ?? 0) + collectEmbeddedMedia(two).length).toBe(1);
   });
 });

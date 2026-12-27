@@ -57,13 +57,15 @@ function tokenize(code: string, grammar: Grammar): string {
 function highlightTag(tag: string): string {
   const inner = tag.slice(2, -2);
   const parts: string[] = [];
-  const pattern = /("[^"]*"|'[^']*')|([\w.:-]+)(=)|([^\s="']+)|(\s+)/g;
+  // The last two alternatives take everything the others leave.
+  const pattern = /([\w.:-]+)(=)("[^"]*"|'[^']*'|\S*)|("[^"]*"|'[^']*')|(\S+)|(\s+)/g;
   let first = true;
   for (const match of inner.matchAll(pattern)) {
-    const [, quoted, key, equals, word, space] = match;
+    const [, key, equals, value, quoted, word, space] = match;
     if (quoted) parts.push(span('string', quoted));
     else if (key) {
       parts.push(span('attr', key), span('punct', equals));
+      if (value) parts.push(span('string', value));
       first = false;
     } else if (word) {
       parts.push(span(first ? 'tag-name' : 'string', word));
@@ -104,9 +106,10 @@ function highlightMarkdown(code: string): string {
   for (const match of rest.matchAll(fence)) {
     const index = match.index ?? 0;
     out += tokenize(rest.slice(last, index), MARKDOWN);
-    const [whole, marker, body] = match;
+    const [whole, , body] = match;
     const opener = whole.slice(0, whole.indexOf('\n'));
-    out += span('meta', opener) + '\n' + escapeHtml(body) + span('meta', marker);
+    const closer = whole.slice(opener.length + 1 + body.length);
+    out += span('meta', opener) + '\n' + escapeHtml(body) + span('meta', closer);
     last = index + whole.length;
   }
   return out + tokenize(rest.slice(last), MARKDOWN);

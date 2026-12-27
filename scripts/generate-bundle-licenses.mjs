@@ -78,8 +78,6 @@ async function readComponent(root) {
     'SEE PACKAGE';
   return {
     key: `${manifest.name}@${manifest.version}`,
-    name: manifest.name,
-    version: manifest.version,
     declaredLicense: String(declaredLicense),
     legalFiles: fallback
       ? [fallback]
@@ -93,20 +91,9 @@ async function readComponent(root) {
 }
 
 async function repositoryLicenseFallback(manifest) {
-  const repository = String(
-    typeof manifest.repository === 'string'
-      ? manifest.repository
-      : (manifest.repository?.url ?? ''),
-  );
   let filename;
-  if (manifest.name === 'remark-math' && manifest.version === '6.0.0') {
-    filename = 'remark-math-6.0.0.txt';
-  } else if (manifest.name?.startsWith('@tiptap/') && manifest.version === '2.27.3') {
-    filename = 'tiptap-2.27.3.txt';
-  } else if (manifest.name === '@ffmpeg/ffmpeg' && manifest.version === '0.12.15') {
+  if (manifest.name === '@ffmpeg/ffmpeg' && manifest.version === '0.12.15') {
     filename = 'ffmpeg-wasm-0.12.15.txt';
-  } else if (manifest.name === 'fastdom' && manifest.version === '1.0.12') {
-    filename = 'fastdom-1.0.12.txt';
   } else if (manifest.name === 'format' && manifest.version === '0.2.2') {
     filename = 'format-0.2.2.txt';
   } else {
@@ -115,7 +102,6 @@ async function repositoryLicenseFallback(manifest) {
   return {
     name: `VENDORED-${filename}`,
     text: await readFile(resolve(repoRoot, 'third_party', 'licenses', filename), 'utf8'),
-    repository,
   };
 }
 

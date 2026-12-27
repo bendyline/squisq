@@ -41,8 +41,10 @@
  * Content outside the region we wrote is never touched.
  */
 
-/** Any media annotation for the `audio` kind, whatever its attributes. */
-const AUDIO_ANNOTATION_LINE = /^\{\[audio\s[^\]]*\]\}\s*$/;
+import { quoteAttrValue } from '@bendyline/squisq/markdown';
+
+/** Any media annotation for the `audio` kind. A path in it may hold a `]`. */
+const AUDIO_ANNOTATION_LINE = /^\{\[audio\s(?:"(?:\\.|[^"\\])*"|(?!\]\}).)*\]\}\s*$/;
 /** `anchor=document`, tolerating quoted forms and any attribute order. */
 const DOCUMENT_ANCHOR = /\banchor=(?:"document"|'document'|document)(?:\s|\]|$)/;
 /** An inline `<video src="…"></video>` line, whatever path it points at. */
@@ -52,16 +54,12 @@ const CAMERA_LINE = /^<video\s[^>]*src="[^"]*"[^>]*><\/video>\s*$/;
  * Whether `line` is the document-anchored narration annotation — the slot
  * a retake replaces. Path-agnostic on purpose (see module docs).
  */
-function isNarrationLine(line: string): boolean {
+export function isNarrationLine(line: string): boolean {
   return AUDIO_ANNOTATION_LINE.test(line) && DOCUMENT_ANCHOR.test(line);
 }
 
-function quoteSrc(path: string): string {
-  return /[\s"']/.test(path) ? `"${path.replace(/"/g, '\\"')}"` : path;
-}
-
 export function narrationAnnotationLine(audioPath: string): string {
-  return `{[audio src=${quoteSrc(audioPath)} anchor=document]}`;
+  return `{[audio src=${quoteAttrValue(audioPath)} anchor=document]}`;
 }
 
 export function cameraVideoLine(cameraPath: string): string {
@@ -90,11 +88,8 @@ export function insertNarrationPreamble(
     }
   }
 
-  // Remove a previous take's annotation (+ adjacent camera line) — but only
-  // within the PREAMBLE REGION we own: the blank-padded run sitting at the
-  // insertion point. Scanning the whole document would let a retake swallow
-  // content the user wrote themselves — a document-anchored background-music
-  // annotation further down, or whichever `<video>` happened to follow it.
+  // Remove a previous take's lines, within the preamble region only (see
+  // module docs).
   let scan = insertAt;
   while (scan < lines.length && lines[scan].trim() === '') scan++;
   if (scan < lines.length && isNarrationLine(lines[scan])) {

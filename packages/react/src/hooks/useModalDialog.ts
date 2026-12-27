@@ -27,7 +27,6 @@ export interface ModalDialogOptions {
 }
 
 interface InertSnapshot {
-  element: HTMLElement;
   inert: boolean;
   ariaHidden: string | null;
 }
@@ -42,7 +41,6 @@ function isolateModal(root: HTMLElement): HTMLElement[] {
       if (owner) owner.count++;
       else
         inertOwners.set(sibling, {
-          element: sibling,
           inert: sibling.inert === true,
           ariaHidden: sibling.getAttribute('aria-hidden'),
           count: 1,

@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Toolbar actions in the Source view type their Markdown: an inline action
  * wraps the selection, a block action prefixes each selected line, and with
  * nothing selected the action inserts placeholder text and puts the caret
@@ -12,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
 import { Toolbar } from '../Toolbar';
 import { appendedSourceMarkdown, applySourceAction } from '../toolbar/sourceActions';
+import './resizeObserverStub';
 
 interface Pos {
   lineNumber: number;
@@ -27,19 +26,19 @@ interface Range {
 /**
  * A Monaco editor over a string, enough of one for the toolbar: the selection
  * runs from offset `from` to `to`, edits splice the text, the caret is
- * recorded.
+ * recorded. Like Monaco, it types with the document's own line ending.
  */
-function fakeMonaco(text: string, from: number, to = from) {
+function fakeMonaco(text: string, from: number, to = from, eol = '\n') {
   let value = text;
   let caret: number | null = null;
   const positionAt = (offset: number): Pos => {
-    const lines = value.slice(0, offset).split('\n');
+    const lines = value.slice(0, offset).split(eol);
     return { lineNumber: lines.length, column: lines[lines.length - 1]!.length + 1 };
   };
   const offsetAt = (pos: Pos): number => {
-    const lines = value.split('\n');
+    const lines = value.split(eol);
     let offset = 0;
-    for (let i = 0; i < pos.lineNumber - 1; i++) offset += lines[i]!.length + 1;
+    for (let i = 0; i < pos.lineNumber - 1; i++) offset += lines[i]!.length + eol.length;
     return offset + pos.column - 1;
   };
   const start = positionAt(from);
@@ -59,14 +58,14 @@ function fakeMonaco(text: string, from: number, to = from) {
   const model = {
     getValue: () => value,
     getValueInRange: (r: Range) => value.slice(...rangeOffsets(r)),
-    getLineContent: (line: number) => value.split('\n')[line - 1] ?? '',
+    getLineContent: (line: number) => value.split(eol)[line - 1] ?? '',
     getOffsetAt: offsetAt,
     getPositionAt: positionAt,
   };
   const executeEdits = vi.fn((_source: string, edits: Array<{ range: Range; text: string }>) => {
     for (const edit of edits) {
       const [a, b] = rangeOffsets(edit.range);
-      value = value.slice(0, a) + edit.text + value.slice(b);
+      value = value.slice(0, a) + edit.text.replace(/\r?\n/g, eol) + value.slice(b);
     }
     return true;
   });
@@ -131,6 +130,37 @@ describe('applySourceAction', () => {
     expect(empty.caret()).toBe(4);
   });
 
+  it.each([
+    ['codeblock', 'code\r\n```\r\nB'],
+    ['table', 'Header 1 | Header 2'],
+    ['tasklist', '\r\nB'],
+    ['tree', '\r\nB'],
+    ['bold', 'bold text**\r\nB'],
+  ])('puts the caret of a %s where it belongs in a CRLF document', (id, after) => {
+    const monaco = fakeMonaco('A\r\n\r\nB', 3, 3, '\r\n');
+    applySourceAction(monaco.editor, id);
+    expect(monaco.value().slice(monaco.caret()!, monaco.caret()! + after.length)).toBe(after);
+  });
+
+  it.each(['chart', 'diagram', 'complexdiagram', 'tree', 'timeline', 'drawing', 'layout'])(
+    'inserts a %s after the selected paragraph, keeping its text',
+    (id) => {
+      const before = 'First para\n\nSecond para';
+      const monaco = fakeMonaco(`${before}\n\nThird para\n`, 12, before.length);
+      applySourceAction(monaco.editor, id);
+      expect(monaco.value()).toBe(
+        `${before}\n\n${appendedSourceMarkdown(id).trim()}\n\nThird para\n`,
+      );
+      expect(monaco.value().slice(monaco.caret()!)).toBe('\nThird para\n');
+    },
+  );
+
+  it('keeps the rest of the line out of a chart inserted at the caret', () => {
+    const monaco = fakeMonaco('one two', 4);
+    applySourceAction(monaco.editor, 'chart');
+    expect(monaco.value()).toBe(`one ${appendedSourceMarkdown('chart')}\ntwo`);
+  });
+
   it('opens the link dialog on the selection, editing nothing', () => {
     const monaco = fakeMonaco('read the docs', 9, 13);
     expect(applySourceAction(monaco.editor, 'link')).toEqual({
@@ -178,6 +208,7 @@ describe('appendedSourceMarkdown', () => {
   it('gives the Markdown appended when there is no Monaco editor', () => {
     expect(appendedSourceMarkdown('bold')).toBe('**bold text**');
     expect(appendedSourceMarkdown('h2')).toBe('\n## Heading 2\n');
+    expect(appendedSourceMarkdown('h6')).toBe('\n###### Heading 6\n');
     expect(appendedSourceMarkdown('link')).toBe('[link text](url)');
     expect(appendedSourceMarkdown('drawing')).toBe('\n## Drawing {[drawing]}\n');
   });
@@ -196,17 +227,6 @@ describe('<Toolbar> in the Source view', () => {
 
   beforeEach(() => {
     ctx = null;
-    if (typeof window.matchMedia !== 'function') {
-      Object.defineProperty(window, 'matchMedia', {
-        configurable: true,
-        value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
-      });
-    }
-    globalThis.ResizeObserver ??= class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
   });
 
   function mount(source: string) {
@@ -218,19 +238,8 @@ describe('<Toolbar> in the Source view', () => {
     );
   }
 
-  it('types an action into Monaco', () => {
-    const monaco = fakeMonaco('say hello', 4, 9);
-    mount('say hello');
-    act(() => ctx!.setMonacoEditor(monaco.editor as never));
-    fireEvent.click(screen.getByRole('button', { name: 'Bold (Ctrl+B)' }));
-    expect(monaco.value()).toBe('say **hello**');
-  });
-
-  it('opens the link dialog with what Link found', () => {
-    const monaco = fakeMonaco('see [the docs](https://example.com)', 8);
-    mount('see [the docs](https://example.com)');
-    act(() => ctx!.setMonacoEditor(monaco.editor as never));
-    // Ctrl+K from inside the Source editor, as the Link button would.
+  /** Ctrl+K from inside the Source editor, as the Link button would. */
+  function pressLinkShortcut() {
     const surface = document.body.appendChild(document.createElement('div'));
     surface.className = 'monaco-editor';
     act(() => {
@@ -239,8 +248,63 @@ describe('<Toolbar> in the Source view', () => {
       );
     });
     surface.remove();
+  }
+
+  it('types an action into Monaco', () => {
+    const monaco = fakeMonaco('say hello', 4, 9);
+    mount('say hello');
+    act(() => ctx!.setMonacoEditor(monaco.editor as never));
+    fireEvent.click(screen.getByRole('button', { name: 'Bold (Ctrl+B)' }));
+    expect(monaco.value()).toBe('say **hello**');
+  });
+
+  it('puts the caret at the end of a code snippet in a CRLF document', () => {
+    const monaco = fakeMonaco('A\r\n\r\nB', 3, 3, '\r\n');
+    mount('A\r\n\r\nB');
+    act(() => ctx!.setMonacoEditor(monaco.editor as never));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert Code Snippet' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert Python code snippet' }));
+    expect(monaco.value()).toContain('```python');
+    expect(monaco.value().slice(monaco.caret()!)).toBe('\r\n```\r\n\r\nB');
+  });
+
+  it('opens the link dialog with what Link found', () => {
+    const monaco = fakeMonaco('see [the docs](https://example.com)', 8);
+    mount('see [the docs](https://example.com)');
+    act(() => ctx!.setMonacoEditor(monaco.editor as never));
+    pressLinkShortcut();
     expect(screen.getByRole('dialog', { name: 'Edit link' })).toBeTruthy();
     expect(monaco.executeEdits).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a path with a space', 'x', 'docs/my file.md', '[x](<docs/my file.md>)'],
+    ['an unbalanced bracket', 'a ] b', 'a.md', '[a \\] b](a.md)'],
+    ['balanced brackets', 'see [1]', 'a.md', '[see [1]](a.md)'],
+    ['formatted text', '**bold**', 'a.md', '[**bold**](a.md)'],
+  ])('writes a link that parses, for %s', (_case, text, url, expected) => {
+    const monaco = fakeMonaco('', 0);
+    mount('');
+    act(() => ctx!.setMonacoEditor(monaco.editor as never));
+    pressLinkShortcut();
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: text } });
+    fireEvent.change(screen.getByLabelText('URL'), { target: { value: url } });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    expect(monaco.value()).toBe(expected);
+  });
+
+  it('reads a bracketed destination and keeps the title when a link is edited', () => {
+    const line = 'see [x](<docs/my file.md> "Notes") here';
+    const monaco = fakeMonaco(line, 6);
+    mount(line);
+    act(() => ctx!.setMonacoEditor(monaco.editor as never));
+    pressLinkShortcut();
+    const url = screen.getByLabelText<HTMLInputElement>('URL');
+    expect(url.value).toBe('docs/my file.md');
+    fireEvent.change(url, { target: { value: 'docs/our file.md' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    expect(monaco.value()).toBe('see [x](<docs/our file.md> "Notes") here');
   });
 
   it('appends to the document when there is no Monaco editor', () => {

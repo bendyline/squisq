@@ -1,11 +1,11 @@
-/**
- * @vitest-environment jsdom
- */
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { DisplayMode } from '@bendyline/squisq-react';
 import { flattenBlocks } from '@bendyline/squisq/doc';
+import { readDocCustomTemplates } from '../customDefinitionsFrontmatter';
+import { CustomTemplateProvider, useDocCustomTemplates } from '../customTemplates';
+import { LIBRARY_STORAGE_KEY, saveLibraryTemplate } from '../customTemplates/library';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { PreviewSettingsProvider, PreviewToolbarControls } from '../PreviewControls';
 import { PreviewPanel } from '../PreviewPanel';
@@ -39,10 +39,12 @@ function SlideReporter({ slide }: { slide: TestSlide }) {
 function Harness({ slide, displayMode }: { slide: TestSlide; displayMode?: DisplayMode }) {
   const { doc } = useEditorContext();
   return (
-    <PreviewSettingsProvider doc={doc}>
-      <PreviewToolbarControls displayMode={displayMode} />
-      <SlideReporter slide={slide} />
-    </PreviewSettingsProvider>
+    <CustomTemplateProvider {...useDocCustomTemplates()}>
+      <PreviewSettingsProvider doc={doc}>
+        <PreviewToolbarControls displayMode={displayMode} />
+        <SlideReporter slide={slide} />
+      </PreviewSettingsProvider>
+    </CustomTemplateProvider>
   );
 }
 
@@ -125,7 +127,7 @@ describe('Slideshow block-type control', () => {
   it('names a type that was picked for the section automatically', async () => {
     // A lone figure in the body makes the section a stat slide without any
     // annotation; the control shows what is on screen, not "(No visual)".
-    renderControl('# Intro\n\n## Numbers\n\nRevenue grew 40% this year.\n', { blockIndex: 1 });
+    renderControl('# Intro\n\n## Numbers\n\nRevenue grew 40%.\n', { blockIndex: 1 });
     await waitFor(() => expect(trigger().textContent).toContain('Stat Highlight'));
     expect(disabled()).toBe(false);
   });
@@ -267,6 +269,35 @@ describe('Slideshow block-type control', () => {
   it('is disabled for content that has no heading to carry a type', async () => {
     renderControl('Opening words before any heading.\n\n# Later\n\nBody.\n', { blockIndex: 0 });
     await waitFor(() => expect(trigger().title).toMatch(/only be changed in Write/));
+    expect(disabled()).toBe(true);
+  });
+
+  it('copies a type picked from the library into the document with the heading’s tag', async () => {
+    saveLibraryTemplate({
+      name: 'team-card',
+      label: 'Team profile',
+      viewport: { width: 1920, height: 1080 },
+      layers: [],
+    });
+    try {
+      renderControl(DECK, { blockIndex: 1 });
+      await waitFor(() => expect(disabled()).toBe(false));
+      await chooseBlockType('Team profile');
+      await waitFor(() => expect(source()).toContain('## Numbers {[team-card]}'));
+      expect(readDocCustomTemplates(source()).map((template) => template.label)).toEqual([
+        'Team profile',
+      ]);
+    } finally {
+      localStorage.removeItem(LIBRARY_STORAGE_KEY);
+    }
+  });
+
+  it('names a type of the document’s own that it cannot change', async () => {
+    const templates =
+      '{"team-card":{"lb":"Team profile","ly":[{"id":"t","ty":"text","po":{"x":"6%","y":"24%","wd":"42%"},"ct":{"tx":"{title}","sy":{"fz":76,"cl":"#000000"}}}]}}';
+    const markdown = `---\nsquisq-custom-templates: ${templates}\n---\n\n# Intro\n\n{[team-card]}\n`;
+    renderControl(markdown, { blockIndex: 1 });
+    await waitFor(() => expect(trigger().textContent).toContain('Team profile'));
     expect(disabled()).toBe(true);
   });
 

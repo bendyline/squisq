@@ -50,7 +50,6 @@
   flex-shrink: 0;
 }
 
-/* A bottom toolbar keeps its seam on the side that faces the content. */
 /* A host's row between the toolbar and the document (documentHeaderSlot).
    It keeps its height; the document scrolls below it. */
 .squisq-editor-document-header {
@@ -58,6 +57,7 @@
   min-width: 0;
 }
 
+/* A bottom toolbar keeps its seam on the side that faces the content. */
 .squisq-editor-shell[data-toolbar-position='bottom'] > .squisq-editor-header {
   border-bottom: 0;
   border-top: 1px solid var(--squisq-border-subtle);
@@ -86,19 +86,6 @@
 
 .squisq-view-tab-label {
   display: inline-block;
-}
-
-.squisq-view-tab-label--short {
-  display: none;
-}
-
-@container squisq-view-switcher (max-width: 280px) {
-  .squisq-view-tab:has(.squisq-view-tab-label--short) .squisq-view-tab-label--long {
-    display: none;
-  }
-  .squisq-view-tab-label--short {
-    display: inline-block;
-  }
 }
 
 .squisq-view-tab {
@@ -130,12 +117,6 @@
   border-bottom-color: var(--squisq-accent);
 }
 
-/* Core toolbar styles live in ./toolbar.css. */
-
-/* Template-picker toolbar styles live in ./template-picker.css. */
-
-/* Template-gallery popover styles live in ./template-gallery.css. */
-
 /* ─── Tooltip (portal) ────────────────────────────────── */
 
 .squisq-tooltip {
@@ -157,7 +138,7 @@
   color: var(--squisq-inverse-text);
   background: var(--squisq-inverse-surface);
   border-radius: 4px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 2px 6px rgb(var(--squisq-shadow-rgb) / 18%);
   line-height: 1.3;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -415,8 +396,8 @@
   border: 1px solid var(--squisq-block-props-divider);
   border-radius: 10px;
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.12),
-    0 2px 6px rgba(0, 0, 0, 0.08);
+    0 8px 24px rgb(var(--squisq-shadow-rgb) / 12%),
+    0 2px 6px rgb(var(--squisq-shadow-rgb) / 8%);
   /* Portaled onto <body>, outside the shell's chrome face. */
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
 }
@@ -482,11 +463,9 @@
 
 .squisq-block-props-popover[data-theme='dark'] {
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.4),
-    0 2px 6px rgba(0, 0, 0, 0.2);
+    0 8px 24px rgb(var(--squisq-shadow-rgb) / 40%),
+    0 2px 6px rgb(var(--squisq-shadow-rgb) / 20%);
 }
-
-/* ─── Status Bar ─── lives in status-bar.css. */
 
 /* ─── WYSIWYG Editor ─────────────────────────────────── */
 
@@ -521,7 +500,7 @@
      chrome palette retones the unthemed page with it. */
   color: var(--squisq-theme-text, var(--squisq-text));
   background: var(--squisq-theme-bg, var(--squisq-surface));
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 14px rgb(var(--squisq-shadow-rgb) / 12%);
   /* Body font follows the active squisq theme when one is selected; otherwise
      the host-provided Write-canvas font (--squisq-write-body-font) applies, and
      finally the host page is inherited. The theme var is first so a theme
@@ -563,7 +542,7 @@
 
 .squisq-wysiwyg-editor .squisq-video-node--selected {
   border-color: var(--squisq-accent);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.24);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--squisq-accent) 24%, transparent);
 }
 
 .squisq-video-placement-toolbar {
@@ -634,17 +613,14 @@
 .squisq-editor-shell[data-theme='dark'] .squisq-video-placement-toolbar {
   border-bottom-color: var(--squisq-border-subtle);
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text-soft);
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-video-placement-button:hover {
   background: var(--squisq-surface);
-  color: var(--squisq-text-strong);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-video-placement-button[aria-pressed='true'] {
   border-color: var(--squisq-accent);
   background: var(--squisq-accent-subtle);
-  color: var(--squisq-accent-strong);
 }
 
 /* ── Drop cursor (I-beam) ─────────────────────────────────────
@@ -984,7 +960,7 @@
 }
 
 .squisq-wysiwyg-editor th {
-  background: var(--squisq-surface-subtle);
+  background: var(--squisq-theme-bg-muted, var(--squisq-surface-subtle));
   font-weight: 600;
 }
 
@@ -1021,7 +997,7 @@
   right: 0;
   top: 0;
   bottom: 0;
-  background: rgba(59, 130, 246, 0.12);
+  background: color-mix(in srgb, var(--squisq-accent) 12%, transparent);
   pointer-events: none;
   z-index: 2;
 }
@@ -1066,8 +1042,7 @@
 /* ─── Preview Controls ──────────────────────────────── */
 
 /* Segmented switch — a row of connected buttons (display mode: Video /
-   Slideshow / Document / Page; aspect ratio: 16:9 / 1:1 / 9:16 / 4:3),
-   replacing the old "Mode:" / "Format:" dropdowns. */
+   Slideshow / Document / Page; aspect ratio: 16:9 / 1:1 / 9:16 / 4:3). */
 .squisq-preview-seg {
   display: inline-flex;
   align-items: center;
@@ -1202,7 +1177,7 @@
   background: var(--squisq-bg);
   border: 1px solid var(--squisq-border);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 16px rgb(var(--squisq-shadow-rgb) / 15%);
   padding: 8px 12px;
   box-sizing: border-box;
   display: flex;
@@ -1315,7 +1290,7 @@
   border-radius: 5px;
   background: var(--squisq-input-bg);
   color: var(--squisq-text);
-  font: 600 12px/1 var(--squisq-ux-font, sans-serif);
+  font: 600 12px/1 var(--squisq-ux-font, system-ui, sans-serif);
   cursor: pointer;
 }
 
@@ -1364,14 +1339,14 @@
 .squisq-print-toolbar-title {
   flex: 0 0 auto;
   color: var(--squisq-text);
-  font: 650 12px/1 var(--squisq-ux-font, sans-serif);
+  font: 650 12px/1 var(--squisq-ux-font, system-ui, sans-serif);
   white-space: nowrap;
 }
 
 .squisq-print-density-label {
   flex: 0 0 auto;
   color: var(--squisq-text-muted);
-  font: 500 11px/1 var(--squisq-ux-font, sans-serif);
+  font: 500 11px/1 var(--squisq-ux-font, system-ui, sans-serif);
   white-space: nowrap;
 }
 
@@ -1394,7 +1369,7 @@
   border-left: 1px solid var(--squisq-border);
   background: transparent;
   color: var(--squisq-text-muted);
-  font: 500 11px/1 var(--squisq-ux-font, sans-serif);
+  font: 500 11px/1 var(--squisq-ux-font, system-ui, sans-serif);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1430,7 +1405,7 @@
   padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 5px;
-  font: 600 12px/1 var(--squisq-ux-font, sans-serif);
+  font: 600 12px/1 var(--squisq-ux-font, system-ui, sans-serif);
   cursor: pointer;
 }
 
@@ -1458,12 +1433,10 @@
 }
 
 /* Link color follows the active theme's primary when "Theme styling →
-   Fonts & colors" is on, otherwise falls back to the historical blue.
-   In both cases we blend toward the surface text color so the link
-   reads cleanly against the background — some themes (Gezellig) pick a
-   mid-tone primary that's nearly invisible on a dark page when used
-   neat. The fallback `--squisq-theme-text: #1f2937` matches the
-   default editor chrome. */
+   Fonts & colors" is on, otherwise the chrome accent. In both cases we
+   blend toward the surface text color so the link reads cleanly against
+   the background — some themes (Gezellig) pick a mid-tone primary that's
+   nearly invisible on a dark page when used neat. */
 .squisq-wysiwyg-editor a {
   color: color-mix(
     in srgb,
@@ -1518,12 +1491,9 @@
   height: 0;
 }
 
-/* ─── Preview Panel ──────────────────────────────────── */
-
 /* ─── Preview Panel (DocPlayer container) ──────────── */
 
-/* Every Use view runs to the pane's edges. A 16px padding here used to frame
-   them, and read as a dark border around Narrate, Page and the rest. */
+/* Every Use view runs to the pane's edges; padding here reads as a dark frame. */
 .squisq-preview-player {
   background: var(--squisq-bg);
 }
@@ -1588,7 +1558,7 @@
   gap: 0.18in;
   overflow: hidden;
   background: var(--squisq-surface);
-  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 8px 28px rgb(var(--squisq-shadow-rgb) / 22%);
   box-sizing: border-box;
 }
 
@@ -1614,7 +1584,7 @@
   min-height: 0;
   overflow: hidden;
   background: var(--squisq-print-slide-bg);
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 0 0 1px rgb(var(--squisq-shadow-rgb) / 12%);
 }
 
 .squisq-print-sheet[data-slides-per-page='1'] .squisq-print-slide-cell {
@@ -1637,7 +1607,7 @@
   margin: 0 auto;
   overflow: hidden;
   background: var(--squisq-surface);
-  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 8px 28px rgb(var(--squisq-shadow-rgb) / 22%);
 }
 
 .squisq-print-page-paper .squisq-print-linear {
@@ -1651,7 +1621,7 @@
 .squisq-print-empty {
   margin: auto;
   color: var(--squisq-text-muted);
-  font: 500 14px/1.4 var(--squisq-ux-font, sans-serif);
+  font: 500 14px/1.4 var(--squisq-ux-font, system-ui, sans-serif);
 }
 
 .squisq-print-preview--flashcards {
@@ -1666,7 +1636,7 @@
   margin-inline: auto;
   padding: 4%;
   background: var(--squisq-print-flashcard-bg);
-  box-shadow: 0 8px 30px rgb(15 23 42 / 18%);
+  box-shadow: 0 8px 30px rgb(var(--squisq-shadow-rgb) / 18%);
   break-after: page;
 }
 
@@ -1739,11 +1709,6 @@
 }
 
 @media (max-width: 760px) {
-  .squisq-print-trigger > span,
-  .squisq-print-toolbar-title {
-    display: none;
-  }
-
   .squisq-print-density-button {
     padding-inline: 6px;
     font-size: 10px;
@@ -1858,8 +1823,8 @@
   border-radius: 7px;
   background: color-mix(in srgb, var(--squisq-presentation-control-bg) 88%, transparent);
   color: var(--squisq-presentation-control-text);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
-  font: 600 12px/1 var(--squisq-ux-font, sans-serif);
+  box-shadow: 0 8px 24px rgb(var(--squisq-shadow-rgb) / 20%);
+  font: 600 12px/1 var(--squisq-ux-font, system-ui, sans-serif);
   cursor: pointer;
   opacity: 0.72;
   backdrop-filter: blur(8px);
@@ -1913,7 +1878,7 @@
 
 .squisq-presentation-connecting {
   color: var(--squisq-text-muted);
-  font: 500 14px/1.4 var(--squisq-ux-font, sans-serif);
+  font: 500 14px/1.4 var(--squisq-ux-font, system-ui, sans-serif);
 }
 
 .squisq-presentation-error {
@@ -1927,62 +1892,37 @@
   border-radius: 8px;
   background: var(--squisq-danger-soft);
   color: var(--squisq-danger-strong);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.2);
-  font: 500 13px/1.4 var(--squisq-ux-font, sans-serif);
+  box-shadow: 0 10px 30px rgb(var(--squisq-shadow-rgb) / 20%);
+  font: 500 13px/1.4 var(--squisq-ux-font, system-ui, sans-serif);
   transform: translateX(-50%);
 }
-
-.squisq-presentation-error[data-theme='dark'] {
-  border-color: var(--squisq-danger-border);
-  background: var(--squisq-danger-soft);
-  color: var(--squisq-danger-strong);
-}
-
-/* ─── CSS custom properties ──────────────────────────── */
-/* The chrome palette moved to chrome.css. It is declared there inside
-   `:where()` at zero specificity and keyed off `data-theme`, so it reaches
-   the portaled menus and dialogs that mount OUTSIDE this shell — and so a
-   host rebinds a token with one plain class instead of having to
-   out-specify `.squisq-editor-shell`. */
 
 /* ─── Dark mode ──────────────────────────────────────── */
 /* Activated by data-theme="dark" on .squisq-editor-shell */
 
-.squisq-editor-shell[data-theme='dark'] {
-  color: var(--squisq-text);
+/* One class strong: dialogs that carry the shell class paint their own ground. */
+.squisq-editor-shell:where([data-theme='dark']) {
   background: var(--squisq-surface-sunken);
 }
 
 /* Header */
 .squisq-editor-shell[data-theme='dark'] .squisq-editor-header {
-  border-bottom-color: var(--squisq-border-subtle);
   background: var(--squisq-surface);
 }
 
-/* View Switcher */
-.squisq-editor-shell[data-theme='dark'] .squisq-view-tab {
-  color: var(--squisq-text-muted);
-}
 /* Toolbar */
 .squisq-editor-shell[data-theme='dark'] .squisq-toolbar {
   background: rgba(255, 255, 255, 0.08);
-  /* Muted, but lighter than the dark-theme label color (#d1d5db). */
-  --squisq-toolbar-icon: var(--squisq-text-faint);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-find-field {
   border-color: var(--squisq-border);
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text-muted);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-find-field:focus-within {
   border-color: var(--squisq-accent);
   box-shadow: 0 0 0 1px var(--squisq-focus-ring);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-find-input {
-  color: var(--squisq-text-strong);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-find-input::placeholder,
@@ -1992,41 +1932,11 @@
 
 .squisq-editor-shell[data-theme='dark'] .squisq-find-button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.1);
-  color: var(--squisq-text-strong);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-toolbar-view-tabs {
   background: var(--squisq-surface-sunken);
   border-right-color: rgba(255, 255, 255, 0.15);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-button {
-  color: var(--squisq-text-soft);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-button:hover {
-  background: var(--squisq-surface-hover);
-  color: var(--squisq-text-strong);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-button:active {
-  background: var(--squisq-surface-raised);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-button--active,
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-button--active:hover {
-  background: var(--squisq-accent-soft);
-  color: var(--squisq-accent-strong);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-files-badge {
-  border-color: var(--squisq-border-subtle);
-  background: var(--squisq-accent);
-  color: var(--squisq-text-on-accent);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-separator {
-  background: var(--squisq-surface-raised);
 }
 
 /* Segmented switches — mode + aspect ratio (dark) */
@@ -2035,176 +1945,25 @@
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-preview-seg {
-  border-color: var(--squisq-border);
   background: var(--squisq-surface-sunken);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-preview-seg-btn {
-  color: var(--squisq-text-soft);
-  border-left-color: var(--squisq-border);
-}
-/* Overflow menu (dark) */
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-overflow-menu {
-  background: var(--squisq-surface-overlay);
-  border-color: var(--squisq-border-subtle);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-overflow-item {
-  color: var(--squisq-text-soft);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-overflow-heading {
-  color: var(--squisq-text-faint);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-overflow-item:hover {
-  background: var(--squisq-surface-hover);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-overflow-item--active {
-  color: var(--squisq-accent);
-  background: var(--squisq-accent-soft);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-overflow-item--danger {
-  color: var(--squisq-danger);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-toolbar-overflow-item--danger:hover {
-  background: var(--squisq-danger-soft);
-  color: var(--squisq-danger-strong);
-}
-
 /* Template picker (dark) */
-.squisq-editor-shell[data-theme='dark'] .squisq-template-picker-label {
-  color: var(--squisq-text-muted);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-template-picker-select {
   background: var(--squisq-surface-hover);
   color: var(--squisq-text);
   border-color: var(--squisq-border);
 }
 
-/* Template Gallery Popover (dark) */
 .squisq-editor-shell[data-theme='dark'] .squisq-template-picker-trigger {
-  background: var(--squisq-surface);
   color: var(--squisq-text);
-  border-color: var(--squisq-border);
-}
-
-.squisq-editor-shell[data-theme='dark']
-  .squisq-template-picker-trigger:not([aria-disabled='true']):hover {
-  background: var(--squisq-surface-hover);
-  border-color: var(--squisq-border-strong);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-picker-trigger--open {
-  background: var(--squisq-surface-hover);
-  border-color: var(--squisq-accent);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-picker-trigger-label {
-  color: var(--squisq-text-muted);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-picker-trigger-value {
-  color: var(--squisq-text-strong);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery {
-  background: var(--squisq-surface-overlay);
-  border-color: var(--squisq-border-subtle);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.4),
-    0 2px 6px rgba(0, 0, 0, 0.2);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-search {
-  background: var(--squisq-surface);
-  border-bottom-color: var(--squisq-border-subtle);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-search-input {
-  color: var(--squisq-text-strong);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-search-input::placeholder {
-  color: var(--squisq-text-faint);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-empty {
-  color: var(--squisq-text-muted);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-none:hover {
-  background: var(--squisq-surface-hover);
-}
-
-.squisq-editor-shell[data-theme='dark']
-  .squisq-template-gallery-none.squisq-template-gallery-card--selected {
-  background: var(--squisq-accent-subtle);
-  border-color: var(--squisq-accent-hover);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-none-label {
-  color: var(--squisq-text-muted);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-none-desc {
-  color: var(--squisq-text-faint);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-card {
-  border-color: var(--squisq-border-subtle);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-card:hover {
-  background: var(--squisq-surface-hover);
-  border-color: var(--squisq-accent-border);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-card--selected {
-  background: var(--squisq-accent-subtle);
-  border-color: var(--squisq-accent);
-  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.2);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-card-icon {
-  background: var(--squisq-surface-sunken);
-  border-color: var(--squisq-border-subtle);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-content-preview {
-  background: var(--squisq-surface-sunken);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-card-name {
-  color: var(--squisq-text-strong);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-gallery-card-desc {
-  color: var(--squisq-text-muted);
 }
 
 /* Template badge (dark) */
-.squisq-editor-shell[data-theme='dark'] .squisq-template-badge {
-  color: var(--squisq-tag-quiet);
-  background: transparent;
-  border-color: transparent;
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-template-badge::before,
 .squisq-editor-shell[data-theme='dark'] .squisq-template-badge::after {
   color: var(--squisq-tag-border);
   opacity: 0.82;
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-template-badge-core {
-  color: var(--squisq-tag-text);
-  background: var(--squisq-tag-bg);
-  border-color: var(--squisq-tag-border);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-template-badge.squisq-template-badge--empty {
@@ -2217,7 +1976,7 @@
   .squisq-template-badge.squisq-template-badge--empty
   .squisq-template-badge-core {
   color: var(--squisq-tag-text);
-  background: rgba(58, 40, 24, 0.34);
+  background: color-mix(in srgb, var(--squisq-tag-bg) 34%, var(--squisq-surface-sunken));
   border-color: var(--squisq-tag-border);
   border-style: dashed;
 }
@@ -2242,26 +2001,21 @@
 
 /* Status Bar */
 .squisq-editor-shell[data-theme='dark'] .squisq-status-bar {
-  border-top-color: var(--squisq-border-subtle);
   background: var(--squisq-surface);
-  color: var(--squisq-text-muted);
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor {
-  color: var(--squisq-text);
-  background: var(--squisq-surface-sunken);
-  box-shadow: 0 0 8px rgba(0, 0, 0, 0.3);
-  caret-color: var(--squisq-text);
-  /* Light-stroked I-beam for the dark editor surface — same shape as
-     the light-mode cursor but inverted colors so it contrasts on dark. */
+  background: var(--squisq-theme-bg, var(--squisq-surface-sunken));
+  box-shadow: 0 0 8px rgb(var(--squisq-shadow-rgb) / 30%);
+}
+
+/* Light-stroked I-beam for the dark editor surface — same shape as the
+   light-mode cursor but inverted colors so it contrasts on dark. Not while a
+   table column edge shows its resize cursor. */
+.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor:not(.resize-cursor) {
   cursor:
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='22' viewBox='0 0 16 22'><g fill='none' stroke-linecap='round'><path d='M5 3 L11 3 M5 19 L11 19 M8 3 L8 19' stroke='%23111827' stroke-width='3.2'/><path d='M5 3 L11 3 M5 19 L11 19 M8 3 L8 19' stroke='%23e5e7eb' stroke-width='1.4'/></g></svg>")
       8 11,
     text;
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor blockquote {
-  border-left-color: var(--squisq-border);
-  color: var(--squisq-text-muted);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor pre {
@@ -2273,40 +2027,9 @@
   background: var(--squisq-theme-bg-muted, var(--squisq-surface-hover));
   color: var(--squisq-theme-text, var(--squisq-text));
 }
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor hr {
-  border-top-color: var(--squisq-border-subtle);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor th,
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor td {
-  border-color: var(--squisq-border);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor th {
-  background: var(--squisq-surface);
+  background: var(--squisq-theme-bg-muted, var(--squisq-surface));
 }
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor .selectedCell::after {
-  background: rgba(96, 165, 250, 0.15);
-}
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor a {
-  /* Dark-chrome fallback: when no theme is providing
-     --squisq-theme-primary, blend the dark-chrome blue with the dark-
-     chrome text color so the link still has enough lift. Themed
-     surfaces (Fonts & colors) override this via the rule above using
-     their own primary, so we don't need a separate dark-themed mix. */
-  color: color-mix(
-    in srgb,
-    var(--squisq-theme-primary, #60a5fa) 65%,
-    var(--squisq-theme-text, #e5e7eb)
-  );
-}
-
-.squisq-editor-shell[data-theme='dark']
-  .squisq-wysiwyg-editor
-  p.is-editor-empty:first-child::before {
-  color: var(--squisq-text-faint);
-}
-
 /* Preview Panel (dark) */
 .squisq-editor-shell[data-theme='dark'] .squisq-preview-player {
   background: var(--squisq-surface-sunken);
@@ -2452,14 +2175,6 @@
   color: var(--squisq-text);
 }
 
-/* ─── Responsive: toolbar wraps on narrow viewports ──── */
-
-@media (max-width: 640px) {
-  .squisq-toolbar-view-tabs {
-    margin-right: 0;
-  }
-}
-
 /* ─── Media Bin ──────────────────────────────────────── */
 
 .squisq-media-bin {
@@ -2484,7 +2199,7 @@
   gap: 4px;
   border: 2px dashed var(--squisq-accent);
   border-radius: 6px;
-  background: rgba(239, 246, 255, 0.96);
+  background: color-mix(in srgb, var(--squisq-accent-subtle) 96%, transparent);
   color: var(--squisq-accent-strong);
   font-size: 12px;
   text-align: center;
@@ -2586,7 +2301,7 @@
   flex: 0 0 auto;
   border-radius: 50%;
   background: var(--squisq-danger);
-  box-shadow: 0 0 0 1px rgba(127, 29, 29, 0.24);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--squisq-danger-strong) 24%, transparent);
 }
 
 .squisq-media-bin-record:hover,
@@ -2604,6 +2319,35 @@
 .squisq-media-bin-upload:disabled {
   cursor: default;
   opacity: 0.5;
+}
+
+.squisq-media-bin-problems {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--squisq-danger-strong);
+  background: var(--squisq-danger-soft);
+  border-bottom: 1px solid var(--squisq-danger-border);
+}
+
+.squisq-media-bin-problems > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.squisq-media-bin-problems > button {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
 .squisq-media-bin-list {
@@ -2749,8 +2493,8 @@
   border-radius: 6px;
   background: var(--squisq-surface-overlay);
   box-shadow:
-    0 12px 28px rgba(15, 23, 42, 0.18),
-    0 2px 6px rgba(15, 23, 42, 0.12);
+    0 12px 28px rgb(var(--squisq-shadow-rgb) / 18%),
+    0 2px 6px rgb(var(--squisq-shadow-rgb) / 12%);
 }
 
 .squisq-media-bin-context-menu-item {
@@ -2795,32 +2539,6 @@
 .squisq-media-bin--dark,
 .squisq-editor-shell[data-theme='dark'] .squisq-media-bin {
   background: var(--squisq-surface);
-  border-left-color: var(--squisq-border-subtle);
-}
-
-.squisq-media-bin--dark .squisq-media-bin-drop-target,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-drop-target {
-  border-color: var(--squisq-accent);
-  background: rgba(15, 23, 42, 0.96);
-  color: var(--squisq-accent-strong);
-}
-
-.squisq-media-bin--dark .squisq-media-bin-drop-target span:last-child,
-.squisq-editor-shell[data-theme='dark']
-  .squisq-media-bin
-  .squisq-media-bin-drop-target
-  span:last-child {
-  color: var(--squisq-text-muted);
-}
-
-.squisq-media-bin--dark .squisq-media-bin-header,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-header {
-  border-bottom-color: var(--squisq-border-subtle);
-}
-
-.squisq-media-bin--dark .squisq-media-bin-title,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-title {
-  color: var(--squisq-text-soft);
 }
 
 .squisq-media-bin--dark :is(.squisq-media-bin-record, .squisq-media-bin-upload),
@@ -2828,8 +2546,6 @@
   .squisq-media-bin
   :is(.squisq-media-bin-record, .squisq-media-bin-upload) {
   background: var(--squisq-surface-hover);
-  color: var(--squisq-text-soft);
-  border-color: var(--squisq-border);
 }
 
 .squisq-media-bin--dark :is(.squisq-media-bin-record, .squisq-media-bin-upload):hover,
@@ -2839,12 +2555,6 @@
   background: var(--squisq-surface-raised);
 }
 
-.squisq-media-bin--dark .squisq-media-bin-item,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-item {
-  color: var(--squisq-text-soft);
-  border-bottom-color: var(--squisq-border-subtle);
-}
-
 .squisq-media-bin--dark .squisq-media-bin-item:hover,
 .squisq-media-bin--dark .squisq-media-bin-item:focus-visible,
 .squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-item:hover,
@@ -2852,24 +2562,9 @@
   background: var(--squisq-surface-subtle);
 }
 
-.squisq-media-bin--dark .squisq-media-bin-icon,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-icon {
-  background: var(--squisq-surface-hover);
-}
-
 .squisq-media-bin--dark .squisq-media-bin-thumb,
 .squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-thumb {
   background: var(--squisq-surface-hover);
-}
-
-.squisq-media-bin--dark .squisq-media-bin-size,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-size {
-  color: var(--squisq-text-faint);
-}
-
-.squisq-media-bin--dark .squisq-media-bin-download,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-download {
-  color: var(--squisq-text-soft);
 }
 
 .squisq-media-bin--dark .squisq-media-bin-download:hover,
@@ -2878,29 +2573,12 @@
   background: var(--squisq-surface-hover);
 }
 
-.squisq-media-bin--dark .squisq-media-bin-unused-badge,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-unused-badge {
-  background: var(--squisq-warning-soft);
-  color: var(--squisq-warning-strong);
-}
-
-.squisq-media-bin--dark .squisq-media-bin-empty,
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin .squisq-media-bin-empty {
-  color: var(--squisq-text-faint);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-media-bin-context-menu,
 .squisq-media-bin--dark .squisq-media-bin-context-menu {
-  border-color: var(--squisq-border);
   background: var(--squisq-surface-sunken);
   box-shadow:
-    0 12px 28px rgba(0, 0, 0, 0.42),
-    0 2px 6px rgba(0, 0, 0, 0.3);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin-context-menu-item,
-.squisq-media-bin--dark .squisq-media-bin-context-menu-item {
-  color: var(--squisq-text-soft);
+    0 12px 28px rgb(var(--squisq-shadow-rgb) / 42%),
+    0 2px 6px rgb(var(--squisq-shadow-rgb) / 30%);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-media-bin-context-menu-item:hover,
@@ -2910,17 +2588,11 @@
   background: var(--squisq-surface);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-media-bin-context-menu-item--danger,
-.squisq-media-bin--dark .squisq-media-bin-context-menu-item--danger {
-  color: var(--squisq-danger-strong);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-media-bin-context-menu-item--danger:hover,
 .squisq-editor-shell[data-theme='dark'] .squisq-media-bin-context-menu-item--danger:focus-visible,
 .squisq-media-bin--dark .squisq-media-bin-context-menu-item--danger:hover,
 .squisq-media-bin--dark .squisq-media-bin-context-menu-item--danger:focus-visible {
   background: var(--squisq-danger-soft);
-  color: var(--squisq-danger-strong);
 }
 
 /* ─── Media Bin preview ──────────────────────────────── */
@@ -2936,7 +2608,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
   background: var(--squisq-scrim);
 }
 
@@ -2950,7 +2621,7 @@
   border-radius: 8px;
   background: var(--squisq-surface-overlay);
   color: var(--squisq-text);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 40px rgb(var(--squisq-shadow-rgb) / 40%);
   font: 400 13px/1.4 var(--squisq-ux-font, system-ui, -apple-system, sans-serif);
 }
 
@@ -3070,7 +2741,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.85);
+  background: color-mix(in srgb, var(--squisq-surface) 85%, transparent);
   backdrop-filter: blur(4px);
 }
 
@@ -3092,7 +2763,7 @@
   padding: 24px 16px;
   border: 2px dashed var(--squisq-border-strong);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.9);
+  background: color-mix(in srgb, var(--squisq-surface) 90%, transparent);
   cursor: default;
   transition:
     border-color 0.15s,
@@ -3117,7 +2788,7 @@
 }
 .squisq-drop-zone--media.squisq-drop-zone--active {
   border-color: var(--squisq-accent);
-  background: rgba(219, 234, 254, 0.9);
+  background: color-mix(in srgb, var(--squisq-accent-soft) 90%, transparent);
 }
 
 .squisq-drop-zone--insert {
@@ -3125,7 +2796,7 @@
 }
 .squisq-drop-zone--insert.squisq-drop-zone--active {
   border-color: var(--squisq-success-border);
-  background: rgba(209, 250, 229, 0.9);
+  background: color-mix(in srgb, var(--squisq-success) 12%, var(--squisq-surface));
 }
 
 .squisq-drop-zone--replace {
@@ -3133,7 +2804,7 @@
 }
 .squisq-drop-zone--replace.squisq-drop-zone--active {
   border-color: var(--squisq-warning-hover);
-  background: rgba(255, 237, 213, 0.9);
+  background: color-mix(in srgb, var(--squisq-warning-soft) 90%, transparent);
 }
 
 /* Zone content */
@@ -3156,12 +2827,11 @@
 
 /* Dark mode */
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-overlay {
-  background: rgba(17, 24, 39, 0.88);
+  background: color-mix(in srgb, var(--squisq-surface-sunken) 88%, transparent);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-zone {
   border-color: var(--squisq-border);
-  background: rgba(31, 41, 55, 0.9);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-zone--media {
@@ -3169,7 +2839,6 @@
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-zone--media.squisq-drop-zone--active {
   border-color: var(--squisq-accent);
-  background: rgba(30, 58, 138, 0.6);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-zone--insert {
@@ -3177,7 +2846,6 @@
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-zone--insert.squisq-drop-zone--active {
   border-color: var(--squisq-success);
-  background: rgba(6, 78, 59, 0.6);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-zone--replace {
@@ -3185,8 +2853,8 @@
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-drop-zone--replace.squisq-drop-zone--active {
   border-color: var(--squisq-warning);
-  background: rgba(124, 45, 18, 0.6);
 }
+
 /* Responsive */
 @media (max-width: 640px) {
   .squisq-drop-overlay-inner {
@@ -3232,16 +2900,10 @@
   border-radius: 10px;
   font-weight: 500;
   background: var(--squisq-mention-bg);
-  color: var(--squisq-mention-text);
+  color: var(--squisq-theme-text, var(--squisq-mention-text));
   line-height: 1.4;
   white-space: nowrap;
   cursor: default;
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor .mention,
-.squisq-editor-shell[data-theme='dark'] .squisq-wysiwyg-editor span[data-mention] {
-  background: var(--squisq-mention-bg);
-  color: var(--squisq-mention-text);
 }
 
 /* Suggestion popover appended to <body> so it escapes overflow clipping. */
@@ -3251,9 +2913,10 @@
   max-height: 240px;
   overflow-y: auto;
   background: var(--squisq-surface-overlay);
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  color: var(--squisq-text);
+  border: 1px solid var(--squisq-border);
   border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--squisq-shadow-md);
   padding: 4px;
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
   font-size: 13px;
@@ -3276,7 +2939,7 @@
 
 .squisq-mention-popover .squisq-mention-item.is-selected,
 .squisq-mention-popover .squisq-mention-item:hover {
-  background: rgba(88, 101, 242, 0.12);
+  background: var(--squisq-mention-bg);
 }
 
 .squisq-mention-popover .squisq-mention-label {
@@ -3285,23 +2948,7 @@
 
 .squisq-mention-popover .squisq-mention-desc {
   font-size: 11px;
-  color: rgba(0, 0, 0, 0.55);
-}
-
-@media (prefers-color-scheme: dark) {
-  .squisq-mention-popover {
-    background: var(--squisq-surface-subtle);
-    border-color: rgb(255 255 255 / 14%);
-    color: var(--squisq-text);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  }
-  .squisq-mention-popover .squisq-mention-item.is-selected,
-  .squisq-mention-popover .squisq-mention-item:hover {
-    background: rgba(128, 140, 255, 0.18);
-  }
-  .squisq-mention-popover .squisq-mention-desc {
-    color: rgba(255, 255, 255, 0.6);
-  }
+  color: var(--squisq-text-soft);
 }
 
 /* ─── Image Viewer ───────────────────────────────────── */
@@ -3361,7 +3008,7 @@
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 6px rgb(var(--squisq-shadow-rgb) / 8%);
 }
 
 .squisq-image-viewer-btn {
@@ -3380,8 +3027,12 @@
   background: rgba(0, 0, 0, 0.06);
 }
 
+:where(.squisq-image-viewer--dark) .squisq-image-viewer-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .squisq-image-viewer-btn[aria-pressed='true'] {
-  background: rgba(88, 101, 242, 0.15);
+  background: var(--squisq-accent-soft);
   color: var(--squisq-accent-strong);
 }
 
@@ -3402,11 +3053,6 @@
 
 .squisq-image-viewer--dark .squisq-image-viewer-stage {
   background-color: var(--squisq-surface-sunken);
-  background-image:
-    linear-gradient(45deg, var(--squisq-checkerboard) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--squisq-checkerboard) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--squisq-checkerboard) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--squisq-checkerboard) 75%);
 }
 
 .squisq-image-viewer--dark .squisq-image-viewer-toolbar {
@@ -3414,21 +3060,7 @@
   border-color: rgba(255, 255, 255, 0.12);
 }
 
-.squisq-image-viewer--dark .squisq-image-viewer-btn {
-  color: var(--squisq-text);
-}
-
-.squisq-image-viewer--dark .squisq-image-viewer-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.squisq-image-viewer--dark .squisq-image-viewer-btn[aria-pressed='true'] {
-  background: rgba(128, 140, 255, 0.22);
-  color: var(--squisq-accent-strong);
-}
-
 .squisq-image-viewer--dark .squisq-image-viewer-status {
-  color: var(--squisq-text-muted);
   background: var(--squisq-surface-sunken);
   border-top-color: rgba(255, 255, 255, 0.08);
 }
@@ -3453,7 +3085,7 @@
   background: var(--squisq-bg);
   border: 1px solid var(--squisq-border);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 16px rgb(var(--squisq-shadow-rgb) / 15%);
   color: var(--squisq-text);
 }
 
@@ -3617,6 +3249,10 @@
   cursor: pointer;
 }
 
+:where(.squisq-editor-shell[data-theme='dark']) .squisq-version-history-link {
+  color: var(--squisq-accent-strong);
+}
+
 .squisq-version-history-link:hover {
   text-decoration: underline;
 }
@@ -3675,14 +3311,6 @@
   background: var(--squisq-surface-sunken);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-version-history-error {
-  background: rgba(239, 68, 68, 0.1);
-  color: var(--squisq-danger-strong);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-version-history-link {
-  color: var(--squisq-accent-strong);
-}
 .squisq-editor-shell[data-theme='dark'] .squisq-version-history-preview {
   background: var(--squisq-surface-sunken);
   border-color: var(--squisq-border-subtle);
@@ -3826,7 +3454,7 @@ button.squisq-view-menu-radio-row:focus-visible {
   background: var(--squisq-bg);
   border: 1px solid var(--squisq-border);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 16px rgb(var(--squisq-shadow-rgb) / 15%);
   color: var(--squisq-text);
 }
 
@@ -3889,7 +3517,6 @@ button.squisq-view-menu-radio-row:focus-visible {
 
 .squisq-theme-customizer-row--font {
   grid-template-columns: 88px 1fr;
-  flex-wrap: wrap;
 }
 
 .squisq-theme-customizer-row--font > input,
@@ -3947,6 +3574,7 @@ button.squisq-view-menu-radio-row:focus-visible {
 
 .squisq-theme-customizer-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 12px;
@@ -3962,6 +3590,12 @@ button.squisq-view-menu-radio-row:focus-visible {
   font-size: 12px;
   color: inherit;
   cursor: pointer;
+}
+
+:where(.squisq-editor-shell[data-theme='dark']) .squisq-theme-customizer-button {
+  background: var(--squisq-surface-sunken);
+  border-color: var(--squisq-border-subtle);
+  color: var(--squisq-text-soft);
 }
 
 .squisq-theme-customizer-button:hover {
@@ -4032,9 +3666,14 @@ button.squisq-view-menu-radio-row:focus-visible {
   background: var(--squisq-input-bg);
 }
 
+:where(.squisq-editor-shell[data-theme='dark']) .squisq-theme-import-drop {
+  border-color: var(--squisq-border-subtle);
+  background: var(--squisq-surface-sunken);
+}
+
 .squisq-theme-import-drop--active {
   border-color: var(--squisq-accent);
-  background: rgba(37, 99, 235, 0.08);
+  background: var(--squisq-accent-subtle);
 }
 
 .squisq-theme-import-drop--busy {
@@ -4052,9 +3691,14 @@ button.squisq-view-menu-radio-row:focus-visible {
   color: var(--squisq-text-muted);
 }
 
-.squisq-theme-import-error {
+.squisq-theme-import-error,
+.squisq-theme-save-problem {
   font-size: 11px;
   color: var(--squisq-danger);
+}
+
+.squisq-theme-save-problem {
+  flex: 1 0 100%;
 }
 
 .squisq-theme-import-warnings {
@@ -4064,15 +3708,6 @@ button.squisq-view-menu-radio-row:focus-visible {
   color: var(--squisq-text-muted);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-theme-import-drop {
-  border-color: var(--squisq-border-subtle);
-  background: var(--squisq-surface-sunken);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-theme-import-drop--active {
-  border-color: var(--squisq-accent-border);
-  background: rgba(59, 130, 246, 0.12);
-}
 .squisq-editor-shell[data-theme='dark'] .squisq-theme-customizer-popover {
   background: var(--squisq-surface-overlay);
   border-color: var(--squisq-border-subtle);
@@ -4094,16 +3729,6 @@ button.squisq-view-menu-radio-row:focus-visible {
   background: var(--squisq-surface-sunken);
   border-color: var(--squisq-border-subtle);
   color: var(--squisq-text-soft);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-theme-customizer-button {
-  background: var(--squisq-surface-sunken);
-  border-color: var(--squisq-border-subtle);
-  color: var(--squisq-text-soft);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-theme-customizer-button:hover {
-  background: var(--squisq-surface-hover);
 }
 
 /* ─── Inline Preview Gutter ─────────────────────────────────────── */
@@ -4278,7 +3903,7 @@ button.squisq-view-menu-radio-row:focus-visible {
   background: var(--squisq-preview-card-svg-bg);
   border: 1px solid var(--squisq-desk-border);
   border-radius: 6px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 1px 3px rgb(var(--squisq-shadow-rgb) / 10%);
 }
 
 .squisq-block-preview-frame svg {
@@ -4287,36 +3912,10 @@ button.squisq-view-menu-radio-row:focus-visible {
   height: 100%;
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-block-preview-panel {
-  border-left-color: var(--squisq-desk-border);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-block-preview-frame {
-  border-color: var(--squisq-desk-border);
-}
-
 .squisq-block-card {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
   /* Matches the editor "desk" so the card body's top/bottom margin reads as
      the same tone as the left/right sides rather than white. */
   background: var(--squisq-desk-bg);
-}
-
-.squisq-block-card-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  position: relative;
-  display: flex;
-}
-
-.squisq-block-card-body > .squisq-raw-editor-container,
-.squisq-block-card-body > .squisq-wysiwyg-container {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
 }
 
 /* A single-block surface uses the full available width instead of retaining
@@ -4384,7 +3983,6 @@ button.squisq-view-menu-radio-row:focus-visible {
 .squisq-editor-shell[data-theme='dark'] .squisq-block-card-button {
   border-color: var(--squisq-border-subtle);
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text-soft);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-block-card-button:hover:not(:disabled) {
@@ -4675,10 +4273,10 @@ button.squisq-view-menu-radio-row:focus-visible {
 
 /* Template-name chip + current-row highlight inherit the active document
  * theme's accent via `--squisq-outline-accent` (injected by OutlinePanel
- * from `previewSettings.activeTheme.colors.primary`). Without a theme
- * mounted the fallback purple matches the original styling. Soft bg /
- * border tints are derived from the accent via `color-mix` so any
- * theme color produces a balanced, low-contrast surface.
+ * from `previewSettings.activeTheme.colors.primary`), which defaults to
+ * the chrome accent. Soft bg / border tints are derived from the accent
+ * via `color-mix` so any theme color produces a balanced, low-contrast
+ * surface.
  *
  * The text keeps only a hint of the accent, mixed into the strongest ink.
  * A theme's primary is chosen for its own pages, not for this chrome: used
@@ -4801,7 +4399,6 @@ button.squisq-view-menu-radio-row:focus-visible {
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-outline-row-arrow:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
-  color: var(--squisq-text-strong);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-outline {
@@ -4844,11 +4441,6 @@ button.squisq-view-menu-radio-row:focus-visible {
   background: transparent;
 }
 
-/* (Dark-mode preview-gutter chrome flows through the custom-property
-   redefinition above. Individual color rules removed — the base
-   .squisq-inline-preview-* selectors already pull from the same vars
-   that the dark block rebinds.) */
-
 /* ── Link Dialog ─────────────────────────────────────────────── */
 
 .squisq-link-dialog-overlay {
@@ -4859,7 +4451,6 @@ button.squisq-view-menu-radio-row:focus-visible {
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.45);
-  padding: 16px;
 }
 
 .squisq-link-dialog {
@@ -4869,7 +4460,7 @@ button.squisq-view-menu-radio-row:focus-visible {
   color: var(--squisq-text);
   border: 1px solid var(--squisq-border);
   border-radius: 8px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 12px 40px rgb(var(--squisq-shadow-rgb) / 25%);
   display: flex;
   flex-direction: column;
 }
@@ -4936,13 +4527,13 @@ button.squisq-view-menu-radio-row:focus-visible {
 
 .squisq-link-dialog-input:focus {
   border-color: var(--squisq-accent);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--squisq-focus-ring) 20%, transparent);
 }
 
 .squisq-link-dialog-input--invalid,
 .squisq-link-dialog-input--invalid:focus {
   border-color: var(--squisq-danger);
-  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--squisq-danger) 18%, transparent);
 }
 
 .squisq-link-dialog-error {
@@ -4980,7 +4571,7 @@ button.squisq-view-menu-radio-row:focus-visible {
 }
 
 .squisq-link-dialog-btn--secondary:hover {
-  background: var(--squisq-bg);
+  background: var(--squisq-surface-raised);
 }
 
 .squisq-link-dialog-btn--primary {
@@ -4990,8 +4581,8 @@ button.squisq-view-menu-radio-row:focus-visible {
 }
 
 .squisq-link-dialog-btn--primary:hover {
-  background: var(--squisq-accent);
-  border-color: var(--squisq-accent);
+  background: var(--squisq-accent-hover);
+  border-color: var(--squisq-accent-hover);
 }
 
 /* ─── Link safety (EditorShell `linkSafety`) ─────────────── */
@@ -5174,7 +4765,7 @@ button.squisq-view-menu-radio-row:focus-visible {
    render the codepoint via the appropriate FontAwesome font for the
    icon's family. */
 .fa-glyph-decoration-brands {
-  font-family: 'Font Awesome 6 Brands' !important;
+  font-family: var(--fa-family-brands, 'Font Awesome 7 Brands') !important;
   font-weight: 400 !important;
   color: var(--squisq-fg);
   padding-right: 2px;
@@ -5182,7 +4773,7 @@ button.squisq-view-menu-radio-row:focus-visible {
 }
 
 .fa-glyph-decoration-solid {
-  font-family: 'Font Awesome 6 Free' !important;
+  font-family: var(--fa-family-classic, 'Font Awesome 7 Free') !important;
   font-weight: 900 !important;
   color: var(--squisq-fg);
   padding-right: 2px;
@@ -5190,32 +4781,22 @@ button.squisq-view-menu-radio-row:focus-visible {
 }
 
 .fa-glyph-decoration-regular {
-  font-family: 'Font Awesome 6 Free' !important;
+  font-family: var(--fa-family-classic, 'Font Awesome 7 Free') !important;
   font-weight: 400 !important;
   color: var(--squisq-fg);
   padding-right: 2px;
   font-style: normal !important;
 }
 
-/* Monaco's suggest widget — when a completion item's `label.label`
-   starts with a FontAwesome codepoint (we set this in RawEditor for
-   icon suggestions), use FA fonts as fallbacks so the glyph renders
-   instead of the empty ``-style placeholder square. Brand and
-   Free fonts are listed in order; the browser picks whichever has
-   the codepoint. font-weight 900 covers solid icons; brand icons
-   shipping under their own font don't care about weight. Regular FA
-   icons (weight 400) will fall through to the default and render
-   as a placeholder — an acceptable trade since regular is the
-   smallest tier in the Free catalog. */
+/* Monaco's suggest widget: RawEditor starts an icon suggestion's label with its
+   Font Awesome codepoint, so the icon fonts follow the text fonts. `FontAwesome`
+   is the package's alias that draws solid glyphs at the row's normal weight.
+   `inherit` is not valid inside a font-family list, hence the spelled-out
+   system fonts. */
 .monaco-editor .suggest-widget .monaco-list-row .label-name {
-  /* Real fonts first (used for the icon-name characters), then FA
-     fonts as fallbacks (used for the leading codepoint character).
-     `inherit` is illegal inside a comma-separated font-family list
-     — the browser drops the whole declaration if it appears there —
-     so we spell out the system stack explicitly. */
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, system-ui,
-    'Font Awesome 6 Brands', 'Font Awesome 6 Free', sans-serif;
+    var(--fa-family-brands, 'Font Awesome 7 Brands'), FontAwesome, sans-serif;
 }
 
 /* ─── Theme picker (popover with themed previews) ─────── */
@@ -5235,13 +4816,18 @@ button.squisq-view-menu-radio-row:focus-visible {
   max-width: 220px;
 }
 
+:where(.squisq-editor-shell[data-theme='dark']) .squisq-theme-picker-trigger {
+  background: var(--squisq-surface-sunken);
+  border-color: var(--squisq-border-subtle);
+}
+
 .squisq-theme-picker-trigger:hover {
   border-color: var(--squisq-text-muted);
 }
 
 .squisq-theme-picker-trigger--open {
   border-color: var(--squisq-accent);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--squisq-accent) 18%, transparent);
 }
 
 .squisq-theme-picker-trigger--full {
@@ -5309,7 +4895,7 @@ button.squisq-view-menu-radio-row:focus-visible {
   color: var(--squisq-text);
   border: 1px solid var(--squisq-border);
   border-radius: 8px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 8px 28px rgb(var(--squisq-shadow-rgb) / 18%);
   padding: 6px;
   /* Portaled onto <body>, outside the shell's chrome face. Each theme's
      name chip still previews that theme's own font (set inline). */
@@ -5358,15 +4944,6 @@ button.squisq-view-menu-radio-row:focus-visible {
   border-color: var(--squisq-accent-border);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-theme-picker-row:hover {
-  background: var(--squisq-surface-hover);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-theme-picker-row--selected {
-  background: rgba(99, 102, 241, 0.2);
-  border-color: rgba(165, 180, 252, 0.4);
-}
-
 .squisq-theme-picker-row .squisq-theme-picker-name-chip {
   width: 100%;
   min-width: 0;
@@ -5400,17 +4977,9 @@ button.squisq-view-menu-radio-row:focus-visible {
   overflow: hidden;
 }
 
-/* Dark editor-shell variants for the trigger / popover */
-.squisq-editor-shell[data-theme='dark'] .squisq-theme-picker-trigger {
-  background: var(--squisq-surface-sunken);
-  border-color: var(--squisq-border-subtle);
-  color: var(--squisq-text);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-theme-picker-popover {
   background: var(--squisq-surface-overlay);
   border-color: var(--squisq-border-subtle);
-  color: var(--squisq-text);
 }
 
 /* ─── Theme "edit" pencil (beside the toolbar theme dropdown) ────── */
@@ -5436,10 +5005,8 @@ button.squisq-view-menu-radio-row:focus-visible {
 .squisq-editor-shell[data-theme='dark'] .squisq-theme-edit-btn {
   background: var(--squisq-surface-sunken);
   border-color: var(--squisq-border-subtle);
-  color: var(--squisq-text-muted);
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-theme-edit-btn:hover {
-  color: var(--squisq-text);
   border-color: var(--squisq-border);
 }
 
@@ -5557,7 +5124,6 @@ button.squisq-view-menu-radio-row:focus-visible {
 .squisq-editor-shell[data-theme='dark'] .squisq-custom-theme-pane {
   background: var(--squisq-surface);
   border-color: var(--squisq-border-subtle);
-  color: var(--squisq-text);
 }
 
 .squisq-theme-customizer-accents {
@@ -5614,13 +5180,12 @@ button.squisq-view-menu-radio-row:focus-visible {
    columns of fields (below). */
 .squisq-doc-settings-dialog {
   width: min(100%, 440px);
-  max-height: calc(100dvh - 32px);
   container: squisq-doc-settings / inline-size;
   background: var(--squisq-bg);
   color: var(--squisq-text);
   border: 1px solid var(--squisq-border);
   border-radius: 8px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 12px 40px rgb(var(--squisq-shadow-rgb) / 25%);
   display: flex;
   flex-direction: column;
 }
@@ -5690,7 +5255,7 @@ button.squisq-view-menu-radio-row:focus-visible {
 
 .squisq-doc-settings-input:focus {
   border-color: var(--squisq-accent);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--squisq-focus-ring) 20%, transparent);
 }
 
 .squisq-doc-settings-hint {
@@ -5750,7 +5315,7 @@ button.squisq-view-menu-radio-row:focus-visible {
 }
 
 .squisq-doc-settings-btn--secondary:hover {
-  background: var(--squisq-bg);
+  background: var(--squisq-surface-raised);
 }
 
 .squisq-doc-settings-btn--primary {
@@ -5760,8 +5325,8 @@ button.squisq-view-menu-radio-row:focus-visible {
 }
 
 .squisq-doc-settings-btn--primary:hover {
-  background: var(--squisq-accent);
-  border-color: var(--squisq-accent);
+  background: var(--squisq-accent-hover);
+  border-color: var(--squisq-accent-hover);
 }
 
 /* Two columns once the window is wide enough. Title, Subtitle and the
@@ -6000,8 +5565,8 @@ body:has(.squisq-header-footer-overlay) {
   border: 1px solid var(--squisq-block-props-divider);
   border-radius: 10px;
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.12),
-    0 2px 6px rgba(0, 0, 0, 0.08);
+    0 8px 24px rgb(var(--squisq-shadow-rgb) / 12%),
+    0 2px 6px rgb(var(--squisq-shadow-rgb) / 8%);
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
   overflow: hidden;
 }
@@ -6210,8 +5775,8 @@ body:has(.squisq-header-footer-overlay) {
    boundary. Child colors come from the local surface tokens above. */
 .squisq-transition-flyout[data-theme='dark'] {
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.4),
-    0 2px 6px rgba(0, 0, 0, 0.2);
+    0 8px 24px rgb(var(--squisq-shadow-rgb) / 40%),
+    0 2px 6px rgb(var(--squisq-shadow-rgb) / 20%);
 }
 
 /* ============================================
@@ -6235,7 +5800,7 @@ body:has(.squisq-header-footer-overlay) {
   background: var(--squisq-bg);
   border: 1px solid var(--squisq-border);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 16px rgb(var(--squisq-shadow-rgb) / 15%);
   color: var(--squisq-text);
 }
 
@@ -6265,7 +5830,7 @@ body:has(.squisq-header-footer-overlay) {
   background: var(--squisq-input-bg);
   border: 1px solid var(--squisq-border);
   border-radius: 4px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--squisq-shadow-sm);
   color: inherit;
   cursor: pointer;
 }
@@ -6380,6 +5945,12 @@ body:has(.squisq-header-footer-overlay) {
   cursor: pointer;
 }
 
+:where(.squisq-editor-shell[data-theme='dark']) .squisq-transform-menu-width {
+  background: var(--squisq-surface-sunken);
+  border-color: var(--squisq-border-subtle);
+  color: var(--squisq-text-soft);
+}
+
 .squisq-transform-menu-width--active {
   border-color: var(--squisq-accent);
   color: var(--squisq-accent);
@@ -6428,7 +5999,6 @@ body:has(.squisq-header-footer-overlay) {
   background: var(--squisq-surface-raised);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-transform-menu-width,
 .squisq-editor-shell[data-theme='dark'] .squisq-transform-menu-width-input {
   background: var(--squisq-surface-sunken);
   border-color: var(--squisq-border-subtle);

@@ -110,7 +110,10 @@ function listText(list: ProseMirrorNode, serializers: TextSerializers): string {
   const start: unknown = list.attrs.start;
   const items: string[] = [];
   list.forEach((item, _pos, index) => {
-    const marker = typeof start === 'number' ? `${start + index}. ` : bulletMarker(item);
+    const marker =
+      typeof start === 'number'
+        ? `${start + index}${list.attrs.delimiter ?? '.'} `
+        : bulletMarker(item);
     items.push(listItemText(item, marker, serializers));
   });
   return items.join('\n');

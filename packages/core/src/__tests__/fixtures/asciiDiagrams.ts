@@ -163,7 +163,6 @@ export const ROUNDED_AND_DOUBLE = [
 
 export const SINGLE_BOX = ['┌────────┐', '│ Alone  │', '└────────┘'].join('\n');
 
-/** Every positive fixture the fixpoint suite must survive. */
 // ---------------------------------------------------------------------------
 // Rail diagrams — nodes are BARE TEXT, wired by `|` rails and `+---+` buses.
 // The form design docs and LLMs reach for when they do not draw boxes.
@@ -220,6 +219,7 @@ export const RAIL_MULTILINE_LABEL = [
   '   terrain mesh + layer objects',
 ].join('\n');
 
+/** Every positive fixture the fixpoint suite must survive. */
 export const POSITIVE_FIXTURES: Record<string, string> = {
   TWO_BOX_VERTICAL,
   TWO_BOX_VERTICAL_ASCII,

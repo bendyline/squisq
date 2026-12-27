@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
-import { parseMarkdown } from '@bendyline/squisq/markdown';
+import { materializeBlockLayers } from '@bendyline/squisq/doc';
+import { parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import { buildNarrationScript } from '@bendyline/squisq/narration';
 import { computeAudioTimeline } from '@bendyline/squisq-video';
 import {
@@ -15,7 +16,16 @@ import {
 describe('export preparation', () => {
   const source = '# Current draft\n\nUnsaved text.\n';
 
-  it('applies the selected theme to the video/render Doc', () => {
+  it('keeps the words of the slides a summary style makes', () => {
+    const quote =
+      '# The Mountain\n\n"The mountain decides who climbs it," the ranger said quietly.\n';
+    const markdown = stringifyMarkdown(
+      prepareExportMarkdown(quote, { transformStyle: 'documentary' }),
+    );
+    expect(markdown).toContain('The mountain decides who climbs it');
+  });
+
+  it('applies the selected theme to the PowerPoint Doc', () => {
     expect(prepareExportDoc(source, { themeId: 'cinematic' }).themeId).toBe('cinematic');
   });
 
@@ -65,6 +75,31 @@ Lambda mu nu xi omicron words for the ending block.
         durationSec: 42,
       },
     ]);
+  });
+
+  it('gives the video the slides of the preview, with their text and data rows', async () => {
+    const container = new MemoryContentContainer();
+    await container.writeFile(
+      'index_files/data/fees.csv',
+      new TextEncoder().encode('Berth,Fee\nA1,40\n'),
+    );
+    const doc = await prepareVideoExportDoc(
+      '# Harbor\n\nIntro sentence.\n\n## Findings\n\nThe pilings are sound.\n\n' +
+        '## Fees {[dataTable src=index_files/data/fees.csv]}\n',
+      {},
+      container,
+    );
+    const drawn = JSON.stringify(
+      doc.blocks.map(
+        (block, blockIndex) =>
+          materializeBlockLayers(block, { blockIndex, totalBlocks: doc.blocks.length }).layers,
+      ),
+    );
+    expect(drawn).toContain('Intro sentence.');
+    expect(drawn).toContain('The pilings are sound.');
+    expect(drawn).toContain('A1');
+    // The projection's placeholder clock is not a sound file to load.
+    expect(doc.audio.segments).toEqual([]);
   });
 
   it('does not apply a hidden transform to plain semantic HTML', () => {

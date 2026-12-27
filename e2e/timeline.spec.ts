@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample, waitForAppReady } from './appReady';
 import { selectWriteMode, switchView } from './view-tabs';
 
 /**
@@ -9,10 +9,7 @@ import { selectWriteMode, switchView } from './view-tabs';
  */
 
 async function loadFeaturesSample(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('features-demo');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'features-demo');
 }
 
 async function enterTimelineMode(page: Page) {
@@ -54,10 +51,7 @@ test.describe('Timeline view', () => {
   });
 
   test('embedded media shows on the track and can move to another block', async ({ page }) => {
-    await page.goto('/');
-    await waitForAppReady(page);
-    await page.locator('select').first().selectOption('timeline-media');
-    await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+    await loadSample(page, 'timeline-media');
     await enterTimelineMode(page);
 
     // The embedded <video> in block One appears as a clip on the media track.
@@ -90,15 +84,13 @@ test.describe('Timeline view', () => {
     const source = page.locator('.monaco-editor').first();
     await expect(source).toContainText('<video');
     await expect(source).toContainText('data-squisq-video-start-at=');
-    await expect(source).toContainText('data-squisq-video-clip-end="10"');
+    // A move leaves the clip's length alone.
+    await expect(source).not.toContainText('data-squisq-video-clip-end');
     await expect(source).not.toContainText('{[video');
   });
 
   test('returning to document view preserves embedded video', async ({ page }) => {
-    await page.goto('/');
-    await waitForAppReady(page);
-    await page.locator('select').first().selectOption('timeline-media');
-    await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+    await loadSample(page, 'timeline-media');
     await expect(page.locator('.tiptap.ProseMirror video')).toHaveCount(1);
 
     await enterTimelineMode(page);
@@ -210,10 +202,7 @@ test.describe('Timeline view', () => {
   });
 
   test('typing in block mode keeps the caret in place (no jump to end)', async ({ page }) => {
-    await page.goto('/');
-    await waitForAppReady(page);
-    await page.locator('select').first().selectOption('hello-world');
-    await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+    await loadSample(page, 'hello-world');
 
     // Switch to the Blocks layout.
     await selectWriteMode(page, 'Blocks');

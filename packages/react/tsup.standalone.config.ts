@@ -1,10 +1,33 @@
 /** Builds light and full self-contained browser IIFE players. */
-import { defineConfig } from 'tsup';
-import { readFileSync } from 'node:fs';
+import { defineConfig, type Options } from 'tsup';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { bundleLicenseMetadata } from '../../scripts/bundle-license-plugin.mjs';
 
+type PluginBuild = Parameters<NonNullable<Options['esbuildPlugins']>[number]['setup']>[0];
+
 const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf-8'));
+
+/**
+ * Leaves the ELK layout engine out of the full player. Mermaid 12 registers it
+ * by default and loads it lazily, but an IIFE has no lazy chunks: ELK would add
+ * 1.6 MB (about 485 kB gzipped) to every self-contained file, for a layout
+ * squisq does not select. A diagram that asks for `layout: elk` is drawn with
+ * dagre instead, which is also what Mermaid does when ELK is not registered.
+ */
+const elkFallsBackToDagre = {
+  name: 'elk-falls-back-to-dagre',
+  setup(build: PluginBuild) {
+    build.onResolve({ filter: /^\.\/elk-[A-Z0-9]+\.mjs$/ }, ({ importer, resolveDir }) => {
+      if (!/[\\/]mermaid[\\/]dist[\\/]/.test(importer)) return undefined;
+      const dagre = readdirSync(resolveDir).filter((name) => /^dagre-[A-Z0-9]+\.mjs$/.test(name));
+      if (dagre.length !== 1) {
+        return { errors: [{ text: `Expected one Mermaid dagre chunk, found ${dagre.length}` }] };
+      }
+      return { path: resolve(resolveDir, dagre[0]!) };
+    });
+  },
+};
 
 const common = {
   format: ['iife'] as const,
@@ -22,7 +45,6 @@ const common = {
     return `export default ${css};`;
   },
   esbuildOptions(options) {
-    options.jsx = 'automatic';
     options.alias = {
       react: 'preact/compat',
       'react-dom': 'preact/compat',
@@ -56,7 +78,10 @@ export default defineConfig([
   {
     ...common,
     entry: { 'squisq-player.full': 'src/standalone-entry.tsx' },
-    esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'standalone-full')],
+    esbuildPlugins: [
+      elkFallsBackToDagre,
+      bundleLicenseMetadata(import.meta.dirname, 'standalone-full'),
+    ],
     noExternal: [/.*/],
   },
 ]);

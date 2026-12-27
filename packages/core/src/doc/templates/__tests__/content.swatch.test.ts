@@ -6,13 +6,7 @@ import { THEMES } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS, type ViewportConfig } from '../../../schemas/Viewport.js';
 import { estimateWrappedLineCount } from '../captionUtils.js';
 import { contentBlock } from '../contentBlock.js';
-
-// The swatch generator's long-title variant: it wraps to three lines at the
-// 60px headline, which the old fixed 14% headline box held only two of.
-const LONG_TITLE =
-  'How the Harbor Waterfront Redesign Doubled Weekend Foot Traffic Without Slowing the Bypass or Cutting Evening Ferry Service';
-const BODY =
-  'The waterfront redesign opened to the public in June, and weekend foot traffic doubled within a month.';
+import { LONG_TITLE, SENTENCE as BODY } from './swatchTestUtils.js';
 
 /** Four times the short body: long enough to keep the body's top edge, not centre it. */
 const LONG_BODY = [BODY, BODY, BODY, BODY].join(' ');
@@ -55,6 +49,8 @@ describe('content headline and body', () => {
     for (const orientation of ['landscape', 'portrait'] as const) {
       it(`starts the body below a long headline (${themeId}, ${orientation})`, () => {
         const viewport = VIEWPORT_PRESETS[orientation];
+        // The long title wraps to three lines at the 60px headline, which the
+        // old fixed 14% headline box held only two of.
         const layers = render(LONG_TITLE, theme, viewport);
         const title = text(layers, 'title')!;
         const body = text(layers, 'body')!;

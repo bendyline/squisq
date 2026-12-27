@@ -38,7 +38,7 @@
   color: var(--squisq-layout-text-soft);
   background: var(--squisq-layout-panel);
   border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 24px 60px rgb(var(--squisq-shadow-rgb) / 30%);
   overflow: hidden;
   /* The designer is a direct-manipulation surface: dragging a layer on
      the canvas must not start a text selection that bleeds into the
@@ -137,7 +137,7 @@
 
 .squisq-template-designer-field input:focus {
   border-color: var(--squisq-layout-accent-border);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--squisq-layout-accent-border) 15%, transparent);
 }
 
 .squisq-template-designer-field span.squisq-template-designer-field-hint {
@@ -541,7 +541,7 @@
   color: var(--squisq-layout-text-soft);
   background: var(--squisq-layout-panel);
   border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 24px 60px rgb(var(--squisq-shadow-rgb) / 30%);
   overflow: hidden;
 }
 

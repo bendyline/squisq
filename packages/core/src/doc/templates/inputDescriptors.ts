@@ -24,15 +24,17 @@
  * from block geometry/timing to per-template content inputs.
  *
  * The descriptors are the `{[…]}` counterpart of the template input
- * interfaces in `schemas/BlockTemplates.ts` — only keys/enums that provably
- * exist on those interfaces are declared. Keys that can't be meaningfully
- * expressed as a single inline string (e.g. a `dataTable`'s `rows`) are still
- * declared with `coerce: 'string'` so they aren't mis-flagged as unknown.
+ * interfaces in `schemas/BlockTemplates.ts`, plus the data-source and
+ * spreadsheet keys (`src`, `sheet`, `groupBy`, `sort`, …) that are read off
+ * the annotation. Keys that can't be meaningfully expressed as a single
+ * inline string (e.g. a `dataTable`'s `rows`) are still declared, so one
+ * written as a param isn't flagged as unknown.
  */
 
 import { KNOWN_BLOCK_META_KEYS, parseNumber } from '../../markdown/annotationCoercion.js';
 import { resolveTemplateName } from './templateNames.js';
 import { nearestName } from '../utils/nearest.js';
+import { ownEntry } from '../utils/ownEntry.js';
 
 // ============================================
 // Types
@@ -40,7 +42,7 @@ import { nearestName } from '../utils/nearest.js';
 
 /** How a raw `{[…]}` param string is coerced into a typed input value. */
 export type InputCoercion =
-  'string' | 'number' | 'boolean' | 'latLng' | 'labeledPair' | 'stringList';
+  'string' | 'number' | 'boolean' | 'latLng' | 'labeledPair' | 'stringList' | 'imageList';
 
 /**
  * Editor/validator-facing description of a single template input key: what it
@@ -76,7 +78,7 @@ export interface TemplateParamFinding {
 // Shared enum vocabularies (verified against BlockTemplates.ts)
 // ============================================
 
-/** `ambientMotion` on image/video/map templates. */
+/** `ambientMotion` on the templates that move a picture. */
 const AMBIENT_MOTION_VALUES = ['zoomIn', 'zoomOut', 'panLeft', 'panRight'] as const;
 /** `captionPosition` on imageWithCaption / videoWithCaption. */
 const CAPTION_POSITION_VALUES = ['bottom', 'top', 'center'] as const;
@@ -122,8 +124,7 @@ function CHART_DESCRIPTORS(
       description: 'Color scheme seeding the series color rotation',
       valueHint: COLOR_SCHEME_HINT,
     },
-    // `headers`/`rows` are normally derived from the block's markdown table;
-    // declared so data-fence-supplied values aren't flagged as unknown.
+    // `headers`/`rows` are normally derived from the block's markdown table.
     {
       key: 'headers',
       description: 'Header cells (normally derived from the table)',
@@ -163,7 +164,7 @@ function DATA_SRC_DESCRIPTORS(): readonly TemplateInputDescriptor[] {
       coerce: 'number',
     },
     // Written by `resolveDataReferences` onto templateData (totalRows/totalCols/
-    // previewRows/truncated) — declared so resolved docs don't lint as unknown.
+    // previewRows/truncated).
     { key: 'srcStats', description: 'Preview stats recorded by data-reference resolution' },
     // A table written in another section of the document (tableReferences.ts).
     {
@@ -281,6 +282,21 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     { key: 'imageSrc', description: 'Optional full-bleed background image path' },
     { key: 'imageAlt', description: 'Alt text for the background image' },
     { key: 'ambientMotion', description: 'Slow zoom/pan effect', values: AMBIENT_MOTION_VALUES },
+    {
+      key: 'placement',
+      description: 'Where the title sits: the whole frame (default), a half, or a label at the top',
+      values: ['center', 'upper', 'lower', 'top'],
+    },
+    {
+      key: 'backdrop',
+      description:
+        'What keeps the title legible over the photo: a tinted bloom (default) or a frosted plate',
+      values: ['bloom', 'frosted'],
+    },
+    { key: 'videoSrc', description: 'Optional muted background video file (not a hosted video)' },
+    { key: 'posterSrc', description: 'Poster frame for the background video' },
+    { key: 'clipStart', description: 'Clip start time (seconds)', coerce: 'number' },
+    { key: 'clipEnd', description: 'Clip end time (seconds)', coerce: 'number' },
   ],
   content: [{ key: 'title', description: 'Heading shown above the complete body' }],
   insight: [
@@ -304,6 +320,7 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
       key: 'point',
       description: 'The sentence set large (defaults to the bold sentence, or the first)',
     },
+    { key: 'support', description: 'The words under the point (defaults to the rest of the body)' },
     {
       key: 'colorScheme',
       description: 'Accent color (defaults to the theme highlight)',
@@ -318,6 +335,7 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
       values: ['note', 'tip', 'important', 'warning', 'caution'],
     },
     { key: 'label', description: 'The words beside the icon (defaults to the kind)' },
+    { key: 'text', description: 'The words of the alert (defaults to the body)' },
   ],
   transcript: [
     { key: 'speaker', description: 'Speaker display name' },
@@ -337,6 +355,7 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     },
   ],
   statHighlight: [
+    { key: 'headline', description: 'Optional headline above the figure' },
     { key: 'stat', description: 'The statistic (e.g. "89%", "2x")' },
     { key: 'description', description: 'What the stat means' },
     { key: 'detail', description: 'Additional detail or context' },
@@ -350,6 +369,7 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
   pullQuote: [
     { key: 'text', description: 'Quote text' },
     { key: 'attribution', description: 'Attribution' },
+    { key: 'ambientMotion', description: 'Slow zoom/pan effect', values: AMBIENT_MOTION_VALUES },
   ],
   twoColumn: [
     {
@@ -407,9 +427,11 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     { key: 'mapStyle', description: 'Map tile style', values: MAP_STYLE_VALUES },
     { key: 'title', description: 'Optional title overlay' },
     { key: 'caption', description: 'Optional caption' },
+    { key: 'ambientMotion', description: 'Slow zoom/pan effect', values: AMBIENT_MOTION_VALUES },
+    { key: 'staticSrc', description: 'Pre-rendered map image used instead of live tiles' },
   ],
   photoGrid: [
-    { key: 'images', description: 'Comma-separated image paths', coerce: 'stringList' },
+    { key: 'images', description: 'Comma-separated image paths', coerce: 'imageList' },
     { key: 'caption', description: 'Optional caption below the grid' },
     {
       key: 'ambientMotion',
@@ -429,16 +451,14 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     { key: 'title', description: 'Optional title above the table' },
     { key: 'headers', description: 'Comma-separated header cells', coerce: 'stringList' },
     // `rows`/`align` are structured (string[][] / alignment[]) and can't be
-    // expressed as a single inline string — declared so they aren't flagged
-    // as unknown when supplied via a data fence's overriding params.
+    // expressed as a single inline string.
     { key: 'rows', description: 'Table rows (supply via a data fence)' },
     { key: 'align', description: 'Per-column alignment (supply via a data fence)' },
     { key: 'colorScheme', description: 'Header color scheme', valueHint: COLOR_SCHEME_HINT },
     // Spreadsheet provenance. These do not affect rendering — they record where
     // a table came from so `markdownDocToXlsx` can put it back at the right
-    // address instead of piling every table at A1. Declared here for the same
-    // reason `rows`/`align` are: so a round-tripped XLSX import doesn't light up
-    // with `unknown-input` warnings.
+    // address instead of piling every table at A1. Declared here so a
+    // round-tripped XLSX import doesn't light up with `unknown-input` warnings.
     { key: 'sheet', description: 'Source worksheet name (XLSX round-trip)' },
     { key: 'anchor', description: "Top-left cell of the region, e.g. 'B7'" },
     {
@@ -474,7 +494,7 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
     { key: 'title', description: 'Optional title above the tree' },
     { key: 'colorScheme', description: 'Folder-row color scheme', valueHint: COLOR_SCHEME_HINT },
     // `items` is a nested structure derived from the tree fence, not an
-    // inline string — declared so it isn't flagged as unknown.
+    // inline string.
     { key: 'items', description: 'Tree items (derived from the tree fence)' },
   ],
   timeline: [
@@ -505,7 +525,9 @@ export const TEMPLATE_INPUT_DESCRIPTORS: Readonly<
   hub: CONCEPT_DESCRIPTORS([
     { key: 'center', description: 'The one to three words written inside the hub' },
   ]),
-  venn: CONCEPT_DESCRIPTORS(),
+  venn: CONCEPT_DESCRIPTORS([
+    { key: 'overlap', description: 'What the two sets share, when no item is labelled `Both:`' },
+  ]),
   matrix: CONCEPT_DESCRIPTORS([
     { key: 'xAxis', description: 'What grows from left to right, named along the foot' },
     { key: 'yAxis', description: 'What grows from bottom to top, named up the side' },
@@ -603,7 +625,7 @@ function FEATURE_DESCRIPTORS(): readonly TemplateInputDescriptor[] {
 
 /** All descriptors (template-specific + base) for a canonical template id. */
 function descriptorsFor(canonical: string): readonly TemplateInputDescriptor[] | undefined {
-  const specific = TEMPLATE_INPUT_DESCRIPTORS[canonical];
+  const specific = ownEntry(TEMPLATE_INPUT_DESCRIPTORS, canonical);
   if (!specific) return undefined;
   return [...specific, ...BASE_INPUT_DESCRIPTORS];
 }
@@ -615,7 +637,7 @@ function descriptorMap(
 }
 
 // ============================================
-// Coercion (M2)
+// Coercion
 // ============================================
 
 /**
@@ -667,13 +689,15 @@ function coerceValue(coerce: InputCoercion, raw: string): { value: unknown; warn
       return { value: coerceLabeledPair(raw) };
     case 'stringList':
       return { value: coerceStringList(raw) };
+    case 'imageList':
+      return { value: coerceStringList(raw).map((src) => ({ src, alt: '' })) };
     case 'string':
     default:
       return { value: raw };
   }
 }
 
-/** `'true'`/`''` (bare flag) → true, `'false'` → false; anything else fails. */
+/** `'true'`/`''` (`isTitle=""`) → true, `'false'` → false; anything else fails. */
 function coerceBoolean(raw: string): { value: unknown; warning?: string } {
   const t = raw.trim().toLowerCase();
   if (t === 'true' || t === '') return { value: true };
@@ -710,7 +734,7 @@ function coerceStringList(raw: string): string[] {
 }
 
 // ============================================
-// Linting (M5)
+// Linting
 // ============================================
 
 /**
@@ -724,7 +748,7 @@ export function lintTemplateParams(
   params: Record<string, string>,
 ): TemplateParamFinding[] {
   const canonical = resolveTemplateName(template);
-  const specific = TEMPLATE_INPUT_DESCRIPTORS[canonical];
+  const specific = ownEntry(TEMPLATE_INPUT_DESCRIPTORS, canonical);
   if (!specific) return [];
 
   const findings: TemplateParamFinding[] = [];

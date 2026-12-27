@@ -3,12 +3,10 @@ import * as squisqReact from '../index';
 
 describe('@bendyline/squisq-react exports', () => {
   it('exports DocPlayer component', () => {
-    expect(squisqReact.DocPlayer).toBeDefined();
     expect(typeof squisqReact.DocPlayer).toBe('function');
   });
 
   it('exports BlockRenderer component', () => {
-    expect(squisqReact.BlockRenderer).toBeDefined();
     expect(typeof squisqReact.BlockRenderer).toBe('function');
   });
 

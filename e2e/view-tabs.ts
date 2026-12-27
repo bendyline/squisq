@@ -41,6 +41,16 @@ export async function switchView(page: Page, tab: ViewTab): Promise<void> {
   await activeView(page, tab).waitFor();
 }
 
+/** Read the Monaco source with whitespace normalized (it interleaves nbsp). */
+export async function markdownSource(page: Page): Promise<string> {
+  await switchView(page, 'Markdown');
+  await page.locator('[data-testid="raw-editor"]').waitFor({ state: 'visible' });
+  return (await page.locator('.monaco-editor .view-lines').first().innerText()).replace(
+    /\s+/g,
+    ' ',
+  );
+}
+
 /** Opens the View menu from the view button. */
 export async function openViewMenu(page: Page) {
   await viewButton(page).click();

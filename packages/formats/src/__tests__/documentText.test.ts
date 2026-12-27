@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 import {
   extractDocumentText,
@@ -6,6 +5,7 @@ import {
   type DocumentTextKind,
   type DocumentTextOptions,
 } from '../text/index';
+import { makeZip } from './zipFixtures';
 
 const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PACKAGE = 'http://schemas.openxmlformats.org/package/2006';
@@ -29,12 +29,6 @@ function relationships(...links: [id: string, type: string, target: string][]): 
     return `<Relationship Id="${id}" Type="${uri}" Target="${target}"${mode}/>`;
   });
   return `<Relationships xmlns="${PACKAGE}/relationships">${entries.join('')}</Relationships>`;
-}
-
-function zip(files: Files): Promise<Uint8Array> {
-  const archive = new JSZip();
-  for (const [path, content] of Object.entries(files)) archive.file(path, content);
-  return archive.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
 function word(body: string, more: Files = {}): Files {
@@ -69,7 +63,7 @@ function workbook(sheets: string[], strings: string[] = [], more: Files = {}): F
 }
 
 async function extract(files: Files, options?: DocumentTextOptions): Promise<DocumentText> {
-  return extractDocumentText(await zip(files), options);
+  return extractDocumentText(await makeZip(files), options);
 }
 
 function find(
@@ -340,7 +334,7 @@ describe('extractDocumentText: PowerPoint', () => {
   });
 
   it('reads the workbook behind a chart', async () => {
-    const book = await zip(
+    const book = await makeZip(
       workbook(['<row r="1"><c r="A1" t="inlineStr"><is><t>all the data</t></is></c></row>']),
     );
     const result = await extract(word(p(r('body')), { 'word/embeddings/Book1.xlsx': book }));
@@ -400,7 +394,7 @@ describe('extractDocumentText: what it does not read', () => {
   });
 
   it('says so when two members share a path', async () => {
-    const bytes = await zip(
+    const bytes = await makeZip(
       word('', { 'customXml/item1.xml': '<a>1</a>', 'customXml/item2.xml': '<a>2</a>' }),
     );
     const name = new TextEncoder().encode('customXml/item2.xml');
@@ -429,7 +423,7 @@ describe('extractDocumentText: input and limits', () => {
   });
 
   it('accepts ArrayBuffer, typed array and Blob input', async () => {
-    const bytes = await zip(word(p(r('same'))));
+    const bytes = await makeZip(word(p(r('same'))));
     const expected = await extractDocumentText(bytes);
 
     expect(find(expected, 'Document')).toBe('same');
@@ -534,9 +528,9 @@ describe('extractDocumentText: input and limits', () => {
   });
 
   it('stops at files embedded too deeply', async () => {
-    let inner = await zip(word(p(r('level 5'))));
+    let inner = await makeZip(word(p(r('level 5'))));
     for (let level = 4; level >= 1; level--) {
-      inner = await zip(word(p(r(`level ${level}`)), { 'word/embeddings/a.docx': inner }));
+      inner = await makeZip(word(p(r(`level ${level}`)), { 'word/embeddings/a.docx': inner }));
     }
     const { pieces, unread } = await extractDocumentText(inner);
 
@@ -546,7 +540,7 @@ describe('extractDocumentText: input and limits', () => {
 
   it('gives embedded files only what is left of the byte limit', async () => {
     const files = word(p(r('body')), {
-      'word/embeddings/a.docx': await zip(word(p(r('x'.repeat(4_000))))),
+      'word/embeddings/a.docx': await makeZip(word(p(r('x'.repeat(4_000))))),
     });
     const { pieces, unread } = await extract(files, { maxUncompressedBytes: 4_000 });
 
@@ -557,7 +551,7 @@ describe('extractDocumentText: input and limits', () => {
   });
 
   it('keeps the ZIP limits, and preserves a cancellation reason', async () => {
-    const bytes = await zip(word(p(r('body'))));
+    const bytes = await makeZip(word(p(r('body'))));
     const reason = new Error('stop');
 
     await expect(extractDocumentText(bytes, { maxEntries: 1 })).rejects.toMatchObject({

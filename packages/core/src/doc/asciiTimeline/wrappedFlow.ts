@@ -34,7 +34,6 @@ interface TrackBand {
   label: string;
   row: number;
   start: number;
-  end: number;
 }
 
 interface EventDraft {
@@ -43,12 +42,6 @@ interface EventDraft {
   description?: string;
   trackIndex: number;
   order: number;
-}
-
-interface LinkDraft {
-  source: string;
-  target: string;
-  label?: string;
 }
 
 interface PendingDescription {
@@ -71,7 +64,7 @@ export function parseWrappedFlowTimeline(text: string): AsciiTimeline | null {
   if (!header || header.tracks.length < 2) return null;
 
   const drafts: EventDraft[] = [];
-  const links: LinkDraft[] = [];
+  const links: AsciiTimelineLink[] = [];
   const usedIds = new Set<string>();
   const lastByTrack = new Map<number, string>();
   let pendingDescription: PendingDescription | null = null;
@@ -95,14 +88,10 @@ export function parseWrappedFlowTimeline(text: string): AsciiTimeline | null {
     drafts.push(draft);
     return draft;
   };
-  const addLink = (source: string | undefined, target: string | undefined, label?: string) => {
+  const addLink = (source: string | undefined, target: string | undefined) => {
     if (!source || !target || source === target) return;
-    if (
-      links.some((link) => link.source === source && link.target === target && link.label === label)
-    ) {
-      return;
-    }
-    links.push({ source, target, ...(label ? { label } : {}) });
+    if (links.some((link) => link.source === source && link.target === target)) return;
+    links.push({ source, target });
   };
 
   for (let row = header.underlineRow + 1; row < lines.length; row++) {
@@ -237,13 +226,11 @@ export function parseWrappedFlowTimeline(text: string): AsciiTimeline | null {
   const width = Math.max(0, ...lines.map((line) => Array.from(line).length));
   links.sort(
     (left, right) =>
-      left.source.localeCompare(right.source) ||
-      left.target.localeCompare(right.target) ||
-      (left.label ?? '').localeCompare(right.label ?? ''),
+      left.source.localeCompare(right.source) || left.target.localeCompare(right.target),
   );
   return {
     tracks,
-    links: links satisfies AsciiTimelineLink[],
+    links,
     width,
     height: lines.length,
     style: 'unicode',
@@ -262,7 +249,6 @@ function findHeader(
   for (let row = 1; row < Math.min(lines.length, 5); row++) {
     const runs = Array.from(lines[row].matchAll(UNDERLINE_RE)).map((match) => ({
       start: match.index,
-      end: (match.index ?? 0) + Array.from(match[0]).length - 1,
     }));
     if (runs.length < 2) continue;
     const headings = splitHeader(lines[row - 1]);
@@ -272,15 +258,15 @@ function findHeader(
     ) {
       continue;
     }
+    const usedIds = new Set<string>();
     const tracks = runs.map((run, index): TrackBand => {
       const heading = headings[index];
       const base = heading.text.replace(/\s+\([^)]*\)\s*$/u, '').trim();
       return {
-        id: safeId(base),
+        id: uniqueId(base, usedIds),
         label: heading.text,
         row: row - 1,
         start: run.start,
-        end: run.end,
       };
     });
     return { tracks, underlineRow: row };
@@ -392,14 +378,17 @@ function uniqueId(label: string, used: Set<string>): string {
   return id;
 }
 
-function hasCrossTrackLink(events: readonly EventDraft[], links: readonly LinkDraft[]): boolean {
+function hasCrossTrackLink(
+  events: readonly EventDraft[],
+  links: readonly AsciiTimelineLink[],
+): boolean {
   const trackById = new Map(events.map((event) => [event.id, event.trackIndex]));
   return links.some((link) => trackById.get(link.source) !== trackById.get(link.target));
 }
 
 function assignColumns(
   events: readonly EventDraft[],
-  links: readonly LinkDraft[],
+  links: readonly AsciiTimelineLink[],
 ): Map<string, number> {
   const outgoing = new Map<string, string[]>();
   const indegree = new Map(events.map((event) => [event.id, 0]));

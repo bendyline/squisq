@@ -6,46 +6,36 @@
  */
 
 import { Editor } from '@tiptap/core';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { HeadingWithTemplate } from '../../TemplateAnnotation';
 import { InlineIcon } from '../../InlineIcon';
+import { AlignedTableCell, AlignedTableHeader } from '../../tiptap/alignedTableCells';
 import { collectTextblockRuns, resolveRunOffsets } from '../writeViewText';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
-});
-
-let editors: Editor[] = [];
+import { trackEditor } from '../../__tests__/testEditors';
 
 function makeEditor(md: string): Editor {
-  const editor = new Editor({
-    extensions: [
-      StarterKit.configure({
-        heading: false,
-        codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
-      }),
-      HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      InlineIcon,
-    ],
-    content: markdownToTiptap(md),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      extensions: [
+        StarterKit.configure({
+          heading: false,
+          codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
+        }),
+        HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
+        InlineIcon,
+        Table,
+        TableRow,
+        AlignedTableCell,
+        AlignedTableHeader,
+      ],
+      content: markdownToTiptap(md),
+    }),
+  );
 }
-
-afterEach(() => {
-  for (const editor of editors) editor.destroy();
-  editors = [];
-});
 
 describe('collectTextblockRuns', () => {
   it('collects one run per prose textblock and maps offsets to PM positions', () => {
@@ -80,11 +70,10 @@ describe('collectTextblockRuns', () => {
     const runs = collectTextblockRuns(editor.state.doc);
     expect(runs).toHaveLength(1);
     expect(runs[0].text).toBe('This has bold teh text.');
-    // "teh" sits partially inside the bold mark; the span table still
-    // resolves it because adjacent text spans concatenate.
-    const teh = runs[0].text.indexOf('teh');
-    const range = resolveRunOffsets(runs[0], teh, teh + 3);
-    expect(editor.state.doc.textBetween(range!.from, range!.to)).toBe('teh');
+    // "teh" is inside the bold mark and " text" is after it: two spans.
+    const start = runs[0].text.indexOf('teh text');
+    const range = resolveRunOffsets(runs[0], start, start + 'teh text'.length);
+    expect(editor.state.doc.textBetween(range!.from, range!.to)).toBe('teh text');
   });
 
   it('replaces hard breaks with newline and keeps offsets resolvable', () => {
@@ -105,6 +94,14 @@ describe('collectTextblockRuns', () => {
     const editor = makeEditor('- alpha item\n- beta item\n');
     const runs = collectTextblockRuns(editor.state.doc);
     expect(runs.map((run) => run.text)).toEqual(['alpha item', 'beta item']);
+
+    const table = makeEditor('| one | two |\n| --- | --- |\n| three | four |\n');
+    expect(collectTextblockRuns(table.state.doc).map((run) => run.text)).toEqual([
+      'one',
+      'two',
+      'three',
+      'four',
+    ]);
   });
 
   it('masks inline identifiers without manufacturing spaces and preserves surrounding offsets', () => {

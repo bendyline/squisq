@@ -16,12 +16,6 @@ export interface InitMessage {
   height: number;
   fps: number;
   quality: VideoQuality;
-  /**
-   * Total frames the caller intends to submit, when known. The worker cannot
-   * derive this itself (frames simply arrive until `finalize`), so without it
-   * frame progress is reported as indeterminate rather than guessed.
-   */
-  totalFrames?: number;
   ffmpegWasm?: FfmpegWasmLoadConfig;
 }
 
@@ -41,35 +35,13 @@ export interface FinalizeMessage {
   type: 'finalize';
 }
 
-/** Cancel the export and clean up resources. */
-export interface CancelMessage {
-  type: 'cancel';
-}
-
-export type MainToWorkerMessage = InitMessage | FrameMessage | FinalizeMessage | CancelMessage;
+export type MainToWorkerMessage = InitMessage | FrameMessage | FinalizeMessage;
 
 // ── Worker → Main Messages ─────────────────────────────────────────
 
-/** Encoder backend detection result, sent after init. */
-export interface CapabilitiesMessage {
-  type: 'capabilities';
-  /** Which encoder backend the worker selected */
-  backend: 'webcodecs' | 'ffmpeg-wasm';
-}
-
-/** Progress update during encoding. */
-export interface ProgressMessage {
-  type: 'progress';
-  /** 0–100 completion percentage. Meaningless when {@link indeterminate}. */
-  percent: number;
-  /** Human-readable phase description */
-  phase: string;
-  /**
-   * True when the worker cannot compute a real completion ratio (no
-   * `totalFrames` was supplied at init). Consumers should show a busy
-   * indicator and ignore `percent` rather than render a fake bar.
-   */
-  indeterminate?: boolean;
+/** ffmpeg.wasm is loaded; frames can be sent. */
+export interface ReadyMessage {
+  type: 'ready';
 }
 
 /** Encoding complete — MP4 data returned. */
@@ -77,11 +49,9 @@ export interface CompleteMessage {
   type: 'complete';
   /** MP4 file data — transferred (zero-copy) back to main thread */
   data: ArrayBuffer;
-  /** File size in bytes */
-  size: number;
 }
 
-/** A frame has been fully consumed by the selected backend. */
+/** A frame has been fully consumed. */
 export interface FrameCompleteMessage {
   type: 'frame-complete';
   frameIndex: number;
@@ -94,4 +64,4 @@ export interface ErrorMessage {
 }
 
 export type WorkerToMainMessage =
-  CapabilitiesMessage | FrameCompleteMessage | ProgressMessage | CompleteMessage | ErrorMessage;
+  ReadyMessage | FrameCompleteMessage | CompleteMessage | ErrorMessage;

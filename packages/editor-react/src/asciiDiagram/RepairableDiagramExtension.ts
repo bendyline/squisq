@@ -175,5 +175,3 @@ export const RepairableDiagramExtension = Extension.create<RepairableDiagramExte
     ];
   },
 });
-
-export default RepairableDiagramExtension;

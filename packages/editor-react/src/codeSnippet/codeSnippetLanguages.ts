@@ -1,5 +1,7 @@
 /** Languages offered by the Insert Code Snippet menu and understood by Monaco. */
 
+import { lookUp } from '../lookUp';
+
 export interface CodeSnippetLanguage {
   /** Language written after the opening Markdown fence. */
   readonly fenceLanguage: string;
@@ -220,43 +222,24 @@ const FENCE_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
  * for initialisms ("Toml", "Sql") and for names with their own casing ("MATLAB").
  */
 const EXTRA_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
-  apache: 'Apache',
   asm: 'Assembly',
-  assembly: 'Assembly',
-  astro: 'Astro',
   bat: 'Batch',
-  batch: 'Batch',
-  c: 'C',
   clj: 'Clojure',
   cljs: 'ClojureScript',
-  clojure: 'Clojure',
   cmake: 'CMake',
   cmd: 'Batch',
   cobol: 'COBOL',
-  crystal: 'Crystal',
   csv: 'CSV',
-  dart: 'Dart',
-  diff: 'Diff',
   dot: 'Graphviz',
   elisp: 'Emacs Lisp',
-  elixir: 'Elixir',
   erl: 'Erlang',
-  erlang: 'Erlang',
   ex: 'Elixir',
   exs: 'Elixir',
-  fish: 'Fish',
-  fortran: 'Fortran',
   fs: 'F#',
   fsharp: 'F#',
-  'f#': 'F#',
   gql: 'GraphQL',
-  gradle: 'Gradle',
   graphql: 'GraphQL',
-  graphviz: 'Graphviz',
-  groovy: 'Groovy',
   h: 'C',
-  handlebars: 'Handlebars',
-  haskell: 'Haskell',
   hbs: 'Handlebars',
   hcl: 'HCL',
   hs: 'Haskell',
@@ -265,77 +248,49 @@ const EXTRA_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
   jade: 'Pug',
   jl: 'Julia',
   jsonl: 'JSON Lines',
-  julia: 'Julia',
   kql: 'Kusto',
-  kusto: 'Kusto',
   latex: 'LaTeX',
-  less: 'Less',
-  lisp: 'Lisp',
-  lua: 'Lua',
   make: 'Makefile',
-  makefile: 'Makefile',
   matlab: 'MATLAB',
   mysql: 'MySQL',
   ndjson: 'JSON Lines',
   nginx: 'nginx',
-  nim: 'Nim',
   objc: 'Objective-C',
   'objective-c': 'Objective-C',
   objectivec: 'Objective-C',
   ocaml: 'OCaml',
-  pascal: 'Pascal',
   patch: 'Diff',
-  perl: 'Perl',
   pgsql: 'PostgreSQL',
   pl: 'Perl',
   plsql: 'PL/SQL',
   postgres: 'PostgreSQL',
   postgresql: 'PostgreSQL',
   powershell: 'PowerShell',
-  prisma: 'Prisma',
-  prolog: 'Prolog',
   proto: 'Protocol Buffers',
   protobuf: 'Protocol Buffers',
   ps1: 'PowerShell',
   psql: 'PostgreSQL',
-  pug: 'Pug',
   pwsh: 'PowerShell',
-  r: 'R',
-  racket: 'Racket',
-  razor: 'Razor',
-  regex: 'Regex',
-  sass: 'Sass',
-  scala: 'Scala',
-  scheme: 'Scheme',
   scss: 'SCSS',
   sol: 'Solidity',
-  solidity: 'Solidity',
   sqlite: 'SQLite',
-  stylus: 'Stylus',
-  svelte: 'Svelte',
   svg: 'SVG',
   tex: 'LaTeX',
-  terraform: 'Terraform',
   tf: 'Terraform',
   toml: 'TOML',
   tsql: 'T-SQL',
   tsv: 'TSV',
   vb: 'Visual Basic',
   vbnet: 'Visual Basic',
-  verilog: 'Verilog',
   vhdl: 'VHDL',
-  'visual-basic': 'Visual Basic',
-  vue: 'Vue',
   wasm: 'WebAssembly',
   wat: 'WebAssembly',
   xml: 'XML',
-  zig: 'Zig',
 };
 
 /** Monaco ids for tokens whose highlighting language is spelled differently. */
 const MONACO_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   batch: 'bat',
-  c: 'c',
   clj: 'clojure',
   cljs: 'clojure',
   cmd: 'bat',
@@ -348,7 +303,6 @@ const MONACO_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   jade: 'pug',
   jl: 'julia',
   jsonl: 'json',
-  jsx: 'javascript',
   ndjson: 'json',
   objc: 'objective-c',
   objectivec: 'objective-c',
@@ -383,21 +337,23 @@ export function isCodeSnippetFenceLanguage(language: string | null | undefined):
 function catalogEntryForToken(token: string): CodeSnippetLanguage | undefined {
   const direct = BY_FENCE_LANGUAGE.get(token);
   if (direct) return direct;
-  const canonical = FENCE_LANGUAGE_ALIASES[token];
+  const canonical = lookUp(FENCE_LANGUAGE_ALIASES, token);
   return canonical ? BY_FENCE_LANGUAGE.get(canonical) : undefined;
 }
 
 export function monacoLanguageForFence(language: string | null | undefined): string {
   const token = codeSnippetFenceLanguageToken(language);
   const catalogEntry = catalogEntryForToken(token);
-  return (catalogEntry?.monacoLanguage ?? MONACO_LANGUAGE_ALIASES[token] ?? token) || 'plaintext';
+  return (
+    (catalogEntry?.monacoLanguage ?? lookUp(MONACO_LANGUAGE_ALIASES, token) ?? token) || 'plaintext'
+  );
 }
 
 export function codeSnippetLanguageLabel(language: string | null | undefined): string {
   const token = codeSnippetFenceLanguageToken(language);
   const catalogEntry = catalogEntryForToken(token);
   if (catalogEntry) return catalogEntry.label;
-  const friendlyName = EXTRA_LANGUAGE_LABELS[token];
+  const friendlyName = lookUp(EXTRA_LANGUAGE_LABELS, token);
   if (friendlyName) return friendlyName;
   if (!token) return 'Code';
   // Last resort: title-case the moniker's words so an unlisted fence still reads

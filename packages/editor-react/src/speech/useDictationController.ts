@@ -33,7 +33,8 @@ import {
 } from 'react';
 import type { Editor as TiptapEditor } from '@tiptap/core';
 import type { editor as MonacoEditorNs } from 'monaco-editor';
-import type { EditorMode, EditorView } from '../EditorContext';
+import type { EditorMode, EditorView, LayoutMode } from '../EditorContext';
+import { replacesWriteSurface } from '../writeModes';
 import {
   isSpeechInputProviderFactory,
   resolveSpeechInputProvider,
@@ -51,6 +52,7 @@ import {
 } from './monacoDictationInterim.js';
 import {
   NO_SPEECH_DETECTED_MESSAGE,
+  dictationStoppedMessage,
   humanizeDictationError,
   setupRequiredMessage,
 } from './dictationErrors.js';
@@ -151,6 +153,8 @@ export function dictationInterimText(status: DictationStatus, pendingTakes: numb
 export interface DictationControllerInput {
   capability: SpeechInputCapability | null;
   activeView: EditorView;
+  /** The Write view's layout; some layouts hide the editor that takes the words. */
+  layoutMode?: LayoutMode;
   editorMode: EditorMode;
   tiptapEditor: TiptapEditor | null;
   monacoEditor: MonacoEditor | null;
@@ -171,13 +175,10 @@ interface ActiveSession {
   heardWords: boolean;
 }
 
-function isTextView(view: EditorView): boolean {
-  return view === 'wysiwyg' || view === 'raw';
-}
-
 export function useDictationController({
   capability,
   activeView,
+  layoutMode = 'document',
   editorMode,
   tiptapEditor,
   monacoEditor,
@@ -204,7 +205,9 @@ export function useDictationController({
   const sessionRef = useRef<ActiveSession | null>(null);
   const heldPhrasesRef = useRef<string[]>([]);
 
-  const textViewActive = editorMode === 'markdown' && isTextView(activeView);
+  const textViewActive =
+    editorMode === 'markdown' &&
+    (activeView === 'raw' || (activeView === 'wysiwyg' && !replacesWriteSurface(layoutMode)));
   const available =
     provider !== null && readiness !== null && readiness.state !== 'unavailable' && textViewActive;
   const availableRef = useRef(available);
@@ -320,6 +323,7 @@ export function useDictationController({
     setPendingTakes(0);
     levels.reset();
     setStatus('preparing');
+    let openingMicrophone = false;
     try {
       const fresh = await active.status();
       if (!isCurrent()) return;
@@ -334,6 +338,7 @@ export function useDictationController({
       }
       const { startDictationSession } = await import('./dictationSession.js');
       if (!isCurrent()) return;
+      openingMicrophone = true;
       const handle = await startDictationSession({
         provider: active,
         signal: session.abort.signal,
@@ -355,7 +360,7 @@ export function useDictationController({
           if (!isCurrent()) return;
           session.handle?.cancel();
           endSession(session, { restoreFocus: true });
-          setError(humanizeDictationError(caught));
+          setError(dictationStoppedMessage(caught));
         },
       });
       if (!isCurrent()) {
@@ -367,7 +372,9 @@ export function useDictationController({
     } catch (caught) {
       if (!isCurrent()) return;
       endSession(session, { restoreFocus: true });
-      setError(humanizeDictationError(caught));
+      setError(
+        openingMicrophone ? humanizeDictationError(caught) : dictationStoppedMessage(caught),
+      );
     }
   }, [endSession, finish, insertPhrase, levels]);
 

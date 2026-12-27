@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { EmojiPicker, PICKER_CATEGORIES, ALL_PICKER_ENTRIES, searchPickerEntries } from '../index';
+import {
+  EmojiPicker,
+  PICKER_CATEGORIES,
+  ALL_PICKER_ENTRIES,
+  searchPickerEntries,
+  type PickerEntry,
+} from '../index';
 
 describe('emojiData — unified picker entries', () => {
   it('appends FA Brands, Solid, and Regular categories after the emoji buckets', () => {
@@ -17,7 +23,6 @@ describe('emojiData — unified picker entries', () => {
     expect(brands.entries.length).toBeGreaterThan(0);
     const github = brands.entries.find((e) => e.kind === 'icon' && e.name === 'github');
     expect(github).toBeDefined();
-    expect(github!.kind).toBe('icon');
   });
 
   it('searchPickerEntries matches across emoji and icons', () => {
@@ -25,6 +30,29 @@ describe('emojiData — unified picker entries', () => {
     const iconHit = searchPickerEntries('github').find((e) => e.kind === 'icon');
     expect(emojiHit).toBeDefined();
     expect(iconHit).toBeDefined();
+  });
+
+  it('gives an icon that shares a block name the token that still draws it', () => {
+    const tokenOf = (name: string) =>
+      ALL_PICKER_ENTRIES.flatMap((e) => (e.kind === 'icon' && e.name === name ? [e.token] : []));
+    expect(['list', 'timeline', 'tree', 'matrix', 'github'].flatMap(tokenOf)).toEqual([
+      'fa-solid:list',
+      'fa-solid:timeline',
+      'fa-solid:tree',
+      'fa-brands:matrix',
+      'github',
+    ]);
+  });
+
+  it('lists a glyph once per category, and once in the search results', () => {
+    const glyphs = (entries: readonly PickerEntry[]) =>
+      entries.flatMap((e) => (e.kind === 'emoji' ? [e.char] : []));
+    for (const { id, entries } of PICKER_CATEGORIES) {
+      expect(new Set(glyphs(entries)).size, id).toBe(glyphs(entries).length);
+    }
+    for (const query of ['amulet', 'skateboard', 'roller skate', 'hot springs']) {
+      expect(glyphs(searchPickerEntries(query)), query).toHaveLength(1);
+    }
   });
 
   it('ALL_PICKER_ENTRIES is the concat of all categories', () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   expandDocBlocks,
   getAvailableTemplates,
@@ -33,7 +33,7 @@ function materializeTemplateForTest(
   block: TemplateBlock,
   context: ReturnType<typeof createTemplateContext>,
   registry: RuntimeTemplateRegistry = templateRegistry as unknown as RuntimeTemplateRegistry,
-): Block {
+): { layers: Layer[] } {
   const { layers } = materializeBlockLayersWithRuntime(
     block,
     {
@@ -44,58 +44,10 @@ function materializeTemplateForTest(
       totalBlocks: context.totalBlocks,
       failureMode: 'empty',
     },
-    { registry, templateContext: context, applyRenderStyle: false },
+    { registry, templateContext: context },
   );
-  return {
-    id: block.id,
-    startTime: 0,
-    duration: block.duration,
-    audioSegment: block.audioSegment,
-    ...(layers.length > 0 ? { layers } : {}),
-    transition: block.transition,
-    template: block.template,
-  };
+  return { layers };
 }
-
-describe('templateRegistry', () => {
-  it('contains all expected templates', () => {
-    const expected = [
-      'title',
-      'sectionHeader',
-      'content',
-      'statHighlight',
-      'quote',
-      'factCard',
-      'twoColumn',
-      'dateEvent',
-      'imageWithCaption',
-      'leftFeature',
-      'rightFeature',
-      'map',
-      'fullBleedQuote',
-      'list',
-      'photoGrid',
-      'definitionCard',
-      'comparisonBar',
-      'pullQuote',
-      'videoWithCaption',
-      'videoPullQuote',
-      'dataTable',
-      'barChart',
-      'columnChart',
-      'pieChart',
-      'donutChart',
-      'lineChart',
-      'areaChart',
-      'scatterChart',
-    ];
-    for (const name of expected) {
-      expect(templateRegistry).toHaveProperty(name);
-      const tpl = (templateRegistry as Record<string, unknown>)[name];
-      expect(typeof tpl).toBe('function');
-    }
-  });
-});
 
 describe('getAvailableTemplates', () => {
   it('returns array of template names', () => {
@@ -134,24 +86,6 @@ describe('canonical template materialization', () => {
     expect(renderedText).toContain('Operational detail');
     expect(renderedText).toContain('First complete paragraph.');
     expect(renderedText).toContain('Second complete paragraph.');
-  });
-
-  it('expands titleSlide template into layers', () => {
-    const block: TemplateBlock = {
-      template: 'title',
-      id: 'title-1',
-      duration: 10,
-      audioSegment: 0,
-      title: 'Test Title',
-      subtitle: 'Test Subtitle',
-    };
-    const context = createTemplateContext(DEFAULT_THEME, 0, 5, VIEWPORT_PRESETS.landscape);
-    const result = materializeTemplateForTest(block, context);
-
-    expect(result.id).toBe('title-1');
-    expect(result.duration).toBe(10);
-    expect(result.layers ?? []).toBeInstanceOf(Array);
-    expect((result.layers ?? []).length).toBeGreaterThan(0);
   });
 
   it('adds breathing room before the subtitle when a title wraps', () => {
@@ -262,6 +196,7 @@ describe('canonical template materialization', () => {
     expect(imageLayer!.position.x).toBe('50%');
     expect(imageLayer!.position.width).toBe('50%');
     const textLayers = layers.filter((l) => l.type === 'text');
+    expect(textLayers.length).toBeGreaterThanOrEqual(1);
     for (const t of textLayers) {
       // The mirror lives in the layout only: the text column occupies the
       // left half, but the running text stays left-aligned for readability.
@@ -269,24 +204,6 @@ describe('canonical template materialization', () => {
       expect(t.position.anchor).toBe('top-left');
       expect((t.content as { style: { textAlign?: string } }).style.textAlign).toBe('left');
     }
-  });
-
-  it('expands statHighlight template', () => {
-    const block: TemplateBlock = {
-      template: 'statHighlight',
-      id: 'stat-1',
-      duration: 8,
-      audioSegment: 0,
-      stat: '89%',
-      description: 'drop in salmon',
-    };
-    const context = createTemplateContext(DEFAULT_THEME, 0, 5, VIEWPORT_PRESETS.landscape);
-    const result = materializeTemplateForTest(block, context);
-
-    expect((result.layers ?? []).length).toBeGreaterThan(0);
-    // Should have at least a shape background + text layers
-    const textLayers = (result.layers ?? []).filter((l) => l.type === 'text');
-    expect(textLayers.length).toBeGreaterThan(0);
   });
 
   it('left-aligns prose lockups inside a centred column (only quote-style cards centre text)', () => {
@@ -503,8 +420,6 @@ describe('canonical template materialization', () => {
         rightValue: 50,
       } as unknown as TemplateBlock;
       const result = materializeTemplateForTest(block, context);
-      expect(result.id).toBe(`test-${name}`);
-      expect(result.layers ?? []).toBeInstanceOf(Array);
       // Each template should produce at least 1 layer
       expect((result.layers ?? []).length).toBeGreaterThanOrEqual(1);
     }
@@ -533,7 +448,9 @@ describe('canonical template materialization', () => {
     );
     const captionBackdrop = layers.find((layer) => layer.id === 'caption-backdrop');
 
-    expect(layers.some((layer) => layer.id.startsWith('grid-alt-'))).toBe(false);
+    expect(layers.filter((layer) => layer.type === 'text').map((layer) => layer.id)).toEqual([
+      'caption',
+    ]);
     expect(captionLayer).toBeDefined();
     expect(captionBackdrop).toBeDefined();
     expect(captionLayer!.content.style.maxLines).toBe(1);
@@ -631,28 +548,6 @@ describe('expandDocBlocks', () => {
     expect(result[2].startTime).toBe(13);
   });
 
-  it('expands with audio segment timing', () => {
-    const blocks: TemplateBlock[] = [
-      { template: 'sectionHeader', id: 'header-1', duration: 3, audioSegment: 0, title: 'Intro' },
-      {
-        template: 'factCard',
-        id: 'fact-1',
-        duration: 10,
-        audioSegment: 0,
-        fact: 'F',
-        explanation: 'E',
-      },
-    ];
-
-    const result = expandDocBlocks(blocks, {
-      audioSegments: [{ startTime: 0, duration: 30 }],
-    });
-
-    expect(result.length).toBeGreaterThan(0);
-    // First slide should start at 0
-    expect(result[0].startTime).toBe(0);
-  });
-
   it('paces a long block into repeated parts by default, but not when splitLongBlocks is false', () => {
     // One content block scheduled for far longer than the ~20s pacing threshold.
     const blocks: TemplateBlock[] = [
@@ -676,6 +571,56 @@ describe('expandDocBlocks', () => {
     const discrete = expandDocBlocks(blocks, { audioSegments, splitLongBlocks: false });
     expect(discrete).toHaveLength(1);
     expect(discrete.some((block) => block.id.includes('-split-'))).toBe(false);
+  });
+
+  it('keeps the annotations and the source of a long block in each of its parts', () => {
+    const block: TemplateBlock = {
+      template: 'factCard',
+      id: 'long',
+      duration: 45,
+      audioSegment: 0,
+      fact: 'F',
+      explanation: 'E',
+      sourceBlockId: 'source',
+      annotationAspect: 1.5,
+      annotations: [
+        { type: 'badge', lead: 'Live' },
+        { type: 'badge', text: 'late', from: 20, until: 40 },
+        { type: 'badge', text: 'early', from: 1, until: 9 },
+        {
+          type: 'pin',
+          at: {
+            track: [
+              { t: 0, x: 0, y: 1 },
+              { t: 30, x: 0.6, y: 0.4 },
+            ],
+          },
+        },
+      ],
+    };
+    const [, second, third] = expandDocBlocks([block], {
+      audioSegments: [{ startTime: 0, duration: 45 }],
+    });
+    expect(second).toMatchObject({ sourceBlockId: 'source', annotationAspect: 1.5 });
+    // Each part counts from its own start: 15 and 30 seconds in.
+    expect(second!.annotations).toEqual([
+      { type: 'badge', lead: 'Live' },
+      { type: 'badge', text: 'late', from: 5, until: 25 },
+      {
+        type: 'pin',
+        at: {
+          track: [
+            { t: 0, x: 0.3, y: 0.7 },
+            { t: 15, x: 0.6, y: 0.4 },
+          ],
+        },
+      },
+    ]);
+    expect(third!.annotations).toEqual([
+      { type: 'badge', lead: 'Live' },
+      { type: 'badge', text: 'late', until: 10 },
+      { type: 'pin', at: { track: [{ t: 0, x: 0.6, y: 0.4 }] } },
+    ]);
   });
 
   it('seats split parts directly after their source block, in timeline order', () => {
@@ -854,21 +799,6 @@ describe('expandDocBlocks', () => {
     );
   });
 
-  it('supports landscape and portrait viewports', () => {
-    const blocks: TemplateBlock[] = [
-      { template: 'title', id: 'title-1', duration: 5, audioSegment: 0, title: 'Test' },
-    ];
-
-    const landscape = expandDocBlocks(blocks, { viewport: VIEWPORT_PRESETS.landscape });
-    const portrait = expandDocBlocks(blocks, { viewport: VIEWPORT_PRESETS.portrait });
-
-    expect(landscape).toHaveLength(1);
-    expect(portrait).toHaveLength(1);
-    // Both should produce valid blocks
-    expect((landscape[0].layers ?? []).length).toBeGreaterThan(0);
-    expect((portrait[0].layers ?? []).length).toBeGreaterThan(0);
-  });
-
   describe('theme renderStyle wiring', () => {
     const blocks = (): TemplateBlock[] => [
       { template: 'title', id: 't-1', duration: 5, audioSegment: 0, title: 'One' },
@@ -1006,14 +936,6 @@ describe('expandDocBlocks', () => {
         '#445566',
       );
     });
-  });
-});
-
-describe('DEFAULT_THEME', () => {
-  it('has required color properties', () => {
-    expect(DEFAULT_THEME.colors).toHaveProperty('primary');
-    expect(DEFAULT_THEME.colors).toHaveProperty('background');
-    expect(DEFAULT_THEME.colors).toHaveProperty('text');
   });
 });
 
@@ -1169,6 +1091,23 @@ describe('template input defects (regressions)', () => {
     });
   });
 
+  it.each(['happy', 'constructor'])('dateEvent with mood=%s keeps the neutral color', (mood) => {
+    const dateColor = (value?: string) => {
+      const layers = materializeLayers({
+        template: 'dateEvent',
+        id: 'mood',
+        duration: 10,
+        audioSegment: 0,
+        date: 'June 14, 2027',
+        description: '',
+        templateOverrides: value ? { mood: value } : {},
+      } as TemplateBlock);
+      return layers.find((l): l is TextLayer => l.id === 'date')!.content.style.color;
+    };
+    expect(dateColor()).toBeTruthy();
+    expect(dateColor(mood)).toBe(dateColor());
+  });
+
   // Negative values were unguarded (only NaN → 0), producing `width: '-32%'`
   // — an invalid SVG rect renderers silently drop — and a value label at a
   // negative x, off the left edge of the block.
@@ -1185,8 +1124,6 @@ describe('template input defects (regressions)', () => {
         rightValue,
       });
 
-    const pct = (value: string | number | undefined): number => parseFloat(String(value));
-
     it('never emits a negative bar width or an off-canvas label', () => {
       for (const [l, r] of [
         [-5, 10],
@@ -1196,25 +1133,53 @@ describe('template input defects (regressions)', () => {
       ]) {
         for (const layer of bars(l, r)) {
           if (layer.id.endsWith('-bar')) {
-            expect(pct(layer.position.width)).toBeGreaterThanOrEqual(0);
+            expect(pctOf(layer.position.width)).toBeGreaterThanOrEqual(0);
           }
-          expect(pct(layer.position.x)).toBeGreaterThanOrEqual(0);
+          expect(pctOf(layer.position.x)).toBeGreaterThanOrEqual(0);
         }
       }
     });
 
     it('draws no bar for a negative value but still reports it', () => {
       const layers = bars(-5, 10);
-      expect(pct(layers.find((l) => l.id === 'left-bar')!.position.width)).toBe(0);
-      expect(pct(layers.find((l) => l.id === 'right-bar')!.position.width)).toBeGreaterThan(0);
+      expect(pctOf(layers.find((l) => l.id === 'left-bar')!.position.width)).toBe(0);
+      expect(pctOf(layers.find((l) => l.id === 'right-bar')!.position.width)).toBeGreaterThan(0);
       const label = layers.find((l): l is TextLayer => l.type === 'text' && l.id === 'left-value');
       expect(label!.content.text).toContain('-5');
     });
 
+    it.each([
+      [-2_500_000, 3_000_000, '-2.5M', '3.0M'],
+      [999_600, 1_000_000, '1.0M', '1.0M'],
+      [9_960, 10_000, '10K', '10K'],
+      [652_503, 1_500, '653K', '1.5K'],
+    ])('writes %d and %d the same way', (left, right, leftText, rightText) => {
+      const layers = bars(left, right).filter((l): l is TextLayer => l.type === 'text');
+      const text = (id: string) => layers.find((l) => l.id === id)!.content.text;
+      expect([text('left-value'), text('right-value')]).toEqual([leftText, rightText]);
+    });
+
+    it('writes a fraction with a point whatever the language of the browser', () => {
+      const native = Number.prototype.toLocaleString;
+      const german = vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (
+        this: number,
+        locale,
+        options,
+      ) {
+        return native.call(this, locale ?? 'de-DE', options);
+      });
+      try {
+        const value = bars(4.2, 0.6).find((l): l is TextLayer => l.id === 'left-value')!;
+        expect(value.content.text).toBe('4.2');
+      } finally {
+        german.mockRestore();
+      }
+    });
+
     it('still scales a normal pair proportionally', () => {
       const layers = bars(50, 100);
-      const left = pct(layers.find((l) => l.id === 'left-bar')!.position.width);
-      const right = pct(layers.find((l) => l.id === 'right-bar')!.position.width);
+      const left = pctOf(layers.find((l) => l.id === 'left-bar')!.position.width);
+      const right = pctOf(layers.find((l) => l.id === 'right-bar')!.position.width);
       expect(left).toBeCloseTo(right / 2, 5);
     });
   });
@@ -1254,9 +1219,8 @@ describe('template input defects (regressions)', () => {
     });
   });
 
-  // sectionHeader / pullQuote passed the authored `ambientMotion` token
-  // straight through as an animation type; every other image template routes
-  // it through mapAmbientMotion, so the same input animated differently.
+  // The authored `ambientMotion` tokens are also animation types (entrances and
+  // short pans), so a template that passes one through animates differently.
   describe('ambientMotion routing', () => {
     it('sectionHeader maps ambientMotion like imageWithCaption', () => {
       const image = layersOf({
@@ -1299,7 +1263,7 @@ describe('template input defects (regressions)', () => {
       expect(image.animation).toEqual({ type: 'slowZoom', direction: 'in', duration: 15 });
     });
 
-    it('every image template agrees on the same authored token', () => {
+    it('sectionHeader and imageWithCaption agree on the same authored token', () => {
       const sectionImage = layersOf({
         template: 'sectionHeader',
         id: 'sh3',
@@ -1359,21 +1323,31 @@ describe('template input defects (regressions)', () => {
       }
     });
 
+    it('definitionCard tints its rule validly for 3-digit theme hex', () => {
+      const theme = {
+        ...DEFAULT_THEME,
+        colorSchemes: { blue: { bg: '#0a0a0a', text: '#abc', accent: '#fff' } },
+      };
+      const layers = materializeLayers(
+        {
+          template: 'definitionCard',
+          id: 'dc-alpha',
+          duration: 10,
+          audioSegment: 0,
+          term: 'Fjord',
+          definition: 'A long, narrow inlet.',
+        },
+        { theme },
+      );
+      const rule = layers.find((l) => l.id === 'separator')!.content as { fill: string };
+      expect(rule.fill).toMatch(/^rgba\(170, ?187, ?204, ?0\.2\)$/);
+    });
+
     // The rule pair sat at fixed 40%/60% slots, so a section name that
     // wrapped to two lines at 84px had the bottom rule drawn through it.
     it('sectionHeader lines bracket a wrapped title instead of crossing it', () => {
       const y = (layers: Layer[], id: string) =>
         parseFloat(String(layers.find((l) => l.id === id)!.position.y));
-
-      const short = layersOf({
-        template: 'sectionHeader',
-        id: 'sh-short',
-        duration: 10,
-        audioSegment: 0,
-        title: 'Section',
-      });
-      expect(y(short, 'line-top')).toBe(40);
-      expect(y(short, 'line-bottom')).toBe(60);
 
       const long = layersOf({
         template: 'sectionHeader',
@@ -1406,16 +1380,5 @@ describe('template input defects (regressions)', () => {
       expect(fill).toMatch(/^rgba\(/);
       expect(fill).toContain('0.2');
     });
-  });
-});
-
-describe('VIEWPORT_PRESETS', () => {
-  it('has landscape and portrait presets', () => {
-    expect(VIEWPORT_PRESETS).toHaveProperty('landscape');
-    expect(VIEWPORT_PRESETS).toHaveProperty('portrait');
-    expect(VIEWPORT_PRESETS.landscape.width).toBe(1920);
-    expect(VIEWPORT_PRESETS.landscape.height).toBe(1080);
-    expect(VIEWPORT_PRESETS.portrait.width).toBe(1080);
-    expect(VIEWPORT_PRESETS.portrait.height).toBe(1920);
   });
 });

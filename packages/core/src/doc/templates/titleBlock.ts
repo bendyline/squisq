@@ -5,13 +5,11 @@
  * Centered text with fade-in animations, composed as one lockup:
  * accent rule, title, and subtitle are measured and stacked (each slot
  * below the previous one's measured bottom) instead of fixed slots that
- * collide on wrap. The whole stack is centred around the composition's
- * historic centre so a one-line title lands where it always did, while a
- * long title steps its size down (and, at the readable floor, clamps its
- * line count) so it never leaves the frame or runs into the subtitle.
+ * collide on wrap. The stack is centred where a one-line title sits at 42%
+ * of the frame's height (48% without a subtitle), while a long title steps
+ * its size down (and, at the readable floor, clamps its line count) so it
+ * never leaves the frame or runs into the subtitle.
  * Adapts font sizes and positioning for different viewports.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -27,15 +25,6 @@ import {
 } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { fitProse } from './captionUtils.js';
-
-/**
- * Hint schema published for the theme validator + future customizer hint UI.
- * Themes may set `templateHints.title` entries matching these keys.
- */
-export const titleBlockHintSchema = {
-  /** Whether to render a thin accent line above the title. Default: theme-dependent. */
-  showAccentLine: { type: 'boolean' as const, default: true },
-} as const;
 
 /** Line height the title renders at (set explicitly so the estimate matches). */
 const TITLE_LINE_HEIGHT = 1.15;
@@ -66,10 +55,6 @@ export function titleBlock(input: TitleBlockInput, context: TemplateContext): La
   const px = (v: number) => (v / viewport.height) * 100;
   const maxWidthPx = (parseFloat(layout.maxTextWidth) / 100) * viewport.width;
 
-  // Measure the title (stepping its size down when a long heading would
-  // otherwise swallow the frame) so the rule and subtitle key off its real
-  // extent — fixed slots let the rule overlap the ascenders and stranded the
-  // subtitle inside a wrapped title.
   const titleFit = fitProse({
     text: title,
     baseFontSize: titleFontSize,
@@ -101,13 +86,12 @@ export function titleBlock(input: TitleBlockInput, context: TemplateContext): La
     TITLE_SUBTITLE_GAP_PX + (titleFit.lines > 1 ? titleFit.fontSize * 0.25 : 0);
   const stackH = titleH + (subtitle ? titleSubtitleGapPx + subH : 0);
 
-  // Centre the measured stack around the composition's historic centre: a
-  // one-line title used to sit at 42% (48% without a subtitle) with a
-  // one-line subtitle hanging 56px below it. Longer content grows
+  // Centre the measured stack where a one-line title sits at 42% (48% without
+  // a subtitle) with a one-line subtitle 56px below it. Longer content grows
   // symmetrically around that centre instead of hanging below the anchor.
   const oneLineSubH = subtitleFontSize * SUBTITLE_LINE_HEIGHT;
-  const historicCentrePct = subtitle ? 42 + px((TITLE_SUBTITLE_GAP_PX + oneLineSubH) / 2) : 48;
-  let stackTopPct = historicCentrePct - px(stackH / 2);
+  const centrePct = subtitle ? 42 + px((TITLE_SUBTITLE_GAP_PX + oneLineSubH) / 2) : 48;
+  let stackTopPct = centrePct - px(stackH / 2);
   // Never let the lockup leave the frame; bias toward the top margin when
   // the stack is too tall for the centre it wants.
   const maxTopPct = 100 - FRAME_MARGIN_PCT - px(stackH);

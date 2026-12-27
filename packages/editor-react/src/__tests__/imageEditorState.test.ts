@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import type { ImageEditDoc, ImageEditLayer } from '@bendyline/squisq/schemas';
-import { createEmptyImageEditDoc } from '@bendyline/squisq/imageEdit';
+import type { ImageEditLayer } from '@bendyline/squisq/schemas';
+import { buildSvgString, createEmptyImageEditDoc } from '@bendyline/squisq/imageEdit';
+import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import {
   imageEditorReducer,
   initialImageEditorState,
@@ -10,7 +11,6 @@ import {
 
 function bootstrap(): ImageEditorState {
   const doc = createEmptyImageEditDoc(400, 300);
-  // touch sets updatedAt — clear it for stable comparisons
   return initialImageEditorState(doc);
 }
 
@@ -128,6 +128,38 @@ describe('imageEditorReducer', () => {
     expect(layer.position.y).toBe(30);
   });
 
+  it('crop keeps arrows, lines and centered layers over the same part of the picture', async () => {
+    const layers: ImageEditLayer[] = [
+      {
+        id: 'arrow',
+        type: 'path',
+        position: { x: 200, y: 150, width: 100, height: 50 },
+        content: { d: 'M 300 150 L 200 200', endMarker: 'arrow' },
+      },
+      {
+        id: 'line',
+        type: 'shape',
+        position: { x: 300, y: 150, width: -100, height: 50 },
+        content: { shape: 'line' },
+      },
+      {
+        id: 'centered',
+        type: 'shape',
+        position: { x: '50%', y: '50%', width: '25%', height: 40, anchor: 'center' },
+        content: { shape: 'rect' },
+      },
+    ];
+    const before = initialImageEditorState({ ...bootstrap().doc, layers });
+    const after = imageEditorReducer(before, {
+      type: 'crop',
+      rect: { x: 100, y: 50, width: 250, height: 200 },
+    });
+    const svg = await buildSvgString(after.doc, new MemoryContentContainer());
+    expect(svg).toContain('d="M 200 100 L 100 150"');
+    expect(svg).toContain('x1="200" y1="100" x2="100" y2="150"');
+    expect(svg).toContain('<rect x="50" y="80" width="100" height="40"');
+  });
+
   it('mark-clean clears the dirty flag without touching the doc', () => {
     let s = bootstrap();
     s = imageEditorReducer(s, { type: 'set-canvas', canvas: { width: 1, height: 1 } });
@@ -166,6 +198,3 @@ function shape(name: string): ImageEditLayer {
     content: { shape: 'rect' },
   } as ImageEditLayer;
 }
-
-// Make the test module type-check without unused import warnings.
-export type _Unused = ImageEditDoc;

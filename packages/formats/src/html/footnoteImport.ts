@@ -32,7 +32,7 @@ const WHITESPACE = /[ \t\r\n]+/;
 /** Emoji/text presentation selectors, which decorate the arrow below. */
 const VARIATION_SELECTORS = /[\ufe0e\ufe0f]/gu;
 /** A return arrow and nothing else — what an unclassed backlink looks like. */
-const RETURN_ARROW = /^[ \t\r\n\u2191\u21a9\u21b5^]+$/u;
+const RETURN_ARROW = /^[ \t\r\n]*[\u2191\u21a9\u21b5^][ \t\r\n\u2191\u21a9\u21b5^]*$/u;
 /** `1`, `12`, `[2]`, `(3)`, `a`, `*`, `†` — how a footnote marker is labelled. */
 const MARKER_LABEL = /^[ \t[(]*(?:[0-9]{1,4}|[a-z]|[*†‡])[ \t\])]*$/i;
 
@@ -75,17 +75,6 @@ function isBacklink(el: HtmlElement): boolean {
   return RETURN_ARROW.test(textOf(el).replace(VARIATION_SELECTORS, ''));
 }
 
-/** Depth-first search for the first element satisfying `match`. */
-function findElement(nodes: HtmlNode[], match: (el: HtmlElement) => boolean): HtmlElement | null {
-  for (const node of nodes) {
-    if (!isElement(node)) continue;
-    if (match(node)) return node;
-    const nested = findElement(node.children, match);
-    if (nested) return nested;
-  }
-  return null;
-}
-
 /** A copy of the tree with backlink anchors removed. */
 function stripBacklinks(nodes: HtmlNode[]): HtmlNode[] {
   const out: HtmlNode[] = [];
@@ -93,20 +82,6 @@ function stripBacklinks(nodes: HtmlNode[]): HtmlNode[] {
     if (isElement(node)) {
       if (isBacklink(node)) continue;
       out.push({ ...node, children: stripBacklinks(node.children) });
-      continue;
-    }
-    out.push(node);
-  }
-  return out;
-}
-
-/** A copy of the tree with one element removed, wherever it sits. */
-function removeElement(nodes: HtmlNode[], target: HtmlElement): HtmlNode[] {
-  const out: HtmlNode[] = [];
-  for (const node of nodes) {
-    if (node === (target as HtmlNode)) continue;
-    if (isElement(node)) {
-      out.push({ ...node, children: removeElement(node.children, target) });
       continue;
     }
     out.push(node);
@@ -143,22 +118,63 @@ function trimTrailingText(nodes: HtmlNode[]): HtmlNode[] {
   return out;
 }
 
-/** Every `<li id="…">` under a container, keyed by its fragment id. */
-function collectDefinitionItems(container: HtmlElement): Map<string, HtmlNode[]> {
-  const items = new Map<string, HtmlNode[]>();
-  const walk = (nodes: HtmlNode[]): void => {
-    for (const node of nodes) {
-      if (!isElement(node)) continue;
-      const id = attr(node, 'id');
-      if (node.tagName.toLowerCase() === 'li' && id) {
-        items.set(id, trimTrailingText(stripBacklinks(node.children)));
-        continue;
-      }
-      walk(node.children);
+/** Whether anything but white space is left in a tree. */
+function hasContent(nodes: HtmlNode[]): boolean {
+  return nodes.some((node) => isElement(node) || textOf(node).trim() !== '');
+}
+
+/**
+ * Move every `<li id="…">` under a container into `items`, keyed by its
+ * fragment id, and return what is left: a repeated id stays where it is, since
+ * a marker can only mean the first, and a list left empty goes.
+ */
+function liftDefinitionItems(nodes: HtmlNode[], items: Map<string, HtmlNode[]>): HtmlNode[] {
+  return nodes.flatMap((node): HtmlNode[] => {
+    if (!isElement(node)) return [node];
+    const id = attr(node, 'id');
+    if (node.tagName.toLowerCase() === 'li' && id && !items.has(id)) {
+      items.set(id, trimTrailingText(stripBacklinks(node.children)));
+      return [];
     }
-  };
-  walk(container.children);
-  return items;
+    const children = liftDefinitionItems(node.children, items);
+    return hasContent(node.children) && !hasContent(children) ? [] : [{ ...node, children }];
+  });
+}
+
+const HEADING_TAG = /^h[1-6]$/i;
+
+/** The rule and the "Footnotes" heading a generator puts above the notes. */
+function isGeneratedChrome(node: HtmlNode): boolean {
+  if (!isElement(node)) return false;
+  if (node.tagName.toLowerCase() === 'hr') return true;
+  if (!HEADING_TAG.test(node.tagName)) return false;
+  return (
+    attr(node, 'id')?.endsWith('footnote-label') === true ||
+    textOf(node).trim().toLowerCase() === 'footnotes'
+  );
+}
+
+/** What a footnotes container holds besides its notes, else nothing. */
+function remainingContent(container: HtmlElement, left: HtmlNode[]): HtmlNode[] {
+  const children = stripBacklinks(left.filter((node) => !isGeneratedChrome(node)));
+  // A heading by itself was the heading of the notes, in whatever language.
+  const kept = children.some((node) =>
+    isElement(node) ? !HEADING_TAG.test(node.tagName) : hasContent([node]),
+  );
+  return kept ? [{ ...container, children }] : [];
+}
+
+/** Lift the notes out of every marked container in a tree. */
+function liftFootnotes(nodes: HtmlNode[], items: Map<string, HtmlNode[]>): HtmlNode[] {
+  return nodes.flatMap((node): HtmlNode[] => {
+    if (!isElement(node)) return [node];
+    if (!isFootnotesContainer(node)) {
+      return [{ ...node, children: liftFootnotes(node.children, items) }];
+    }
+    const before = items.size;
+    const left = liftDefinitionItems(node.children, items);
+    return items.size === before ? [node] : remainingContent(node, left);
+  });
 }
 
 /**
@@ -168,19 +184,22 @@ function collectDefinitionItems(container: HtmlElement): Map<string, HtmlNode[]>
  * verbatim those become `[^user-content-fn-1]` in the markdown, which is noise
  * for something an author will read and edit. Strip the boilerplate down to the
  * marker itself, keeping the raw id whenever the short form would collide.
+ * `taken` holds lower-case identifiers: Markdown does not tell case apart.
  */
 function readableIdentifier(rawId: string, taken: ReadonlySet<string>): string {
   const short = rawId
     .replace(/^user-content-/, '')
     .replace(/^fn[-_:]?/i, '')
     .replace(/^footnote[-_:]?/i, '');
-  if (short === '' || taken.has(short)) return rawId;
-  return short;
+  if (short !== '' && !taken.has(short.toLowerCase())) return short;
+  let identifier = rawId;
+  for (let n = 2; taken.has(identifier.toLowerCase()); n++) identifier = `${rawId}-${n}`;
+  return identifier;
 }
 
 /** What the pre-pass extracted, for the caller to fold into the document. */
 export interface ExtractedFootnotes {
-  /** The HTML with the footnotes container removed. */
+  /** The HTML with the notes removed, and their container when nothing else is in it. */
   nodes: HtmlNode[];
   /** Definition bodies (still HTML), keyed by their READABLE identifier. */
   bodies: Map<string, HtmlNode[]>;
@@ -189,15 +208,15 @@ export interface ExtractedFootnotes {
 }
 
 /**
- * Pull the footnotes container out of a parsed HTML tree.
+ * Pull the footnotes out of a parsed HTML tree. A page of several articles can
+ * have a container for each.
  *
  * Returns the input unchanged (and an empty map) when the page has no marked
- * footnotes container, so ordinary pages take a single failed search.
+ * footnotes container.
  */
 export function extractFootnoteSection(nodes: HtmlNode[]): ExtractedFootnotes {
-  const container = findElement(nodes, isFootnotesContainer);
-  if (!container) return { nodes, bodies: new Map() };
-  const raw = collectDefinitionItems(container);
+  const raw = new Map<string, HtmlNode[]>();
+  const remaining = liftFootnotes(nodes, raw);
   if (raw.size === 0) return { nodes, bodies: new Map() };
 
   // Rename the ids to something an author would want to read, keeping a map
@@ -207,11 +226,11 @@ export function extractFootnoteSection(nodes: HtmlNode[]): ExtractedFootnotes {
   const taken = new Set<string>();
   for (const [rawId, body] of raw) {
     const identifier = readableIdentifier(rawId, taken);
-    taken.add(identifier);
+    taken.add(identifier.toLowerCase());
     identifiers.set(rawId, identifier);
     bodies.set(identifier, body);
   }
-  return { nodes: removeElement(nodes, container), bodies, identifiers };
+  return { nodes: remaining, bodies, identifiers };
 }
 
 /** Plain text of an inline subtree. */
@@ -225,25 +244,6 @@ function inlineText(nodes: MarkdownInlineNode[]): string {
           : '',
     )
     .join('');
-}
-
-/** Whether a node is block-level, for the mixed `children` arrays below. */
-function isBlockish(node: { type: string }): boolean {
-  switch (node.type) {
-    case 'paragraph':
-    case 'heading':
-    case 'blockquote':
-    case 'list':
-    case 'listItem':
-    case 'table':
-    case 'tableRow':
-    case 'tableCell':
-    case 'code':
-    case 'footnoteDefinition':
-      return true;
-    default:
-      return false;
-  }
 }
 
 /**
@@ -283,18 +283,8 @@ export function linkFootnoteReferences(
     }
   };
 
-  const walk = (list: MarkdownBlockNode[]): void => {
-    for (const block of list) {
-      if (!('children' in block) || !Array.isArray(block.children)) continue;
-      const children = block.children as { type: string }[];
-      if (children.length > 0 && children.every(isBlockish)) {
-        walk(children as MarkdownBlockNode[]);
-      } else {
-        rewriteInlines(children as MarkdownInlineNode[], false);
-      }
-    }
-  };
-  walk(blocks);
+  // Blocks take the same walk: only links and superscripts are treated apart.
+  rewriteInlines(blocks as unknown as MarkdownInlineNode[], false);
 }
 
 /** Build definition blocks in the order the page defined them. */

@@ -112,7 +112,7 @@ function sourceForBlock(
   sources: ReadonlyMap<string, SlideshowDataSource>,
   block: Block,
 ): SlideshowDataSource | undefined {
-  const sourceBlockId = (block as Block & { sourceBlockId?: string }).sourceBlockId;
+  const { sourceBlockId } = block;
   return sources.get(block.id) ?? (sourceBlockId ? sources.get(sourceBlockId) : undefined);
 }
 
@@ -228,8 +228,10 @@ export function SlideshowDataGridRenderer({
     '--squisq-grid-footer-font-size': `${style.fontSize * 0.6}px`,
     '--squisq-grid-bg': style.cellBackground,
     '--squisq-grid-text': style.cellColor,
-    '--squisq-grid-text-muted': style.cellColor,
-    '--squisq-grid-text-on-accent': style.headerColor,
+    // Read-only and without filters, the grid uses the muted, accent and
+    // resizer colors only on the header fill, so they take its text color.
+    '--squisq-grid-text-muted': style.headerColor,
+    '--squisq-grid-text-on-accent': style.headerBackground,
     '--squisq-grid-border': style.borderColor,
     '--squisq-grid-border-subtle': style.borderColor,
     '--squisq-grid-header-bg': style.headerBackground,
@@ -239,8 +241,8 @@ export function SlideshowDataGridRenderer({
     '--squisq-grid-selection-bg': `color-mix(in srgb, ${style.headerBackground} 22%, ${style.cellBackground})`,
     '--squisq-grid-selection-border': style.headerBackground,
     '--squisq-grid-focus-ring': style.headerBackground,
-    '--squisq-grid-accent': style.headerBackground,
-    '--squisq-grid-resize-handle': style.headerBackground,
+    '--squisq-grid-accent': style.headerColor,
+    '--squisq-grid-resize-handle': style.headerColor,
   } as CSSProperties;
 
   return (

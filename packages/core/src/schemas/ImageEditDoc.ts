@@ -38,8 +38,9 @@ export interface EditorLayerMeta {
   /** 0..1 multiplier on the layer's alpha. Default 1. */
   opacity?: number;
   /**
-   * Canvas blend mode (matches the CSS / Canvas2D vocabulary).
-   * Default 'source-over' (normal compositing).
+   * How the layer mixes with the ones below: a blend mode (`multiply`,
+   * `screen`, …) or `lighter`. Any other operation draws as the default,
+   * 'source-over' (normal compositing).
    */
   blendMode?: GlobalCompositeOperation;
 }

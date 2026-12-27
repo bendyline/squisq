@@ -7,7 +7,7 @@
  * the width map. The grid owns a bounded scroll container
  * (`overscroll-behavior: contain`) — it never scrolls the document.
  *
- * Interaction contract (kept in sync with the plan spec):
+ * Interaction contract:
  *  - selection: rectangular `{anchor, focus}` in view coordinates; roving
  *    tabIndex on the focused cell (real focus — the cell editor needs it);
  *  - keyboard: arrows move, Shift extends, Ctrl/Cmd jumps to data edges,
@@ -16,14 +16,15 @@
  *    typing opens the editor, Escape cancels, Ctrl/Cmd+A selects all,
  *    Ctrl/Cmd+Z / +Shift+Z drive the edit journal;
  *  - clipboard: `copy` writes TSV (`text/plain`) + `<table>` (`text/html`)
- *    from the selection prefetch cache (capped; truncation is announced);
+ *    from the selection prefetch cache (capped; truncation is announced, and
+ *    a row that has not loaded ends the copy, never becomes a blank row);
  *  - edits: committed per cell through `provider.applyEdits` + the journal;
  *    the view is NEVER auto re-sorted after an edit — `staleView` drives an
  *    explicit refresh affordance instead;
  *  - sort headers cycle asc → desc → none; Shift+click appends a term.
  *
- * Theming: every color resolves through `--squisq-grid-*` tokens with
- * literal fallbacks (see styles/grid.css) so the grid works standalone;
+ * Theming: every color and shadow resolves through `--squisq-grid-*` tokens
+ * with literal fallbacks (styles/index.css), so the grid works standalone;
  * editor-react aliases the tokens onto its chrome palette.
  */
 
@@ -44,12 +45,13 @@ import type {
   TableCellValue,
   TableDistinctResult,
   TableColumnKind,
+  TableEditResult,
   TableQueryProvider,
   TableSchema,
   TableViewState,
 } from '@bendyline/squisq/table';
 import { serializeTableViewState } from '@bendyline/squisq/table';
-import type { EditJournal } from './store/journal.js';
+import type { EditJournal, JournalEntry } from './store/journal.js';
 
 const ROW_HEIGHT = 28;
 const PAGE_SIZE = 200;
@@ -100,6 +102,14 @@ export interface DataGridProps {
    * makes formula cells recalc live when a plain value changes.
    */
   onCellEdited?: (edit: TableCellEdit) => void | TableCellEdit[] | Promise<void | TableCellEdit[]>;
+  /**
+   * Subscribe to edits that reach the provider without this grid, for example
+   * from a second grid over the same cells and journal; the grid then shows
+   * them. Returns the unsubscribe function. Keep its identity stable.
+   */
+  onOutsideEdits?: (
+    listener: (edits: readonly TableCellEdit[], result: TableEditResult) => void,
+  ) => () => void;
   /** Unsaved formula edits (kept outside the value journal) for the save bar. */
   extraDirtyCount?: number;
   /**
@@ -251,6 +261,11 @@ function normalizedRange(selection: Selection): { r0: number; r1: number; c0: nu
   };
 }
 
+/** The last row a copy of `range` writes; the rest is over the cell cap. */
+function lastCopyRow({ r0, r1, c0, c1 }: ReturnType<typeof normalizedRange>): number {
+  return Math.min(r1, r0 + Math.floor(COPY_CELL_CAP / (c1 - c0 + 1)) - 1);
+}
+
 export function DataGrid({
   provider,
   journal,
@@ -268,6 +283,7 @@ export function DataGrid({
   lockedReason,
   formulaSupport,
   onCellEdited,
+  onOutsideEdits,
   extraDirtyCount = 0,
   onDiscardExtra,
   className,
@@ -295,17 +311,20 @@ export function DataGrid({
   const [valueMenuPos, setValueMenuPos] = useState({ left: 0, top: 0 });
   /** Column whose distinct-values menu is open, and its (async) payload. */
   const [valueMenuCol, setValueMenuCol] = useState<number | null>(null);
-  const [valueMenuData, setValueMenuData] = useState<{
-    col: number;
-    result: TableDistinctResult;
-  } | null>(null);
+  const [valueMenuData, setValueMenuData] = useState<
+    { col: number; result: TableDistinctResult } | { col: number; error: string } | null
+  >(null);
+  /** Counts the pickers opened, so that only the last one takes an answer. */
+  const valueRequest = useRef(0);
   const [dirtyTick, setDirtyTick] = useState(0);
   const [announce, setAnnounce] = useState('');
+  /** Why the provider last failed; shown in the footer until it answers again. */
+  const [providerError, setProviderError] = useState<string | null>(null);
   // Re-render + refetch signal. It must be a REAL dependency of the windowed
   // fetch effect: after applyView clears the page cache, neither
   // `virtualItems` nor `viewRowCount` necessarily changes (same row count,
   // same scroll box), so without this tick the effect never re-runs and the
-  // grid renders empty rows — caught by the browser e2e, invisible in jsdom.
+  // grid renders empty rows. jsdom cannot show this; the browser e2e does.
   const [fetchTick, setFetchTick] = useState(0);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -338,10 +357,18 @@ export function DataGrid({
   const writable = Boolean(journal && provider.applyEdits && !readOnlyReason);
   const editable = writable && !saving;
   const dirtyCount = journal?.dirtyCount ?? 0;
-  void dirtyTick;
-  void fetchTick;
 
   // ── Schema + view lifecycle ────────────────────────────────────────
+
+  const providerRef = useRef(provider);
+  providerRef.current = provider;
+  const reportFailure = useCallback(
+    (err: unknown) => {
+      // A provider that was replaced fails the requests it still had open.
+      if (providerRef.current === provider) setProviderError(errorText(err));
+    },
+    [provider],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -368,32 +395,40 @@ export function DataGrid({
       (described) => {
         if (!cancelled) setSchema(described as TableSchema);
       },
-      () => undefined,
+      (err: unknown) => {
+        if (!cancelled) reportFailure(err);
+      },
     );
     return () => {
       cancelled = true;
     };
-  }, [provider, journal]);
+  }, [provider, journal, reportFailure]);
 
   const applyView = useCallback(
     async (next: TableViewState) => {
-      await restoreRef.current;
-      const result = await provider.setView(next);
-      cache.current = { version: cache.current.version + 1, pages: new Map() };
-      selectionCells.current.clear();
-      inFlight.current.clear();
-      setViewRowCount(result.viewRowCount);
-      setStaleView(false);
-      setIssueNote(
-        result.issues.length > 0 ? result.issues.map((i) => i.message).join('; ') : null,
-      );
-      setFetchTick((t) => t + 1);
+      try {
+        await restoreRef.current;
+        const result = await provider.setView(next);
+        cache.current = { version: cache.current.version + 1, pages: new Map() };
+        selectionCells.current.clear();
+        inFlight.current.clear();
+        setViewRowCount(result.viewRowCount);
+        setStaleView(false);
+        setAnnounce('');
+        setProviderError(null);
+        setIssueNote(
+          result.issues.length > 0 ? result.issues.map((i) => i.message).join('; ') : null,
+        );
+        setFetchTick((t) => t + 1);
+      } catch (err: unknown) {
+        reportFailure(err);
+      }
     },
-    [provider],
+    [provider, reportFailure],
   );
 
   useEffect(() => {
-    void applyView(view).catch(() => undefined);
+    void applyView(view);
     // Serialized form is the stable identity of a view.
   }, [applyView, JSON.stringify(serializeTableViewState(view))]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -429,12 +464,16 @@ export function DataGrid({
             rowIds: Array.from(result.rowIds),
             cells: result.cells,
           });
+          setProviderError(null);
           setFetchTick((t) => t + 1);
         },
-        () => inFlight.current.delete(page),
+        (err: unknown) => {
+          inFlight.current.delete(page);
+          if (cache.current.version === version) reportFailure(err);
+        },
       );
     }
-  }, [provider, virtualItems, viewRowCount, fetchTick]);
+  }, [provider, virtualItems, viewRowCount, fetchTick, reportFailure]);
 
   const cellAt = useCallback((row: number): { rowId: number; cells: TableCellValue[] } | null => {
     const page = cache.current.pages.get(Math.floor(row / PAGE_SIZE));
@@ -446,27 +485,31 @@ export function DataGrid({
     return { rowId, cells };
   }, []);
 
+  // A message is about the selection it was given for.
+  useEffect(() => setAnnounce(''), [selection]);
+
   // ── Selection prefetch (clipboard) ─────────────────────────────────
 
   const viewVersion = cache.current.version;
   useEffect(() => {
-    selectionCells.current.clear();
+    const rows = new Map<number, TableCellValue[]>();
+    selectionCells.current = rows;
     if (!selection || !schema) return;
-    const { r0, r1 } = normalizedRange(selection);
-    if ((r1 - r0 + 1) * schema.columns.length > COPY_CELL_CAP) return;
+    const range = normalizedRange(selection);
+    const lastRow = lastCopyRow(range);
     let cancelled = false;
     void (async () => {
-      const rows = new Map<number, TableCellValue[]>();
-      for (let start = r0; start <= r1; start += PAGE_SIZE) {
-        const page = await provider.rows(start, Math.min(PAGE_SIZE, r1 - start + 1));
+      for (let start = range.r0; start <= lastRow; start += PAGE_SIZE) {
+        const page = await provider.rows(start, Math.min(PAGE_SIZE, lastRow - start + 1));
         if (cancelled) return;
-        page.cells.forEach((cells, index) => rows.set(page.start + index, cells));
+        // Up to 50,000 rows wait here: keep no column past the selected ones.
+        page.cells.forEach((cells, index) =>
+          rows.set(page.start + index, cells.slice(0, range.c1 + 1)),
+        );
       }
-      selectionCells.current = rows;
     })().catch(() => {
-      // A provider may be disposed while a selection read is in flight.
-      // Leave the clipboard fallback to the visible page cache.
-      if (!cancelled) selectionCells.current.clear();
+      // A provider may be disposed while a selection read is in flight; the
+      // copy then ends at the last row that arrived.
     });
     return () => {
       cancelled = true;
@@ -481,24 +524,33 @@ export function DataGrid({
       const target = event.target as HTMLElement | null;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       event.preventDefault();
-      const { r0, r1, c0, c1 } = normalizedRange(selection);
-      const capRows = Math.floor(COPY_CELL_CAP / Math.max(1, c1 - c0 + 1));
-      const lastRow = Math.min(r1, r0 + capRows - 1);
+      const range = normalizedRange(selection);
+      const { r0, r1, c0, c1 } = range;
+      const lastRow = lastCopyRow(range);
       const lines: string[] = [];
       const htmlRows: string[] = [];
       for (let row = r0; row <= lastRow; row++) {
         const cells = cellAt(row)?.cells ?? selectionCells.current.get(row);
+        if (!cells) break;
         const values: string[] = [];
-        for (let col = c0; col <= c1; col++) values.push(cellDisplay(cells?.[col] ?? null));
+        for (let col = c0; col <= c1; col++) values.push(cellDisplay(cells[col] ?? null));
         lines.push(values.join('\t'));
         htmlRows.push(`<tr>${values.map((v) => `<td>${escapeHtml(v)}</td>`).join('')}</tr>`);
       }
+      if (lines.length === 0) {
+        setAnnounce('Nothing copied: these rows are still loading. Copy again in a moment.');
+        return;
+      }
       event.clipboardData.setData('text/plain', lines.join('\n'));
       event.clipboardData.setData('text/html', `<table>${htmlRows.join('')}</table>`);
-      if (lastRow < r1) {
-        setAnnounce(`Copy truncated to ${lastRow - r0 + 1} rows (${COPY_CELL_CAP} cell cap).`);
+      if (lines.length < lastRow - r0 + 1) {
+        setAnnounce(
+          `Copied only the first ${lines.length} of ${r1 - r0 + 1} rows; the rest are still loading. Copy again in a moment.`,
+        );
+      } else if (lastRow < r1) {
+        setAnnounce(`Copy truncated to ${lines.length} rows (${COPY_CELL_CAP} cell cap).`);
       } else {
-        setAnnounce(`Copied ${lastRow - r0 + 1}×${c1 - c0 + 1} cells.`);
+        setAnnounce(`Copied ${lines.length}×${c1 - c0 + 1} cells.`);
       }
     },
     [cellAt, editing, schema, selection],
@@ -551,6 +603,16 @@ export function DataGrid({
     setFetchTick((t) => t + 1);
   }, []);
 
+  useEffect(
+    () =>
+      onOutsideEdits?.((edits, result) => {
+        if (result.staleView) setStaleView(true);
+        applyCacheUpdates(edits);
+        setDirtyTick((t) => t + 1);
+      }),
+    [applyCacheUpdates, onOutsideEdits],
+  );
+
   const commitEdit = useCallback(async (): Promise<boolean> => {
     if (!editable) return false;
     if (!editing || !schema || !journal || !provider.applyEdits) return true;
@@ -559,20 +621,24 @@ export function DataGrid({
     // returns the edited cell plus every recalculated dependent.
     if (formulaSupport && editing.draft.trim().startsWith('=')) {
       const located = cellAt(editing.row);
-      if (!located) {
+      const formula = editing.draft.trim().slice(1);
+      if (!located || formula === formulaSupport.getFormula(located.rowId, editing.col)) {
         setEditing(null);
         return true;
       }
-      const result = await formulaSupport.commitFormula(
-        located.rowId,
-        editing.col,
-        editing.draft.trim().slice(1),
-      );
+      const { rowId } = located;
+      const { col } = editing;
+      const prev = located.cells[col] ?? null;
+      const prevFormula = formulaSupport.getFormula(rowId, col);
+      const result = await formulaSupport.commitFormula(rowId, col, formula);
       if (!result.ok) {
         setEditing({ ...editing, error: result.error ?? 'formula rejected' });
         return false;
       }
       setEditing(null);
+      const own = result.updates?.find((edit) => edit.rowId === rowId && edit.col === col);
+      const next = own ? own.value : prev;
+      journal.commit([{ rowId, col, prev, next, prevFormula, nextFormula: formula }]);
       if (result.updates && result.updates.length > 0) {
         const applied = await provider.applyEdits(result.updates);
         if (applied.staleView) setStaleView(true);
@@ -597,7 +663,8 @@ export function DataGrid({
     const next = coerced as TableCellValue;
     setEditing(null);
     if (prev === next) return true;
-    journal.commit([{ rowId: located.rowId, col: editing.col, prev, next }]);
+    const prevFormula = formulaSupport?.getFormula(located.rowId, editing.col);
+    journal.commit([{ rowId: located.rowId, col: editing.col, prev, next, prevFormula }]);
     located.cells[editing.col] = next; // optimistic cache update
     const result = await provider.applyEdits([
       { rowId: located.rowId, col: editing.col, value: next },
@@ -650,8 +717,7 @@ export function DataGrid({
       const block = lines.map((line) => line.split('\t'));
 
       const { r0, c0 } = normalizedRange(selection);
-      const entries: { rowId: number; col: number; prev: TableCellValue; next: TableCellValue }[] =
-        [];
+      const entries: JournalEntry[] = [];
       let skipped = 0;
       for (let dr = 0; dr < block.length; dr++) {
         const row = r0 + dr;
@@ -679,7 +745,8 @@ export function DataGrid({
           const prev = located.cells[col] ?? null;
           const next = coerced as TableCellValue;
           if (prev === next) continue;
-          entries.push({ rowId: located.rowId, col, prev, next });
+          const prevFormula = formulaSupport?.getFormula(located.rowId, col);
+          entries.push({ rowId: located.rowId, col, prev, next, prevFormula });
           located.cells[col] = next; // optimistic cache update
         }
       }
@@ -712,17 +779,19 @@ export function DataGrid({
             (skipped > 0 ? ` (${skipped} skipped)` : '') +
             '.',
         );
-      })();
+      })().catch(reportFailure);
     },
     [
       applyCacheUpdates,
       cellAt,
       editable,
       editing,
+      formulaSupport,
       isCellLocked,
       journal,
       onCellEdited,
       provider,
+      reportFailure,
       schema,
       selection,
       viewRowCount,
@@ -737,7 +806,14 @@ export function DataGrid({
       const result = await provider.applyEdits(edits);
       if (result.staleView) setStaleView(true);
       for (const edit of edits) {
-        const dependents = await onCellEdited?.(edit);
+        const restored =
+          edit.formula === undefined
+            ? undefined
+            : await formulaSupport?.commitFormula(edit.rowId, edit.col, edit.formula);
+        if (restored?.ok === false) {
+          setAnnounce(`The formula could not be restored: ${restored.error ?? 'formula rejected'}`);
+        }
+        const dependents = restored?.ok ? restored.updates : await onCellEdited?.(edit);
         if (dependents?.length) {
           const applied = await provider.applyEdits(dependents);
           if (applied.staleView) setStaleView(true);
@@ -747,7 +823,7 @@ export function DataGrid({
       setDirtyTick((t) => t + 1);
       setFetchTick((t) => t + 1);
     },
-    [editable, journal, provider, onCellEdited],
+    [editable, formulaSupport, journal, provider, onCellEdited],
   );
 
   // ── Sort/filter interactions ───────────────────────────────────────
@@ -893,9 +969,15 @@ export function DataGrid({
       }
       setValueMenuPos(menuAnchorPos(anchor));
       setValueMenuCol(col);
-      void provider.distinct?.(col, VALUE_MENU_LIMIT).then((result) => {
-        setValueMenuData({ col, result });
-      });
+      const request = ++valueRequest.current;
+      provider.distinct?.(col, VALUE_MENU_LIMIT).then(
+        (result) => {
+          if (valueRequest.current === request) setValueMenuData({ col, result });
+        },
+        (err: unknown) => {
+          if (valueRequest.current === request) setValueMenuData({ col, error: errorText(err) });
+        },
+      );
     },
     [menuAnchorPos, provider, valueMenuCol],
   );
@@ -1007,10 +1089,11 @@ export function DataGrid({
           setEditing(null);
           event.preventDefault();
         } else if (event.key === 'Enter') {
-          void commitEdit().then((ok) => ok && moveFocus(1, 0, false));
+          void commitEdit().then((ok) => ok && moveFocus(1, 0, false), reportFailure);
           event.preventDefault();
         } else if (event.key === 'Tab') {
-          void commitEdit().then((ok) => ok && moveFocus(0, event.shiftKey ? -1 : 1, false));
+          const step = event.shiftKey ? -1 : 1;
+          void commitEdit().then((ok) => ok && moveFocus(0, step, false), reportFailure);
           event.preventDefault();
         }
         return;
@@ -1019,26 +1102,16 @@ export function DataGrid({
       const pageRows = Math.max(1, Math.floor(height / rowHeight) - 1);
       switch (event.key) {
         case 'ArrowDown':
-          moveFocus(
-            meta ? Number.POSITIVE_INFINITY : 1,
-            0,
-            event.shiftKey,
-            meta ? { row: viewRowCount - 1 } : undefined,
-          );
+          moveFocus(1, 0, event.shiftKey, meta ? { row: viewRowCount - 1 } : undefined);
           break;
         case 'ArrowUp':
-          moveFocus(meta ? 0 : -1, 0, event.shiftKey, meta ? { row: 0 } : undefined);
+          moveFocus(-1, 0, event.shiftKey, meta ? { row: 0 } : undefined);
           break;
         case 'ArrowRight':
-          moveFocus(
-            0,
-            meta ? 0 : 1,
-            event.shiftKey,
-            meta ? { col: schema.columns.length - 1 } : undefined,
-          );
+          moveFocus(0, 1, event.shiftKey, meta ? { col: schema.columns.length - 1 } : undefined);
           break;
         case 'ArrowLeft':
-          moveFocus(0, meta ? 0 : -1, event.shiftKey, meta ? { col: 0 } : undefined);
+          moveFocus(0, -1, event.shiftKey, meta ? { col: 0 } : undefined);
           break;
         case 'PageDown':
           moveFocus(pageRows, 0, event.shiftKey);
@@ -1063,33 +1136,17 @@ export function DataGrid({
         case 'F2':
           if (selection) beginEdit(selection.focus);
           break;
-        case 'a':
-        case 'A':
-          if (meta) {
+        default:
+          if (meta && event.key.toLowerCase() === 'a') {
             setSelection({
               anchor: { row: 0, col: 0 },
               focus: { row: viewRowCount - 1, col: schema.columns.length - 1 },
             });
-            break;
-          }
-          if (selection && !meta) beginEdit(selection.focus, event.key);
-          else return;
-          break;
-        case 'z':
-        case 'Z':
-          if (meta) {
-            void runJournal(event.shiftKey ? 'redo' : 'undo');
-            break;
-          }
-          if (selection) beginEdit(selection.focus, event.key);
-          else return;
-          break;
-        default:
-          if (selection && event.key.length === 1 && !meta && !event.altKey) {
+          } else if (meta && event.key.toLowerCase() === 'z') {
+            runJournal(event.shiftKey ? 'redo' : 'undo').catch(reportFailure);
+          } else if (selection && event.key.length === 1 && !meta && !event.altKey) {
             beginEdit(selection.focus, event.key);
-            break;
-          }
-          return;
+          } else return;
       }
       event.preventDefault();
     },
@@ -1100,6 +1157,7 @@ export function DataGrid({
       height,
       rowHeight,
       moveFocus,
+      reportFailure,
       runJournal,
       schema,
       selection,
@@ -1116,12 +1174,14 @@ export function DataGrid({
         [col]: Math.max(60, startWidth + (event.clientX - startX)),
       }));
     };
-    const onUp = (): void => {
+    const onEnd = (): void => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
   }, []);
 
   // ── Render ─────────────────────────────────────────────────────────
@@ -1388,7 +1448,7 @@ export function DataGrid({
                           onChange={(event) =>
                             setEditing({ ...editing, draft: event.target.value, error: undefined })
                           }
-                          onBlur={() => void commitEdit()}
+                          onBlur={() => void commitEdit().catch(reportFailure)}
                         />
                       ) : (
                         cellDisplay(located?.cells[col] ?? null)
@@ -1488,7 +1548,13 @@ export function DataGrid({
               onKeyDown={handleMenuKeyDown}
               style={{ left: valueMenuPos.left, top: valueMenuPos.top }}
             >
-              {valueMenuData?.col === col ? (
+              {valueMenuData?.col !== col ? (
+                <div className="squisq-grid-valuemenu-note">loading…</div>
+              ) : 'error' in valueMenuData ? (
+                <div className="squisq-grid-valuemenu-note">
+                  The values could not be read: {valueMenuData.error}
+                </div>
+              ) : (
                 <>
                   {filterActive && (
                     <button
@@ -1554,8 +1620,6 @@ export function DataGrid({
                     </div>
                   )}
                 </>
-              ) : (
-                <div className="squisq-grid-valuemenu-note">loading…</div>
               )}
             </div>
           );
@@ -1563,7 +1627,8 @@ export function DataGrid({
 
       <div className="squisq-grid-footer">
         <span className="squisq-grid-status" aria-live="polite">
-          {announce ||
+          {(providerError !== null && `The table engine failed: ${providerError}`) ||
+            announce ||
             `${viewRowCount.toLocaleString()} row${viewRowCount === 1 ? '' : 's'}${
               schema && viewRowCount !== schema.rowCount
                 ? ` (of ${schema.rowCount.toLocaleString()})`
@@ -1613,7 +1678,7 @@ export function DataGrid({
                     setFetchTick((t) => t + 1);
                     setDirtyTick((t) => t + 1);
                   }
-                })();
+                })().catch(reportFailure);
               }}
             >
               Discard
@@ -1625,8 +1690,10 @@ export function DataGrid({
   );
 }
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
-
-export default DataGrid;

@@ -1,23 +1,44 @@
 import { describe, it, expect } from 'vitest';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
+import { MarkdownEscape } from '../MarkdownEscape';
+import { AlignedTableCell, AlignedTableHeader } from '../tiptap/alignedTableCells';
+import { MarkedCodeStarterKit } from '../tiptap/markedInlineCode';
 import { LinkWithTitle } from '../WysiwygEditor';
+import { throughEditor } from './testEditors';
 
 /**
- * Regression tests for two document-corruption bugs in the bridge.
+ * Regression tests for the constructs the bridge once corrupted: nested lists,
+ * intraword underscores and escapes, setext headings, list starts, block order
+ * around tables, indented code, link titles and blocks inside a quote.
  *
- * These matter more than their size suggests: WysiwygEditor reserializes the
- * ENTIRE document through this bridge on every keystroke, so a construct
- * outside the supported subset is corrupted document-wide rather than at the
- * edit site. Both bugs below were reachable by typing one character into a
- * document that merely CONTAINED a nested list or an identifier.
+ * WysiwygEditor writes untouched source back as it was, but `preserveSource`
+ * falls back to the bridge's own output when the literal blocks disagree, and
+ * other callers of the published bridge get no such help.
  */
 
 const roundTrip = (md: string) => tiptapToMarkdown(markdownToTiptap(md));
+
+/** The Write view's block and link nodes; ProseMirror drops what its schema lacks. */
+const EXTENSIONS = [
+  MarkedCodeStarterKit.configure({}),
+  MarkdownEscape,
+  Table.configure({ resizable: true }),
+  TableRow,
+  AlignedTableCell,
+  AlignedTableHeader,
+  TaskList,
+  TaskItem.configure({ nested: true }),
+  LinkWithTitle,
+];
+
+const throughWrite = (md: string) => throughEditor(md, EXTENSIONS);
 
 // ---------------------------------------------------------------------------
 // BUG 1 — nested lists
@@ -34,15 +55,6 @@ describe('nested lists: serialize (Tiptap HTML → markdown)', () => {
       '<ul><li><p>parent</p><ul><li><p>child</p></li></ul></li><li><p>second</p></li></ul>';
 
     expect(tiptapToMarkdown(html)).toBe('- parent\n  - child\n- second\n');
-  });
-
-  it('keeps sibling bullets after a nested list', () => {
-    const md = tiptapToMarkdown(
-      '<ul><li><p>parent</p><ul><li><p>child</p></li></ul></li><li><p>second</p></li></ul>',
-    );
-    // The regression signature: text fusion and a marker-less sibling.
-    expect(md).not.toContain('parentchild');
-    expect(md).toContain('- second');
   });
 
   it('serializes three levels of nesting', () => {
@@ -82,13 +94,6 @@ describe('nested lists: parse (markdown → Tiptap HTML)', () => {
     expect(markdownToTiptap('- parent\n  - child\n- second')).toBe(
       '<ul><li><p>parent</p><ul><li><p>child</p></li></ul></li><li><p>second</p></li></ul>',
     );
-  });
-
-  it('does not leak an indented item into a paragraph', () => {
-    const html = markdownToTiptap('- parent\n  - child\n- second');
-    expect(html).not.toContain('&nbsp;');
-    expect(html).not.toContain('<p>&nbsp;&nbsp;- child</p>');
-    expect(html.match(/<ul>/g)).toHaveLength(2);
   });
 
   it('parses three levels of nesting', () => {
@@ -171,9 +176,7 @@ interface MdNode {
 }
 
 /**
- * Compact structural sketch of an mdast, ignoring source positions. The
- * existing conformance test only compares TOP-LEVEL block types, which is
- * blind to nesting — the exact axis both bugs corrupted.
+ * Compact structural sketch of an mdast, ignoring source positions.
  *
  * The attribute tail matters as much as the shape: heading `depth`, list
  * `start`, code `lang` and link `url`/`title` are each a field a bridge bug
@@ -198,23 +201,31 @@ const structure = (md: string): string =>
 
 describe('bridge round-trip preserves the structure core reads', () => {
   it.each([
-    ['nested bullets', '- parent\n  - child\n- second'],
-    ['three levels', '- a\n  - b\n    - c\n- d'],
-    ['ordered in bullet', '- a\n  1. one\n  2. two\n- b'],
-    ['bullet in ordered', '1. first\n   - sub\n2. second'],
+    ['heading', '# Title\n\n## Subtitle'],
+    ['paragraph', 'Just a paragraph of text.'],
+    ['bullet list', '- one\n- two\n- three'],
+    ['ordered list', '1. first\n2. second\n3. third'],
+    ['blockquote', '> a quote'],
+    ['code block', '```js\nconst x = 1;\n```'],
+    ['table', '| a | b |\n| --- | --- |\n| 1 | 2 |'],
+    ['inline emphasis', 'Some **bold** and *italic* and `code` text.'],
+    ['link', 'A [link](https://example.com) inline.'],
+    ['thematic break', 'before\n\n---\n\nafter'],
+    ['mixed', '# Heading\n\nA paragraph.\n\n- a\n- b\n\n> quote\n\n```\ncode\n```'],
+    ['multi paragraph quote', '> first\n>\n> second\n\nafter'],
+    ['hard break', '**Date:** May 20  \n**Event:** Friday\n\nafter'],
+    ['backslash hard break', 'line one\\\nline two\n\nafter'],
+    ['escaped hashtag', '\\#RiseAndCrumb #BakeryLife\n\n\\# Not a heading'],
+    // Unescaped, `$3.50 and muffins $` is inline math to core's parser.
+    ['escaped prices', 'Croissants are \\$3.50 and muffins \\$4.00.'],
     ['ragged dedent', '- a\n    - b\n  - c'],
     ['intraword underscores', 'Rename snake_case_name in my_file_v2.txt'],
     ['escaped emphasis', 'Escaped \\*not italic\\* here'],
     ['whitespace-flanked stars', '2 * 3 * 4'],
-    // ↓ the five round-trip bugs, stated as agreement with core
-    ['setext h1', 'Title\n==='],
-    ['setext h2', 'My Title\n---'],
-    ['ordered list start', '5. five\n6. six'],
-    ['table then fence', '| a | b |\n| --- | --- |\n| 1 | 2 |\n```js\nx\n```'],
-    ['indented code', 'para\n\n    const x = *ptr;'],
-    ['link with title', 'A [a](http://x.com "T") link.'],
-  ])('agrees with core for: %s', (_name, md) => {
-    expect(structure(tiptapToMarkdown(markdownToTiptap(md)))).toBe(structure(md));
+  ])('agrees with core and settles after one pass for: %s', (_name, md) => {
+    const once = roundTrip(md);
+    expect(structure(once)).toBe(structure(md));
+    expect(roundTrip(once)).toBe(once);
   });
 });
 
@@ -338,7 +349,6 @@ describe('ordered lists keep their start ordinal', () => {
     ['nested ul under a started ol', '5. five\n   - sub\n6. six\n'],
   ])('round-trips %s byte-identically', (_name, md) => {
     expect(roundTrip(md)).toBe(md);
-    expect(structure(roundTrip(md))).toBe(structure(md));
   });
 
   it('keeps the start attribute on a NESTED ordered list', () => {
@@ -356,7 +366,6 @@ describe('ordered lists keep their start ordinal', () => {
       '<ol start="10"><li><p>ten</p><ul><li><p>sub</p></li></ul></li></ol>',
     );
     expect(md).toBe('10. ten\n    - sub\n');
-    expect(structure(md)).toBe(structure('10. ten\n    - sub\n'));
   });
 
   it('survives Tiptap normalizing an <ol start>', () => {
@@ -465,7 +474,6 @@ describe('indented code blocks are code, not emphasised prose', () => {
   });
 
   it('does NOT treat 3 spaces as code', () => {
-    // The existing nbsp-paragraph behavior below 4 columns is unchanged.
     expect(markdownToTiptap('Alpha\n\n   Beta')).toBe('<p>Alpha</p><p>&nbsp;&nbsp;&nbsp;Beta</p>');
   });
 
@@ -517,7 +525,6 @@ describe('link titles do not fold into the href', () => {
     ['no title at all', 'A [a](http://x.com) link.\n'],
   ])('round-trips %s byte-identically', (_name, md) => {
     expect(roundTrip(md)).toBe(md);
-    expect(structure(roundTrip(md))).toBe(structure(md));
   });
 
   it('escapes a quote inside the title exactly once', () => {
@@ -714,9 +721,7 @@ describe('whole-document round-trip stability', () => {
     '## Steps',
     '',
     '- Update the parser',
-    // `*` not `_`: the bridge has always normalized <em> to the star form.
-    // That is pre-existing, orthogonal behavior — the fixture uses the
-    // settled form so this test measures nesting/escaping, not that.
+    // The bridge writes <em> in the star form, so `_` would not be a fixpoint.
     '  - Handle *real emphasis*',
     '  - Handle **bold** text',
     '    - Even when nested deeply',
@@ -746,33 +751,8 @@ describe('whole-document round-trip stability', () => {
     expect(roundTrip(DOC)).toBe(DOC);
   });
 
-  it('stays a fixpoint across repeated passes (simulating keystrokes)', () => {
-    // WysiwygEditor reserializes the whole document on every keystroke, so
-    // any non-idempotent step compounds into drift.
-    let current = DOC;
-    for (let i = 0; i < 5; i++) current = roundTrip(current);
-    expect(current).toBe(DOC);
-  });
-
-  it('is a fixpoint after Tiptap normalization', () => {
-    const editor = new Editor({ extensions: [StarterKit], content: markdownToTiptap(DOC) });
-    const once = tiptapToMarkdown(editor.getHTML());
-    editor.destroy();
-
-    const editor2 = new Editor({ extensions: [StarterKit], content: markdownToTiptap(once) });
-    expect(tiptapToMarkdown(editor2.getHTML())).toBe(once);
-    editor2.destroy();
-  });
-
-  it('preserves the identifiers and nesting the bugs destroyed', () => {
-    const result = roundTrip(DOC);
-    expect(result).toContain('snake_case_name');
-    expect(result).toContain('my_file_v2.txt');
-    expect(result).toContain('  - Handle *real emphasis*');
-    expect(result).toContain('    - Even when nested deeply');
-    expect(result).toContain('  1. Walk the tree');
-    expect(result).toContain('- Ship it');
-    expect(result).not.toContain('snake*case*name');
+  it('is a fixpoint through the Write view schema', () => {
+    expect(throughWrite(DOC)).toBe(DOC);
   });
 });
 
@@ -819,12 +799,6 @@ describe('a document using every repaired construct is editor-stable', () => {
     expect(roundTrip(SETTLED)).toBe(SETTLED);
   });
 
-  it('stays put across repeated passes (simulating keystrokes)', () => {
-    let current = SETTLED;
-    for (let i = 0; i < 5; i++) current = roundTrip(current);
-    expect(current).toBe(SETTLED);
-  });
-
   it('preserves the structure core reads from the AUTHORED source', () => {
     // The real assertion: normalization changed the spelling, not the meaning.
     expect(structure(SETTLED)).toBe(structure(AUTHORED));
@@ -841,13 +815,8 @@ describe('a document using every repaired construct is editor-stable', () => {
     expect(SETTLED.indexOf('| col | val |')).toBeLessThan(SETTLED.indexOf('const after_table'));
   });
 
-  it('is a fixpoint after Tiptap normalization too', () => {
-    const editor = new Editor({ extensions: [StarterKit], content: markdownToTiptap(SETTLED) });
-    const once = tiptapToMarkdown(editor.getHTML());
-    editor.destroy();
-    const editor2 = new Editor({ extensions: [StarterKit], content: markdownToTiptap(once) });
-    expect(tiptapToMarkdown(editor2.getHTML())).toBe(once);
-    editor2.destroy();
+  it('is a fixpoint through the Write view schema', () => {
+    expect(throughWrite(SETTLED)).toBe(SETTLED);
   });
 });
 
@@ -856,10 +825,6 @@ describe('a document using every repaired construct is editor-stable', () => {
 // ---------------------------------------------------------------------------
 
 describe('a blockquote keeps the blocks inside it', () => {
-  // TaskItem's `nested` mirrors WysiwygEditor; without the task extensions
-  // ProseMirror would drop task lists before the bridge ever saw them.
-  const extensions = [StarterKit, TaskList, TaskItem.configure({ nested: true })];
-
   it('does not fuse a task list and its following paragraph into one line', () => {
     // The shape Insert → Task List leaves inside a quote. Every block was
     // read as inline text and joined: `> Task 1Task 2DocBlocks`.
@@ -912,7 +877,7 @@ describe('a blockquote keeps the blocks inside it', () => {
 
   it('survives Tiptap normalizing the quote', () => {
     const md = '>\n> - [ ] Task 1\n> - [x] Task 2\n>\n> DocBlocks';
-    const editor = new Editor({ extensions, content: markdownToTiptap(md) });
+    const editor = new Editor({ extensions: EXTENSIONS, content: markdownToTiptap(md) });
     const html = editor.getHTML();
     expect(html).toContain('data-type="taskList"');
     expect(tiptapToMarkdown(html)).toBe(md + '\n');

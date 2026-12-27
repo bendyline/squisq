@@ -24,21 +24,15 @@ import { conceptBuildStepTexts } from '../doc/templates/conceptBlocks.js';
 import type { ConceptTemplateName } from '../doc/templates/conceptSpecs.js';
 import type { Block } from '../schemas/Doc.js';
 import type { BuildSpec } from '../schemas/Build.js';
+import { keyTerms } from './keyPoints.js';
 
 // The names live with what each template takes (`conceptSpecs.ts`).
 export { CONCEPT_TEMPLATES, conceptTemplate } from '../doc/templates/conceptSpecs.js';
 export type ConceptTemplate = ConceptTemplateName;
 
-/** Distinctive words, compared by their opening letters so "multiply" matches "multiplying". */
-function stems(text: string): string[] {
-  return (text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'-]*/gu) ?? [])
-    .filter((word) => word.length >= 4)
-    .map((word) => word.slice(0, 5));
-}
-
 /**
  * Where in `sourceText[start, end)` each point is spoken: the offset of the
- * sentence it shares the most words with (at least two). Points must land
+ * sentence it shares the most distinctive words with (at least two). Points must land
  * in order (two may share a sentence); `undefined` when one cannot be placed
  * or would land before the point ahead of it.
  */
@@ -49,14 +43,16 @@ export function matchPointsToSentences(
   end: number,
 ): number[] | undefined {
   const passage = sourceText.slice(start, end);
-  const sentences = [...passage.matchAll(/[^.!?\n]+[.!?]*/gu)].map((match) => ({
-    offset: start + match.index,
-    words: new Set(stems(match[0])),
-  }));
+  const sentences = [...passage.matchAll(/(?:[^.!?\n]|\.(?=[\p{L}\p{N}]))+[.!?]*/gu)].map(
+    (match) => ({
+      offset: start + match.index,
+      words: new Set(keyTerms(match[0])),
+    }),
+  );
   let last = -1;
   const offsets: number[] = [];
   for (const point of points) {
-    const words = stems(point);
+    const words = keyTerms(point);
     let best: { offset: number; shared: number } | undefined;
     for (const sentence of sentences) {
       const shared = words.filter((word) => sentence.words.has(word)).length;

@@ -19,9 +19,7 @@ const TRANSFORM_OPTIONS = [
 ];
 
 export interface DebugPanelProps {
-  /** Current markdown source */
   source: string;
-  /** Light or dark theme */
   theme?: 'light' | 'dark';
 }
 

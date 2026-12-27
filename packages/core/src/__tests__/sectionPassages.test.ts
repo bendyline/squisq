@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import { passageKey, sectionPassage, sectionPassages } from '../doc/sectionPassages';
 import { presentationPassageKey, isPresentationPassageKey } from '../transform/presentationHints';
-import { hashString } from '../random/SeededRandom';
 import { convert } from './accessoryBlockFixtures';
 
 const DOC = [
@@ -63,10 +62,7 @@ describe('section passages', () => {
   });
 
   it('keys passages exactly as slide summaries always have', () => {
-    expect(presentationPassageKey('Plants turn light into sugar.')).toBe(
-      passageKey('Plants turn light into sugar.'),
-    );
-    expect(presentationPassageKey('abc')).toBe(`${hashString('abc').toString(36)}-3`);
+    expect(presentationPassageKey('abc')).toBe('375fut-3');
     expect(isPresentationPassageKey(passageKey('anything'))).toBe(true);
     expect(isPresentationPassageKey('abc')).toBe(false);
   });

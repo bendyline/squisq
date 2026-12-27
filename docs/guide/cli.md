@@ -51,7 +51,8 @@ Run [`squisq doctor`](#squisq-doctor) to check both.
 
 ## What you can give it
 
-Every command takes a path to one of these:
+Every command except [`squisq transform`](#squisq-transform), which reads a Markdown file only, takes
+a path to one of these:
 
 | Input                                                      | What happens                                                                               |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -156,13 +157,22 @@ doesn't touch your file.
 | `headings-and-features` | Headings with their images, videos and diagrams; no body prose                 |
 | `dynamic-slides`        | Concise slides and diagrams from the current text and its `{[summary]}` blocks |
 
+A section's sound and video clips stay when highlights replace it: they start with the first slide in
+its place and play as long as they would have there.
+
+Word, PDF, EPUB and Markdown files get the slides as text: each highlight becomes a heading with its
+words and picture under it.
+
 Don't confuse these with [`squisq transform`](#squisq-transform), which rewrites the Markdown text
 itself.
 
 ## squisq video
 
 Render a document to an MP4 video or an animated GIF. A headless browser draws every frame and
-FFmpeg encodes them; MP4 carries the narration and media audio, and GIF has no sound.
+FFmpeg encodes them; MP4 carries the narration and the sound of audio and video clips, and GIF has
+no sound. An audio file that can't be found or decoded is named in a warning and left out. A render
+never goes online, so anything on the web, such as a linked picture or map tiles, is left out with a
+warning too: keep pictures beside the document.
 
 ```bash
 squisq video harbor-survey.md                                   # harbor-survey.mp4 beside it
@@ -174,6 +184,8 @@ squisq video harbor-survey.md --format gif --max-colors 128 --dither bayer --bay
 squisq video long-tour.md --frames-dir frames                   # keep every frame
 squisq video long-tour.md --frames-dir frames --resume          # reuse them after a stop
 ```
+
+Ctrl+C stops a render, leaves no half-written file, and exits with status 130.
 
 | Option                      | What it does                                                                                | Default                           |
 | --------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------- |
@@ -187,7 +199,7 @@ squisq video long-tour.md --frames-dir frames --resume          # reuse them aft
 | `--animations`              | Turn slide animations and transitions on.                                                   | On for MP4, off for GIF           |
 | `--no-animations`           | Turn them off. Media and timing keep playing.                                               |                                   |
 | `--motion <profile>`        | Motion profile: `calm`, `documentary` or `vibrant`.                                         | The document's, then the theme's  |
-| `--cover-preroll <seconds>` | How long the cover slide shows before the story starts.                                     | 2                                 |
+| `--cover-preroll <seconds>` | How long the cover slide shows before the story starts.                                     | The document's, else 2            |
 | `--captions-file <path>`    | Also write the captions as a file a player can switch on and off: `.srt`, or `.vtt`.        | None                              |
 | `--chapters-file <path>`    | Also write the chapters: `.txt` as a list of timestamps, any other name as FFmpeg metadata. | None                              |
 | `-t, --theme <id>`          | Render in a theme.                                                                          | The document's theme              |
@@ -277,15 +289,17 @@ squisq transform field-notes.md --ops cleanup,condense -o compact.md
 | `--overwrite`         | Let `-o` replace an existing file.                            | Off             |
 
 Each operation checks that its result still means the same document as its input. If it can't
-prove that, the command writes nothing and exits with status 1. A file it can't read exits with
-status 2.
+prove that, the command writes nothing and exits with status 1. A file it can't read, or that isn't
+UTF-8 text (a Word file, or Markdown saved in an older encoding), exits with status 2 and stays as
+it was.
 
 ## squisq validate
 
 Check a document for mistakes without opening a browser: misspelled block tags (with a suggestion),
 block parameters that are unknown, invalid or missing, tags that didn't parse, malformed heading
 attributes, connections to blocks that don't exist, duplicate block ids, data fences that won't
-parse, and images missing from the document's folder.
+parse, data and narration timing files that can't be read, pictures, video or audio missing from the
+document's folder, and a saved presentation that no longer works.
 
 ```bash
 squisq validate harbor-survey.md

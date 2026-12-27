@@ -1,4 +1,4 @@
-/** A1 reference arithmetic shared by the lexer, parser, and evaluator. */
+/** A1 reference arithmetic shared by the parser and evaluator. */
 
 export const MAX_COL_INDEX = 16_383; // XFD
 export const MAX_ROW_INDEX = 1_048_575;
@@ -43,11 +43,6 @@ export function parseA1(text: string): ParsedA1 | null {
 
 export function formatA1(row: number, col: number): string {
   return `${columnLetter(col)}${row + 1}`;
-}
-
-/** Text that could ONLY be a cell ref (used to tell refs from names). */
-export function looksLikeA1(text: string): boolean {
-  return parseA1(text) !== null;
 }
 
 const COL_ONLY_RE = /^(\$?)([A-Za-z]{1,3})$/;

@@ -14,6 +14,16 @@ describe('externalLinkUrl', () => {
     expect(externalLinkUrl('//cdn.test/a')?.href).toBe('https://cdn.test/a');
   });
 
+  it.each([
+    '/\\evil.test',
+    '\\\\evil.test',
+    'https:/\\evil.test',
+    'https:/evil.test',
+    '/\t/evil.test',
+  ])('reads %j as the browser does', (href) => {
+    expect(externalLinkUrl(href)?.hostname).toBe('evil.test');
+  });
+
   it.each(['mailto:me@x.test', 'tel:123', 'notes/a.md', '#top', 'javascript:alert(1)', 'https://'])(
     'is not a web link: %s',
     (href) => {
@@ -45,6 +55,34 @@ describe('inspectLink', () => {
     expect(inspect('https://mail.paypal.com/x', 'paypal.com').textHost).toBeUndefined();
     expect(inspect('https://evil.test/', 'Check activity').textHost).toBeUndefined();
     expect(inspect('https://evil.test/', 'me@paypal.com').textHost).toBeUndefined();
+  });
+
+  it.each([
+    ['https://www.bmw.de/', 'bmw.de'],
+    ['https://bmw.de/', 'www.bmw.de'],
+    ['https://docs.fly.io/', 'fly.io'],
+    ['https://www.gov.uk/', 'gov.uk'],
+    ['https://news.nhk.or.jp/', 'nhk.or.jp'],
+  ])('knows the names of one site under a country domain: %s, %s', (href, text) => {
+    expect(inspect(href, text).textHost).toBeUndefined();
+  });
+
+  it.each(['alice.me.uk', 'alice.web.id', 'alice.id.au'])(
+    'tells two sites under one country suffix apart: %s',
+    (text) => {
+      const other = text.replace('alice', 'mallory');
+      expect(inspect(`https://${other}/`, text).textHost).toBe(text);
+    },
+  );
+
+  it.each([
+    ['example.рф', 'example.xn--p1ai'],
+    ['https://www.пример.рф/login', 'www.xn--e1afmkfd.xn--p1ai'],
+    ['пример.com', 'xn--e1afmkfd.com'],
+    // A word, not a site.
+    ['Подробнее', undefined],
+  ])('reads the site named by the international text %s', (text, host) => {
+    expect(inspect('https://evil.test/', text).textHost).toBe(host);
   });
 
   it('follows a redirect parameter to the site it passes the reader on to', () => {

@@ -1,10 +1,10 @@
 /**
  * applyTransformPipeline
  *
- * Shared `--theme` / `--transform` option handling for the convert and video
- * commands: option validation plus the transform application pipeline.
+ * Shared `--theme` / `--transform` option handling: validation for the convert,
+ * video and image commands, and applying a transform for video and image.
  *
- * Validation split (mirrors the original convert behavior):
+ * Validation split:
  * - Transform styles can be validated up front — the style registry is static.
  * - Theme ids are validated only after the input has been read, so custom
  *   themes inlined in the doc (frontmatter `squisq-custom-themes` or
@@ -75,22 +75,4 @@ export async function applyTransformToDoc(
   });
 
   return result.doc;
-}
-
-/**
- * Apply a transform style to a MarkdownDocument.
- * Pipeline: MarkdownDocument → Doc → applyTransform → docToMarkdown → MarkdownDocument
- */
-export async function applyTransformToMarkdown(
-  markdownDoc: MarkdownDocument,
-  transformStyle: string,
-  themeId?: string,
-  autoTemplates?: boolean,
-): Promise<MarkdownDocument> {
-  const { markdownToDoc, docToMarkdown } = await import('@bendyline/squisq/doc');
-
-  const doc = markdownToDoc(markdownDoc, { autoTemplates });
-  const transformed = await applyTransformToDoc(doc, transformStyle, themeId);
-
-  return docToMarkdown(transformed);
 }

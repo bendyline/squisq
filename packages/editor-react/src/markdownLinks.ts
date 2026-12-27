@@ -1,16 +1,17 @@
 /**
- * Markdown link syntax for the Tiptap bridge.
+ * Markdown link and image syntax for the Tiptap bridge.
  *
- * Inline links (`[text](url "title")`) are found by a delimiter scanner that
- * respects balanced brackets and backslash escapes, and their destinations are
- * split from an optional title. Autolinks (`<https://…>`, `<me@x.test>`, and
+ * Inline links (`[text](url "title")`) and images are found by a delimiter
+ * scanner that respects balanced brackets, `<…>` destinations, quoted titles
+ * and backslash escapes, and their destinations are split from an optional
+ * title. Autolinks (`<https://…>`, `<me@x.test>`, and
  * GFM's literal `https://…` / `www.…`) become links that remember how they
  * were written, so `tiptapToMarkdown` writes each back in its own form
  * ({@link restoreAutolinkSource}) and opening a document never rewrites its
  * addresses.
  */
 
-import { unwrapLinkDestination } from './markdownDestination';
+import { readLinkDestination } from './markdownDestination';
 import { escapeHtml, unescapeHtml } from './htmlEntities';
 
 /**
@@ -147,39 +148,81 @@ export function replaceMarkdownLinks(
   while (searchFrom < text.length) {
     const labelOpen = text.indexOf('[', searchFrom);
     if (labelOpen < 0) break;
-    if (isEscapedMarkdownCharacter(text, labelOpen)) {
+    const link = readInlineTarget(text, labelOpen);
+    // Empty labels remain literal source.
+    if (!link?.label) {
       searchFrom = labelOpen + 1;
       continue;
     }
 
-    const labelClose = findMatchingMarkdownDelimiter(text, labelOpen, '[', ']');
-    const destinationOpen = labelClose + 1;
-    if (labelClose < 0 || text[destinationOpen] !== '(') {
-      searchFrom = labelOpen + 1;
-      continue;
-    }
-
-    const destinationClose = findMatchingMarkdownDelimiter(text, destinationOpen, '(', ')');
-    if (destinationClose < 0) {
-      searchFrom = labelOpen + 1;
-      continue;
-    }
-
-    const label = text.slice(labelOpen + 1, labelClose);
-    const href = text.slice(destinationOpen + 1, destinationClose);
-    // Match the bridge's historical regex behavior: empty labels or
-    // destinations remain literal source.
-    if (!label || !href) {
-      searchFrom = labelOpen + 1;
-      continue;
-    }
-
-    output += text.slice(consumedThrough, labelOpen) + replace(label, href);
-    consumedThrough = destinationClose + 1;
+    output += text.slice(consumedThrough, labelOpen) + replace(link.label, link.destination);
+    consumedThrough = link.end;
     searchFrom = consumedThrough;
   }
 
   return output + text.slice(consumedThrough);
+}
+
+/** An image as written: `![alt](src "title")`, or that inside a link. */
+export interface MarkdownImage {
+  /** Between the brackets, exactly as written. */
+  alt: string;
+  src: string;
+  title: string | null;
+}
+
+/** The image whose `!` is at `start`, and the index just past it. */
+export function readImage(
+  text: string,
+  start: number,
+): { image: MarkdownImage; end: number } | null {
+  if (!text.startsWith('![', start) || isEscapedMarkdownCharacter(text, start)) return null;
+  const target = readInlineTarget(text, start + 1);
+  if (!target) return null;
+  const { url, title } = splitLinkDestination(target.destination);
+  return { image: { alt: target.label, src: url, title }, end: target.end };
+}
+
+/** Replace the images in `text`. A linked image is found inside its link's label. */
+export function replaceMarkdownImages(
+  text: string,
+  replace: (image: MarkdownImage) => string,
+): string {
+  let output = '';
+  let at = 0;
+  for (let bang = text.indexOf('!['); bang >= 0; bang = text.indexOf('![', bang)) {
+    const found = readImage(text, bang);
+    if (!found) {
+      bang++;
+      continue;
+    }
+    output += text.slice(at, bang) + replace(found.image);
+    at = found.end;
+    bang = at;
+  }
+  return output + text.slice(at);
+}
+
+/** Replace the full reference links (`[label][ref]`) whose label passes `test`. */
+export function replaceReferenceLinks(
+  text: string,
+  test: (label: string) => boolean,
+  replace: (raw: string) => string,
+): string {
+  let output = '';
+  let at = 0;
+  for (let open = text.indexOf('['); open >= 0; open = text.indexOf('[', open)) {
+    const close = isEscapedMarkdownCharacter(text, open) ? -1 : findLabelClose(text, open);
+    const end = close >= 0 && text[close + 1] === '[' ? findLabelClose(text, close + 1) : -1;
+    if (end < 0 || !test(text.slice(open + 1, close))) {
+      open++;
+      continue;
+    }
+    output += text.slice(at, open) + replace(text.slice(open, end + 1));
+    at = end + 1;
+    open = at;
+  }
+  return output + text.slice(at);
 }
 
 /**
@@ -196,7 +239,7 @@ export function splitLinkDestination(destination: string): { url: string; title:
   const OPENER_FOR: Record<string, string> = { '"': '"', "'": "'", ')': '(' };
   const trimmed = destination.trimEnd();
   const opener = OPENER_FOR[trimmed[trimmed.length - 1] ?? ''];
-  if (!opener) return { url: unwrapLinkDestination(destination.trim()), title: null };
+  if (!opener) return { url: readLinkDestination(destination.trim()), title: null };
 
   // Walk backwards from just inside the closer. `"` and `'` are their own
   // closer, so scanning FORWARD (or taking the last index outright) would
@@ -210,13 +253,13 @@ export function splitLinkDestination(destination: string): { url: string; title:
     const url = trimmed.slice(0, index).trim();
     if (!url) continue;
     return {
-      url: unwrapLinkDestination(url),
+      url: readLinkDestination(url),
       // Backslash escapes inside a title are real escapes (`\"` is a literal
       // quote), matching core's parser.
       title: trimmed.slice(index + 1, -1).replace(/\\([\\"'()])/g, '$1'),
     };
   }
-  return { url: unwrapLinkDestination(destination.trim()), title: null };
+  return { url: readLinkDestination(destination.trim()), title: null };
 }
 
 /**
@@ -232,19 +275,52 @@ export function escapeLinkTitleAttr(attrValue: string): string {
   return attrValue.replace(/\\/g, '\\\\').replace(/&quot;/g, '\\&quot;');
 }
 
-function findMatchingMarkdownDelimiter(
+/** `[label](destination)` with its `[` at `labelOpen`; `end` is just past the `)`. */
+export function readInlineTarget(
   text: string,
-  start: number,
-  open: '[' | '(',
-  close: ']' | ')',
-): number {
+  labelOpen: number,
+): { label: string; destination: string; end: number } | null {
+  if (isEscapedMarkdownCharacter(text, labelOpen)) return null;
+  const labelClose = findLabelClose(text, labelOpen);
+  if (labelClose < 0 || text[labelClose + 1] !== '(') return null;
+  const close = findDestinationClose(text, labelClose + 1);
+  if (close < 0) return null;
+  const destination = text.slice(labelClose + 2, close);
+  if (!destination.trim()) return null;
+  return { label: text.slice(labelOpen + 1, labelClose), destination, end: close + 1 };
+}
+
+function findLabelClose(text: string, labelOpen: number): number {
   let depth = 0;
-  for (let index = start; index < text.length; index++) {
+  for (let index = labelOpen; index < text.length; index++) {
     if (isEscapedMarkdownCharacter(text, index)) continue;
-    if (text[index] === open) depth++;
-    if (text[index] !== close) continue;
-    depth--;
-    if (depth === 0) return index;
+    if (text[index] === '[') depth++;
+    if (text[index] === ']' && --depth === 0) return index;
+  }
+  return -1;
+}
+
+/** Parentheses inside a `<…>` destination or a quoted title do not end the link. */
+const RE_ANGLE_DESTINATION = /\s*<(?:\\.|[^<>\\])*>(?=[\s)])/y;
+const RE_QUOTED_TITLE_END = /\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*(?=\))/y;
+
+/** The `)` that closes the destination opened by the `(` at `open`, or -1. */
+function findDestinationClose(text: string, open: number): number {
+  RE_ANGLE_DESTINATION.lastIndex = open + 1;
+  let depth = 1;
+  for (
+    let index = RE_ANGLE_DESTINATION.test(text) ? RE_ANGLE_DESTINATION.lastIndex : open + 1;
+    index < text.length;
+    index++
+  ) {
+    const ch = text[index]!;
+    if (depth === 1 && /\s/.test(ch)) {
+      RE_QUOTED_TITLE_END.lastIndex = index;
+      if (RE_QUOTED_TITLE_END.test(text)) return RE_QUOTED_TITLE_END.lastIndex;
+    }
+    if (isEscapedMarkdownCharacter(text, index)) continue;
+    if (ch === '(') depth++;
+    if (ch === ')' && --depth === 0) return index;
   }
   return -1;
 }

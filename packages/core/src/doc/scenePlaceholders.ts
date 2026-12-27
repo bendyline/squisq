@@ -3,11 +3,10 @@
  *
  * Insert → Drawing adds a block titled "Drawing" with nothing drawn on it;
  * Insert → Layout adds one titled "Layout" holding a single starter text box
- * that reads "Layout". Left as inserted they show nothing worth a slide, yet
- * an exported deck or video spent a whole scene on each: an empty canvas, or
- * the word "Layout" in the middle of the frame. Anything the author changes —
- * the title, a shape, a second box, the starter's words — makes the block
- * theirs, and it keeps its slide.
+ * that reads "Layout". Left as inserted they show nothing worth a slide: an
+ * empty canvas, or a lone word. Anything the author changes — the title, a
+ * shape, a second box, the starter's words — makes the block theirs, and it
+ * keeps its slide.
  */
 
 import type { Block } from '../schemas/Doc.js';
@@ -59,10 +58,8 @@ export function isUntouchedScenePlaceholder(block: Block): boolean {
  * drawing or layout heading still exactly as Insert left it, with what Insert
  * put under it (for a layout, its starter box). The same test as
  * {@link isUntouchedScenePlaceholder}, read from the Markdown, for formats
- * that show a document as a document — Word, PDF, EPUB, a plain web page —
- * where an empty drawing printed its title, and a layout printed "Layout"
- * twice: its title, then its starter box's words as a paragraph. The same
- * object when there is none.
+ * that show a document as a document — Word, PDF, EPUB, a plain web page.
+ * The same object when there is none.
  */
 export function withoutUntouchedScenePlaceholders(doc: MarkdownDocument): MarkdownDocument {
   const nodes = doc.children;

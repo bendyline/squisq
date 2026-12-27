@@ -6,6 +6,27 @@
  */
 
 import { extToMime } from '../shared/images.js';
+import { exportImageBytes } from '../shared/svgIslands.js';
+
+/**
+ * The bytes an HTML export ships for an image: an SVG as core's sanitized
+ * re-serialization, never as written; anything else unchanged. Null, with a
+ * warning, for an SVG that cannot be used, because the page still refers to it.
+ */
+export function shippedImageBytes(
+  path: string,
+  data: ArrayBuffer,
+  exporter: string,
+): ArrayBuffer | null {
+  const bytes = exportImageBytes(path, data);
+  if (!bytes) {
+    console.warn(
+      `[squisq] ${exporter}: left out "${path}", an SVG that is malformed or too large — ` +
+        'the exported document will have a broken reference to it.',
+    );
+  }
+  return bytes;
+}
 
 /**
  * Infer a MIME type from a filename's extension.
@@ -22,8 +43,7 @@ export function inferMimeType(filename: string): string {
  * Convert an ArrayBuffer to a base64-encoded data URI string.
  *
  * @param buffer - The binary image data
- * @param mimeType - MIME type (e.g., 'image/jpeg'). If not provided, defaults to
- *   'application/octet-stream'.
+ * @param mimeType - MIME type (e.g., 'image/jpeg')
  * @returns A `data:` URI string
  */
 export function arrayBufferToBase64DataUrl(buffer: ArrayBuffer, mimeType: string): string {
@@ -53,9 +73,7 @@ export function arrayBufferToBase64DataUrl(buffer: ArrayBuffer, mimeType: string
  *   extractFilename('https://example.com/photo.png?v=2') // 'photo.png'
  */
 export function extractFilename(path: string): string {
-  // Strip query/hash
   const clean = path.split('?')[0].split('#')[0];
-  // Get last segment
   const parts = clean.split('/');
   return parts[parts.length - 1] || path;
 }

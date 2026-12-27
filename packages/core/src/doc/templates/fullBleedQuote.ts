@@ -8,8 +8,6 @@
  * a central band, and finally line-clamped rather than ever leaving the
  * frame. The measured block is centred in the band, so a one-liner still
  * sits at the optical centre while a long body fills it top to bottom.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -19,28 +17,15 @@ import {
   getTemplateHint,
   getThemeFont,
   shouldUseShadow,
+  textMarginPct,
   themedFontSize,
   motionEntrance,
 } from '../utils/themeUtils.js';
 import { oklchDarken } from '../../schemas/colorUtils.js';
 import { fitProse } from './captionUtils.js';
 
-/**
- * Hint schema published for the theme validator + future customizer hint UI.
- * Themes may set `templateHints.fullBleedQuote` entries matching these keys.
- */
-export const fullBleedQuoteHintSchema = {
-  /** Entrance style for the quote text. 'subtle' or 'dramatic'. */
-  entrance: {
-    type: 'string' as const,
-    options: ['subtle', 'dramatic'] as const,
-    default: 'subtle',
-  },
-} as const;
-
 /** Horizontal text column, as fractions of the viewport width. */
-const COLUMN_LEFT = 0.075;
-const COLUMN_WIDTH = 0.85;
+const COLUMN_MARGIN_PCT = 7.5;
 /** Vertical band the text may occupy, as fractions of the viewport height. */
 const BAND_TOP = 0.1;
 const BAND_BOTTOM = 0.9;
@@ -76,12 +61,14 @@ export function fullBleedQuote(input: FullBleedQuoteInput, context: TemplateCont
   const impactFontSize = themedFontSize(120, context, true);
   const baseFontSize = Math.round(impactFontSize * lengthFactor(text));
   const bandHeightPx = (BAND_BOTTOM - BAND_TOP) * H;
+  const columnLeftPct = textMarginPct(context, COLUMN_MARGIN_PCT);
+  const columnWidthPct = 100 - columnLeftPct * 2;
 
   const fit = fitProse({
     text,
     baseFontSize,
     minFontSize: Math.max(28, impactFontSize / 3),
-    maxWidthPx: COLUMN_WIDTH * W,
+    maxWidthPx: (columnWidthPct / 100) * W,
     maxHeightPx: bandHeightPx * BAND_FILL,
     lineHeight: LINE_HEIGHT,
   });
@@ -126,9 +113,9 @@ export function fullBleedQuote(input: FullBleedQuoteInput, context: TemplateCont
         },
       },
       position: {
-        x: `${COLUMN_LEFT * 100}%`,
+        x: `${columnLeftPct}%`,
         y: pct(topPx),
-        width: `${COLUMN_WIDTH * 100}%`,
+        width: `${columnWidthPct}%`,
         height: pct(fit.heightPx),
         anchor: 'top-left',
       },

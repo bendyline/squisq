@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 import { switchView } from './view-tabs';
 
 /**
@@ -13,10 +13,7 @@ import { switchView } from './view-tabs';
  */
 
 async function loadDrawingSample(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('drawing-org-chart');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'drawing-org-chart');
   await page.locator('.squisq-scene-widget-host').waitFor({ state: 'visible', timeout: 5_000 });
   await page
     .locator('.squisq-scene-viewport [data-layer-id^="dshape-"]')
@@ -155,8 +152,7 @@ test.describe('Drawing editor (Scene engine, semantic markdown)', () => {
   test('selecting a shape surfaces Fill/Stroke in the toolbar and applies a fill', async ({
     page,
   }) => {
-    // Single-click selects CEO; the per-shape style controls now live inline
-    // in the contextual toolbar (no separate floating panel).
+    // A single click selects CEO; its style controls are in the contextual toolbar.
     const center = await shapeCenter(page, 'ceo');
     await page.mouse.click(center.x, center.y);
     const fill = page.locator('.squisq-scene-block-toolbar [aria-label="Fill color"]');

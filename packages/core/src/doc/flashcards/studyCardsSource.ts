@@ -206,6 +206,8 @@ const plainOf = (nodes: readonly (MarkdownBlockNode | MarkdownInlineNode)[] | un
 /** Why a draft cannot be a card, or null. */
 export function studyCardDraftProblem(card: StudyCardDraft): string | null {
   if (!plainOf(card.question)) return 'A card needs a question.';
+  if (card.passage !== undefined && !isPassageKey(card.passage))
+    return 'The card’s passage key is not valid.';
   if (card.kind === 'flashcard')
     return plainOf(card.answer) ? null : 'A flashcard needs an answer.';
   const choices = card.choices ?? [];
@@ -213,22 +215,26 @@ export function studyCardDraftProblem(card: StudyCardDraft): string | null {
   if (choices.some((choice) => !plainOf(choice.content))) return 'A choice cannot be empty.';
   const correct = choices.filter((choice) => choice.correct).length;
   if (correct !== 1) return 'Tick exactly one choice as the right answer.';
-  if (card.passage !== undefined && !isPassageKey(card.passage))
-    return 'The card’s passage key is not valid.';
   return null;
 }
 
 // ── Writing ─────────────────────────────────────────────────────────────
 
 /** What a card says, as compared after writing. */
-function signature(card: StudyCardDraft | StudyCard, ownerId: string | undefined): string {
+interface Reading {
+  /** Everything in it, its question compared for sameness. */
+  signature: string;
+  /** The question's exact text. */
+  question: string;
+}
+
+function readingOf(card: StudyCardDraft | StudyCard, ownerId: string | undefined): Reading {
   const choices = 'choices' in card && card.choices ? card.choices : undefined;
-  return JSON.stringify({
+  const question = 'questionNodes' in card ? plainOf(card.questionNodes) : plainOf(card.question);
+  const signature = JSON.stringify({
     kind: card.kind,
     owner: ownerId ?? null,
-    question: studyCardTextKey(
-      'questionNodes' in card ? plainOf(card.questionNodes) : plainOf(card.question),
-    ),
+    question: studyCardTextKey(question),
     answer: plainOf(card.answer),
     prompt: plainOf(card.prompt),
     choices: (choices ?? []).map((choice) => [plainOf(choice.content), choice.correct]),
@@ -236,6 +242,7 @@ function signature(card: StudyCardDraft | StudyCard, ownerId: string | undefined
     origin: card.origin ?? null,
     passage: card.passage ?? null,
   });
+  return { signature, question };
 }
 
 /** A card's body as markdown nodes. */
@@ -287,8 +294,10 @@ interface Attempt {
   edits: SourceTextEdit[];
   result: string;
   rejected: StudyCardRejection[];
-  /** Per change written: the signature it should read back as. */
-  expected: Map<number, string>;
+  /** Per change written: how it should read back. */
+  expected: Map<number, Reading>;
+  /** The cards already there that no change touched. */
+  untouched: Reading[];
 }
 
 function writeOnce(
@@ -302,7 +311,9 @@ function writeOnce(
   const byKey = new Map(read.cards.map((card) => [card.key, card]));
   const edits: SourceTextEdit[] = [];
   const rejected: StudyCardRejection[] = [];
-  const expected = new Map<number, string>();
+  const expected = new Map<number, Reading>();
+  /** Cards a change writes again or removes. */
+  const rewritten = new Set<string>();
   const touched = new Set<string>();
   const startOf = (node: MarkdownBlockNode) => node.position?.start.offset ?? -1;
   const endOf = (node: MarkdownBlockNode) => node.position?.end.offset ?? -1;
@@ -333,7 +344,7 @@ function writeOnce(
       };
       group.cards.push(index);
       insertions.set(slot, group);
-      expected.set(index, signature(change.card, change.ownerId));
+      expected.set(index, readingOf(change.card, change.ownerId));
       return;
     }
     const card = byKey.get(change.key);
@@ -347,6 +358,7 @@ function writeOnce(
     if (change.op === 'remove') {
       const edit = located.deletion(block);
       if (edit) edits.push(edit);
+      rewritten.add(change.key);
       return;
     }
     if (change.op === 'keep') {
@@ -357,7 +369,8 @@ function writeOnce(
       const edit = located.headingEdit(block, { passage: current.key });
       if (!edit) return reject('This card’s heading cannot be changed.', { key: change.key });
       edits.push(edit);
-      expected.set(index, signature({ ...card, passage: current.key }, card.ownerId));
+      rewritten.add(change.key);
+      expected.set(index, readingOf({ ...card, passage: current.key }, card.ownerId));
       return;
     }
     // update: the heading line and the card's own body, where they differ.
@@ -381,7 +394,8 @@ function writeOnce(
       cardMarkdown(change.card, heading.depth, of, block.templateOverrides ?? {}),
     );
     if (source.slice(start, end) !== text) edits.push({ start, end, text });
-    expected.set(index, signature(change.card, card.ownerId));
+    rewritten.add(change.key);
+    expected.set(index, readingOf(change.card, card.ownerId));
   });
 
   for (const group of insertions.values()) {
@@ -395,24 +409,32 @@ function writeOnce(
   }
 
   const finished = located.finish(edits);
-  return { ...finished, rejected, expected };
+  const untouched = read.cards
+    .filter((card) => !rewritten.has(card.key))
+    .map((card) => readingOf(card, card.ownerId));
+  return { ...finished, rejected, expected, untouched };
 }
 
 /** Indexes of changes whose card did not read back as written. */
-function unwritten(attempt: Attempt): Set<number> {
-  const back = readStudyCards(markdownToDoc(parseMarkdown(attempt.result))).cards;
-  const pool = new Map<string, number>();
-  for (const card of back) {
-    const key = signature(card, card.ownerId);
-    pool.set(key, (pool.get(key) ?? 0) + 1);
+function unwritten(attempt: Attempt): number[] {
+  // The questions read back, by what else their cards say. Each answers for one
+  // card: those that were there already first, then the changes, and among
+  // cards that say the same the one whose question is written exactly so.
+  const back = new Map<string, string[]>();
+  for (const card of readStudyCards(markdownToDoc(parseMarkdown(attempt.result))).cards) {
+    const { signature, question } = readingOf(card, card.ownerId);
+    back.set(signature, [...(back.get(signature) ?? []), question]);
   }
-  const failed = new Set<number>();
-  for (const [index, key] of attempt.expected) {
-    const left = pool.get(key) ?? 0;
-    if (left > 0) pool.set(key, left - 1);
-    else failed.add(index);
-  }
-  return failed;
+  const takeExact = ({ signature, question }: Reading): boolean => {
+    const at = back.get(signature)?.indexOf(question) ?? -1;
+    if (at >= 0) back.get(signature)!.splice(at, 1);
+    return at >= 0;
+  };
+  attempt.untouched.forEach(takeExact);
+  return [...attempt.expected]
+    .filter(([, reading]) => !takeExact(reading))
+    .filter(([, { signature }]) => back.get(signature)?.pop() === undefined)
+    .map(([index]) => index);
 }
 
 function failureMessage(change: StudyCardChange): string {
@@ -428,24 +450,20 @@ export function writeStudyCards(
   source: string,
   changes: readonly StudyCardChange[],
 ): StudyCardsWrite {
-  let attempt = writeOnce(source, changes, new Set());
-  const failed = unwritten(attempt);
-  if (failed.size) {
+  // What does not read back is left out, until everything written does.
+  const failed = new Set<number>();
+  let attempt = writeOnce(source, changes, failed);
+  for (let bad = unwritten(attempt); bad.length > 0; bad = unwritten(attempt)) {
+    for (const index of bad) failed.add(index);
     attempt = writeOnce(source, changes, failed);
-    const again = unwritten(attempt);
-    attempt.rejected.push(
-      ...[...failed, ...again].map((index) => ({
-        change: index,
-        message: failureMessage(changes[index]!),
-        ...(changes[index]!.op === 'add'
-          ? { ownerId: (changes[index] as Extract<StudyCardChange, { op: 'add' }>).ownerId }
-          : { key: (changes[index] as Exclude<StudyCardChange, { op: 'add' }>).key }),
-      })),
-    );
-    if (again.size) {
-      // What still did not read back is left out too, so nothing is written wrong.
-      attempt = writeOnce(source, changes, new Set([...failed, ...again]));
-    }
+  }
+  for (const index of failed) {
+    const change = changes[index]!;
+    attempt.rejected.push({
+      change: index,
+      message: failureMessage(change),
+      ...(change.op === 'add' ? { ownerId: change.ownerId } : { key: change.key }),
+    });
   }
   return {
     edits: attempt.edits,

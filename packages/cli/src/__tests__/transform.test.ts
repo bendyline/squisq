@@ -6,34 +6,13 @@
  * --in-place, and exit codes for bad input/ops.
  */
 
-import { describe, it, beforeEach, afterEach } from 'mocha';
+import { describe, it } from 'mocha';
 import { expect } from 'chai';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
-const exec = promisify(execFile);
-
-const CLI_PATH = join(import.meta.dirname, '..', '..', 'dist', 'index.js');
-
-interface CliResult {
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-}
-
-/** Run the CLI; unlike exec, non-zero exit codes resolve instead of throwing. */
-async function runCli(...args: string[]): Promise<CliResult> {
-  try {
-    const { stdout, stderr } = await exec('node', [CLI_PATH, ...args], { timeout: 30_000 });
-    return { stdout, stderr, exitCode: 0 };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
-    return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode: e.code ?? 1 };
-  }
-}
+import { runTransform } from '../commands/transform.js';
+import { runCliAllowError as runCli, useTempDir } from './helpers.js';
 
 const WRAPPED_DOC = '# Title\n\nHello wrapped\nworld of text.\n';
 const UNWRAPPED_BODY = 'Hello wrapped world of text.';
@@ -41,17 +20,7 @@ const UNWRAPPED_BODY = 'Hello wrapped world of text.';
 describe('transform command', () => {
   let tempDir: string;
 
-  beforeEach(async () => {
-    tempDir = join(
-      tmpdir(),
-      `squisq-transform-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
-    await mkdir(tempDir, { recursive: true });
-  });
-
-  afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  useTempDir('squisq-transform-', (path) => (tempDir = path));
 
   async function writeDoc(content: string, name = 'doc.md'): Promise<string> {
     const p = join(tempDir, name);
@@ -154,6 +123,23 @@ describe('transform command', () => {
     expect(result.exitCode).to.equal(0);
     expect(await readFile(mdPath, 'utf-8')).to.equal(`# Title\n\n${UNWRAPPED_BODY}\n`);
     expect(result.stdout).to.equal('');
+  });
+
+  it('leaves a file that is not UTF-8 text untouched with --in-place', async () => {
+    const opts = { ops: 'cleanup', width: '80', inPlace: true };
+    const latin1 = Buffer.from('# Caf\u00e9\n\nR\u00e9sum\u00e9\n', 'latin1');
+    const zip = Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(16), Buffer.from('word')]);
+    for (const bytes of [latin1, zip]) {
+      const file = join(tempDir, 'not-utf8.md');
+      await writeFile(file, bytes);
+      expect(await runTransform(file, opts)).to.equal(2);
+      expect((await readFile(file)).equals(bytes)).to.equal(true);
+    }
+
+    const marked = join(tempDir, 'marked.md');
+    await writeFile(marked, '\uFEFF---\ntitle: A\n---\n\n* one\n');
+    expect(await runTransform(marked, opts)).to.equal(0);
+    expect(await readFile(marked, 'utf8')).to.equal('\uFEFF---\ntitle: A\n---\n\n- one\n');
   });
 
   it('refuses -o together with --in-place', async () => {

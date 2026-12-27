@@ -1,17 +1,16 @@
 /**
- * Test 4 — for the `@bendyline/squisq` (core) package, dynamic-import
+ * For the `@bendyline/squisq` (core) package, dynamic-import
  * every subpath listed in its `package.json#exports` and verify the
  * module loads with at least one named export.
  *
- * The other three tests in this directory cover artifact shape;
- * this one is the most consumer-realistic check we can run: it
+ * This is the most consumer-realistic check we can run: it
  * actually exercises the resolver against the built file the way
  * an external app would after `import '@bendyline/squisq/storage'`.
  *
  * Core gets the dedicated treatment because it has the richest
- * subpath surface in the monorepo (18 entries today) and is the
- * package where adding a subpath without wiring the corresponding
- * tsup entry has historically been easiest to overlook.
+ * subpath surface in the monorepo and is the package where adding a
+ * subpath without wiring the corresponding tsup entry has
+ * historically been easiest to overlook.
  */
 
 import { pathToFileURL } from 'node:url';
@@ -20,14 +19,9 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { flattenExports, loadPublicPackages } from './_packages';
 
-const corePkg = loadPublicPackages().find((p) => p.name === '@bendyline/squisq');
+const corePkg = loadPublicPackages().find((p) => p.name === '@bendyline/squisq')!;
 
 describe('@bendyline/squisq subpath imports load and expose named exports', () => {
-  if (!corePkg) {
-    it.fails('core package missing from registry', () => {});
-    return;
-  }
-
   // Each subpath surfaces multiple times in `flattenExports` — once
   // per conditional key (`types`, `import`, `default`). For a load
   // smoke test we want exactly one entry per subpath, and we want

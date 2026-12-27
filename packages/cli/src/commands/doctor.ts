@@ -59,10 +59,8 @@ export async function runDoctor(runtime: DoctorRuntime = defaultDoctorRuntime): 
   let ffmpegOk = true;
   let chromiumOk = true;
 
-  // ── Node ─────────────────────────────────────────────────────────
   runtime.log(`Node:     ${runtime.nodeVersion}`);
 
-  // ── ffmpeg ───────────────────────────────────────────────────────
   try {
     const detection = await runtime.detectFfmpeg();
     if (detection) {
@@ -85,7 +83,6 @@ export async function runDoctor(runtime: DoctorRuntime = defaultDoctorRuntime): 
     runtime.log(`ffmpeg:   ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  // ── Playwright Chromium ──────────────────────────────────────────
   try {
     const browser = await runtime.launchChromium();
     await browser.close();
@@ -97,7 +94,6 @@ export async function runDoctor(runtime: DoctorRuntime = defaultDoctorRuntime): 
     runtime.log('          Run: npx playwright install chromium');
   }
 
-  // ── Feature readiness ────────────────────────────────────────────
   // Video/GIF need both tools; the dashboard PNG image needs Chromium only.
   runtime.log(`video/gif (ffmpeg + Chromium): ${ffmpegOk && chromiumOk ? 'ready' : 'not ready'}`);
   runtime.log(`image PNG (Chromium only):     ${chromiumOk ? 'ready' : 'not ready'}`);

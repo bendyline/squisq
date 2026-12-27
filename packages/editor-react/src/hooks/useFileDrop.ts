@@ -43,9 +43,11 @@ const MEDIA_EXTENSIONS = new Set([
 const TEXT_EXTENSIONS = new Set(['md', 'txt', 'docx']);
 
 /** Sidecar data files: stored under `<docbasename>_files/data/` and inserted
- *  as `{[dataTable src=…]}` reference blocks rather than media or text. */
+ *  as `{[dataTable src=…]}` reference blocks rather than media or text. Only
+ *  the extension counts, because the data readers go by it. */
 const DATA_EXTENSIONS = new Set(['csv', 'tsv', 'xlsx', 'parquet']);
 
+/** Types a dragged data file may report before its name is known. */
 const DATA_MIME_TYPES = new Set([
   'text/csv',
   'text/tab-separated-values',
@@ -79,9 +81,6 @@ export function classifyFile(file: { name: string; type: string }): FileCategory
   }
   if (file.type === 'text/plain' || file.type === 'text/markdown') {
     return 'text';
-  }
-  if (DATA_MIME_TYPES.has(file.type)) {
-    return 'data';
   }
   return 'unknown';
 }

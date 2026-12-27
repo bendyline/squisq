@@ -13,29 +13,34 @@ import { applySavedPresentation } from '../transform/presentationCompiler.js';
  * Pipeline:
  * 1. Flatten hierarchical blocks into a linear slide sequence
  * 2. Convert each block into a TemplateBlock-compatible object
- * 3. Interleave images as standalone imageWithCaption slides
+ * 3. Interleave images no slide shows as standalone imageWithCaption slides
  * 4. Synthesize a dummy audio segment for timer-based playback
  */
 
 import { coerceTemplateParams } from './templates/inputDescriptors.js';
-import { deriveTemplateInputs, extractBlockquote, isPictureFence } from './templateInputs.js';
-import { flattenRenderableBlocks, getBlockBodyText } from './markdownToDoc.js';
+import {
+  deriveTemplateInputs,
+  extractBlockquote,
+  extractImages,
+  isMaterializedMediaNode,
+} from './templateInputs.js';
+import { flattenBlocks, flattenRenderableBlocks, getBlockBodyText } from './markdownToDoc.js';
 import { coverRepeatsLeadingBlock } from './coverLeadingBlock.js';
 import { isUntouchedScenePlaceholder } from './scenePlaceholders.js';
-import { hasTemplate } from './templates/index.js';
 import { isContainerTemplate } from './templates/templateNames.js';
 import { withoutAccessoryBlocks } from './accessoryBlocks.js';
 import { KNOWN_BLOCK_META_KEYS } from '../markdown/annotationCoercion.js';
 import {
   extractPlainText,
+  findNodesByType,
   getChildren,
   isHtmlLineBreak,
   softBreaksAsSpaces,
 } from '../markdown/utils.js';
 import { iconMarker } from '../icons/inlineIconMarker.js';
 import type { IconFamily } from '../icons/index.js';
-import type { Block, Doc } from '../schemas/Doc.js';
-import type { MarkdownBlockNode, MarkdownNode } from '../markdown/types.js';
+import type { Block, CaptionTrack, Doc } from '../schemas/Doc.js';
+import type { MarkdownBlockNode, MarkdownLinkDefinition, MarkdownNode } from '../markdown/types.js';
 
 // ── Helpers ────────────────────────────────────────────────────────
 
@@ -54,102 +59,77 @@ function extractRichText(node: MarkdownNode): string {
   if ('value' in node && typeof (node as { value?: unknown }).value === 'string') {
     return (node as { value: string }).value;
   }
-  // Hard breaks, table rows and table cells keep their boundaries, exactly as
-  // in `extractPlainText`: without them a table under a text template read as
-  // one fused word ("RegionSalesWest120") on the slide.
+  // Mentions, container labels and the boundaries between blocks, table rows
+  // and cells read exactly as in `extractPlainText`: without a boundary a table
+  // under a text template is one fused word ("RegionSalesWest120") on the slide.
+  if (node.type === 'mention') return `@${node.displayName}`;
   if (node.type === 'break') return '\n';
   if (node.type === 'htmlInline' && isHtmlLineBreak((node as { rawHtml: string }).rawHtml))
     return '\n';
-  const children = getChildren(node);
+  const parts = getChildren(node).map(extractRichText);
+  if (node.type === 'containerDirective' && node.label) parts.unshift(node.label);
   const separator =
-    node.type === 'list' || node.type === 'listItem' || node.type === 'table'
+    node.type === 'list' ||
+    node.type === 'listItem' ||
+    node.type === 'table' ||
+    node.type === 'blockquote' ||
+    node.type === 'containerDirective'
       ? '\n'
       : node.type === 'tableRow'
         ? ' '
         : '';
-  return children.map(extractRichText).join(separator);
+  return parts.join(separator);
 }
 
 function extractBodyText(contents: MarkdownBlockNode[] | undefined): string {
   if (!contents || contents.length === 0) return '';
   const parts: string[] = [];
   for (const node of contents) {
-    // Picture fences (mermaid, svg) are visual source, not narrative copy.
-    // They stay on the slide as `contents` and materialize into their own
-    // layers downstream.
-    if (isPictureFence(node)) continue;
+    // Players and drawings stay on the slide as `contents` and materialize
+    // into their own layers downstream; their source is not narrative copy.
+    if (isMaterializedMediaNode(node)) continue;
     parts.push(extractRichText(node));
   }
   return parts.join('\n').trim();
 }
 
-interface ExtractedImage {
-  src: string;
-  alt: string;
-  /** Explicit width from `<img width>` (markdown shorthand has none). */
-  width?: number;
-  /** Explicit height from `<img height>`. */
-  height?: number;
-}
-
-function parseDim(raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  const n = parseFloat(raw);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-}
-
-function extractBlockImages(contents: MarkdownBlockNode[] | undefined): ExtractedImage[] {
-  if (!contents || contents.length === 0) return [];
-  const images: ExtractedImage[] = [];
-
-  function walkHtml(node: unknown): void {
-    if (!node || typeof node !== 'object') return;
-    const n = node as Record<string, unknown>;
-    if (n.type === 'htmlElement' && (n.tagName as string).toLowerCase() === 'img') {
-      const attrs = n.attributes as Record<string, string> | undefined;
-      const src = attrs?.src;
-      if (typeof src === 'string' && src) {
-        images.push({
-          src,
-          alt: typeof attrs?.alt === 'string' ? attrs.alt : '',
-          width: parseDim(attrs?.width),
-          height: parseDim(attrs?.height),
-        });
+/**
+ * The document with its reference-style images (`![alt][id]`) written as plain
+ * ones: a slide carries its own section's body, not the definitions.
+ */
+function withResolvedImages(doc: Doc, source: Doc): Doc {
+  const definitions = new Map<string, MarkdownLinkDefinition>();
+  for (const block of flattenBlocks(source.blocks)) {
+    for (const node of block.contents ?? []) {
+      for (const found of findNodesByType<MarkdownLinkDefinition>(node, 'definition')) {
+        // As in CommonMark, the first of two definitions with one name counts.
+        if (!definitions.has(found.identifier)) definitions.set(found.identifier, found);
       }
     }
-    if (Array.isArray(n.children)) {
-      for (const child of n.children) walkHtml(child);
-    }
   }
+  if (definitions.size === 0) return doc;
 
-  function walk(node: MarkdownNode): void {
-    if (node.type === 'image') {
-      // A resized image parses with the size it was given in the editor.
-      if (node.url) {
-        images.push({
-          src: node.url,
-          alt: node.alt ?? '',
-          ...(node.width !== undefined ? { width: node.width } : {}),
-          ...(node.height !== undefined ? { height: node.height } : {}),
-        });
-      }
+  const resolveNode = <T extends MarkdownNode>(node: T): T => {
+    if (node.type === 'imageReference') {
+      const target = definitions.get(node.identifier);
+      return target
+        ? ({
+            type: 'image',
+            url: target.url,
+            title: target.title,
+            alt: node.alt,
+          } as MarkdownNode as T)
+        : node;
     }
-    // An `<img>` that carries more than a plain image (a class, a style)
-    // stays raw HTML. Pick it up so feature and slideshow previews show the
-    // actual image rather than a blank placeholder.
-    if ('type' in node && (node.type === 'htmlBlock' || node.type === 'htmlInline')) {
-      const html = node as unknown as { htmlChildren?: unknown[] };
-      for (const child of html.htmlChildren ?? []) walkHtml(child);
-    }
-    for (const child of getChildren(node)) {
-      walk(child);
-    }
-  }
-
-  for (const node of contents) {
-    walk(node);
-  }
-  return images;
+    if (findNodesByType(node, 'imageReference').length === 0) return node;
+    return { ...node, children: getChildren(node).map(resolveNode) };
+  };
+  const resolveBlock = (block: Block): Block => ({
+    ...block,
+    ...(block.contents ? { contents: block.contents.map(resolveNode) } : {}),
+    ...(block.children ? { children: block.children.map(resolveBlock) } : {}),
+  });
+  return { ...doc, blocks: doc.blocks.map(resolveBlock) };
 }
 
 function collectAllDocImages(blocks: Block[]): Array<{ src: string; alt: string }> {
@@ -158,7 +138,7 @@ function collectAllDocImages(blocks: Block[]): Array<{ src: string; alt: string 
 
   function walkBlocks(blockList: Block[]): void {
     for (const block of blockList) {
-      for (const img of extractBlockImages(block.contents)) {
+      for (const img of extractImages(block.contents)) {
         if (!seen.has(img.src)) {
           seen.add(img.src);
           images.push(img);
@@ -203,27 +183,23 @@ function getTemplateDefaults(
     }
     case 'fullBleedQuote':
     case 'pullQuote':
-      // These two take `text`, not `quote` — `deriveTemplateInputs` owns the
-      // per-template input keys. Emitting `quote` here left the templates'
-      // impact-text layer with no text at all, so the slide rendered blank in
-      // the player and exported as an empty slide.
+      // These two take `text`, not `quote`.
       return (
         deriveTemplateInputs(templateName, headingText, block.contents) ?? {
           text: body || headingText,
         }
       );
     case 'factCard':
-      return { fact: headingText, explanation: body || headingText };
+      // A heading-only card shows the heading once, as `deriveTemplateInputs` has it.
+      return { fact: headingText, explanation: body };
     case 'comparisonBar':
       // Sample values only under a bare heading, where they show the author
       // what to fill in. A block with a body never shows invented numbers: its
       // template draws nothing and the body is shown as content.
       return hasBody ? {} : { leftLabel: 'A', leftValue: 60, rightLabel: 'B', rightValue: 40 };
     case 'list':
-      // Preserve the source list kind in the player-ready slide. The slideshow
-      // projection removes `sourceHeading`, so its later materialization pass
-      // cannot re-derive `ordered` from `contents`; omitting it here made the
-      // list template fall back to its legacy numbered-list behaviour.
+      // Keep `ordered`: the projection drops `sourceHeading`, so later
+      // materialization cannot re-derive it and would number the bullets.
       // Sample items, like sample values, only under a bare heading.
       return (
         deriveTemplateInputs(templateName, headingText, block.contents) ??
@@ -272,15 +248,24 @@ function getTemplateDefaults(
     case 'callout':
       // Read from the whole body, for the same reason.
       return deriveTemplateInputs(templateName, headingText, block.contents) ?? {};
+    case 'photoGrid':
+      return deriveTemplateInputs(templateName, headingText, block.contents) ?? {};
+    case 'imageWithCaption':
+    case 'bigText':
+      // A picture named in the tag or a data fence has its own caption and alt
+      // text, not those of a picture in the body.
+      return block.templateOverrides?.imageSrc || block.templateData?.imageSrc
+        ? {}
+        : (deriveTemplateInputs(templateName, headingText, block.contents) ?? {});
     case 'definitionCard':
-      return { term: headingText, definition: body || headingText };
+      return { term: headingText, definition: body };
     case 'dateEvent':
-      return { date: headingText, description: body || headingText };
+      return { date: headingText, description: body };
     case 'leftFeature':
     case 'rightFeature': {
       // Feature blocks need imageSrc from body content and use the
       // heading text as the visible title alongside the body paragraph.
-      const images = extractBlockImages(block.contents);
+      const images = extractImages(block.contents);
       const img = images[0];
       return {
         imageSrc: img?.src ?? '',
@@ -288,7 +273,7 @@ function getTemplateDefaults(
         imageWidth: img?.width,
         imageHeight: img?.height,
         title: headingText,
-        body: body || headingText,
+        body,
       };
     }
     default:
@@ -296,8 +281,12 @@ function getTemplateDefaults(
   }
 }
 
-/** The template a block's slide is built from, before images are placed. */
-function slideTemplate(block: Block, knownTemplates?: ReadonlySet<string>): string {
+/**
+ * The template a block's slide is built from, before images are placed. A name
+ * nobody knows stays as written: materialization then draws the heading, the
+ * body and a notice naming it.
+ */
+function slideTemplate(block: Block): string {
   // `markdownToDoc` uses sectionHeader as its structural default so the
   // authored Markdown can round-trip without materialized annotations. That
   // default is not a content-preserving presentation choice: sectionHeader
@@ -310,29 +299,21 @@ function slideTemplate(block: Block, knownTemplates?: ReadonlySet<string>): stri
     block.autoTemplate !== true &&
     !!block.sourceHeading &&
     !block.sourceHeading.templateAnnotation?.template;
-  const requestedTemplate = implicitSectionHeader ? 'content' : (block.template ?? 'content');
-  // A template is recognized if it's a built-in OR a user-defined
-  // template carried in the doc's `customTemplates` set. Without this,
-  // an annotated `{[hero]}` heading would silently fall back to
-  // `sectionHeader` because `hasTemplate` only knows built-ins.
-  const recognized = hasTemplate(requestedTemplate) || !!knownTemplates?.has(requestedTemplate);
-  return recognized ? requestedTemplate : 'sectionHeader';
+  return implicitSectionHeader ? 'content' : (block.template ?? 'content');
 }
 
 /**
  * The template a block's slide renders with in previews, slideshows, video,
  * and a dynamic deck's authored sections. This is not always `block.template`,
  * because a heading with no annotation shows its body as content and a picture
- * replaces a bare section header.
+ * replaces a bare section header. `_doc` is not read: a custom template's name
+ * is returned as written, like any other.
  */
-export function previewBlockTemplate(block: Block, doc?: Pick<Doc, 'customTemplates'>): string {
-  const template = slideTemplate(
-    block,
-    doc?.customTemplates && new Set(doc.customTemplates.map((custom) => custom.name)),
-  );
+export function previewBlockTemplate(block: Block, _doc?: Pick<Doc, 'customTemplates'>): string {
+  const template = slideTemplate(block);
   return template === 'sectionHeader' &&
     !block.summaryMode &&
-    extractBlockImages(block.contents).length > 0
+    extractImages(block.contents).length > 0
     ? 'imageWithCaption'
     : template;
 }
@@ -352,7 +333,7 @@ function blockToSlide(
   const headingText = block.sourceHeading
     ? extractPlainText(block.sourceHeading)
     : block.title || documentTitle || '';
-  const template = slideTemplate(block, knownTemplates);
+  const template = slideTemplate(block);
   const isCustomTemplate = knownTemplates?.has(template) ?? false;
   const defaults = getTemplateDefaults(template, headingText, block);
   const templateOverrides = omitStringBlockMeta(block.templateOverrides);
@@ -386,7 +367,6 @@ function blockToSlide(
     id: block.id,
     template,
     duration: block.duration,
-    audioSegment: 0,
     // Respect the block's authored transition (set via the toolbar / on-canvas
     // properties palette → `{…}` block attrs). Only fall back to a default fade
     // for blocks past the first when the author hasn't chosen one; the first
@@ -480,13 +460,32 @@ const IMAGE_MOTIONS: Array<'zoomIn' | 'zoomOut' | 'panLeft' | 'panRight'> = [
 
 // ── Public API ─────────────────────────────────────────────────────
 
-/**
- * Build a player-ready Doc from a markdown-derived Doc.
- *
- * Flattens hierarchical blocks, converts each to a TemplateBlock-compatible
- * slide, interleaves images, recalculates timing, and adds a synthetic
- * audio segment.
- */
+/** Move each caption by as much as the section it is spoken in moved. */
+function moveCaptionsWithSections(
+  captions: CaptionTrack,
+  sections: { from: number; to: number }[],
+): CaptionTrack {
+  const inOrder = [...sections].sort((a, b) => a.from - b.from);
+  // How many sections begin by a phrase. Phrases come in time order, so each
+  // search goes on from the last one's place.
+  let begun = 0;
+  const phrases = captions.phrases.map((phrase) => {
+    const time = phrase.startTime + 1e-6;
+    if (begun > 0 && inOrder[begun - 1].from > time) begun = 0;
+    while (begun < inOrder.length && inOrder[begun].from <= time) begun += 1;
+    const section = inOrder[begun - 1];
+    const shift = section ? section.to - section.from : 0;
+    if (shift === 0) return phrase;
+    const move = <T extends { startTime: number; endTime: number }>(span: T): T => ({
+      ...span,
+      startTime: span.startTime + shift,
+      endTime: span.endTime + shift,
+    });
+    return { ...move(phrase), ...(phrase.words ? { words: phrase.words.map(move) } : {}) };
+  });
+  return { ...captions, phrases };
+}
+
 export interface BuildPreviewDocOptions {
   /**
    * Human-facing title to use as the header of the leading heading-less
@@ -499,8 +498,8 @@ export interface BuildPreviewDocOptions {
   documentTitle?: string;
   /**
    * Whether unused document images become standalone interleaved
-   * `imageWithCaption` slides. Defaults to true unless document-anchored
-   * media owns the timeline. A saved presentation fixes the slide sequence.
+   * `imageWithCaption` slides. Defaults to true unless recorded narration
+   * sets the timing. A saved presentation fixes the slide sequence.
    * Consumers with a fixed cell budget (the dashboard projection) pass
    * false so synthetic filler slides never compete with real blocks.
    */
@@ -536,17 +535,28 @@ function resolveDocumentTitle(doc: Doc, provided?: string): string {
   return provided?.trim() ?? '';
 }
 
+/**
+ * Build a player-ready Doc from a markdown-derived Doc.
+ *
+ * Flattens hierarchical blocks, converts each to a TemplateBlock-compatible
+ * slide, interleaves images, recalculates timing, and adds a synthetic
+ * audio segment.
+ */
 export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc {
   const sourceDoc = doc;
   doc = applySavedPresentation(doc);
-  // A five-second picture slide would shift the authored slides off their take.
-  const interleaveImages =
-    !doc.presentationApplied &&
-    (options?.interleaveImages ?? !doc.documentMedia?.some((clip) => clip.anchor === 'document'));
+  // One narration clip per section, as opposed to one take for the document.
+  const segmentCount = doc.audio?.segments?.some((segment) => segment.src)
+    ? doc.audio.segments.length
+    : 0;
+  const narrated =
+    segmentCount > 0 || !!doc.documentMedia?.some((clip) => clip.anchor === 'document');
+  // A five-second picture slide would shift the authored slides off their narration.
+  const interleaveImages = !doc.presentationApplied && (options?.interleaveImages ?? !narrated);
   // Accessory blocks (summaries and other side information) are read by the
   // saved presentation above and are never slides, pictures to interleave,
   // or a container's drawn children.
-  doc = withoutAccessoryBlocks(doc);
+  doc = withResolvedImages(withoutAccessoryBlocks(doc), sourceDoc);
   // Container templates (`diagram`, `drawing`) render their children as
   // nodes/shapes, so those children must not also become preview slides.
   const flat = flattenRenderableBlocks(doc.blocks).filter(
@@ -558,10 +568,8 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
   const sourceBlocks = buildScript ? flattenRenderableBlocks(sourceDoc.blocks) : [];
   const allImages = collectAllDocImages(doc.blocks);
   const usedImageSrcs = new Set<string>();
-  // Names of user-defined templates carried by the doc — passed into
-  // `blockToSlide` so heading annotations like `{[hero]}` aren't
-  // silently downgraded to `sectionHeader` when the template doesn't
-  // exist in the built-in registry.
+  // Names of user-defined templates carried by the doc: `blockToSlide` gives
+  // their slides the child blocks their tokens read.
   const knownTemplates = doc.customTemplates
     ? new Set(doc.customTemplates.map((d) => d.name))
     : undefined;
@@ -569,11 +577,22 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
 
   const slides: Record<string, unknown>[] = [];
   let motionIndex = 0;
+  let audioSegment = 0;
 
   for (let i = 0; i < flat.length; i++) {
     const block = flat[i];
-    const blockImages = extractBlockImages(block.contents);
+    const blockImages = extractImages(block.contents);
     const slide = blockToSlide(block, i, knownTemplates, documentTitle);
+    // The player times a slide inside its clip. Clips follow document order, so
+    // a section without one stays with the clip before it.
+    if (block.audioSegment < segmentCount) {
+      audioSegment = Math.max(audioSegment, block.audioSegment);
+    }
+    slide.audioSegment = audioSegment;
+    if (slide.timelineLocked === true) slide.startTime = block.startTime;
+    // Without recordings the slides have only the clock made for them below,
+    // where a time taken from the source means nothing.
+    else if (!segmentCount) delete slide.sourceStartTime;
     const range = buildScript?.blocks.find(
       (range) => range.blockId === (block.sourceBlockId ?? block.id),
     );
@@ -587,14 +606,14 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
       };
     }
 
+    // The canonical materializer draws every picture of the body on its slide.
+    for (const img of blockImages) usedImageSrcs.add(img.src);
     if (block.summaryMode) {
       // Summary slides already retain all scoped features. The canonical
-      // materializer lays them out together; accent/interleave decoration
-      // would duplicate them or move them away from their heading.
-      for (const img of blockImages) usedImageSrcs.add(img.src);
+      // materializer lays them out together; accent decoration would
+      // duplicate them or move them away from their heading.
     } else if (blockImages.length > 0 && slide.template === 'sectionHeader') {
       const img = blockImages[0];
-      usedImageSrcs.add(img.src);
       slide.template = 'imageWithCaption';
       slide.imageSrc = img.src;
       slide.imageAlt = img.alt;
@@ -603,7 +622,6 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
       slide.ambientMotion = IMAGE_MOTIONS[motionIndex++ % IMAGE_MOTIONS.length];
     } else if (blockImages.length > 0) {
       const img = blockImages[0];
-      usedImageSrcs.add(img.src);
       if (!slide.accentImage) {
         slide.accentImage = {
           src: img.src,
@@ -617,7 +635,7 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
     slides.push(slide);
   }
 
-  // Interleave unused images
+  const sectionSlides = [...slides];
   const unusedImages = interleaveImages
     ? allImages.filter((img) => !usedImageSrcs.has(img.src))
     : [];
@@ -631,7 +649,7 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
         id: `img-interleave-${imgIdx}`,
         template: 'imageWithCaption',
         duration: 5,
-        audioSegment: 0,
+        audioSegment: slides[insertAt - 1]?.audioSegment ?? 0,
         imageSrc: img.src,
         imageAlt: img.alt,
         ambientMotion: IMAGE_MOTIONS[motionIndex++ % IMAGE_MOTIONS.length],
@@ -641,12 +659,25 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
     }
   }
 
-  // Recalculate timing
   let t = 0;
   for (const slide of slides) {
+    if (slide.timelineLocked === true) t = slide.startTime as number;
     slide.startTime = t;
     t += slide.duration as number;
   }
+  // Slides follow one another, so a section can move: a picture slide comes
+  // before it, or its pinned start leaves a gap. Narration captions keep the
+  // clock of their recording.
+  const captions =
+    doc.captions && (unusedImages.length > 0 || !(narrated || doc.presentationApplied))
+      ? moveCaptionsWithSections(
+          doc.captions,
+          flat.map((block, i) => ({
+            from: block.startTime,
+            to: sectionSlides[i].startTime as number,
+          })),
+        )
+      : doc.captions;
 
   const audio =
     doc.audio?.segments?.length > 0
@@ -674,6 +705,7 @@ export function buildPreviewDoc(doc: Doc, options?: BuildPreviewDocOptions): Doc
     ...(buildScript ? { buildSourceText: doc.buildSourceText ?? buildScript.sourceText } : {}),
     blocks: slides as unknown as Block[],
     audio,
+    ...(captions ? { captions } : {}),
     ...(coverRepeatsSlideId ? { coverRepeatsSlideId } : {}),
   };
 }

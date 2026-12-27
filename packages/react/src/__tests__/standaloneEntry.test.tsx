@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import type { Doc } from '@bendyline/squisq/schemas';
 import { getHandle, mount, unmount } from '../standalone-entry';
-import * as standalone from '../standalone-entry';
 
 function doc(id: string): Doc {
   return {
@@ -34,10 +33,6 @@ afterEach(() => {
 });
 
 describe('standalone player instance handles', () => {
-  it('does not expose the removed mountStatic compatibility alias', () => {
-    expect('mountStatic' in standalone).toBe(false);
-  });
-
   it('returns the render API for exactly the mounted player instance', async () => {
     const firstRoot = document.createElement('div');
     const secondRoot = document.createElement('div');
@@ -54,8 +49,6 @@ describe('standalone player instance handles', () => {
     expect(getHandle(secondRoot)).toBe(second);
     expect('seekTo' in window).toBe(false);
     expect('getDuration' in window).toBe(false);
-    expect('squisqActivePlayerId' in window).toBe(false);
-    expect('squisqPlayers' in window).toBe(false);
   });
 
   it('resolves a null render API outside render mode and owns unmounting', async () => {
@@ -129,6 +122,36 @@ describe('standalone player instance handles', () => {
     expect(root.querySelector('.squisq-flashcards')).not.toBeNull();
   });
 
+  it('finds an inlined picture whose path the document percent-encodes', async () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    mountedElements.push(root);
+
+    const picture = 'data:image/png;base64,iVBORw0KGgo=';
+    const pictureDoc: Doc = {
+      ...doc('picture'),
+      blocks: [
+        {
+          id: 'section',
+          title: 'Section',
+          contents: [
+            {
+              type: 'paragraph',
+              children: [{ type: 'image', url: './images/my%20a.png', alt: 'Dot' }],
+            },
+          ],
+          startTime: 0,
+          duration: 2,
+          audioSegment: 0,
+        },
+      ],
+    };
+    mount(root, pictureDoc, { mode: 'static', images: { 'images/my a.png': picture } });
+    await waitFor(() =>
+      expect(root.querySelector('img[alt="Dot"]')?.getAttribute('src')).toBe(picture),
+    );
+  });
+
   it('mounts video mode as timed playback with a live render API in render mode', async () => {
     const root = document.createElement('div');
     document.body.append(root);
@@ -155,6 +178,7 @@ describe('standalone player instance handles', () => {
     });
     await handle.renderAPI;
 
+    expect(root.textContent).toContain('Standalone motion');
     expect(root.querySelector('[class*="anim-"]')).toBeNull();
   });
 });

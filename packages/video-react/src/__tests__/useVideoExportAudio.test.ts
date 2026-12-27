@@ -1,5 +1,5 @@
 /**
- * useVideoExport's MP4 audio path after the shared `documentAudio` refactor:
+ * useVideoExport's MP4 audio path:
  * the hook schedules with `documentAudioTimeline`, reads sources through
  * `loadAudioTimelineSources` (audio map → images map → MediaProvider), and
  * mixes with `mixAudioTimeline` over at least the export duration — the same
@@ -41,17 +41,17 @@ vi.mock('../mainThreadEncoder.js', () => ({
 
 vi.mock('../workerEncoder.js', () => ({ createWorkerEncoder: vi.fn() }));
 
-vi.mock('../audioTrack.js', () => ({
+vi.mock('../audioTrack.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../audioTrack.js')>()),
   supportsWebCodecsAac: async () => true,
   selectAudioTier: () => ({ tier: 1, reason: null }),
   renderAudioTimeline: mocks.renderAudioTimeline,
   encodeAacTrack: mocks.encodeAacTrack,
   audioBufferToWav: vi.fn(),
   muxAudioWithFfmpegWasm: vi.fn(),
-  EXPORT_AUDIO_SAMPLE_RATE: 48_000,
-  EXPORT_AUDIO_CHANNELS: 2,
 }));
 
+import type { renderAudioTimeline } from '../audioTrack.js';
 import { useVideoExport } from '../hooks/useVideoExport.js';
 
 const doc: Doc = {
@@ -86,7 +86,23 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+
+/** A host whose media folder lists nothing, serving files that say they are `size` bytes. */
+function unlistedMedia(size: number) {
+  const fetchMock = vi.fn(
+    async (_url: string, _init?: RequestInit) =>
+      new Response(new Uint8Array([1]), { headers: { 'content-length': String(size) } }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const mediaProvider = {
+    resolveUrl: async (src: string) => `blob:${src}`,
+    listMedia: async () => [],
+  } as never;
+  return { mediaProvider, fetchMock };
+}
+const MIB = 1024 * 1024;
 
 describe('useVideoExport MP4 audio (shared document-audio path)', () => {
   it('reads each source from the audio map, mixes over the full timeline, and muxes AAC', async () => {
@@ -141,6 +157,52 @@ describe('useVideoExport MP4 audio (shared document-audio path)', () => {
     expect(new TextDecoder().decode(mixedSources.get('outro.mp3'))).toBe('outro.mp3');
   });
 
+  it('reads a long recording whose size the provider does not state', async () => {
+    const hook = renderHook(() => useVideoExport());
+    await act(async () => {
+      await hook.result.current.startExport(doc, { ...unlistedMedia(200 * MIB), fps: 10 });
+    });
+    expect(hook.result.current.error).toBeNull();
+    expect([...mixedSources.keys()]).toEqual(['intro.mp3', 'outro.mp3']);
+  });
+
+  it('says why a source could not be loaded', async () => {
+    const hook = renderHook(() => useVideoExport());
+    await act(async () => {
+      await hook.result.current.startExport(doc, {
+        ...unlistedMedia(200 * MIB),
+        audio: new Map([['intro.mp3', new Uint8Array([1]).buffer]]),
+        resourcePolicy: { maxBytes: MIB },
+        fps: 10,
+      });
+    });
+    expect(hook.result.current.error).toBe(
+      'Audio could not be prepared: Audio files could not be loaded: ' +
+        'outro.mp3 (Resource exceeds the 1048576-byte policy limit)',
+    );
+  });
+
+  it('stops reading audio and clears the progress when the export is cancelled', async () => {
+    const { mediaProvider, fetchMock } = unlistedMedia(1);
+    fetchMock.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const hook = renderHook(() => useVideoExport());
+    let exporting!: Promise<void>;
+    await act(async () => {
+      exporting = hook.result.current.startExport(doc, { mediaProvider, fps: 10 });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    });
+    act(() => hook.result.current.cancel());
+    await act(async () => exporting);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(hook.result.current.state).toBe('idle');
+  });
+
   it('fails a require-policy export that cannot load a source, naming it', async () => {
     const hook = renderHook(() => useVideoExport());
     await act(async () => {
@@ -154,6 +216,54 @@ describe('useVideoExport MP4 audio (shared document-audio path)', () => {
       'Audio could not be prepared: Audio files could not be loaded: outro.mp3',
     );
     expect(mocks.renderAudioTimeline).not.toHaveBeenCalled();
+  });
+
+  it('mixes the sources a best-effort export can load and names the others', async () => {
+    const hook = renderHook(() => useVideoExport());
+    await act(async () => {
+      await hook.result.current.startExport(doc, {
+        audio: new Map([['intro.mp3', new Uint8Array([1]).buffer]]),
+        audioPolicy: 'best-effort',
+        fps: 10,
+      });
+    });
+    expect(hook.result.current.state).toBe('complete');
+    const [timeline] = mocks.renderAudioTimeline.mock.calls[0] as [Array<{ src: string }>];
+    expect(timeline.map((clip) => clip.src)).toEqual(['intro.mp3']);
+    expect(hook.result.current.audioIncluded).toBe(true);
+    expect(hook.result.current.audioSkippedReason).toBe(
+      'Audio files could not be loaded: outro.mp3',
+    );
+  });
+
+  it('leaves a source that does not decode out of a best-effort mix and names it', async () => {
+    mocks.renderAudioTimeline.mockImplementation(
+      async (...args: Parameters<typeof renderAudioTimeline>) => {
+        const onUndecodable = args[4];
+        if (!onUndecodable) throw new Error('No decodable audio track was found in: outro.mp3');
+        onUndecodable('outro.mp3');
+        return mixed;
+      },
+    );
+    const audio = new Map([
+      ['intro.mp3', new Uint8Array([1]).buffer],
+      ['outro.mp3', new Uint8Array([2]).buffer],
+    ]);
+    const hook = renderHook(() => useVideoExport());
+    await act(async () => {
+      await hook.result.current.startExport(doc, { audio, audioPolicy: 'best-effort', fps: 10 });
+    });
+    expect(hook.result.current.audioIncluded).toBe(true);
+    expect(hook.result.current.audioSkippedReason).toBe(
+      'No decodable audio track was found in: outro.mp3',
+    );
+
+    await act(async () => {
+      await hook.result.current.startExport(doc, { audio, fps: 10 });
+    });
+    expect(hook.result.current.error).toBe(
+      'Audio could not be prepared: No decodable audio track was found in: outro.mp3',
+    );
   });
 
   it('degrades a best-effort export to video-only with the reason', async () => {

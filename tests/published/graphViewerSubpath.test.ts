@@ -40,6 +40,7 @@ describe('@bendyline/squisq-react/graph subpath', () => {
       .filter((e) => e.isFile() && e.name.endsWith('.js'))
       .map((e) => resolve(pkg.dist, e.name));
     expect(outside.length).toBeGreaterThan(0);
+    expect(readFileSync(entry, 'utf8')).toContain(VIEWER_MARKER);
     for (const file of outside) {
       expect(readFileSync(file, 'utf8').includes(VIEWER_MARKER), file).toBe(false);
     }

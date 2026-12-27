@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Block, ImageLayer, Layer, TextLayer } from '../schemas/Doc.js';
 import { VIEWPORT_PRESETS } from '../schemas/Viewport.js';
-import { resolveSupplementalMediaLayout } from '../doc/richMediaLayout.js';
+import { resolvePositionValue, resolveSupplementalMediaLayout } from '../doc/richMediaLayout.js';
 import { expandDocBlocks } from '../doc/templates/index.js';
 import {
   BLOCK_MEDIA_LAYOUT_POLICIES,
@@ -9,6 +9,19 @@ import {
   type SupplementalMediaShape,
 } from '../doc/templates/mediaLayoutPolicy.js';
 import { templateRegistry } from '../doc/templates/registry.js';
+
+it.each([
+  ['50%', 960],
+  ['50 %', 960],
+  ['+50%', 960],
+  ['.5%', 9.6],
+  [' -50% ', -960],
+  ['50', 50],
+  ['auto', 0],
+  [undefined, 0],
+])('reads the position %j as the player does', (value, expected) => {
+  expect(resolvePositionValue(value, 1920)).toBeCloseTo(expected);
+});
 
 const SHAPES: readonly SupplementalMediaShape[] = ['wide', 'tall', 'square', 'multiple', 'table'];
 const VIEWPORTS = [

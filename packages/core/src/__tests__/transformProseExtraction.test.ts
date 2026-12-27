@@ -57,6 +57,23 @@ describe('transform extraction reads prose only', () => {
     }
   });
 
+  it('reads the text as parsed, with the markup characters of its code', () => {
+    const markdown = [
+      '# Settings',
+      '',
+      'The `__max_page_size__` option defaults to 40% of the `*limit*` in production.',
+      '',
+      '```',
+      'const built_first = 40 * 2; // the largest value * 3 in Acme Port',
+      '```',
+      '',
+    ].join('\n');
+    const [entry] = analyzeBlocks(sectionBlocks(markdown));
+    expect(entry.extractions.map((element) => element.text)).toEqual([
+      'The __max_page_size__ option defaults to 40% of the *limit* in production.',
+    ]);
+  });
+
   it("keeps a structured section's heading through the documentary transform", () => {
     const { doc } = applyTransform(markdownToDoc(parseMarkdown(STRUCTURED)), 'documentary');
     const titles = doc.blocks.map((block) => block.title);

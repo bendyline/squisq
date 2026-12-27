@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 /**
  * Outside-in editing of an image file: the picture stays the file, its
  * layers live in the sidecar, and the two must never disagree for long —
@@ -75,6 +74,7 @@ import {
   readWriteBackState,
   writeWriteBackSignature,
 } from '../imageEditor/writeBack';
+import { seeded, withText } from './imageEditFixtures';
 
 // ── Fixtures ──────────────────────────────────────────────────────────
 
@@ -119,35 +119,6 @@ function dataUrl(bytes: Uint8Array, mime = 'image/png'): string {
 
 const PICTURE = stillPng(1);
 const REPLACED = stillPng(2);
-
-function seeded(): ImageEditDoc {
-  return {
-    version: 1,
-    canvas: { width: 300, height: 400, background: 'transparent' },
-    layers: [
-      {
-        id: 'base',
-        type: 'image',
-        name: 'Background',
-        position: { x: 0, y: 0, width: 300, height: 400 },
-        content: { src: 'assets/source.png', alt: '', fit: 'fill' },
-      },
-    ],
-    meta: { sourcePath: 'assets/source.png' },
-  };
-}
-
-function withText(): ImageEditDoc {
-  const doc = seeded();
-  doc.layers.push({
-    id: 'layer-1',
-    type: 'text',
-    name: 'Text',
-    position: { x: 10, y: 20, width: 240, height: 48 },
-    content: { text: 'Look here', style: { fontSize: 32, color: '#111111' } },
-  });
-  return doc;
-}
 
 function sidecar() {
   return scopeContainer(new MemoryContentContainer(), 'photo.png_files');
@@ -319,8 +290,21 @@ describe('prepareImageFileSidecar', () => {
     expect(await prepareImageFileSidecar(sidecar(), PICTURE)).toEqual({
       kind: 'ready',
       written: null,
-      reseeded: false,
     });
+  });
+
+  it('drops no layers when the write-back record cannot be read', async () => {
+    const container = sidecar();
+    await writeImageEditDoc(container, withText());
+    await writeWriteBackSignature(container, 'sig', digestBytes(PICTURE));
+    const read = container.readFile.bind(container);
+    container.readFile = async (path) => {
+      if (path === IMAGE_EDIT_WRITE_BACK_FILENAME) throw new Error('timeout');
+      return read(path);
+    };
+    await expect(prepareImageFileSidecar(container, PICTURE)).rejects.toThrow('timeout');
+    expect(await read('state.json')).not.toBeNull();
+    expect(await read(IMAGE_EDIT_WRITE_BACK_FILENAME)).not.toBeNull();
   });
 
   it('keeps layers while the picture is the one their write-back produced', async () => {
@@ -331,7 +315,6 @@ describe('prepareImageFileSidecar', () => {
     expect(await prepareImageFileSidecar(container, PICTURE)).toEqual({
       kind: 'ready',
       written: 'sig',
-      reseeded: false,
     });
     expect(await container.readFile('state.json')).not.toBeNull();
   });
@@ -344,7 +327,6 @@ describe('prepareImageFileSidecar', () => {
     expect(await prepareImageFileSidecar(container, REPLACED)).toEqual({
       kind: 'ready',
       written: null,
-      reseeded: true,
     });
     expect(await container.readFile('state.json')).toBeNull();
   });
@@ -357,7 +339,7 @@ describe('prepareImageFileSidecar', () => {
     expect((await prepareImageFileSidecar(container, PICTURE)).kind).toBe('ready');
     expect(await container.readFile('state.json')).not.toBeNull();
 
-    expect(await prepareImageFileSidecar(container, REPLACED)).toMatchObject({ reseeded: true });
+    expect((await prepareImageFileSidecar(container, REPLACED)).kind).toBe('ready');
     expect(await container.readFile('state.json')).toBeNull();
   });
 
@@ -370,11 +352,10 @@ describe('prepareImageFileSidecar', () => {
     expect(await prepareImageFileSidecar(container, PICTURE)).toEqual({
       kind: 'ready',
       written: null,
-      reseeded: false,
     });
     // A picture that is neither their original nor anything they wrote is
     // not theirs; flattening them over it would lose it.
-    expect(await prepareImageFileSidecar(container, REPLACED)).toMatchObject({ reseeded: true });
+    expect((await prepareImageFileSidecar(container, REPLACED)).kind).toBe('ready');
     expect(await container.readFile('state.json')).toBeNull();
   });
 

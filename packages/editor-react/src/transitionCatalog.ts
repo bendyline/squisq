@@ -67,11 +67,7 @@ export const TRANSITION_GROUPS: readonly TransitionGroup[] = [
       { value: 'wipe', label: 'Wipe', direction: 'lrud' },
       { value: 'reveal', label: 'Reveal', direction: 'lrud' },
       { value: 'split', label: 'Split', direction: 'axis' },
-      // Blinds takes no `direction`: its horizontal/vertical web animations
-      // are identical (both map to the generic textured reveal), so a
-      // direction control here would be a visual no-op. Split, by contrast,
-      // has genuinely distinct horizontal/vertical keyframes.
-      { value: 'blinds', label: 'Blinds' },
+      { value: 'blinds', label: 'Blinds', direction: 'axis' },
       { value: 'wedge', label: 'Wedge' },
       { value: 'wheel', label: 'Wheel' },
       { value: 'circle', label: 'Circle' },

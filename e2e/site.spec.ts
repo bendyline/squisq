@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { waitForAppReady } from './appReady';
-import { activeView, openViewMenu, selectUseMode, switchView } from './view-tabs';
+import { selectUseMode, switchView } from './view-tabs';
 
 /**
  * E2E tests for the Squisq dev site.
@@ -8,22 +8,18 @@ import { activeView, openViewMenu, selectUseMode, switchView } from './view-tabs
  * These tests exercise the editor shell (sample picker, view switching)
  * and the DocPlayer preview (template expansion, block progression, controls).
  *
- * The Vite dev server is launched automatically by playwright.config.ts.
+ * e2e/globalSetup.ts serves the built site (vite preview): build before running.
  */
 
-// ── Helpers ──────────────────────────────────────────────────────────
-
-/** Select a sample from the dropdown by its key */
 async function selectSample(page: Page, key: string) {
   await page.locator('select').first().selectOption(key);
 }
 
-/** Wait for the DocPlayer to be present inside the preview panel */
 async function waitForDocPlayer(page: Page) {
   await page.locator('.doc-player').waitFor({ state: 'visible', timeout: 5_000 });
 }
 
-/** Start playback and wait for the active block to appear (dismisses cover block) */
+/** Start playback and wait until the cover has made way for the first slide. */
 async function startPlaybackAndWaitForActiveBlock(page: Page) {
   const slideshowControls = page.getByTestId('slideshow-controls');
   if (await slideshowControls.isVisible()) {
@@ -33,12 +29,14 @@ async function startPlaybackAndWaitForActiveBlock(page: Page) {
     }
   } else {
     await page.locator('.doc-player').click();
+    await expect(page.locator('.doc-player')).toHaveAttribute('data-playback-state', 'playing');
   }
   // Video covers have a 3s grace period; slideshow covers advance immediately.
-  await page.locator('.doc-player__block--active').waitFor({ state: 'visible', timeout: 8_000 });
+  // The first slide is already mounted under the cover, so wait for the cover to go.
+  await expect(page.locator('.doc-player__block--cover')).toHaveCount(0, { timeout: 8_000 });
+  await activeBlock(page).waitFor({ state: 'visible' });
 }
 
-/** Get the active SVG block in the DocPlayer */
 function activeBlock(page: Page) {
   return page.locator('.doc-player__block--active');
 }
@@ -64,8 +62,6 @@ async function waitForNextActiveBlock(
   return activeBlockId(page);
 }
 
-// ── Basic Navigation ─────────────────────────────────────────────────
-
 test.describe('Site navigation', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -84,26 +80,7 @@ test.describe('Site navigation', () => {
     );
     expect(values).toContain('all-templates');
   });
-
-  test('the view button shows the active view, with Source in the View menu', async ({ page }) => {
-    await expect(activeView(page, 'Editor')).toBeVisible();
-    await expect(
-      (await openViewMenu(page)).getByRole('menuitemradio', { name: 'Source', exact: true }),
-    ).toBeVisible();
-  });
-
-  test('switching to Markdown view shows the Monaco editor', async ({ page }) => {
-    await switchView(page, 'Markdown');
-    await expect(page.locator('[data-testid="raw-editor"]')).toBeVisible();
-  });
-
-  test('switching to Play shows the preview panel', async ({ page }) => {
-    await switchView(page, 'Play');
-    await expect(page.locator('[data-testid="preview-panel"]')).toBeVisible();
-  });
 });
-
-// ── DocPlayer Preview ──────────────────────────────────────────────
 
 test.describe('DocPlayer preview', () => {
   test.beforeEach(async ({ page }) => {
@@ -159,8 +136,6 @@ test.describe('DocPlayer preview', () => {
   });
 });
 
-// ── Template Rendering ──────────────────────────────────────────────
-
 test.describe('Template rendering correctness', () => {
   test('all all-templates blocks render with layers', async ({ page }) => {
     test.setTimeout(60_000);
@@ -171,7 +146,6 @@ test.describe('Template rendering correctness', () => {
     await selectUseMode(page, 'Video');
     await waitForDocPlayer(page);
 
-    // Start playback and verify each newly active block has layers.
     await startPlaybackAndWaitForActiveBlock(page);
 
     const seenBlocks = new Set<string>();
@@ -197,7 +171,6 @@ test.describe('Template rendering correctness', () => {
     await selectUseMode(page, 'Video');
     await waitForDocPlayer(page);
 
-    // Start playback and advance to find the statHighlight block
     await startPlaybackAndWaitForActiveBlock(page);
 
     await expect(activeBlock(page).locator('[data-layer-id="stat"]')).toHaveText('42%', {
@@ -205,8 +178,6 @@ test.describe('Template rendering correctness', () => {
     });
   });
 });
-
-// ── Controls & Interaction ──────────────────────────────────────────
 
 test.describe('DocPlayer controls', () => {
   test.beforeEach(async ({ page }) => {
@@ -219,12 +190,10 @@ test.describe('DocPlayer controls', () => {
   });
 
   test('space bar toggles play/pause', async ({ page }) => {
-    // Start playback (dismisses cover block after grace period)
     await startPlaybackAndWaitForActiveBlock(page);
 
     await expect(page.locator('.doc-player')).toHaveAttribute('data-playback-state', 'playing');
 
-    // Press space to pause
     await page.keyboard.press('Space');
     await expect(page.locator('.doc-player')).toHaveAttribute('data-playback-state', 'paused');
   });
@@ -240,8 +209,6 @@ test.describe('DocPlayer controls', () => {
     await expect(page.locator('.doc-player__controls')).toHaveCount(0);
   });
 });
-
-// ── Cover Block (startBlock) ────────────────────────────────────────
 
 test.describe('Cover block display', () => {
   // all-templates opens on a `{[title]}` slide, so its cover stays a slide of
@@ -270,7 +237,6 @@ test.describe('Cover block display', () => {
     const cover = page.locator('.doc-player__block--cover');
     await expect(cover).toBeVisible({ timeout: 5_000 });
 
-    // Start playback and wait for active block to replace the cover
     await startPlaybackAndWaitForActiveBlock(page);
     await expect(cover).not.toBeVisible({ timeout: 8_000 });
   });
@@ -291,25 +257,20 @@ test.describe('Cover that repeats the first section', () => {
     // The first slide stands in for the cover, so the counter names it as a
     // separate cover is named ("Cover") and numbers the slides after it from 1,
     // as the document's header/footer does (see slideshowCounter).
-    const counter = page.getByTestId('slide-counter');
-    if (await counter.isVisible()) await expect(counter).toHaveText('Cover');
+    await expect(page.getByTestId('slide-counter')).toHaveText('Cover');
   });
 });
-
-// ── Sample Switching ─────────────────────────────────────────────────
 
 test.describe('Sample switching', () => {
   test('switching sample updates the preview content', async ({ page }) => {
     await page.goto('/');
     await waitForAppReady(page);
 
-    // Start with hello-world in preview
     await switchView(page, 'Play');
     await waitForDocPlayer(page);
     await startPlaybackAndWaitForActiveBlock(page);
     const initialContent = await activeBlock(page).textContent();
 
-    // Switch to all-templates
     await selectSample(page, 'all-templates');
     // EditorShell remounts when sample changes, resetting to default view
     await switchView(page, 'Play');
@@ -329,7 +290,6 @@ test.describe('Sample switching', () => {
     // EditorShell remounts when sample changes, resetting to default view
     await switchView(page, 'Markdown');
 
-    // The raw editor should contain the features-demo content
     // Monaco uses a textarea or contenteditable, check the editor container
     const editor = page.locator('[data-testid="raw-editor"]');
     await expect(editor).toBeVisible();

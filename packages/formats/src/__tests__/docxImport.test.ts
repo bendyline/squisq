@@ -10,6 +10,9 @@ import { createPackage } from '../ooxml/writer';
 import {
   NS_WML,
   NS_R,
+  NS_DRAWINGML,
+  NS_WP_DRAWING,
+  REL_IMAGE,
   REL_OFFICE_DOCUMENT,
   REL_STYLES,
   REL_NUMBERING,
@@ -23,7 +26,9 @@ import {
   CONTENT_TYPE_DOCX_FOOTER,
 } from '../ooxml/namespaces';
 import { xmlDeclaration } from '../ooxml/xmlUtils';
-import { docxToMarkdownDoc, docxToDoc } from '../docx/import';
+import { docxToContainer, docxToMarkdownDoc, docxToDoc } from '../docx/import';
+import type { DocxImportOptions } from '../docx/import';
+import { docToMarkdown } from '@bendyline/squisq/doc';
 import { stringifyMarkdown } from '@bendyline/squisq/markdown';
 import type {
   MarkdownHeading,
@@ -37,10 +42,6 @@ import type {
   MarkdownLink,
   MarkdownInlineNode,
 } from '@bendyline/squisq/markdown';
-
-// ============================================
-// Test Fixture Builder
-// ============================================
 
 interface DocxFixtureOptions {
   bodyXml: string;
@@ -58,7 +59,6 @@ interface DocxFixtureOptions {
 async function buildTestDocx(options: DocxFixtureOptions): Promise<ArrayBuffer> {
   const pkg = createPackage();
 
-  // document.xml
   const documentXml =
     xmlDeclaration() +
     `<w:document xmlns:w="${NS_WML}" xmlns:r="${NS_R}">` +
@@ -66,7 +66,6 @@ async function buildTestDocx(options: DocxFixtureOptions): Promise<ArrayBuffer> 
     `</w:document>`;
   pkg.addPart('word/document.xml', documentXml, CONTENT_TYPE_DOCX_DOCUMENT);
 
-  // styles.xml
   if (options.stylesXml) {
     pkg.addPart('word/styles.xml', options.stylesXml, CONTENT_TYPE_DOCX_STYLES);
   } else {
@@ -82,7 +81,6 @@ async function buildTestDocx(options: DocxFixtureOptions): Promise<ArrayBuffer> 
     pkg.addPart('word/styles.xml', defaultStyles, CONTENT_TYPE_DOCX_STYLES);
   }
 
-  // numbering.xml
   if (options.numberingXml) {
     pkg.addPart('word/numbering.xml', options.numberingXml, CONTENT_TYPE_DOCX_NUMBERING);
   }
@@ -91,14 +89,12 @@ async function buildTestDocx(options: DocxFixtureOptions): Promise<ArrayBuffer> 
     pkg.addPart(part.path, part.content, part.contentType);
   }
 
-  // Root relationship
   pkg.addRelationship('', {
     id: 'rId1',
     type: REL_OFFICE_DOCUMENT,
     target: 'word/document.xml',
   });
 
-  // Document relationships
   pkg.addRelationship('word/document.xml', {
     id: 'rIdStyles',
     type: REL_STYLES,
@@ -127,9 +123,19 @@ async function buildTestDocx(options: DocxFixtureOptions): Promise<ArrayBuffer> 
   return pkg.toArrayBuffer();
 }
 
-// ============================================
-// Headings
-// ============================================
+/** Stand-in picture bytes, and the part and relationship that hold them. */
+const PICTURE_BYTES = 'picture';
+const PICTURE_PARTS = {
+  documentRels: [{ id: 'rIdPic', type: REL_IMAGE, target: 'media/image1.png' }],
+  extraParts: [{ path: 'word/media/image1.png', content: PICTURE_BYTES, contentType: 'image/png' }],
+};
+
+function pictureXml(relId: string, alt: string): string {
+  return (
+    `<w:drawing><wp:inline xmlns:wp="${NS_WP_DRAWING}"><wp:docPr id="1" name="Picture 1" descr="${alt}"/>` +
+    `<a:blip xmlns:a="${NS_DRAWINGML}" r:embed="${relId}"/></wp:inline></w:drawing>`
+  );
+}
 
 describe('docxToMarkdownDoc', () => {
   it('imports headings based on paragraph style', async () => {
@@ -154,10 +160,6 @@ describe('docxToMarkdownDoc', () => {
     expect(h2.depth).toBe(2);
     expect((h2.children[0] as MarkdownText).value).toBe('Subtitle');
   });
-
-  // ============================================
-  // Paragraphs
-  // ============================================
 
   it('imports plain paragraphs', async () => {
     const data = await buildTestDocx({
@@ -202,10 +204,6 @@ describe('docxToMarkdownDoc', () => {
     expect(doc.children.length).toBe(1);
     expect(((doc.children[0] as MarkdownParagraph).children[0] as MarkdownText).value).toBe('Text');
   });
-
-  // ============================================
-  // Inline Formatting
-  // ============================================
 
   it('imports bold text', async () => {
     const data = await buildTestDocx({
@@ -290,10 +288,6 @@ describe('docxToMarkdownDoc', () => {
     expect(markdown).not.toContain('&#x20;');
   });
 
-  // ============================================
-  // Hyperlinks
-  // ============================================
-
   it('imports hyperlinks', async () => {
     const data = await buildTestDocx({
       bodyXml:
@@ -320,10 +314,6 @@ describe('docxToMarkdownDoc', () => {
     expect(link.children[0].type).toBe('text');
     expect((link.children[0] as MarkdownText).value).toBe('click me');
   });
-
-  // ============================================
-  // Lists
-  // ============================================
 
   it('imports bullet lists', async () => {
     const numberingXml =
@@ -399,10 +389,6 @@ describe('docxToMarkdownDoc', () => {
 
     expect(docText(await docxToMarkdownDoc(data))).toContain('Nested content survives');
   });
-
-  // ============================================
-  // Tables
-  // ============================================
 
   it('imports tables', async () => {
     const data = await buildTestDocx({
@@ -539,20 +525,12 @@ describe('docxToMarkdownDoc', () => {
     });
   });
 
-  // ============================================
-  // Empty Document
-  // ============================================
-
   it('handles empty document', async () => {
     const data = await buildTestDocx({ bodyXml: '' });
     const doc = await docxToMarkdownDoc(data);
     expect(doc.type).toBe('document');
     expect(doc.children.length).toBe(0);
   });
-
-  // ============================================
-  // Line Breaks
-  // ============================================
 
   it('imports line breaks', async () => {
     const data = await buildTestDocx({
@@ -585,10 +563,6 @@ function docText(doc: Awaited<ReturnType<typeof docxToMarkdownDoc>>): string {
   return text.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-// ============================================
-// docxToDoc convenience wrapper
-// ============================================
-
 describe('docxToDoc', () => {
   it('converts docx to a squisq Doc', async () => {
     const data = await buildTestDocx({
@@ -598,9 +572,309 @@ describe('docxToDoc', () => {
     });
 
     const doc = await docxToDoc(data);
-    expect(doc.articleId).toBeDefined();
-    expect(doc.blocks.length).toBeGreaterThan(0);
-    // The first block should have the heading
-    expect(doc.blocks[0].sourceHeading).toBeDefined();
+    expect(doc.blocks).toHaveLength(1);
+    expect(stringifyMarkdown(docToMarkdown(doc))).toBe('# Main Title\n\nSome content here.\n');
+  });
+});
+
+// ============================================
+// Lists
+// ============================================
+
+/** A `w:numbering` part: each numId with its levels' formats, `decimal` starting at `start`. */
+function numberingPart(lists: Record<string, string[]>, extra = '', start = 1): string {
+  const ids = Object.keys(lists);
+  return (
+    xmlDeclaration() +
+    `<w:numbering xmlns:w="${NS_WML}">` +
+    ids
+      .map(
+        (id) =>
+          `<w:abstractNum w:abstractNumId="${id}">` +
+          lists[id]!.map(
+            (format, ilvl) =>
+              `<w:lvl w:ilvl="${ilvl}"><w:start w:val="${start}"/>` +
+              `<w:numFmt w:val="${format}"/></w:lvl>`,
+          ).join('') +
+          `</w:abstractNum>`,
+      )
+      .join('') +
+    ids
+      .map((id) => `<w:num w:numId="${id}"><w:abstractNumId w:val="${id}"/>${extra}</w:num>`)
+      .join('') +
+    `</w:numbering>`
+  );
+}
+
+function listParagraph(numId: number, ilvl: number, content: string): string {
+  return (
+    `<w:p><w:pPr><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${numId}"/></w:numPr></w:pPr>` +
+    `<w:r>${content}</w:r></w:p>`
+  );
+}
+
+describe('nested Word lists', () => {
+  it('keeps every level of one numbering definition', async () => {
+    const data = await buildTestDocx({
+      numberingXml: numberingPart({ 1: ['bullet', 'decimal', 'bullet'] }),
+      bodyXml: [
+        [0, 'one'],
+        [1, 'two'],
+        [2, 'three'],
+        [1, 'four'],
+        [0, 'five'],
+      ]
+        .map(([ilvl, text]) => listParagraph(1, Number(ilvl), `<w:t>${text}</w:t>`))
+        .join(''),
+    });
+    expect(stringifyMarkdown(await docxToMarkdownDoc(data))).toBe(
+      '- one\n\n  1. two\n\n     - three\n\n  2. four\n\n- five\n',
+    );
+  });
+
+  it('converts a picture in a nested item once', async () => {
+    const data = await buildTestDocx({
+      numberingXml: numberingPart({ 1: ['bullet', 'bullet'] }),
+      bodyXml:
+        listParagraph(1, 0, '<w:t>Parent</w:t>') + listParagraph(1, 1, pictureXml('rIdPic', '')),
+      ...PICTURE_PARTS,
+    });
+    const container = await docxToContainer(data);
+    const images = (await container.listFiles()).filter((file) => file.path.startsWith('images/'));
+    expect(images.map((file) => file.path)).toEqual(['images/image1.png']);
+    expect(await container.readDocument()).toContain('(images/image1.png)');
+  });
+
+  it('reads the number a list starts at, and a restart of it', async () => {
+    const bodyXml = listParagraph(1, 0, '<w:t>first</w:t>');
+    const startAt = async (numberingXml: string) =>
+      (
+        (await docxToMarkdownDoc(await buildTestDocx({ bodyXml, numberingXml })))
+          .children[0] as MarkdownList
+      ).start;
+    expect(await startAt(numberingPart({ 1: ['decimal'] }, '', 5))).toBe(5);
+    const restart = '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="3"/></w:lvlOverride>';
+    expect(await startAt(numberingPart({ 1: ['decimal'] }, restart, 5))).toBe(3);
+    expect(await startAt(numberingPart({ 1: ['decimal'] }))).toBeUndefined();
+  });
+
+  it('gives a list that starts at a deeper level the markers of that level', async () => {
+    const data = await buildTestDocx({
+      numberingXml: numberingPart({ 1: ['decimal', 'bullet'] }),
+      bodyXml:
+        listParagraph(1, 0, '<w:t>step one</w:t>') +
+        '<w:p><w:r><w:t>Details:</w:t></w:r></w:p>' +
+        listParagraph(1, 1, '<w:t>a</w:t>') +
+        listParagraph(1, 1, '<w:t>b</w:t>') +
+        listParagraph(1, 0, '<w:t>step two</w:t>'),
+    });
+    expect(stringifyMarkdown(await docxToMarkdownDoc(data))).toBe(
+      '1. step one\n\nDetails:\n\n- a\n\n- b\n\n1. step two\n',
+    );
+  });
+});
+
+// ============================================
+// Code and special characters
+// ============================================
+
+describe('Word characters that are elements', () => {
+  it('reads consecutive code paragraphs as one block, line breaks and tabs included', async () => {
+    const code = (runs: string) =>
+      `<w:p><w:pPr><w:pStyle w:val="Code"/><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>` +
+      `${runs}</w:p>`;
+    const data = await buildTestDocx({
+      bodyXml:
+        code('<w:r><w:t>x = 1</w:t><w:br/><w:tab/><w:t>y = 2</w:t></w:r>') +
+        '<w:bookmarkStart w:id="0" w:name="b"/>' +
+        code('<w:r><w:t>a</w:t><w:noBreakHyphen/><w:t>b</w:t></w:r>') +
+        '<w:p/>' +
+        code('<w:r><w:t>other</w:t></w:r>'),
+    });
+    const doc = await docxToMarkdownDoc(data);
+    expect(doc.children).toEqual([
+      { type: 'code', value: 'x = 1\n\ty = 2\na-b' },
+      { type: 'code', value: 'other' },
+    ]);
+  });
+
+  it('keeps a non-breaking hyphen, in one run of formatting', async () => {
+    const data = await buildTestDocx({
+      bodyXml:
+        '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>T</w:t><w:noBreakHyphen/><w:t>shirt</w:t></w:r>' +
+        '<w:r><w:t xml:space="preserve"> 555</w:t><w:noBreakHyphen/><w:t>1234</w:t></w:r></w:p>',
+    });
+    expect(stringifyMarkdown(await docxToMarkdownDoc(data))).toBe('**T-shirt** 555-1234\n');
+  });
+});
+
+// ============================================
+// Pictures
+// ============================================
+
+describe('extractImages', () => {
+  async function importPicture(
+    alt: string,
+    options?: DocxImportOptions,
+  ): Promise<MarkdownInlineNode[]> {
+    const data = await buildTestDocx({
+      bodyXml: `<w:p><w:r>${pictureXml('rIdPic', alt)}</w:r></w:p>`,
+      ...PICTURE_PARTS,
+    });
+    return ((await docxToMarkdownDoc(data, options)).children[0] as MarkdownParagraph).children;
+  }
+
+  it('gives the picture as a data URI', async () => {
+    expect(await importPicture('Logo', { extractImages: true })).toEqual([
+      { type: 'image', url: `data:image/png;base64,${btoa(PICTURE_BYTES)}`, alt: 'Logo' },
+    ]);
+  });
+
+  it('stands a placeholder in its place when off, never a path the caller does not have', async () => {
+    expect(await importPicture('Logo')).toEqual([{ type: 'text', value: '[Image: Logo]' }]);
+    expect(await importPicture('', { extractImages: false })).toEqual([
+      { type: 'text', value: '[Image]' },
+    ]);
+  });
+});
+
+// ============================================
+// Styles
+// ============================================
+
+/** A `w:styles` part of `[id, name, extra XML, type]` styles. */
+function stylesPart(styles: Array<[string, string, string?, string?]>): string {
+  return (
+    xmlDeclaration() +
+    `<w:styles xmlns:w="${NS_WML}">` +
+    styles
+      .map(
+        ([id, name, extra = '', type = 'paragraph']) =>
+          `<w:style w:type="${type}" w:styleId="${id}"><w:name w:val="${name}"/>${extra}</w:style>`,
+      )
+      .join('') +
+    `</w:styles>`
+  );
+}
+
+function styledParagraph(styleId: string, text: string, pPr = ''): string {
+  return (
+    `<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${pPr}</w:pPr>` +
+    `<w:r><w:t>${text}</w:t></w:r></w:p>`
+  );
+}
+
+const numPr = (numId: number, ilvl = 0) =>
+  `<w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${numId}"/></w:numPr>`;
+
+async function importMarkdown(options: DocxFixtureOptions): Promise<string> {
+  return stringifyMarkdown(await docxToMarkdownDoc(await buildTestDocx(options)));
+}
+
+describe('paragraph and character styles', () => {
+  it('knows quotes and code by the style name, whatever the language of the ids', async () => {
+    const source = await importMarkdown({
+      stylesXml: stylesPart([
+        ['Zitat', 'Quote'],
+        ['IntensivesZitat', 'Intense Quote'],
+        ['NurText', 'Plain Text'],
+        ['HTMLCode', 'HTML Code', '', 'character'],
+      ]),
+      bodyXml:
+        styledParagraph('Zitat', 'quoted') +
+        '<w:p><w:r><w:t>between</w:t></w:r></w:p>' +
+        styledParagraph('IntensivesZitat', 'intense') +
+        styledParagraph('NurText', 'let x') +
+        '<w:p><w:r><w:rPr><w:rStyle w:val="HTMLCode"/></w:rPr><w:t>run()</w:t></w:r></w:p>',
+    });
+    expect(source).toBe('> quoted\n\nbetween\n\n> intense\n\n```\nlet x\n```\n\n`run()`\n');
+  });
+
+  it('reads a style as what the style it is based on is, unless it says otherwise', async () => {
+    const basedOn = (id: string, extra = '') => `<w:basedOn w:val="${id}"/>${extra}`;
+    const source = await importMarkdown({
+      stylesXml: stylesPart([
+        ['Heading1', 'heading 1', '<w:pPr><w:outlineLvl w:val="0"/></w:pPr>'],
+        [
+          'TOCHeading',
+          'TOC Heading',
+          basedOn('Heading1', '<w:pPr><w:outlineLvl w:val="9"/></w:pPr>'),
+        ],
+        ['Chapter', 'Chapter', basedOn('Heading1')],
+        ['Quote', 'Quote'],
+        ['Epigraph', 'Epigraph', basedOn('Pull')],
+        ['Pull', 'Pull', basedOn('Quote')],
+        // Two styles based on each other must not hang the import.
+        ['Loop', 'Loop', basedOn('Loop2')],
+        ['Loop2', 'Loop 2', basedOn('Loop')],
+      ]),
+      bodyXml:
+        styledParagraph('TOCHeading', 'Contents') +
+        styledParagraph('Chapter', 'One') +
+        styledParagraph('Epigraph', 'quoted') +
+        styledParagraph('Loop', 'plain'),
+    });
+    expect(source).toBe('Contents\n\n# One\n\n> quoted\n\nplain\n');
+  });
+
+  it('keeps a numbered heading a heading', async () => {
+    const source = await importMarkdown({
+      numberingXml: numberingPart({ 3: ['decimal', 'decimal'] }),
+      bodyXml:
+        styledParagraph('Heading1', 'Introduction', numPr(3)) +
+        '<w:p><w:r><w:t>Body.</w:t></w:r></w:p>' +
+        styledParagraph('Heading2', 'Scope', numPr(3, 1)),
+    });
+    expect(source).toBe('# Introduction\n\nBody.\n\n## Scope\n');
+  });
+
+  it('reads lists whose numbering is in their style', async () => {
+    const numbered = (numId: number) =>
+      `<w:pPr><w:numPr><w:numId w:val="${numId}"/></w:numPr></w:pPr>`;
+    const source = await importMarkdown({
+      stylesXml: stylesPart([
+        ['ListBullet', 'List Bullet', numbered(1)],
+        ['ListBullet2', 'List Bullet 2', numbered(2)],
+        ['ListNumber', 'List Number', numbered(3)],
+        ['Steps', 'Steps', '<w:basedOn w:val="ListNumber"/>'],
+      ]),
+      // Word gives each of these styles a definition of one level.
+      numberingXml: numberingPart({ 1: ['bullet'], 2: ['bullet'], 3: ['decimal'] }),
+      bodyXml:
+        styledParagraph('ListBullet', 'one') +
+        styledParagraph('ListBullet2', 'inner') +
+        styledParagraph('ListBullet', 'two') +
+        styledParagraph('ListBullet', 'no bullet', numPr(0)) +
+        styledParagraph('Steps', 'first') +
+        styledParagraph('ListNumber', 'second'),
+    });
+    expect(source).toBe('- one\n\n  - inner\n\n- two\n\nno bullet\n\n1. first\n\n2. second\n');
+  });
+
+  it('reads every off spelling of a toggle', async () => {
+    const run = (value: string) =>
+      `<w:r><w:rPr><w:b w:val="${value}"/></w:rPr><w:t>${value} </w:t></w:r>`;
+    const source = await importMarkdown({
+      bodyXml: `<w:p>${['on', 'off', 'false', '0', '1'].map(run).join('')}</w:p>`,
+    });
+    expect(source).toBe('**on** off false 0 **1**\n');
+  });
+});
+
+describe('link targets', () => {
+  it('joins the address of an external link and its place in the page', async () => {
+    const link = (anchor: string, id = 'rIdSite') =>
+      `<w:hyperlink r:id="${id}" w:anchor="${anchor}"><w:r><w:t>site</w:t></w:r></w:hyperlink>`;
+    const site = { type: REL_HYPERLINK, targetMode: 'External' as const };
+    const source = await importMarkdown({
+      bodyXml: `<w:p>${link('sec')}</w:p><w:p>${link('sec', 'rIdPlace')}</w:p>`,
+      documentRels: [
+        { ...site, id: 'rIdSite', target: 'https://example.com/page' },
+        { ...site, id: 'rIdPlace', target: 'https://example.com/page#own' },
+      ],
+    });
+    expect(source).toBe(
+      '[site](https://example.com/page#sec)\n\n[site](https://example.com/page#own)\n',
+    );
   });
 });

@@ -5,10 +5,10 @@
  * analysis tick (VAD flag + syllable onsets), and the script, produce
  * the next state. The prompter position (`wordPos`) advances at a
  * velocity that (a) halts within ~250 ms of silence, (b) tracks the
- * reader's detected syllable rate while speaking, and (c) is corrected
- * by a PI loop on cumulative detected-vs-expected syllables so the
- * highlight can't drift arbitrarily far from the voice. Silence near an
- * expected paragraph/block break is legitimate and accrues no error.
+ * reader's detected syllable rate while speaking, and (c) is raised by a
+ * PI loop on cumulative detected-vs-expected syllables when the reader is
+ * ahead. A prompter that runs ahead is not corrected (see step 4), and the
+ * error also accrues in silence, at a paragraph or block break too.
  */
 
 import { expectedSyllablesAt, wordPosAtExpectedSyllables } from './script.js';
@@ -116,13 +116,9 @@ export function pacingStep(
   }
 
   // 2–3. Cruise velocity: BLEND the user's set pace with the voice-derived
-  // rate. The old design used `baseWps · clamp(voiceWps / baseWps)`, in
-  // which baseWps algebraically cancels in the unclamped range — so the WPM
-  // slider did nothing and a chronically under-counting detector dragged
-  // the prompter slow with no way to compensate. Blending keeps the set
-  // pace as a real feedforward term (WPM always felt), while the voice
-  // steers within a band. Then clamp to a band around the set pace so
-  // neither term alone can stall or run away.
+  // rate, clamped to a band around the set pace so neither can stall or run
+  // away. Do not scale the set pace by a clamped `voiceWps / baseWps` instead:
+  // baseWps cancels out and the WPM slider does nothing.
   const sylPerWordLocal = localSyllablesPerWord(script, state.wordPos, c.sylWindowWords);
   const voiceWps = emaSylPerSec > 0 ? emaSylPerSec / sylPerWordLocal : baseWps;
   const cruise = clamp(
@@ -131,18 +127,11 @@ export function pacingStep(
     baseWps * c.maxRateMult,
   );
 
-  // 4–5. FORWARD-ONLY position correction. `err` compares where the
-  // prompter is (expected syllables at wordPos) against how many syllables
-  // the voice has actually delivered. err < 0 → the reader is AHEAD of the
-  // prompter → speed up to catch them. err > 0 → the prompter looks ahead
-  // of the reader, but this is exactly the signal a chronically
-  // under-counting syllable detector produces even when the prompter is
-  // really BEHIND — so we deliberately do NOT slow or snap backward on it.
-  // (The old symmetric PI pinned the prompter to the DETECTED count, so a
-  // detector catching half the syllables parked the prompter at half the
-  // reader's true position — the lag the user saw.) Slowing down is instead
-  // handled honestly by the cruise blend (a slow voice lowers voiceWps) and
-  // by halt-on-silence.
+  // 4–5. FORWARD-ONLY position correction. err < 0: the reader is ahead of
+  // the prompter, so speed up. err > 0 is also what an under-counting
+  // detector produces while the prompter is really behind, so never slow or
+  // move back on it: a symmetric loop would park the prompter at the detected
+  // count. Slowing down comes from the cruise blend and halt-on-silence.
   const err =
     expectedSyllablesAt(script, state.wordPos) - (state.anchorExpectedSyl + cumDetectedSyl);
   let errIntegral = clamp(Math.min(0, state.errIntegral + err * dt), -c.intClamp, 0);

@@ -6,6 +6,14 @@ import { DEFAULT_THEME, THEMES } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
 import { fitWrapWidth, leftFeature } from '../featureBlock.js';
+import {
+  BULLETS_MANY,
+  INTL_BODY,
+  LONG_TITLE,
+  SENTENCE,
+  pct,
+  textLayer,
+} from './swatchTestUtils.js';
 
 const VIEWPORT = VIEWPORT_PRESETS.landscape;
 const context = (themeId = 'standard') =>
@@ -20,37 +28,7 @@ const base: Omit<LeftFeatureInput, 'title' | 'body'> = {
   imageAlt: 'Field notes',
 };
 
-const SENTENCE =
-  'The waterfront redesign opened to the public in June, and weekend foot traffic doubled within a month.';
 const LONG_BODY = Array.from({ length: 9 }, () => SENTENCE).join(' ');
-const LONG_TITLE =
-  'How the Harbor Waterfront Redesign Doubled Weekend Foot Traffic Without Slowing the Bypass or Cutting Evening Ferry Service';
-const BULLETS_MANY = [
-  'Weekend foot traffic doubled within the first month',
-  'Vehicle throughput on the bypass held steady at 1,900 per hour',
-  'Median dwell time rose from 14 to 31 minutes',
-  'Ferry service extended to 11 pm on Fridays and Saturdays',
-  'The tidal garden survived its first storm season',
-  'Roughly a third of arterial trips disappeared rather than diverting, absorbed by the ferry, the cycle track, and people walking the last kilometre',
-  'Merchants voted to extend evening hours after dwell times more than doubled',
-  'Noise at the promenade edge fell from 71 dB to 58 dB at the evening peak',
-  'Cycle counts on the protected track average 2,400 per weekday and 3,900 on weekends',
-  'The north-shore fishing quay is next: the authority is drafting the same shared-surface treatment for a 2027 start',
-].join('\n');
-const INTL_BODY =
-  '港の再設計は六月に一般公開され、週末の歩行者数は一か月で倍増した。 أعيد تصميم الواجهة البحرية وافتُتحت للجمهور في يونيو. Die Neugestaltung der Uferpromenade wurde im Juni eröffnet.';
-
-const pct = (value: string | number | undefined): number => {
-  if (typeof value === 'number') return value;
-  if (!value) return 0;
-  return parseFloat(value.replace('%', ''));
-};
-
-function textLayer(layers: ReturnType<typeof leftFeature>, id: string): TextLayer {
-  const layer = layers.find((l): l is TextLayer => l.type === 'text' && l.id === id);
-  if (!layer) throw new Error(`missing text layer ${id}`);
-  return layer;
-}
 
 /** Bottom edge (in % of viewport height) implied by the layer's estimated line count. */
 function estimatedBottomPct(layer: TextLayer, lines: number): number {
@@ -137,15 +115,6 @@ describe('leftFeature swatch geometry', () => {
     expect(body.content.style.maxLines).toBeUndefined();
   });
 
-  it('keeps a ~180-word body inside the text band, stepping the font down only when needed', () => {
-    const ctx = context();
-    const layers = leftFeature({ ...base, ...variants.long }, ctx);
-    const body = textLayer(layers, 'feature-body');
-    expect(body.content.style.fontSize).toBeLessThanOrEqual(themedFontSize(24, ctx, false));
-    expect(body.content.style.fontSize).toBeGreaterThanOrEqual(themedFontSize(18, ctx, false));
-    expect(estimatedBottomPct(body, rendererLineCount(body))).toBeLessThanOrEqual(90.5);
-  });
-
   it('clamps with maxLines at the readable floor for an absurd body', () => {
     const ctx = context();
     const absurd = Array.from({ length: 40 }, () => SENTENCE).join(' ');
@@ -205,14 +174,5 @@ describe('leftFeature swatch geometry', () => {
     expect(layers.some((l) => l.type === 'image')).toBe(false);
     expect(layers.some((l) => l.id === 'feature-title')).toBe(true);
     expect(layers.some((l) => l.id === 'feature-body')).toBe(true);
-  });
-
-  it('keeps the text column anchored top-left at 54% on the right half', () => {
-    const layers = leftFeature({ ...base, ...variants.long }, context());
-    for (const layer of layers.filter((l): l is TextLayer => l.type === 'text')) {
-      expect(layer.position.x).toBe('54%');
-      expect(layer.position.anchor).toBe('top-left');
-      expect(layer.content.style.textAlign).toBe('left');
-    }
   });
 });

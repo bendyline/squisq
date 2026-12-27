@@ -201,9 +201,13 @@ regions over `maxInlineRows` (100) or `maxInlineCells` (2,000); CSV files over `
 (`csvToMarkdownDoc`, `xlsxToMarkdownDoc`) never spill, because they have nowhere to put the file.
 Through `convert()`, pass these as `formatOptions.csv` or `formatOptions.xlsx`.
 
-On export, formats handle data references differently: `htmlzip` and `dbk` carry the files,
-`xlsx` re-embeds the full table at its recorded sheet and cell, and single-file HTML and EPUB warn
-that the reference can't be resolved.
+The kept file is a byte-for-byte copy, with one exception: a reference can't name a delimiter, so a
+CSV imported with a `delimiter` that readers wouldn't detect, such as `;`, is kept with commas.
+
+On export, formats handle data references differently: `htmlzip` and `dbk` carry the files, and
+`xlsx` re-embeds the full table at its recorded sheet and cell. DOCX, PDF, PPTX, single-file HTML,
+and EPUB show the table's first rows and warn that the link to the file won't work outside the
+document's folder.
 
 ## The outside-in contract
 
@@ -296,8 +300,9 @@ The registry and every built-in converter run in both. Differences to plan for:
 - **PDF import** uses pdfjs. In the browser, register its worker once with `configurePdfWorker(url)`
   from `@bendyline/squisq-formats/pdf` before the first import (see
   [Installation](../installation.md#self-hosted-webassembly-and-workers)). In Node it runs without
-  setup, though pdfjs may log warnings about optional canvas support. Extracting a PDF's embedded
-  images encodes them through a canvas, so `pdfToContainer` needs a browser for that part.
+  setup, though pdfjs may log warnings about optional canvas support; a server bundle that leaves
+  out the worker file of pdfjs-dist gets a `ConversionError` with the code `missing-dependency`. `pdfToContainer` extracts a
+  PDF's embedded images in both.
 - **Parquet** data files need the optional peer `hyparquet`; without it, a Parquet reference
   becomes a diagnostic instead of a table.
 - **Video and images** — MP4, GIF, PNG — are not registry formats. The CLI's `createCliRegistry()`

@@ -1,32 +1,17 @@
 /**
  * Tests for HTML export: docToHtml, docToHtmlZip, image utilities.
- *
- * Verifies that generated HTML contains the expected structure,
- * embedded script, and image handling. ZIP exports are also validated.
  */
 
 import { describe, it, expect, vi } from 'vitest';
 import JSZip from 'jszip';
 import type { Doc, Block, ImageLayer } from '@bendyline/squisq/schemas';
-import { compileTheme, createThemeRegistry } from '@bendyline/squisq/schemas';
+import { DEFAULT_THEME, compileTheme, createThemeRegistry } from '@bendyline/squisq/schemas';
+import { markdownToDoc } from '@bendyline/squisq/doc';
+import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { docToHtml, docToHtmlZip, collectImagePaths, generateExternalHtml } from '../html/index';
 import { inferMimeType, arrayBufferToBase64DataUrl, extractFilename } from '../html/imageUtils';
 
-// ============================================
-// Helpers
-// ============================================
-
 const MOCK_PLAYER_SCRIPT = 'var SquisqPlayer={mount:function(){}};';
-
-/** Helper to read a Blob as Uint8Array (works in jsdom where blob.arrayBuffer() may not exist) */
-async function blobToUint8Array(blob: Blob): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
-}
 
 function makeDoc(overrides: Partial<Doc> = {}): Doc {
   return {
@@ -67,10 +52,6 @@ function makeImageBuffer(): ArrayBuffer {
   ]);
   return bytes.buffer;
 }
-
-// ============================================
-// Image Utilities
-// ============================================
 
 describe('inferMimeType', () => {
   it('returns correct MIME types for common extensions', () => {
@@ -121,10 +102,6 @@ describe('extractFilename', () => {
   });
 });
 
-// ============================================
-// Image Path Collection
-// ============================================
-
 describe('collectImagePaths', () => {
   it('collects image layer src from blocks', () => {
     const doc = makeDoc({ blocks: [makeImageBlock('hero.jpg')] });
@@ -142,6 +119,16 @@ describe('collectImagePaths', () => {
     const doc = makeDoc({ blocks: [makeImageBlock('data:image/png;base64,abc')] });
     const paths = collectImagePaths(doc);
     expect(paths.size).toBe(0);
+  });
+
+  it('tells a file from an address in what a heading tag names', () => {
+    const doc = markdownToDoc(
+      parseMarkdown(
+        '## A {[imageWithCaption imageSrc=http-flow.png]}\n\n## B {[imageWithCaption imageSrc="blob:https://x/1"]}\n\n' +
+          '## C {[imageWithCaption imageSrc="https://x/2.png"]}',
+      ),
+    );
+    expect([...collectImagePaths(doc)]).toEqual(['http-flow.png']);
   });
 
   it('collects startBlock heroSrc', () => {
@@ -204,11 +191,94 @@ describe('collectImagePaths', () => {
     const paths = collectImagePaths(doc);
     expect(paths.has('resized.jpg')).toBe(true);
   });
-});
 
-// ============================================
-// Single HTML Export
-// ============================================
+  it('collects audio, video and poster files from raw HTML in the body', () => {
+    const doc = markdownToDoc(
+      parseMarkdown(
+        '# Clip\n\nSome words here.\n\n<video src="media/rec.webm" poster="media/still.png" controls></video>\n\n' +
+          '<audio controls><source src="media/take.mp3"></audio>\n',
+      ),
+    );
+    expect([...collectImagePaths(doc)].sort()).toEqual([
+      'media/rec.webm',
+      'media/still.png',
+      'media/take.mp3',
+    ]);
+  });
+
+  it.each([
+    ['{[imageWithCaption imageSrc=hero.jpg caption=Hi]}', ['hero.jpg']],
+    ['{[photoGrid images="a.jpg, b.jpg"]}', ['a.jpg', 'b.jpg']],
+    ['{[videoWithCaption videoSrc=c.mp4 posterSrc=c.png]}', ['c.mp4', 'c.png']],
+    ['{[transcript speakerImage=ann.png counterpartImage=bo.png]}', ['ann.png', 'bo.png']],
+    ['{[dataTable src=report_files/data/q3.csv]}', []],
+    ['{[imageWithCaption imageSrc=https://example.com/a.jpg]}', []],
+  ])('collects the files a heading tag names: %s', (tag, expected) => {
+    const doc = markdownToDoc(parseMarkdown(`# T\n\n## Section\n\n### Photo ${tag}\n`));
+    expect([...collectImagePaths(doc)].sort()).toEqual(expected);
+  });
+
+  it('collects the images of persistent layers, a theme of the document and a custom template', () => {
+    const layer = (src: string): ImageLayer => ({
+      id: src,
+      type: 'image',
+      position: { x: 0, y: 0 },
+      content: { src, alt: '' },
+    });
+    const doc = makeDoc({
+      persistentLayers: {
+        bottomLayers: [
+          { template: 'imageBackground', config: { type: 'imageBackground', src: 'bg.jpg' } },
+          layer('raw.png'),
+        ],
+        topLayers: [
+          {
+            template: 'cornerBranding',
+            config: {
+              type: 'cornerBranding',
+              content: 'logo.png',
+              position: 'top-right',
+              isImage: true,
+            },
+          },
+          {
+            template: 'cornerBranding',
+            config: { type: 'cornerBranding', content: 'Our name', position: 'top-left' },
+          },
+        ],
+      },
+      customThemes: [
+        {
+          ...DEFAULT_THEME,
+          id: 'mine',
+          persistentLayers: { bottomLayers: [layer('theme.png')] },
+        },
+      ],
+      customTemplates: [
+        {
+          name: 'badge',
+          label: 'Badge',
+          viewport: { width: 1920, height: 1080 },
+          layers: [layer('badge.png'), { ...layer('{imageSrc}'), id: 'token' }],
+        },
+      ],
+    });
+    expect([...collectImagePaths(doc)].sort()).toEqual([
+      'badge.png',
+      'bg.jpg',
+      'logo.png',
+      'raw.png',
+      'theme.png',
+    ]);
+  });
+
+  it('collects the images of the header and footer', () => {
+    const doc = markdownToDoc(
+      parseMarkdown("---\nsquisq-header: '![Logo](logo.png)'\n---\n\n# T\n\nText.\n"),
+    );
+    expect([...collectImagePaths(doc)]).toEqual(['logo.png']);
+  });
+});
 
 describe('docToHtml', () => {
   it('produces a complete HTML document', () => {
@@ -248,6 +318,15 @@ describe('docToHtml', () => {
     const html = docToHtml(doc, { playerScript: MOCK_PLAYER_SCRIPT });
 
     expect(html).not.toContain('captionStyle');
+  });
+
+  it('loads the player from playerScriptPath instead of embedding it', () => {
+    const html = docToHtml(makeDoc(), {
+      playerScript: MOCK_PLAYER_SCRIPT,
+      playerScriptPath: '../_squisq/a "b".js',
+    });
+    expect(html).toContain('<script src="../_squisq/a &quot;b&quot;.js"></script>');
+    expect(html).not.toContain(MOCK_PLAYER_SCRIPT);
   });
 
   it('generateExternalHtml is public and references the player by path', () => {
@@ -386,10 +465,6 @@ describe('docToHtml', () => {
   });
 });
 
-// ============================================
-// ZIP Archive Export
-// ============================================
-
 describe('docToHtmlZip', () => {
   it('produces a valid ZIP blob', async () => {
     const doc = makeDoc();
@@ -403,7 +478,7 @@ describe('docToHtmlZip', () => {
     const doc = makeDoc();
     const blob = await docToHtmlZip(doc, { playerScript: MOCK_PLAYER_SCRIPT });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     expect(zip.file('index.html')).not.toBeNull();
     expect(zip.file('squisq-player.js')).not.toBeNull();
   });
@@ -412,7 +487,7 @@ describe('docToHtmlZip', () => {
     const doc = makeDoc();
     const blob = await docToHtmlZip(doc, { playerScript: MOCK_PLAYER_SCRIPT });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     const html = await zip.file('index.html')!.async('text');
     expect(html).toContain('src="squisq-player.js"');
     // Should NOT contain the inline script
@@ -430,7 +505,7 @@ describe('docToHtmlZip', () => {
       themeRegistry: createThemeRegistry([external]),
     });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     const html = await zip.file('index.html')!.async('text');
     expect(html).toContain('Tenant ZIP Brand');
   });
@@ -444,7 +519,7 @@ describe('docToHtmlZip', () => {
     const images = new Map([['mikehome_files/hero.png', makeImageBuffer()]]);
     const blob = await docToHtmlZip(doc, { playerScript: MOCK_PLAYER_SCRIPT, images });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     expect(zip.file('mikehome_files/hero.png')).not.toBeNull();
     expect(zip.file('images/hero.png')).toBeNull();
   });
@@ -460,11 +535,12 @@ describe('docToHtmlZip', () => {
     ]);
     const blob = await docToHtmlZip(doc, { playerScript: MOCK_PLAYER_SCRIPT, images });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     expect(zip.file('leading/slash.png')).not.toBeNull();
     expect(zip.file('ok/path.png')).not.toBeNull();
-    expect(zip.file('../escape.png')).toBeNull();
-    expect(zip.file('nested/../sneaky.png')).toBeNull();
+    // JSZip resolves '..' on load, so a written entry would show up here.
+    expect(zip.file('escape.png')).toBeNull();
+    expect(zip.file('sneaky.png')).toBeNull();
   });
 
   it('includes audio in audio/ folder when provided', async () => {
@@ -473,7 +549,7 @@ describe('docToHtmlZip', () => {
     const audio = new Map([['intro.mp3', audioData]]);
     const blob = await docToHtmlZip(doc, { playerScript: MOCK_PLAYER_SCRIPT, audio });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     expect(zip.file('audio/intro.mp3')).not.toBeNull();
   });
 
@@ -481,7 +557,7 @@ describe('docToHtmlZip', () => {
     const doc = makeDoc();
     const blob = await docToHtmlZip(doc, { playerScript: MOCK_PLAYER_SCRIPT });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     const html = await zip.file('index.html')!.async('text');
     expect(html).toContain('test-doc');
     expect(html).toContain('SquisqPlayer.mount');
@@ -493,30 +569,46 @@ describe('docToHtmlZip', () => {
       showCodeCopyButton: true,
     });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     const html = await zip.file('index.html')!.async('text');
     expect(bootExportedHtml(html).options.showCodeCopyButton).toBe(true);
+  });
+
+  it('passes the caption options and the base path through ZIP exports', async () => {
+    const blob = await docToHtmlZip(makeDoc(), {
+      playerScript: MOCK_PLAYER_SCRIPT,
+      captionStyle: 'social',
+      captionPosition: 'top',
+      basePath: 'media',
+    });
+
+    const zip = await JSZip.loadAsync(blob);
+    const html = await zip.file('index.html')!.async('text');
+    expect(bootExportedHtml(html).options).toMatchObject({
+      captionStyle: 'social',
+      captionPosition: 'top',
+      basePath: 'media',
+    });
   });
 
   it('player.js contains the provided script', async () => {
     const doc = makeDoc();
     const blob = await docToHtmlZip(doc, { playerScript: MOCK_PLAYER_SCRIPT });
 
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     const js = await zip.file('squisq-player.js')!.async('text');
     expect(js).toBe(MOCK_PLAYER_SCRIPT);
   });
 });
-
-// ============================================
-// Regression: payload duplication, script escaping, ZIP collisions
-// ============================================
 
 /** The options the exported page's boot script hands to SquisqPlayer.mount. */
 interface MountedOptions {
   images: Record<string, string>;
   audio?: Record<string, string> | null;
   showCodeCopyButton?: boolean;
+  captionStyle?: string;
+  captionPosition?: string;
+  basePath?: string;
 }
 
 /**
@@ -640,7 +732,7 @@ describe('docToHtml — script escaping (regression)', () => {
 
     // The bundle's string literal AND regex literal must keep their MEANING.
     // (`re.source` legitimately shows the escape — what must not change is
-    // what the regex matches. This is why the escape is `<`: a `\s`-style
+    // what the regex matches. This is why the escape is `\u003c`: a `\s`-style
     // escape would silently turn `<script` into "< whitespace cript".)
     const out = new Function(
       `${scripts.find((script) => script.getAttribute('type') !== 'application/json')!.textContent};return [probe, re.test('<script')];`,
@@ -653,7 +745,7 @@ describe('docToHtml — script escaping (regression)', () => {
     const blob = await docToHtmlZip(makeDoc({ articleId: `hostile-${HOSTILE}` }), {
       playerScript: MOCK_PLAYER_SCRIPT,
     });
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
     const html = await zip.file('index.html')!.async('text');
 
     const parsed = new DOMParser().parseFromString(html, 'text/html');
@@ -674,7 +766,7 @@ describe('docToHtmlZip — asset naming and skips (regression)', () => {
     ]);
 
     const blob = await docToHtmlZip(makeDoc(), { playerScript: MOCK_PLAYER_SCRIPT, audio });
-    const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+    const zip = await JSZip.loadAsync(blob);
 
     expect(
       Object.keys(zip.files).filter((f) => f.startsWith('audio/') && !f.endsWith('/')),
@@ -693,6 +785,67 @@ describe('docToHtmlZip — asset naming and skips (regression)', () => {
     expect([...(await zip.file(pathB!)!.async('uint8array'))]).toEqual([2, 2, 2, 2]);
   });
 
+  it('stores a file once when the map also has it under its bare name', async () => {
+    const logo = makeImageBuffer();
+    const take = new Uint8Array([1, 2, 3]).buffer;
+    const blob = await docToHtmlZip(makeDoc(), {
+      playerScript: MOCK_PLAYER_SCRIPT,
+      images: new Map([
+        ['logo.png', logo],
+        ['images/logo.png', logo],
+        ['photo.png', makeImageBuffer()],
+      ]),
+      audio: new Map([
+        ['takes/intro.webm', take],
+        ['intro.webm', take],
+      ]),
+    });
+    const zip = await JSZip.loadAsync(blob);
+    expect(
+      Object.values(zip.files)
+        .filter((file) => !file.dir)
+        .map((file) => file.name)
+        .sort(),
+    ).toEqual([
+      'audio/intro.webm',
+      'images/logo.png',
+      'index.html',
+      'photo.png',
+      'squisq-player.js',
+    ]);
+    const { options } = bootExportedHtml(await zip.file('index.html')!.async('text'));
+    expect(options.images).toEqual({
+      'logo.png': 'images/logo.png',
+      'images/logo.png': 'images/logo.png',
+      'photo.png': 'photo.png',
+    });
+    expect(options.audio).toEqual({
+      'takes/intro.webm': 'audio/intro.webm',
+      'intro.webm': 'audio/intro.webm',
+    });
+  });
+
+  it.each([
+    ['docToHtml', docToHtml],
+    ['docToHtmlZip', docToHtmlZip],
+  ])('%s warns when it leaves out an SVG it cannot use', async (_name, exportDoc) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const broken = new TextEncoder().encode('not an svg').buffer as ArrayBuffer;
+      await exportDoc(makeDoc(), {
+        playerScript: MOCK_PLAYER_SCRIPT,
+        images: new Map([
+          ['art/broken.svg', broken],
+          ['broken.svg', broken],
+        ]),
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain('art/broken.svg');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('warns rather than silently dropping an image with an unsafe path', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
@@ -701,7 +854,7 @@ describe('docToHtmlZip — asset naming and skips (regression)', () => {
       // carries a broken reference and must say so.
       const images = new Map<string, ArrayBuffer>([['../escape.png', makeImageBuffer()]]);
       const blob = await docToHtmlZip(makeDoc(), { playerScript: MOCK_PLAYER_SCRIPT, images });
-      const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+      const zip = await JSZip.loadAsync(blob);
 
       expect(Object.keys(zip.files).some((f) => f.includes('escape.png'))).toBe(false);
       expect(warn).toHaveBeenCalledTimes(1);

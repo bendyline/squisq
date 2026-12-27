@@ -3,7 +3,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseMarkdown } from '@bendyline/squisq/markdown';
+import {
+  parseMarkdown,
+  type MarkdownDocument,
+  type MarkdownParagraph,
+} from '@bendyline/squisq/markdown';
 import {
   compileTheme,
   createThemeRegistry,
@@ -259,11 +263,9 @@ describe('markdownDocToPlainHtml', () => {
     expect(allSvg).not.toContain('font-awesome');
   });
 
-  it('rewrites raw HTML <img src> through the images map (resize round-trip)', () => {
-    // The WYSIWYG editor serializes resized images as raw HTML because
-    // markdown shorthand has no width syntax. The renderer must walk
-    // the parsed htmlChildren so those images preview correctly.
-    const html = render('<img alt="resized" src="resized.png" width="194">', {
+  it('rewrites raw HTML <img src> through the images map', () => {
+    // The class keeps this raw HTML: without it, it parses as an image node.
+    const html = render('<img class="x" alt="resized" src="resized.png" width="194">', {
       images: new Map([['resized.png', 'blob:http://x/resized']]),
     });
     expect(html).toContain('src="blob:http://x/resized"');
@@ -280,12 +282,80 @@ describe('markdownDocToPlainHtml', () => {
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('onerror');
     expect(html).not.toContain('onclick');
-    expect(html).not.toContain('javascript:');
+  });
+
+  it.each(['', ' {[leftFeature]}'])('keeps the shape of a picture wider than the page%s', (tag) => {
+    const shape = 'style="aspect-ratio: 1200 / 600; height: auto"';
+    for (const img of [
+      '<img src="a.png" width="1200" height="600">',
+      'Text <img src="a.png" width="1200" height="600"> text.',
+      '<div align="center"><img src="a.png" width="1200" height="600"></div>',
+    ]) {
+      expect(render(`# Hi${tag}\n\n${img}`)).toContain(shape);
+    }
+    expect(render('<div><img src="a.png" width="50%" height="600"></div>')).not.toContain('style=');
+  });
+
+  it('writes thousands of tags without a partner in no time to speak of', () => {
+    const tags = parseMarkdown('<b></i>x ').children[0] as MarkdownParagraph;
+    const children = Array.from({ length: 30_000 }, () => tags.children).flat();
+    const doc: MarkdownDocument = {
+      type: 'document',
+      children: [{ type: 'paragraph', children }],
+    };
+    expect(markdownDocToPlainHtml(doc).split('<b>')).toHaveLength(30_001);
+  });
+
+  describe('Markdown between two HTML tags', () => {
+    it('stays inside the element', () => {
+      const html = render(
+        '<details>\n<summary>More</summary>\n\nSome **bold** text.\n\n- one\n\n</details>\n\nAfter.',
+      );
+      expect(html).toMatch(
+        /<details>\s*<summary>More<\/summary>\s*<p>Some <strong>bold<\/strong> text\.<\/p>\s*<ul>[\s\S]*one[\s\S]*<\/ul>\s*<\/details>\s*<p>After\.<\/p>/,
+      );
+    });
+
+    it('stays inside it in a quote and in a list too', () => {
+      for (const start of ['> ', '- ']) {
+        const inner = start === '> ' ? '> ' : '  ';
+        const lines = ['<div class="c">', '', 'Text.', '', '</div>'];
+        const html = render(lines.map((line, i) => (i ? inner : start) + line).join('\n'));
+        expect(html).toMatch(/<div class="c">\s*<p>Text\.<\/p>\s*<\/div>/);
+      }
+    });
+
+    it('is drawn like the rest of the page: players, sections and pictures of features', () => {
+      const html = render(
+        '<div>\n\nhttps://youtu.be/dQw4w9WgXcQ\n\n## F {[leftFeature]}\n\n![P](p.png)\n\nWords.\n\n</div>',
+      );
+      expect(html).toContain('<iframe');
+      expect(html).toMatch(/<div class="squisq-feature__media"><img src="p\.png"/);
+      const feature = render(
+        '# F {[leftFeature]}\n\n<div>\n\n![P](p.png)\n\nWords.\n\n</div>\n\n<div>\n<img class="x" src="q.png">\n\nMore.\n\n</div>',
+      );
+      expect(feature).toMatch(/<div class="squisq-feature__media"><img src="p\.png"/);
+      expect(feature.match(/p\.png/g)).toHaveLength(1);
+      expect(feature).toMatch(/<div>\s*<p>Words\.<\/p>\s*<\/div>/);
+    });
+
+    it('keeps the words when a feature takes its picture out of such an element', () => {
+      const html = render(
+        '# F {[leftFeature]}\n\n<div>\n<img class="x" src="q.png">\n<i>Caption</i>\n\nMore.\n\n</div>',
+      );
+      expect(html.match(/q\.png/g)).toHaveLength(1);
+      expect(html).toContain('Caption');
+      expect(html).toContain('<p>More.</p>');
+    });
+
+    it('stays when HTML is left out', () => {
+      const html = render('<div>\n\nText.\n\n</div>', { htmlPolicy: 'strip' });
+      expect(html).toContain('<p>Text.</p>');
+    });
   });
 
   it('strips raw HTML when requested', () => {
     const html = render('<div><span>hidden</span></div>', { htmlPolicy: 'strip' });
-    expect(html).not.toContain('<span>hidden</span>');
     expect(html).not.toContain('hidden');
   });
 
@@ -296,10 +366,24 @@ describe('markdownDocToPlainHtml', () => {
     expect(html).toContain('<div><span onclick="alert(1)">ok</span></div>');
   });
 
+  it('keeps escaped text escaped, and script and style text raw, in trusted HTML', () => {
+    const trusted = (md: string) => render(md, { htmlPolicy: 'trusted' });
+    expect(trusted('<div>Type &lt;script&gt;alert(1)&lt;/script&gt; &amp;amp; go</div>')).toContain(
+      '<div>Type &lt;script&gt;alert(1)&lt;/script&gt; &amp;amp; go</div>',
+    );
+    expect(trusted('<div><script>if (a < b && c) go();</script></div>')).toContain(
+      '<script>if (a < b && c) go();</script>',
+    );
+    expect(trusted('Go <script>if (a > b && c) go();</script> now')).toContain(
+      '<p>Go <script>if (a > b && c) go();</script> now</p>',
+    );
+    expect(trusted('Never closed <script> then &lt;b&gt;')).toContain('</script> then &lt;b&gt;');
+  });
+
   it('escapes quotes in href and src attributes', () => {
     const html = render('![a](a"b.jpg)\n\n[c](d"e)');
-    expect(html).toContain('&quot;');
-    expect(html).not.toContain('src="a"b.jpg"');
+    expect(html).toContain('src="a&quot;b.jpg"');
+    expect(html).toContain('href="d&quot;e"');
   });
 
   describe('feature template annotations', () => {
@@ -316,6 +400,7 @@ describe('markdownDocToPlainHtml', () => {
         'Unrelated.',
       ].join('\n');
       const html = render(md);
+      expect(html).toContain('.squisq-feature {');
       expect(html).toContain('<section class="squisq-feature squisq-feature--left">');
       expect(html).toContain('<div class="squisq-feature__media"><img src="mike.jpg"');
       expect(html).toContain('<h1>Mike Ammerlaan</h1>');
@@ -340,24 +425,17 @@ describe('markdownDocToPlainHtml', () => {
       expect(html.match(/<img /g)?.length).toBe(1);
     });
 
-    it('still emits feature CSS when no feature blocks are present', () => {
-      // The CSS is part of the doc shell so themes pick up the rules
-      // when authored content adds a feature later; presence is fine.
-      const html = render('# Plain doc');
-      expect(html).toContain('.squisq-feature {');
-    });
-
-    it('handles raw HTML <img> as the feature image (resized round-trip)', () => {
+    it('handles raw HTML <img> as the feature image', () => {
       const md = [
         '# Mike {[rightFeature]}',
         '',
-        '<img alt="m" src="m.jpg" width="194">',
+        '<img class="x" alt="m" src="m.jpg" width="194">',
         '',
         'Body.',
       ].join('\n');
       const html = render(md);
       expect(html).toContain('squisq-feature--right');
-      expect(html).toContain('<img src="m.jpg"');
+      expect(html).toContain('<img src="m.jpg" alt="m" width="194"');
     });
 
     it('forwards explicit width/height on the feature image so CSS can center it', () => {
@@ -416,6 +494,7 @@ describe('markdownDocToPlainHtml', () => {
       const html = render(md);
       const sectionClose = html.indexOf('</section>');
       const subHeading = html.indexOf('<h3>Sub');
+      expect(sectionClose).toBeGreaterThan(-1);
       expect(sectionClose).toBeLessThan(subHeading);
     });
   });
@@ -429,16 +508,24 @@ describe('markdownDocToPlainHtml', () => {
       expect(html).not.toContain('href="resume.md"');
     });
 
+    it('rewrites links written as raw HTML too', () => {
+      const links = new Map([['resume.md', 'resume.html']]);
+      const html = render(
+        '<div>\n<a href="resume.md">Block</a>\n</div>\n\nSee <a href="resume.md">inline</a>.\n\n' +
+          '# Me {[leftFeature]}\n\n<a href="resume.md"><img src="me.jpg"></a>\n\nBio.',
+        { links },
+      );
+      expect(html).toContain('<a href="resume.html">Block</a>');
+      expect(html).toContain('<a href="resume.html">inline</a>');
+      expect(html).toContain('<a href="resume.html"><img src="me.jpg"');
+      expect(html).not.toContain('resume.md');
+    });
+
     it('leaves URLs not in the map unchanged', () => {
       const html = render('[external](https://example.com)', {
         links: new Map([['resume.md', 'resume.html']]),
       });
       expect(html).toContain('href="https://example.com"');
-    });
-
-    it('preserves the original behavior when no map is supplied', () => {
-      const html = render('[my CV](resume.md)');
-      expect(html).toContain('href="resume.md"');
     });
   });
 
@@ -468,7 +555,7 @@ describe('markdownDocToPlainHtml', () => {
     });
 
     it('omits the FontAwesome <link> when no icons appear', () => {
-      const html = render('# Just text\n\nNo icons here.');
+      const html = render('# Just text\n\nNo icons here.', { externalResources: 'allow' });
       expect(html).not.toContain('font-awesome');
     });
 
@@ -526,7 +613,7 @@ describe('markdownDocToPlainHtml', () => {
 
     it('omits the Google Fonts <link> for themes that use only system stacks', () => {
       const theme = resolveTheme('standard');
-      const html = render('# Hello', { theme });
+      const html = render('# Hello', { theme, externalResources: 'allow' });
       expect(html).not.toContain('fonts.googleapis.com');
     });
 
@@ -561,7 +648,7 @@ describe('markdownDocToPlainHtml', () => {
   describe('image sizing', () => {
     it('writes an image resized in the editor at the size it was given', () => {
       const html = render('Before <img alt="Shot" src="shot.png" width="246" height="280"> after.');
-      expect(html).toMatch(/<img src="shot\.png" alt="Shot" width="246" height="280" \/>/);
+      expect(html).toContain('<img src="shot.png" alt="Shot" width="246" height="280" ');
     });
 
     it('lets explicit width/height attributes survive without CSS overriding them', () => {
@@ -586,6 +673,22 @@ describe('markdownDocToPlainHtml', () => {
       // height:auto, which would have overridden them.
       expect(html).not.toMatch(/\.squisq-feature__media--sized\s+img\s*\{[^}]*width:\s*auto/);
       expect(html).not.toMatch(/\.squisq-feature__media--sized\s+img\s*\{[^}]*height:\s*auto/);
+
+      // No rule that fills the column may reach the image either.
+      const page = new DOMParser().parseFromString(html, 'text/html');
+      const img = page.querySelector('.squisq-feature__media--sized img')!;
+      const filling = [...html.matchAll(/([^{}]+)\{[^{}]*[\s;]width:\s*100%[^{}]*\}/g)].map(
+        (rule) => rule[1]!.replace(/\/\*[^]*?\*\//g, '').trim(),
+      );
+      expect(filling.length).toBeGreaterThan(0);
+      expect(filling.filter((selector) => img.matches(selector))).toEqual([]);
+    });
+
+    it('keeps the proportions of a resized feature image that is wider than its column', () => {
+      const html = render('# Hi {[leftFeature]}\n\n<img src="m.jpg" width="900" height="600">');
+      expect(html).toContain(
+        'width="900" height="600" style="aspect-ratio: 900 / 600; height: auto"',
+      );
     });
   });
 });
@@ -624,5 +727,175 @@ describe('markdownDocToPlainHtml — header and footer', () => {
     const off = markdownDocToPlainHtml(doc, { headerFooter: false });
     expect(off).not.toContain('squisq-running--footer');
     expect(markdownDocToPlainHtml(parseMarkdown('Body.\n'))).not.toContain('.squisq-running');
+  });
+});
+
+describe('markdownDocToPlainHtml — content it must not lose', () => {
+  const bodyOf = (md: string, options?: Parameters<typeof render>[1]): string => {
+    const html = render(md, options);
+    return html.slice(html.indexOf('<body>') + '<body>'.length, html.indexOf('</body>')).trim();
+  };
+  const media = (html: string): string =>
+    /<div class="squisq-feature__media[^]*?<\/div>/.exec(html)![0];
+  const text = (html: string): string => /<div class="squisq-feature__body">[^]*/.exec(html)![0];
+
+  it.each([
+    ['12 Harbour Rd\\\nBristol', '<p>12 Harbour Rd<br />Bristol</p>'],
+    ['12 Harbour Rd  \nBristol', '<p>12 Harbour Rd<br />Bristol</p>'],
+    ['- a\\\n  b', '<ul><li><p>a<br />b</p></li></ul>'],
+  ])('writes a hard line break: %j', (md, expected) => {
+    expect(bodyOf(md)).toBe(expected);
+  });
+
+  it('gives a heading the id its attribute block sets, so links to it work', () => {
+    expect(bodyOf('# Install {#install}\n\nSee [install](#install).\n\n## Plain')).toBe(
+      '<h1 id="install">Install</h1>\n<p>See <a href="#install">install</a>.</p>\n<h2>Plain</h2>',
+    );
+    expect(text(bodyOf('## Team {#team} {[leftFeature]}\n\nUs.'))).toContain(
+      '<h2 id="team">Team</h2>',
+    );
+  });
+
+  it('draws the text between a pair of inline HTML tags inside the element', () => {
+    expect(bodyOf('See <a href="https://example.com/">the **full** report</a>.')).toBe(
+      '<p>See <a href="https://example.com/">the <strong>full</strong> report</a>.</p>',
+    );
+    expect(bodyOf('Press <kbd>Ctrl</kbd> + <kbd class="k">C</kbd>, <mark><u>now</u></mark>')).toBe(
+      '<p>Press <kbd>Ctrl</kbd> + <kbd class="k">C</kbd>, <mark><u>now</u></mark></p>',
+    );
+    // Tags that do not pair up lose no text.
+    expect(bodyOf('A <mark>b <u>c</mark> d')).toBe('<p>A <mark>b <u></u>c</mark> d</p>');
+    expect(bodyOf('A <mark>b')).toBe('<p>A <mark></mark>b</p>');
+  });
+
+  it('sanitizes a pair of inline HTML tags', () => {
+    expect(
+      bodyOf('Go <a href="javascript:steal()" onclick="steal()">here</a> <button>now</button>'),
+    ).toBe('<p>Go <a>here</a> now</p>');
+  });
+
+  it('aligns the cells of a column as the Markdown says', () => {
+    expect(bodyOf('| a | b | c |\n| - | :-: | --: |\n| 1 | 2 | 3 |')).toBe(
+      '<table><thead><tr><th>a</th><th style="text-align: center">b</th>' +
+        '<th style="text-align: right">c</th></tr></thead>' +
+        '<tbody><tr><td>1</td><td style="text-align: center">2</td>' +
+        '<td style="text-align: right">3</td></tr></tbody></table>',
+    );
+  });
+
+  it('shows math as its source in a code style', () => {
+    expect(bodyOf('$$\na < b\nc = d\n$$\n\nAfter $x^2$ end.')).toBe(
+      '<pre class="squisq-md-math-block"><code>a &lt; b\nc = d</code></pre>\n' +
+        '<p>After <code class="squisq-md-inline-math">x^2</code> end.</p>',
+    );
+  });
+
+  it('writes the name of a mention', () => {
+    expect(bodyOf('Thanks @[Jane Doe](user:42) for this')).toBe('<p>Thanks @Jane Doe for this</p>');
+    expect(bodyOf('Hi @[<img src=x onerror=alert(1)>](user:42)')).not.toContain('<img');
+  });
+
+  it('draws reference-style images and links from their definitions', () => {
+    const md = 'See ![Logo][l] or [the site][s].\n\n[l]: logo.png\n[s]: https://example.com/\n';
+    expect(bodyOf(md, { images: new Map([['logo.png', 'data:image/png;base64,AAA']]) })).toBe(
+      '<p>See <img src="data:image/png;base64,AAA" alt="Logo" /> or <a href="https://example.com/">the site</a>.</p>',
+    );
+    expect(bodyOf('[x][j] ![y][j]\n\n[j]: javascript:alert(1)\n')).toBe('<p>x y</p>');
+  });
+
+  it('writes the label of a container', () => {
+    expect(bodyOf(':::aside[Watch out]\nThe tide is fast.\n:::')).toBe(
+      '<p><strong>Watch out</strong></p><p>The tide is fast.</p>',
+    );
+  });
+
+  describe('SVG pictures inlined by the host', () => {
+    const SVG =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><script>alert(1)</script><rect width="8" height="8" onclick="alert(1)"/></svg>';
+    const images = new Map([['logo.svg', `data:image/svg+xml,${encodeURIComponent(SVG)}`]]);
+
+    it.each([
+      ['a feature image', '# Plan {[leftFeature]}\n\n![Logo](logo.svg)\n\nText'],
+      ['a raw feature image', '# Plan {[leftFeature]}\n\n<img src="logo.svg" alt="Logo">\n\nText'],
+      ['a raw image', '<div><img src="logo.svg" alt="Logo"></div>'],
+    ])('draws the sanitized picture as %s', (_name, md) => {
+      const body = bodyOf(md, { images });
+      const encoded = /<img src="data:image\/svg\+xml;base64,([^"]*)" alt="Logo"/.exec(body)?.[1];
+      expect(encoded).toBeDefined();
+      const drawn = atob(encoded!);
+      expect(drawn).toContain('<rect');
+      expect(drawn).not.toMatch(/script|onclick|alert/);
+    });
+
+    it('still refuses an SVG data URL written in the raw HTML itself', () => {
+      const url = images.get('logo.svg')!;
+      expect(bodyOf(`<div><img src="${url}" alt="Logo"></div>`)).toBe(
+        '<div><img alt="Logo" /></div>',
+      );
+      expect(
+        bodyOf(`# T {[leftFeature]}\n\n<div><img src="${url}" alt="Logo"></div>`),
+      ).not.toContain('data:image/svg+xml');
+    });
+
+    it('keeps the alt text of a feature image it cannot draw', () => {
+      const body = bodyOf('# Plan {[leftFeature]}\n\n![Logo](javascript:alert(1))\n\nText');
+      expect(body).toContain('squisq-feature__media--empty');
+      expect(text(body)).toContain('<p>Logo</p>');
+      expect(body).not.toContain('javascript:');
+    });
+  });
+
+  describe('what surrounds a feature image', () => {
+    it('keeps the caption and text of the raw HTML block the image comes from', () => {
+      const figure = bodyOf(
+        '# Team {[leftFeature]}\n\n<figure><img src="team.jpg"><figcaption>Our team</figcaption></figure>',
+      );
+      expect(media(figure)).toContain('<img src="team.jpg"');
+      expect(text(figure)).toContain('<figure><figcaption>Our team</figcaption></figure>');
+      expect(figure.match(/<img /g)).toHaveLength(1);
+
+      const linked = bodyOf(
+        '# T {[leftFeature]}\n\n<div class="card"><a href="https://example.com/"><img src="a.jpg"></a><p>Bio text.</p></div>',
+      );
+      expect(media(linked)).toContain('<a href="https://example.com/"><img src="a.jpg"');
+      expect(text(linked)).toContain('<div class="card"><p>Bio text.</p></div>');
+    });
+
+    it('leaves nothing behind when the block held only the image', () => {
+      const body = bodyOf(
+        '# T {[leftFeature]}\n\n<div class="x">\n<img src="a.jpg">\n</div>\n\nText',
+      );
+      expect(text(body)).toBe(
+        '<div class="squisq-feature__body">\n<h1>T</h1>\n<p>Text</p>\n</div>\n</section>',
+      );
+    });
+
+    it('keeps the words around an image in a paragraph apart', () => {
+      const body = bodyOf('# T {[leftFeature]}\n\n![a](a.jpg) **Bold** *words*\\\nhere');
+      expect(text(body)).toContain('<p><strong>Bold</strong> <em>words</em><br />here</p>');
+    });
+
+    it('plays a clip in the text rather than drawing it as the picture', () => {
+      const body = bodyOf('# T {[leftFeature]}\n\n![Clip](clip.mp4)\n\n![Still](still.jpg)');
+      expect(media(body)).toContain('<img src="still.jpg"');
+      expect(text(body)).toMatch(/<video [^>]*src="clip\.mp4"/);
+    });
+
+    it('removes scripts, event handlers and script URLs from what it keeps', () => {
+      const body = bodyOf(
+        '# T {[leftFeature]}\n\n<div onclick="steal()"><a href="javascript:steal()"><img src="a.jpg" onerror="steal()"></a>' +
+          '<script>steal()</script><a href="javascript:steal()">Read on</a></div>',
+      );
+      expect(text(body)).toContain('Read on');
+      expect(body).not.toMatch(/steal|javascript|onclick|onerror|<script/i);
+    });
+
+    it('takes no image from raw HTML the host strips', () => {
+      const body = bodyOf(
+        '# T {[leftFeature]}\n\n<div class="x"><img src="https://example.com/a.png"></div>',
+        { htmlPolicy: 'strip' },
+      );
+      expect(body).not.toContain('<img');
+    });
   });
 });

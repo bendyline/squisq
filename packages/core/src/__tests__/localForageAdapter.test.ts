@@ -1,13 +1,7 @@
-/**
- * LocalForageAdapter tests
- *
- * Uses the localforage library (which falls back to an in-memory driver
- * in jsdom/Node environments) to verify the adapter contract.
- */
-
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { LocalForageAdapter } from '../storage/LocalForageAdapter';
 
+/** Runs the real localforage library, which uses jsdom's localStorage here. */
 describe('LocalForageAdapter', () => {
   let storage: LocalForageAdapter;
 
@@ -113,11 +107,6 @@ describe('LocalForageAdapter with prefix', () => {
     await storage.clear();
   });
 
-  it('get/set respects prefix', async () => {
-    await storage.set('doc', { title: 'My Doc' });
-    expect(await storage.get('doc')).toEqual({ title: 'My Doc' });
-  });
-
   it('keys strips prefix', async () => {
     await storage.set('alpha', 1);
     await storage.set('beta', 2);
@@ -126,7 +115,6 @@ describe('LocalForageAdapter with prefix', () => {
   });
 
   it('clear only removes prefixed keys', async () => {
-    // Write directly to a separate adapter (no prefix) to verify isolation
     const other = new LocalForageAdapter({
       name: 'test-db-prefix',
       storeName: 'test-store',

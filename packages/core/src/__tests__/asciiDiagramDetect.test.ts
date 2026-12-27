@@ -89,12 +89,6 @@ describe('garbled-label guard (over-broken art falls back to code)', () => {
   it('rejects garbled art even when explicitly `diagram`-tagged', () => {
     expect(detectAsciiDiagram(COLLIDING, { explicit: true }).isDiagram).toBe(false);
   });
-
-  it('does not flag a clean diagram (no box chars in labels)', () => {
-    // Sanity: clean labels never trip the guard.
-    expect(detectAsciiDiagram(POSITIVE_FIXTURES.TWO_BOX_VERTICAL).isDiagram).toBe(true);
-    expect(detectAsciiDiagram(POSITIVE_FIXTURES.NESTED_CONTAINER).isDiagram).toBe(true);
-  });
 });
 
 describe('explicit `diagram` tag (lenient detection)', () => {

@@ -8,7 +8,6 @@
 
 import { describe, expect, it } from 'vitest';
 import { createInHouseEngine } from '../engine.js';
-import { isCalcError } from '../errors.js';
 import type { CalcCellAddress } from '../types.js';
 
 const A = (row: number, col: number, sheet = 'S'): CalcCellAddress => ({ sheet, row, col });
@@ -150,8 +149,8 @@ describe('budgets + iteration', () => {
     });
     const result = await engine.evaluateAll();
     expect(result.status).toBe('complete');
-    const a = (await engine.getCell(A(0, 0))).value;
-    expect(typeof a === 'number' || isCalcError(a as never)).toBe(true);
+    // Five passes add 2 each; which cell of the pair goes first is not pinned.
+    expect([9, 10]).toContain((await engine.getCell(A(0, 0))).value);
     engine.dispose();
   });
 });
@@ -169,5 +168,30 @@ describe('evaluateFormula context', () => {
     expect(await engine.evaluateFormula('=A1')).toBe(42);
     expect(await engine.evaluateFormula('=A1', A(0, 0, 'Second'))).toBe(7);
     engine.dispose();
+  });
+});
+
+describe('very long and very deep formulas', () => {
+  it('evaluates a long operator chain, and fails only the cell that is nested too deeply', async () => {
+    const terms = 20_000;
+    const engine = createInHouseEngine();
+    await engine.loadWorkbook({
+      sheets: [
+        {
+          name: 'S',
+          cells: [
+            [{ formula: `=${Array(terms).fill('1').join('+')}` }],
+            [{ formula: `=${'('.repeat(terms)}1${')'.repeat(terms)}` }],
+            [{ formula: '=A1+1' }],
+          ],
+        },
+      ],
+    });
+    expect((await engine.evaluateAll()).status).toBe('complete');
+    expect((await engine.getCell({ sheet: 'S', row: 0, col: 0 })).value).toBe(terms);
+    expect((await engine.getCell({ sheet: 'S', row: 1, col: 0 })).value).toMatchObject({
+      code: '#NAME?',
+    });
+    expect((await engine.getCell({ sheet: 'S', row: 2, col: 0 })).value).toBe(terms + 1);
   });
 });

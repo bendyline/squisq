@@ -6,52 +6,17 @@
  * missing PDF goes unnoticed until someone looks for the artifact.
  */
 
-import { describe, it, beforeEach, afterEach } from 'mocha';
+import { describe, it } from 'mocha';
 import { expect } from 'chai';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { suggestId } from '../util/suggestId.js';
-
-const exec = promisify(execFile);
-
-const CLI_PATH = join(import.meta.dirname, '..', '..', 'dist', 'index.js');
-const FIXTURE_MD = join(import.meta.dirname, 'fixtures', 'test.md');
-
-async function runCliAllowError(
-  ...args: string[]
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  try {
-    const { stdout, stderr } = await exec('node', [CLI_PATH, ...args], { timeout: 60_000 });
-    return { stdout, stderr, exitCode: 0 };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
-    return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode: e.code ?? 1 };
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { FIXTURE_MD, runCliAllowError, useTempDir } from './helpers.js';
 
 describe('--formats validation', () => {
   let tempDir: string;
 
-  beforeEach(async () => {
-    tempDir = join(tmpdir(), `squisq-fmt-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    await mkdir(tempDir, { recursive: true });
-  });
-
-  afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  useTempDir('squisq-fmt-', (path) => (tempDir = path));
 
   it('fails hard on a typo instead of warning and exiting 0', async () => {
     const result = await runCliAllowError('convert', FIXTURE_MD, '-d', tempDir, '-f', 'docx,pfd');
@@ -69,7 +34,7 @@ describe('--formats validation', () => {
   it('produces nothing at all when one id is bad', async () => {
     await runCliAllowError('convert', FIXTURE_MD, '-d', tempDir, '-f', 'docx,pfd');
     // The bug: the DOCX was produced and the run "succeeded" without the PDF.
-    expect(await exists(join(tempDir, 'test.docx'))).to.equal(false);
+    expect(existsSync(join(tempDir, 'test.docx'))).to.equal(false);
   });
 
   it('lists the valid ids', async () => {
@@ -108,7 +73,7 @@ describe('--formats validation', () => {
   it('still accepts a list of valid ids', async () => {
     const result = await runCliAllowError('convert', FIXTURE_MD, '-d', tempDir, '-f', 'docx');
     expect(result.exitCode).to.equal(0);
-    expect(await exists(join(tempDir, 'test.docx'))).to.equal(true);
+    expect(existsSync(join(tempDir, 'test.docx'))).to.equal(true);
   });
 });
 

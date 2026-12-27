@@ -10,14 +10,13 @@ export interface ViewModeOption<K extends string> {
   summary: string;
   /**
    * The editor view choosing this entry opens, written as `data-view` on the
-   * item as it is on the view tabs, so a host that follows view changes by
-   * their clicks sees the ones made from the menu too.
+   * item: hosts follow view changes by clicks on `[data-view]`.
    */
   view?: string;
 }
 
-/** The Write tab's modes — the editor layouts — named as the tab shows them. */
-export const WRITE_MODE_OPTIONS: ViewModeOption<LayoutMode>[] = [
+/** The Write view's modes: the editor layouts. */
+const WRITE_MODE_OPTIONS: ViewModeOption<LayoutMode>[] = [
   {
     key: 'document',
     label: 'Write',
@@ -72,7 +71,7 @@ export type WriteMenuKey = LayoutMode | 'source';
  * layout Write is in. It is listed right under Write, because it is the other
  * way to edit the document.
  */
-export const SOURCE_MENU_OPTION: ViewModeOption<'source'> = {
+const SOURCE_MENU_OPTION: ViewModeOption<'source'> = {
   key: 'source',
   label: 'Source',
   icon: 'fa-solid fa-code',
@@ -86,7 +85,3 @@ export const WRITE_MENU_OPTIONS: ViewModeOption<WriteMenuKey>[] = [
   SOURCE_MENU_OPTION,
   ...WRITE_MODE_OPTIONS.slice(1),
 ];
-
-export function writeModeLabel(mode: LayoutMode): string {
-  return WRITE_MODE_OPTIONS.find((option) => option.key === mode)?.label ?? 'Write';
-}

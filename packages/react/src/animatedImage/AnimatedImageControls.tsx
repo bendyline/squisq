@@ -116,5 +116,3 @@ function StatusGlyph({ status }: { status: AnimatedImagePlayback['status'] }) {
     </svg>
   );
 }
-
-export default AnimatedImageControls;

@@ -32,5 +32,6 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
-  external: ['ngeohash', 'localforage', 'genson-js'],
+  // src/markdown/remarkMath.ts says why it must not get in.
+  external: ['katex'],
 });

@@ -7,8 +7,8 @@
  * each visited page via `markdownToDoc`, rewrites cross-doc link URLs
  * inside the Doc tree from `.md` → relative `.html`, then renders each
  * Doc to a SquisqPlayer-backed HTML page sharing one `squisq-player.js`.
- * Images preserve their authored relative paths so per-doc folders
- * (`resume_files/hero.png`, etc.) sit beside the rendered HTML.
+ * Images, audio and video preserve their authored relative paths so per-doc
+ * folders (`resume_files/hero.png`, etc.) sit beside the rendered HTML.
  *
  * The rewrite happens on the Doc, *before* JSON serialization, because
  * the rendered HTML embeds the Doc as JSON and SquisqPlayer emits the
@@ -17,25 +17,35 @@
  */
 
 import JSZip from 'jszip';
-import { parseMarkdown, inferDocumentTitle } from '@bendyline/squisq/markdown';
+import {
+  parseMarkdown,
+  inferDocumentTitle,
+  rewriteMarkdownReferences,
+} from '@bendyline/squisq/markdown';
 import type {
   MarkdownDocument,
   MarkdownBlockNode,
+  MarkdownHeading,
   MarkdownInlineNode,
   HtmlNode,
 } from '@bendyline/squisq/markdown';
-import { markdownToDoc } from '@bendyline/squisq/doc';
+import { HEADER_FOOTER_FRONTMATTER_KEYS, markdownToDoc } from '@bendyline/squisq/doc';
 import type { Block, Doc, ThemeRegistry } from '@bendyline/squisq/schemas';
-import { generateExternalHtml } from './htmlTemplate.js';
-import { exportImageBytes } from '../shared/svgIslands.js';
+import { collectImagePaths, generateExternalHtml } from './htmlTemplate.js';
+import { shippedImageBytes } from './imageUtils.js';
+import { resolveReferences } from '../shared/references.js';
 import {
+  collectImageRefs,
   collectLinkRefs,
+  encodeRelativeUrl,
   isBundledDataAssetPath,
   isInScope,
   normalizePath,
+  parseLocalRef,
   posixDirname,
   relativeFrom,
   resolveRelative,
+  sanitizeZipPath,
 } from './plainHtmlBundle.js';
 
 // ── Public Types ───────────────────────────────────────────────────
@@ -59,7 +69,7 @@ export interface HtmlBundleOptions {
   mode?: 'slideshow' | 'static';
   /** Show Copy controls on ordinary fenced code blocks (default: false). */
   showCodeCopyButton?: boolean;
-  /** Maximum recursion depth (default: unlimited; cycles always handled). */
+  /** Maximum recursion depth (default: unlimited). A link past it stays as written. */
   maxDepth?: number;
   /**
    * Emit the entry doc as `index.html` (preserving its parent directory)
@@ -115,24 +125,23 @@ export async function markdownDocsToHtmlBundle(options: HtmlBundleOptions): Prom
   const zip = new JSZip();
   zip.file('squisq-player.js', playerScript);
 
-  const visited = new Set<string>();
+  /** Every document that gets a page: written, or waiting in the queue. */
+  const pages = new Set([entry]);
   const queue: Array<{ path: string; depth: number }> = [{ path: entry, depth: 0 }];
 
   while (queue.length > 0) {
     const { path, depth } = queue.shift()!;
-    if (visited.has(path)) continue;
-    visited.add(path);
 
     const source = await readDocument(path);
     if (source === null) {
       throw new Error(`markdownDocsToHtmlBundle: failed to read "${path}"`);
     }
-    const mdDoc = parseMarkdown(source);
+    const mdDoc = resolveReferences(parseMarkdown(source));
 
     const docDir = posixDirname(path);
     const linkMap = new Map<string, string>();
     for (const raw of collectLinkRefs(mdDoc)) {
-      const parsed = parseInternalRef(raw);
+      const parsed = parseLocalRef(raw);
       if (!parsed) continue;
       const resolved = resolveRelative(docDir, parsed.path);
       if (resolved === null) continue;
@@ -147,38 +156,43 @@ export async function markdownDocsToHtmlBundle(options: HtmlBundleOptions): Prom
       }
       if (!resolved.toLowerCase().endsWith('.md')) continue;
 
-      const htmlTarget = htmlPathFor(resolved);
-      const relHref = relativeFrom(docDir, htmlTarget) + parsed.fragment;
-      linkMap.set(raw, relHref);
-
-      if (depth + 1 <= maxDepth && !visited.has(resolved)) {
+      if (!pages.has(resolved)) {
+        // Past the depth limit there is no page to point at.
+        if (depth + 1 > maxDepth) continue;
+        pages.add(resolved);
         queue.push({ path: resolved, depth: depth + 1 });
       }
+      const htmlTarget = htmlPathFor(resolved);
+      const relHref = encodeRelativeUrl(relativeFrom(docDir, htmlTarget)) + parsed.fragment;
+      linkMap.set(raw, relHref);
     }
 
-    // Gather and stash images per doc. Same convention as the plain
-    // bundle: keep authored relative paths so `<img src>` paths inside
-    // the Doc still resolve after unzip. Missing assets are non-fatal.
+    let doc = markdownToDoc(mdDoc);
+
+    // Gather and stash images and clips per doc. Same convention as the
+    // plain bundle: keep authored relative paths so `<img src>` paths inside
+    // the Doc still resolve after unzip. Missing assets are non-fatal. The
+    // Doc adds what only the player draws, such as a heading's `imageSrc=`.
     const imageRewriteMap = new Map<string, string>();
-    for (const authored of collectImageRefs(mdDoc)) {
-      if (/^[a-z][a-z0-9+.-]*:/i.test(authored) || authored.startsWith('//')) continue;
-      const clean = authored.replace(/[#?].*$/, '');
-      const resolvedImg = resolveRelative(docDir, clean);
-      if (resolvedImg === null) continue;
+    for (const authored of new Set([...collectImageRefs(mdDoc), ...collectImagePaths(doc)])) {
+      const parsed = parseLocalRef(authored);
+      const resolvedImg = parsed && resolveRelative(docDir, parsed.path);
+      if (!parsed || !resolvedImg) continue;
       const read = await readBinary(resolvedImg);
-      // An SVG ships as core's sanitized re-serialization, never as written.
-      const data = read && exportImageBytes(resolvedImg, read);
+      const data = read && shippedImageBytes(resolvedImg, read, 'markdownDocsToHtmlBundle');
       if (!data) continue;
       const safe = sanitizeZipPath(resolvedImg);
       if (!safe) continue;
       zip.file(safe, data);
-      imageRewriteMap.set(authored, relativeFrom(docDir, resolvedImg));
+      imageRewriteMap.set(
+        authored,
+        encodeRelativeUrl(relativeFrom(docDir, resolvedImg)) + parsed.fragment,
+      );
     }
 
     // markdownToDoc embeds the markdown AST in `block.contents`, so the
     // link rewrite must walk that tree on every Doc before we serialize
     // it into the rendered HTML.
-    let doc = markdownToDoc(mdDoc);
     if (linkMap.size > 0) {
       doc = rewriteDocLinks(doc, linkMap);
     }
@@ -213,9 +227,10 @@ export async function markdownDocsToHtmlBundle(options: HtmlBundleOptions): Prom
 // ── Link rewriting ─────────────────────────────────────────────────
 
 /**
- * Return a deep-cloned Doc with every `[text](url)` link URL inside
- * `block.contents` rewritten through `linkMap`, including raw HTML
- * `<a href="…">` tags carried inside `htmlBlock`/`htmlInline` nodes.
+ * Return a deep-cloned Doc with every `[text](url)` link URL in a block's
+ * heading and `contents` rewritten through `linkMap`, including raw HTML
+ * `<a href="…">` tags carried inside `htmlBlock`/`htmlInline` nodes, and
+ * every link of the header and footer its frontmatter holds.
  * Authoring keys that aren't in the map pass through untouched.
  */
 function rewriteDocLinks(doc: Doc, linkMap: Map<string, string>): Doc {
@@ -292,6 +307,9 @@ function rewriteDocLinks(doc: Doc, linkMap: Map<string, string>): Doc {
 
   function rewriteBlock(block: Block): Block {
     const next: Block = { ...block };
+    if (block.sourceHeading) {
+      next.sourceHeading = rewriteBlockNode(block.sourceHeading) as MarkdownHeading;
+    }
     if (Array.isArray(block.contents)) {
       next.contents = block.contents.map(rewriteBlockNode);
     }
@@ -301,8 +319,18 @@ function rewriteDocLinks(doc: Doc, linkMap: Map<string, string>): Doc {
     return next;
   }
 
+  const running: Record<string, string> = {};
+  for (const key of Object.values(HEADER_FOOTER_FRONTMATTER_KEYS)) {
+    const source = doc.frontmatter?.[key];
+    if (typeof source !== 'string') continue;
+    running[key] = rewriteMarkdownReferences(source, {
+      rewriteUrl: (url, kind) => (kind === 'link' ? linkMap.get(url) : undefined),
+    });
+  }
+
   return {
     ...doc,
+    ...(doc.frontmatter ? { frontmatter: { ...doc.frontmatter, ...running } } : {}),
     blocks: doc.blocks.map(rewriteBlock),
   };
 }
@@ -328,59 +356,7 @@ function isBlockNodeType(t: string): boolean {
   );
 }
 
-// ── Helpers (kept local to avoid widening plainHtmlBundle's API) ───
-
-interface ParsedRef {
-  path: string;
-  fragment: string;
-}
-
-function parseInternalRef(url: string): ParsedRef | null {
-  if (!url) return null;
-  if (url.startsWith('#')) return null;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//') || url.startsWith('/')) {
-    return null;
-  }
-  const hashIdx = url.indexOf('#');
-  const queryIdx = url.indexOf('?');
-  const cut =
-    hashIdx >= 0 && queryIdx >= 0 ? Math.min(hashIdx, queryIdx) : hashIdx >= 0 ? hashIdx : queryIdx;
-  const path = cut >= 0 ? url.slice(0, cut) : url;
-  const fragment = hashIdx >= 0 ? url.slice(hashIdx) : '';
-  return { path, fragment };
-}
-
-function collectImageRefs(doc: MarkdownDocument): Set<string> {
-  const refs = new Set<string>();
-  function visitHtml(nodes: HtmlNode[]): void {
-    for (const n of nodes) {
-      if (n.type !== 'htmlElement') continue;
-      if (n.tagName.toLowerCase() === 'img') {
-        const src = n.attributes.src;
-        if (typeof src === 'string' && src) refs.add(src);
-      }
-      visitHtml(n.children);
-    }
-  }
-  function visit(node: unknown): void {
-    if (!node || typeof node !== 'object') return;
-    const n = node as Record<string, unknown>;
-    if (n.type === 'image' && typeof n.url === 'string' && n.url) refs.add(n.url);
-    if ((n.type === 'htmlBlock' || n.type === 'htmlInline') && Array.isArray(n.htmlChildren)) {
-      visitHtml(n.htmlChildren as HtmlNode[]);
-    }
-    if (Array.isArray(n.children)) for (const c of n.children) visit(c);
-  }
-  for (const child of doc.children) visit(child);
-  return refs;
-}
-
-function sanitizeZipPath(path: string): string | null {
-  const normalized = path.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!normalized) return null;
-  if (normalized.split('/').some((seg) => seg === '..')) return null;
-  return normalized;
-}
+// ── Helpers ────────────────────────────────────────────────────────
 
 function titleForDoc(path: string, mdDoc: MarkdownDocument): string {
   const inferred = inferDocumentTitle(mdDoc);

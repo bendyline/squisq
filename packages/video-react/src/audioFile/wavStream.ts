@@ -16,8 +16,6 @@ export const MAX_WAV_DATA_BYTES = 0xffff_ffff - 36;
 const DEFAULT_CHUNK_BYTES = 1 << 20;
 
 export interface WavStreamWriter {
-  /** Bytes of PCM data written so far (header excluded). */
-  readonly dataBytes: number;
   /** Append one planar block: one equal-length Float32Array per channel. */
   append(channels: readonly Float32Array[]): void;
   /** Header + data as one Blob. The writer is spent afterwards. */
@@ -85,9 +83,6 @@ export function createWavStreamWriter(
   };
 
   return {
-    get dataBytes() {
-      return dataBytes;
-    },
     append(planar) {
       if (finished) throw new Error('The WAV writer is already finished.');
       const frames = planar[0]?.length ?? 0;

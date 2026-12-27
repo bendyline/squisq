@@ -1,11 +1,9 @@
 /**
- * @vitest-environment jsdom
- *
- * The Study cards view (Write › Study cards): the document's sections with
+ * The Study cards view (Edit › Study cards): the document's sections with
  * their cards, each change written into the document as it is made — adding,
  * editing, removing and keeping cards — and Generate when a host lends AI.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { passageKey, readStudyCards, studyCardDraftFromText } from '@bendyline/squisq/study';
@@ -14,18 +12,8 @@ import { buildNarrationScript } from '@bendyline/squisq/narration';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { StudyCardManager } from '../study/StudyCardManager';
 import type { StudyAssistant } from '../study/studyAssistant';
+import './resizeObserverStub';
 
-beforeEach(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
-      ResizeObserverStub;
-  }
-});
 afterEach(cleanup);
 
 const source = { latest: '' };
@@ -118,6 +106,22 @@ describe('StudyCardManager', () => {
       ['quiz', 'water', true],
     ]);
   });
+
+  it.each(['Cancel', 'another section'])(
+    'drops the alert about a new card with %s',
+    async (how) => {
+      renderManager();
+      fireEvent.click(await screen.findByRole('button', { name: 'Add flashcard' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+      expect(screen.getByRole('alert').textContent).toContain('needs a question');
+      fireEvent.click(
+        how === 'Cancel'
+          ? screen.getByRole('button', { name: 'Cancel' })
+          : within(screen.getByRole('navigation', { name: 'Sections' })).getAllByRole('button')[1]!,
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
 
   it('saves an edited field when it is left, and the edited card is no longer AI’s', async () => {
     renderManager();
@@ -224,5 +228,74 @@ describe('StudyCardManager', () => {
       'The model is not running.',
     );
     expect(source.latest).toBe(changed);
+  });
+
+  describe('when only some flagged cards get a replacement', () => {
+    const flagged = DOC.replace(PLANTS, `${PLANTS} They need water too.`).replace(
+      '## Water',
+      [
+        `### Which part holds chlorophyll? {[quiz origin=ai passage=${passageKey(PLANTS)}]}`,
+        '',
+        '- [x] The leaf',
+        '- [ ] The root',
+        '',
+        '## Water',
+      ].join('\n'),
+    );
+
+    /** Regenerate with a model that replaces the flashcard and then ends as `finish` says. */
+    async function regenerate(finish: (signal: AbortSignal) => Promise<void> | void) {
+      const assistant: StudyAssistant = {
+        readiness: () => null,
+        generateCards: async (request, callbacks) => {
+          const text = {
+            kind: 'flashcard' as const,
+            question: 'What do plants need too?',
+            answer: 'Water.',
+            origin: 'ai' as const,
+            passage: request.sections[0]!.key,
+          };
+          callbacks.onCard({ ownerId: 'plants', draft: studyCardDraftFromText(text), text });
+          await finish(callbacks.signal);
+        },
+      };
+      const view = renderManager(flagged, { assistant });
+      const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'Regenerate' });
+      await waitFor(() => expect(button.disabled).toBe(false));
+      fireEvent.click(button);
+      return view;
+    }
+    const untilStopped = (signal: AbortSignal) =>
+      new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('Stopped')));
+      });
+    const expectQuizKept = () =>
+      waitFor(() =>
+        expect(cards().map((card) => [card.kind, card.question])).toEqual([
+          ['quiz', 'Which part holds chlorophyll?'],
+          ['flashcard', 'What do plants need too?'],
+        ]),
+      );
+
+    it('keeps the others and says so when the run finishes', async () => {
+      await regenerate(() => undefined);
+      await expectQuizKept();
+      expect(await screen.findByText(/1 flagged card got no replacement/)).toBeTruthy();
+    });
+
+    it('keeps the others when the run is stopped', async () => {
+      await regenerate(untilStopped);
+      fireEvent.click(await screen.findByRole('button', { name: /Stop/ }));
+      await expectQuizKept();
+      expect(await screen.findByText(/1 flagged card got no replacement/)).toBeTruthy();
+    });
+
+    it('keeps the others, and shows the error, when the model fails', async () => {
+      await regenerate(() => {
+        throw new Error('The model is not running.');
+      });
+      await expectQuizKept();
+      expect(screen.getByRole('alert').textContent).toBe('The model is not running.');
+    });
   });
 });

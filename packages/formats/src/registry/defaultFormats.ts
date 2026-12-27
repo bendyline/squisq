@@ -10,14 +10,17 @@
 
 import { MemoryContentContainer, type ContentContainer } from '@bendyline/squisq/storage';
 import {
+  findNodesByType,
   parseMarkdown,
   stringifyMarkdown,
   type MarkdownDocument,
+  type MarkdownNode,
 } from '@bendyline/squisq/markdown';
 import type { Block, Doc } from '@bendyline/squisq/schemas';
 import { isDataFilePath } from '@bendyline/squisq/doc';
 import { ConversionError } from './errors.js';
 import { markdownFidelityWarnings } from '../shared/fidelity.js';
+import { resolveReferences } from '../shared/references.js';
 import type {
   ConversionResult,
   BuiltinFormatOptions,
@@ -61,9 +64,34 @@ async function toBytes(data: ArrayBuffer | Uint8Array | Blob): Promise<Uint8Arra
   return new Uint8Array(buffer);
 }
 
+/** Blocks a tables-only export drops; a quote or list around a table counts by what else it holds. */
+function countNonTableBlocks(nodes: readonly MarkdownNode[]): number {
+  let count = 0;
+  for (const node of nodes) {
+    if (node.type === 'table' || node.type === 'heading') continue;
+    const holdsTable = 'children' in node && findNodesByType(node, 'table').length > 0;
+    count += holdsTable ? countNonTableBlocks(node.children) : 1;
+  }
+  return count;
+}
+
 /** The theme to apply: explicit option wins, then the doc's own theme. */
 function resolveThemeId(input: NormalizedInput, options: ConvertOptions): string | undefined {
   return options.themeId ?? input.doc.themeId;
+}
+
+/** What a book or page is called: the caller's title, else the document's own, else its file's name. */
+function titleOf(
+  input: NormalizedInput,
+  options: ConvertOptions,
+  formatOptions: { title?: string },
+): string {
+  const own = (input.markdownDoc ?? input.doc).frontmatter?.title;
+  return (
+    options.title ??
+    formatOptions.title ??
+    (typeof own === 'string' && own.trim() ? own : input.baseName)
+  );
 }
 
 function optionsFor<K extends keyof BuiltinFormatOptions>(
@@ -83,19 +111,22 @@ async function markdownOf(input: NormalizedInput): Promise<MarkdownDocument> {
   return docToMarkdown(input.doc);
 }
 
-const IMAGE_ASSET_RE = /\.(jpg|jpeg|png|gif|webp|svg|bmp|avif)$/i;
-const MEDIA_ASSET_RE = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|mp4|webm|ogv|mov)$/i;
+const IMAGE_ASSET_RE = /\.(jpg|jpeg|png|gif|webp|svg|bmp|avif|ico)$/i;
+/** Pictures that Word and PowerPoint draw too, but a browser does not. */
+const OFFICE_IMAGE_RE = /\.(jpg|jpeg|png|gif|webp|svg|bmp|avif|ico|emf|wmf|tiff?)$/i;
+const PDF_IMAGE_RE = /\.(jpg|jpeg|png)$/i;
+const MEDIA_ASSET_RE = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|mp4|m4v|webm|ogv|mov)$/i;
 
 /** Data sidecar files referenced via `{[dataTable src=…]}` + body links. */
 const DATA_ASSET_RE = /\.(csv|tsv|xlsx|parquet)$/i;
 
 /**
  * Collect container files matching `pattern`, keyed by container path.
- * With `flattenBasenames`, each file is ALSO keyed by its bare filename —
- * exporters that resolve by url (PPTX) and the standalone player (HTML)
- * match against one of those two keys. Data assets skip the flattening:
- * their body links carry the exact path, and a bundle writer emits one
- * file per map entry.
+ * With `flattenBasenames`, each file is ALSO keyed by its bare filename,
+ * unless that is another file's path — exporters that resolve by url (PPTX)
+ * and the standalone player (HTML) match against one of those two keys. Data
+ * assets skip the flattening: their body links carry the exact path, and a
+ * bundle writer emits one file per map entry.
  */
 async function collectContainerAssets(
   container: ContentContainer,
@@ -105,6 +136,7 @@ async function collectContainerAssets(
 ): Promise<Map<string, ArrayBuffer>> {
   const assets = new Map<string, ArrayBuffer>();
   const files = await container.listFiles();
+  const paths = new Set(files.map((file) => file.path));
   for (let index = 0; index < files.length; index++) {
     if ((index & 63) === 0) signal?.throwIfAborted();
     const file = files[index]!;
@@ -113,17 +145,73 @@ async function collectContainerAssets(
     if (!data) continue;
     assets.set(file.path, data);
     if (!flattenBasenames) continue;
-    const slash = file.path.lastIndexOf('/');
-    if (slash !== -1) assets.set(file.path.slice(slash + 1), data);
+    const basename = file.path.slice(file.path.lastIndexOf('/') + 1);
+    if (!paths.has(basename)) assets.set(basename, data);
   }
   return assets;
+}
+
+/**
+ * Assets by path, found as well under the other spellings a document may use
+ * for the same file: `./images/a.png`, `images/my%20photo.png`, `a.png?v=2`.
+ */
+class AuthoredPathMap<T> extends Map<string, T> {
+  override get(url: string): T | undefined {
+    return super.get(this.pathOf(url));
+  }
+
+  override has(url: string): boolean {
+    return super.has(this.pathOf(url));
+  }
+
+  private pathOf(url: string): string {
+    if (super.has(url)) return url;
+    const path = url.split(/[?#]/, 1)[0]!.replace(/^(?:\.\/)+/, '');
+    if (super.has(path)) return path;
+    try {
+      return decodeURIComponent(path);
+    } catch {
+      return path;
+    }
+  }
 }
 
 async function collectContainerImages(
   container: ContentContainer,
   signal?: AbortSignal,
+  pattern = IMAGE_ASSET_RE,
 ): Promise<Map<string, ArrayBuffer>> {
-  return collectContainerAssets(container, IMAGE_ASSET_RE, signal);
+  return collectContainerAssets(container, pattern, signal);
+}
+
+/**
+ * The warning for pictures the document shows from its container and a format
+ * leaves out, because it draws only files that match `drawn`.
+ */
+async function leftOutPictureWarnings(
+  input: NormalizedInput,
+  formatLabel: string,
+  drawn: RegExp,
+  supplied?: ReadonlyMap<string, unknown>,
+): Promise<string[]> {
+  const files = (await input.container.listFiles())
+    .map((file) => file.path)
+    .filter((path) => OFFICE_IMAGE_RE.test(path) && !drawn.test(path));
+  if (files.length === 0) return [];
+  const byPath = new AuthoredPathMap<string>();
+  for (const path of files) byPath.set(path.slice(path.lastIndexOf('/') + 1), path);
+  for (const path of files) byPath.set(path, path);
+  const shown = findNodesByType(resolveReferences(await markdownOf(input)), 'image');
+  const leftOut = new Set(
+    shown.flatMap((node) => {
+      if (node.type !== 'image' || supplied?.has(node.url)) return [];
+      return byPath.get(node.url) ?? [];
+    }),
+  );
+  if (leftOut.size === 0) return [];
+  return [
+    `${formatLabel} left out ${leftOut.size} picture(s) in a format it cannot show: ${[...leftOut].join(', ')}.`,
+  ];
 }
 
 /** The data files a Doc's `{[dataTable src=…]}` references point at. */
@@ -195,7 +283,7 @@ async function collectContainerDocxImages(
   container: ContentContainer,
   signal?: AbortSignal,
 ): Promise<Map<string, { data: ArrayBuffer; contentType: string }>> {
-  const images = await collectContainerImages(container, signal);
+  const images = await collectContainerImages(container, signal, OFFICE_IMAGE_RE);
   const { extToMime } = await import('../shared/images.js');
   return new Map(
     [...images].map(([path, data]) => [
@@ -208,7 +296,7 @@ async function collectContainerDocxImages(
 /** Copy a container and make its primary document match the normalized source. */
 async function snapshotContainerWithDocument(
   input: NormalizedInput,
-  signal?: AbortSignal,
+  { signal, limits }: ConvertOptions,
 ): Promise<ContentContainer> {
   const snapshot = new MemoryContentContainer();
   const entries = await input.container.listFiles();
@@ -219,7 +307,11 @@ async function snapshotContainerWithDocument(
     if (data) await snapshot.writeFile(entry.path, new Uint8Array(data), entry.mimeType);
   }
   const documentPath = (await input.container.getDocumentPath()) ?? 'index.md';
-  await snapshot.writeDocument(stringifyMarkdown(await markdownOf(input)), documentPath);
+  const markdown = stringifyMarkdown(await markdownOf(input), {
+    signal,
+    limits: markdownLimitsFromConversion(limits),
+  });
+  await snapshot.writeDocument(markdown, documentPath);
   return snapshot;
 }
 
@@ -302,7 +394,7 @@ export function defaultFormats(): FormatDefinition[] {
       const warnings: string[] = [];
       const markdownDoc = await markdownWithDataPreview(input, warnings);
       const containerImages = await collectContainerDocxImages(input.container, options.signal);
-      const images = new Map([...containerImages, ...(raw.images ?? new Map())]);
+      const images = new AuthoredPathMap([...containerImages, ...(raw.images ?? new Map())]);
       const buf = await markdownDocToDocx(markdownDoc, {
         ...raw,
         ...(options.title !== undefined ? { title: options.title } : {}),
@@ -338,20 +430,24 @@ export function defaultFormats(): FormatDefinition[] {
       // (emoji/CJK/Cyrillic/…) rather than failing. Route that note into the
       // structured warnings channel instead of letting it hit console.warn.
       const pdfWarnings: string[] = [];
-      const markdownDoc = await markdownWithDataPreview(input, pdfWarnings);
+      const markdownDoc = resolveReferences(await markdownWithDataPreview(input, pdfWarnings));
       // Same image sources as DOCX: the container's files, then caller-supplied ones.
       const containerImages = await collectContainerDocxImages(input.container, options.signal);
-      const images = new Map([...containerImages, ...(raw.images ?? new Map())]);
+      const images = new AuthoredPathMap([...containerImages, ...(raw.images ?? new Map())]);
       const buf = await markdownDocToPdf(markdownDoc, {
         ...raw,
         ...(options.title !== undefined ? { title: options.title } : {}),
         themeId: resolveThemeId(input, options),
         themeRegistry: options.themeRegistry ?? raw.themeRegistry,
         images,
-        onWarning: (message) => pdfWarnings.push(message),
+        onWarning: (message) => {
+          pdfWarnings.push(message);
+          raw.onWarning?.(message);
+        },
       });
       return ok(await toBytes(buf), MIME.pdf, [
         ...markdownFidelityWarnings(markdownDoc, 'pdf'),
+        ...(await leftOutPictureWarnings(input, 'PDF export', PDF_IMAGE_RE, raw.images)),
         ...pdfWarnings,
       ]);
     },
@@ -380,8 +476,12 @@ export function defaultFormats(): FormatDefinition[] {
       const { docToPptx } = await import('../pptx/index.js');
       const raw = optionsFor(options, 'pptx');
       const markdownDoc = await markdownOf(input);
-      const containerImages = await collectContainerImages(input.container, options.signal);
-      const images = new Map([...containerImages, ...(raw.images ?? new Map())]);
+      const containerImages = await collectContainerImages(
+        input.container,
+        options.signal,
+        OFFICE_IMAGE_RE,
+      );
+      const images = new AuthoredPathMap([...containerImages, ...(raw.images ?? new Map())]);
       const pptxWarnings: string[] = [];
       const doc = await docWithDataPreview(input, pptxWarnings);
       const buf = await docToPptx(doc, {
@@ -432,20 +532,22 @@ export function defaultFormats(): FormatDefinition[] {
         (message) => warnings.push(message),
       );
       // XLSX fidelity is tables-only: `table` nodes become worksheets and
-      // headings name them, but every other top-level block (prose, lists,
-      // images, code, …) is dropped. Count those and warn honestly.
-      const omitted = markdownDoc.children.filter(
-        (n) => n.type !== 'table' && n.type !== 'heading',
-      ).length;
+      // headings name them, but every other block (prose, lists, images,
+      // code, …) is dropped. Count those and warn honestly.
+      const omitted = countNonTableBlocks(markdownDoc.children);
       if (omitted > 0) {
         warnings.push(`XLSX export is tables-only; ${omitted} non-table block(s) were omitted.`);
       }
+      const raw = optionsFor(options, 'xlsx');
       const blob = await markdownDocToXlsx(markdownDoc, {
-        ...optionsFor(options, 'xlsx'),
+        ...raw,
         ...(options.title !== undefined ? { title: options.title } : {}),
         // Placement problems (a bad anchor, overlapping regions) degrade rather
         // than throw, so they have to reach the caller as conversion warnings.
-        onWarning: (message) => warnings.push(message),
+        onWarning: (message) => {
+          warnings.push(message);
+          raw.onWarning?.(message);
+        },
       });
       return ok(await toBytes(blob), MIME.xlsx, warnings);
     },
@@ -475,7 +577,7 @@ export function defaultFormats(): FormatDefinition[] {
         (message) => warnings.push(message),
       );
       const raw = optionsFor(options, 'csv');
-      const tableCount = markdownDoc.children.filter((n) => n.type === 'table').length;
+      const tableCount = findNodesByType(markdownDoc, 'table').length;
       if (tableCount === 0) warnings.push('CSV export found no table to export.');
       if (tableCount > 1 && raw.tableIndex === undefined) {
         warnings.push(
@@ -495,20 +597,32 @@ export function defaultFormats(): FormatDefinition[] {
     extensions: ['.html', '.htm'],
     async importDoc(data, options): Promise<MarkdownDocument> {
       const { htmlToMarkdownDoc } = await import('../html/index.js');
-      return htmlToMarkdownDoc(data, optionsFor(options, 'html'));
+      const { images, ...raw } = optionsFor(options, 'html');
+      // A Map is the export half of the shared bag, not an import policy.
+      return htmlToMarkdownDoc(data, {
+        ...raw,
+        ...(typeof images === 'object' ? {} : { images }),
+      });
     },
-    // importContainer omitted: HTML import already inlines images as data URIs,
-    // so there is nothing to extract into a container this wave.
+    // No importContainer: an HTML file carries no image files to extract, and
+    // each `<img src>` is kept as written.
     async exportDoc(input, options): Promise<ConversionResult> {
-      const raw = optionsFor(options, 'html');
-      const warnings: string[] = [];
+      const { images: suppliedImages, ...raw } = optionsFor(options, 'html');
+      // A policy or resolver is the import half of the shared bag, not image bytes.
+      const extraImages = typeof suppliedImages === 'object' ? suppliedImages : undefined;
+      const warnings = await leftOutPictureWarnings(
+        input,
+        'HTML export',
+        IMAGE_ASSET_RE,
+        extraImages,
+      );
       const doc = await docWithDataPreview(input, warnings);
       if (raw.playerScriptPath) {
         const { generateExternalHtml } = await import('../html/index.js');
         const htmlText = generateExternalHtml(doc, {
           ...raw,
           playerScriptPath: raw.playerScriptPath,
-          title: options.title ?? input.baseName,
+          title: titleOf(input, options, raw),
           mode: raw.mode ?? 'static',
           themeId: resolveThemeId(input, options),
           themeRegistry: options.themeRegistry ?? raw.themeRegistry,
@@ -525,13 +639,13 @@ export function defaultFormats(): FormatDefinition[] {
         options.signal,
         false,
       );
-      const images = new Map([...containerImages, ...media, ...(raw.images ?? new Map())]);
+      const images = new Map([...containerImages, ...media, ...(extraImages ?? new Map())]);
       const htmlText = docToHtml(doc, {
         ...raw,
         playerScript,
         images,
         audio: new Map([...media, ...(raw.audio ?? new Map())]),
-        title: options.title ?? input.baseName,
+        title: titleOf(input, options, raw),
         mode: raw.mode ?? 'static',
         themeId: resolveThemeId(input, options),
         themeRegistry: options.themeRegistry ?? raw.themeRegistry,
@@ -575,14 +689,19 @@ export function defaultFormats(): FormatDefinition[] {
         ...media,
         ...(raw.images ?? new Map()),
       ]);
-      const warnings: string[] = [];
+      const warnings = await leftOutPictureWarnings(
+        input,
+        'HTML export',
+        IMAGE_ASSET_RE,
+        raw.images,
+      );
       const doc = await docWithDataPreview(input, warnings);
       const blob = await docToHtmlZip(doc, {
         ...raw,
         playerScript,
         images,
         audio: new Map([...media, ...(raw.audio ?? new Map())]),
-        title: options.title ?? input.baseName,
+        title: titleOf(input, options, raw),
         mode: raw.mode ?? 'static',
         themeId: resolveThemeId(input, options),
         themeRegistry: options.themeRegistry ?? raw.themeRegistry,
@@ -603,16 +722,17 @@ export function defaultFormats(): FormatDefinition[] {
       const warnings: string[] = [];
       const markdownDoc = await markdownWithDataPreview(input, warnings);
       const containerImages = await collectContainerImages(input.container, options.signal);
-      const images = new Map([...containerImages, ...(raw.images ?? new Map())]);
+      const images = new AuthoredPathMap([...containerImages, ...(raw.images ?? new Map())]);
       const buf = await markdownDocToEpub(markdownDoc, {
         ...raw,
-        title: options.title ?? input.baseName,
+        title: titleOf(input, options, raw),
         themeId: resolveThemeId(input, options),
         themeRegistry: options.themeRegistry ?? raw.themeRegistry,
         images,
       });
       return ok(await toBytes(buf), MIME.epub, [
         ...markdownFidelityWarnings(markdownDoc, 'epub'),
+        ...(await leftOutPictureWarnings(input, 'EPUB export', IMAGE_ASSET_RE, raw.images)),
         ...dataReferenceWarnings(input.doc, 'EPUB'),
         ...warnings,
       ]);
@@ -632,7 +752,7 @@ export function defaultFormats(): FormatDefinition[] {
     async exportDoc(input, options): Promise<ConversionResult> {
       const { containerToZip } = await import('../container/index.js');
       const blob = await containerToZip(
-        await snapshotContainerWithDocument(input, options.signal),
+        await snapshotContainerWithDocument(input, options),
         optionsFor(options, 'dbk'),
       );
       return ok(await toBytes(blob), MIME.zip);

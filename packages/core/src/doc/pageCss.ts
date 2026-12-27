@@ -126,7 +126,7 @@ const NARROW_RULES = `
 
 /**
  * Structural, theme-independent stylesheet for the page rendition.
- * Everything is scoped under `.squisq-page`.
+ * Everything is scoped under `.squisq-page`, except the shared alert rules (`ALERT_CSS`).
  */
 export const PAGE_BASE_CSS = `
 /* ── Base ─────────────────────────────────────────────────────────── */
@@ -186,7 +186,8 @@ export const PAGE_BASE_CSS = `
 /* Backdrops anchor to the section; these content roots stack above them. */
 .squisq-page-hero-body,
 .squisq-page-banner-body,
-.squisq-page-quote-figure { position: relative; }
+.squisq-page-quote-figure,
+.squisq-page-rich-content { position: relative; }
 .squisq-page-section--feature-split .squisq-page-section-inner,
 .squisq-page-section--gallery .squisq-page-section-inner,
 .squisq-page-section--table-section .squisq-page-section-inner,
@@ -212,9 +213,9 @@ export const PAGE_BASE_CSS = `
 .squisq-page[data-divider='double-rule'] .squisq-page-section + .squisq-page-section { border-top: 4px double var(--squisq-page-divider-color); }
 .squisq-page[data-divider='dotted'] .squisq-page-section + .squisq-page-section { border-top: 2px dotted var(--squisq-page-divider-color); }
 /* Banded sections carry their own edges; media sections never need rules. */
-.squisq-page .squisq-page-section--bg-media,
-.squisq-page .squisq-page-section--bg-media + .squisq-page-section,
-.squisq-page .squisq-page-section--timeline-rail + .squisq-page-section--timeline-rail { border-top: none; }
+.squisq-page[data-divider] .squisq-page-section + .squisq-page-section--bg-media,
+.squisq-page[data-divider] .squisq-page-section--bg-media + .squisq-page-section,
+.squisq-page[data-divider] .squisq-page-section--timeline-rail + .squisq-page-section--timeline-rail { border-top: none; }
 
 /* ── Headings, eyebrows ───────────────────────────────────────────── */
 .squisq-page-section-title {
@@ -359,8 +360,10 @@ export const PAGE_BASE_CSS = `
 .squisq-page-section--em-strong .squisq-page-quote { font-size: 2.1rem; }
 .squisq-page-section--em-quiet .squisq-page-quote { font-size: 1.25rem; color: var(--squisq-page-text-muted); }
 .squisq-page-quote-attribution { margin-top: 1.1em; font-family: var(--squisq-page-body-font); font-size: 0.95rem; color: var(--squisq-page-text-muted); }
+.squisq-page-section--bg-media .squisq-page-quote-attribution { color: rgba(255, 255, 255, 0.88); }
 .squisq-page-quote-attribution::before { content: '— '; }
-.squisq-page[data-quote-mark='accent-bar'] .squisq-page-quote-figure { border-left: 4px solid var(--squisq-page-accent); padding-left: 1.5rem; }
+/* A display or editorial quote is centered or ruled above and below, without a bar. */
+.squisq-page[data-quote-mark='accent-bar'] :where(.squisq-page-section:not(.squisq-page-section--v-display, .squisq-page-section--v-editorial)) .squisq-page-quote-figure { border-left: 4px solid var(--squisq-page-accent); padding-left: 1.5rem; }
 .squisq-page[data-quote-mark='oversized-glyph'] .squisq-page-quote-figure { position: relative; padding-top: 1.25rem; }
 .squisq-page[data-quote-mark='oversized-glyph'] .squisq-page-quote-figure::before {
   content: '\\201C';
@@ -373,11 +376,10 @@ export const PAGE_BASE_CSS = `
   color: color-mix(in srgb, var(--squisq-page-accent) 42%, transparent);
   pointer-events: none;
 }
-.squisq-page-section--v-display .squisq-page-quote-figure { text-align: center; border-left: none; }
+.squisq-page-section--v-display .squisq-page-quote-figure { text-align: center; }
 .squisq-page-section--v-display .squisq-page-quote { font-size: 2.4rem; font-size: clamp(1.9rem, 5cqw, 3rem); }
 .squisq-page-section--v-editorial .squisq-page-quote-figure {
   border-block: 3px solid var(--squisq-page-primary);
-  border-left: none;
   padding: 2rem 0.5rem;
 }
 /* Full-bleed quote over media */
@@ -389,7 +391,7 @@ export const PAGE_BASE_CSS = `
 .squisq-page-section--quote-band[data-hint-vignette] .squisq-page-quote-backdrop::after {
   background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0.75) 100%);
 }
-.squisq-page-section--quote-band.squisq-page-section--bg-media .squisq-page-quote-figure { border: none; text-align: center; }
+.squisq-page-section--quote-band.squisq-page-section--bg-media .squisq-page-quote-figure { border: none; padding-left: 0; text-align: center; }
 
 /* ── Feature split ────────────────────────────────────────────────── */
 .squisq-page-feature { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: center; }
@@ -627,6 +629,10 @@ ${ALERT_CSS}.squisq-page .squisq-md-alert { margin-block: 0; border-radius: min(
 .squisq-page-prose ul, .squisq-page-prose ol { padding-left: 1.5em; margin: 0; }
 .squisq-page-prose li + li { margin-top: 0.4em; }
 ${TASK_LIST_CSS}.squisq-page-prose hr { border: none; border-top: 1px solid var(--squisq-page-divider-color); }
+/* MarkdownRenderer wraps the body's blocks in a .squisq-md div; this follows
+ * the rules above that set a block's margins to 0. */
+.squisq-page-prose > .squisq-md > * + * { margin-top: 1.1em; }
+.squisq-page-prose > .squisq-md > p + p { margin-top: 1.25em; }
 .squisq-page-prose table { width: 100%; border-collapse: collapse; }
 .squisq-page-prose th { font-family: var(--squisq-page-title-font); text-align: left; padding: 0.6em 0.8em; border-bottom: 2px solid var(--squisq-page-divider-color); }
 .squisq-page-prose td { padding: 0.55em 0.8em; border-bottom: 1px solid var(--squisq-page-divider-color); }
@@ -642,7 +648,8 @@ ${TASK_LIST_CSS}.squisq-page-prose hr { border: none; border-top: 1px solid var(
 .squisq-page-prose h2 { font-size: 1.65rem; }
 .squisq-page-prose h3 { font-size: 1.35rem; }
 .squisq-page-prose h4, .squisq-page-prose h5, .squisq-page-prose h6 { font-size: 1.15rem; }
-.squisq-page-section--prose[data-hint-drop-cap] .squisq-page-prose > p:first-child::first-letter {
+/* An ornament of the page, so not of the plainer document variant. */
+.squisq-page:not(.squisq-page--document) .squisq-page-section--prose[data-hint-drop-cap] .squisq-page-prose > .squisq-md > p:first-child::first-letter {
   font-family: var(--squisq-page-title-font);
   font-size: 3.4em;
   font-weight: 700;
@@ -757,7 +764,7 @@ ${TASK_LIST_CSS}.squisq-page-prose hr { border: none; border-top: 1px solid var(
 .squisq-page--document .squisq-md-code-frame { margin: 0.75em 0; }
 .squisq-page--document .squisq-page-prose blockquote { border-left-width: 3px; padding-left: 1em; }
 .squisq-page--document .squisq-page-prose hr { margin-block: 1.25em; }
-.squisq-page--document :is(.squisq-page-prose, .squisq-page-table-section) table { font-size: 0.93em; }
+.squisq-page--document :is(.squisq-page-prose, .squisq-page-section--table-section) table { font-size: 0.93em; }
 .squisq-page--document .squisq-page-prose th,
 .squisq-page--document .squisq-page-table th {
   font-family: var(--squisq-page-body-font);

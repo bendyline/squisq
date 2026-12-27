@@ -6,27 +6,21 @@
 
 import { useMemo } from 'react';
 import { type SurfaceScheme, type Theme } from '@bendyline/squisq/schemas';
-import { buildJsonFormTokens, resolveJsonFormTheme } from '@bendyline/squisq/jsonForm';
+import { buildJsonFormTokens } from '@bendyline/squisq/jsonForm';
 import { useAutoSurface } from '../hooks/useAutoSurface';
-
-export interface JsonViewTokens {
-  /** Inline style object to spread onto the root element. */
-  style: React.CSSProperties;
-  /** The effective theme (after surface application). */
-  theme: Theme;
-}
 
 export function useJsonViewTokens(
   theme: Theme | undefined,
   surface: SurfaceScheme | 'auto' | undefined,
-): JsonViewTokens {
+): React.CSSProperties {
   const auto = useAutoSurface(surface === 'auto');
   const effectiveSurface = surface === 'auto' ? auto : (surface ?? undefined);
 
-  return useMemo(() => {
-    const style = buildJsonFormTokens(theme, effectiveSurface, {
-      prefix: '--squisq-json',
-    }) as unknown as React.CSSProperties;
-    return { style, theme: resolveJsonFormTheme(theme, effectiveSurface) };
-  }, [theme, effectiveSurface]);
+  return useMemo(
+    () =>
+      buildJsonFormTokens(theme, effectiveSurface, {
+        prefix: '--squisq-json',
+      }) as unknown as React.CSSProperties,
+    [theme, effectiveSurface],
+  );
 }

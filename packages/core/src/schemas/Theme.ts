@@ -49,7 +49,7 @@ export const FRONTMATTER_CUSTOM_THEMES_KEY = 'squisq-custom-themes';
 // ============================================
 
 /**
- * Core color palette for a theme. Every color is a `#rrggbb` hex string.
+ * Core color palette for a theme. Every color is a `#rgb` or `#rrggbb` hex string.
  */
 export interface ThemeColorPalette {
   /** Primary accent color */
@@ -163,7 +163,12 @@ export interface ThemeStyle {
   overlayOpacity?: number;
   /** Multiplier on all animation durations (1.0 = normal, <1 faster, >1 slower) */
   animationSpeed?: number;
-  /** Default horizontal padding for text (percentage string, e.g. "5%") */
+  /**
+   * The space between the sides of a slide and its text, as a percentage of the
+   * width ("5%", at most "20%"). Without it each template keeps its own margin.
+   * What is drawn (a chart, a diagram, a timeline, a conversation) and the plate
+   * of a frosted cover keep their place either way.
+   */
   blockPadding?: string;
   /**
    * Photographic grade applied to template imagery (full-bleed photos,
@@ -193,7 +198,7 @@ export type CaptionBackdrop = 'glass' | 'label' | 'fade';
 
 /**
  * A theme color for a caption: a palette role (`'text'`, `'primary'`, …), which
- * follows the palette when a theme is customized, or a `#rrggbb` hex color.
+ * follows the palette when a theme is customized, or a `#rgb` or `#rrggbb` color.
  */
 export type CaptionColor = keyof ThemeColorPalette | (string & {});
 
@@ -293,8 +298,8 @@ export interface RenderStyle {
   /**
    * Per-template behavioral hints. Keys are template names, values are
    * string/number/boolean maps that templates can read to vary their output.
-   * Templates that consume hints publish a `hintSchema` export documenting
-   * the keys they recognise.
+   * `title` reads `showAccentLine`; `statHighlight`, `fullBleedQuote` and the
+   * charts read `entrance`.
    */
   templateHints?: Record<string, Record<string, string | number | boolean>>;
 }
@@ -374,11 +379,9 @@ function deepMerge<T extends Record<string, unknown>>(target: T, source: DeepPar
     const tgtVal = (target as Record<string, unknown>)[key];
     if (
       srcVal !== null &&
-      srcVal !== undefined &&
       typeof srcVal === 'object' &&
       !Array.isArray(srcVal) &&
       tgtVal !== null &&
-      tgtVal !== undefined &&
       typeof tgtVal === 'object' &&
       !Array.isArray(tgtVal)
     ) {
@@ -393,8 +396,11 @@ function deepMerge<T extends Record<string, unknown>>(target: T, source: DeepPar
   return result as T;
 }
 
+const FONT_ROLES = ['titleFont', 'bodyFont', 'monoFont', 'captionFont'] as const;
+
 /**
- * Create a new theme by deep-merging overrides onto a base theme.
+ * Create a new theme by deep-merging overrides onto a base theme. A font is a
+ * stack id or a custom family, so an override that names one drops the other.
  * The returned theme gets its own `id` if one is provided in overrides,
  * otherwise keeps the base theme's `id` suffixed with "-custom".
  */
@@ -403,6 +409,14 @@ export function createTheme(base: Theme, overrides: DeepPartial<Theme>): Theme {
     base as unknown as Record<string, unknown>,
     overrides as DeepPartial<Record<string, unknown>>,
   ) as unknown as Theme;
+  for (const role of FONT_ROLES) {
+    const font = overrides.typography?.[role];
+    if (!font) continue;
+    const stale = 'stackId' in font ? 'custom' : 'stackId';
+    merged.typography[role] = Object.fromEntries(
+      Object.entries(merged.typography[role] ?? {}).filter(([key]) => key !== stale),
+    ) as unknown as FontFamily;
+  }
   if (!overrides.id && merged.id === base.id) {
     merged.id = `${base.id}-custom`;
   }

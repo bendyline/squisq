@@ -9,7 +9,7 @@ import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { docToPptx } from '../pptx/export';
 import { pptxToMarkdownDoc } from '../pptx/import';
-import { createPackage } from '../ooxml/writer';
+import { buildThemedPptx } from './pptxInferFixtures';
 
 const NOW = new Date(2026, 11, 12);
 const FRONTMATTER =
@@ -129,37 +129,11 @@ describe('pptxToMarkdownDoc header and footer', () => {
       placeholder('dt', '<a:fld id="{1}" type="datetime1"><a:t>5/1/2026</a:t></a:fld>') +
       placeholder('sldNum', `<a:fld id="{2}" type="slidenum"><a:t>${n}</a:t></a:fld>`) +
       `</p:spTree></p:cSld></p:sld>`;
-    const pkg = createPackage();
-    const relsNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    const slideRel = `${relsNs}/slide`;
-    pkg.addPart(
-      'ppt/presentation.xml',
-      `<?xml version="1.0" encoding="UTF-8"?><p:presentation ` +
-        `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${relsNs}">` +
-        `<p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst>` +
-        `</p:presentation>`,
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml',
-    );
-    pkg.addRelationship('ppt/presentation.xml', {
-      id: 'rId1',
-      type: slideRel,
-      target: 'slides/slide1.xml',
+    const deck = await buildThemedPptx({
+      slides: [{ xml: slide('One', 1) }, { xml: slide('Two', 2) }],
     });
-    pkg.addRelationship('ppt/presentation.xml', {
-      id: 'rId2',
-      type: slideRel,
-      target: 'slides/slide2.xml',
-    });
-    pkg.addRelationship('', {
-      id: 'rId1',
-      type: `${relsNs}/officeDocument`,
-      target: 'ppt/presentation.xml',
-    });
-    const slideType = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
-    pkg.addPart('ppt/slides/slide1.xml', slide('One', 1), slideType);
-    pkg.addPart('ppt/slides/slide2.xml', slide('Two', 2), slideType);
 
-    const imported = await pptxToMarkdownDoc(await pkg.toArrayBuffer(), {
+    const imported = await pptxToMarkdownDoc(deck, {
       inferTheme: false,
       inferLayouts: false,
     });

@@ -1,10 +1,5 @@
 import { expect } from 'vitest';
-import type {
-  MarkdownDocument,
-  MarkdownNode,
-  MarkdownBlockNode,
-  MarkdownHeading,
-} from '@bendyline/squisq/markdown';
+import type { MarkdownDocument, MarkdownHeading } from '@bendyline/squisq/markdown';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -137,18 +132,4 @@ export function assertHybridRoundTrip(args: HybridRoundTripAssertions): void {
 
 export function extractNormalizedText(doc: MarkdownDocument): string {
   return extractDocumentText(doc);
-}
-
-export function docHasNodeType(doc: MarkdownDocument, wantedType: MarkdownNode['type']): boolean {
-  return containsNodeType(doc, wantedType);
-}
-
-export function firstHeadingText(doc: MarkdownDocument): string | null {
-  const firstHeading = doc.children.find(
-    (block): block is MarkdownBlockNode & { type: 'heading' } => block.type === 'heading',
-  );
-  if (!firstHeading) return null;
-  const out: string[] = [];
-  collectText(firstHeading, out);
-  return normalizeText(out.join(' '));
 }

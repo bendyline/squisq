@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { waitForAppReady } from './appReady';
-import { switchView } from './view-tabs';
+import { markdownSource, switchView } from './view-tabs';
 
 /**
  * GFM task lists (checkboxes) in the WYSIWYG editor.
@@ -29,16 +29,6 @@ async function startInEmptyEditor(page: Page) {
   await page.keyboard.press(`${MOD}+a`);
   await page.keyboard.press('Delete');
   return editor;
-}
-
-/** Read the Monaco source with whitespace normalized (it interleaves nbsp). */
-async function markdownSource(page: Page): Promise<string> {
-  await switchView(page, 'Markdown');
-  await page.locator('[data-testid="raw-editor"]').waitFor({ state: 'visible' });
-  return (await page.locator('.monaco-editor .view-lines').first().innerText()).replace(
-    /\s+/g,
-    ' ',
-  );
 }
 
 test('typing "[ ] " converts to an unchecked checkbox and round-trips to markdown', async ({
@@ -80,13 +70,9 @@ test('typing "[x] " converts to a checked checkbox and round-trips to markdown',
 });
 
 test('existing task-list markdown renders as checkboxes in the editor', async ({ page }) => {
-  // Load a sample whose markdown already contains a GFM task list, rather than
-  // clearing + retyping in Monaco. Monaco here is a *controlled* editor
-  // (`value={editorSource}`) with a bidirectional markdown↔state sync; driving
-  // it with select-all/backspace/type races the controlled-value round-trip and
-  // leaves partial residue (`Tin`, `#`). Loading a sample is the deterministic
-  // path the app uses to ingest markdown, so the WYSIWYG mounts on the exact
-  // source we want to verify.
+  // Load a sample that already holds a GFM task list. Monaco is a controlled
+  // editor here (`value={editorSource}`), so typing into it races the value
+  // round trip and leaves partial residue (`Tin`, `#`).
   await page.goto('/?sample=e2e-tasklist');
   await waitForAppReady(page);
 

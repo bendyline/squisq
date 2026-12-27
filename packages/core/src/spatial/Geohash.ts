@@ -2,8 +2,8 @@
  * Geohash Utilities
  *
  * Provides geohash encoding/decoding and spatial utilities using the standard
- * ngeohash library for core operations, plus custom utilities for overlap checking
- * and distance calculation.
+ * ngeohash library for core operations, plus custom utilities for overlap checking,
+ * directory paths and the cells between two geohashes.
  *
  * Geohashes are a hierarchical spatial indexing system that divides the world
  * into a grid of cells. Each additional character narrows the area by ~1/32.
@@ -15,11 +15,11 @@
  */
 
 import ngeohash from 'ngeohash';
+import { interpolateGreatCircle } from './GreatCircle.js';
 import { haversineDistance } from './Haversine.js';
 
 /**
  * Encode latitude/longitude to a geohash string.
- * Uses the standard ngeohash library.
  */
 export function encodeGeohash(lat: number, lng: number, precision = 9): string {
   return ngeohash.encode(lat, lng, precision);
@@ -27,7 +27,6 @@ export function encodeGeohash(lat: number, lng: number, precision = 9): string {
 
 /**
  * Decode a geohash to latitude/longitude center with error bounds.
- * Uses the standard ngeohash library.
  */
 export function decodeGeohash(hash: string): {
   lat: number;
@@ -45,12 +44,12 @@ export function decodeGeohash(hash: string): {
 }
 
 /**
- * Get the 8 neighboring geohash cells.
- * Returns up to 8 neighbors (fewer at poles or antimeridian).
- * Uses the standard ngeohash library.
+ * Get the 8 neighboring geohash cells, clockwise from north. They wrap at the
+ * antimeridian. A cell at a pole has none beyond the pole, so it has 5.
  */
 export function getNeighbors(hash: string): string[] {
-  return ngeohash.neighbors(hash);
+  // ngeohash folds the row beyond a pole back onto the cell's own row.
+  return [...new Set(ngeohash.neighbors(hash))].filter((neighbor) => neighbor !== hash);
 }
 
 /**
@@ -59,11 +58,11 @@ export function getNeighbors(hash: string): string[] {
  * point near a cell boundary still matches its neighbors' contents.
  *
  * @param geohash4 - Center geohash4 cell
- * @returns Array of 9 geohash4 cells (center first, then neighbors)
+ * @returns Array of 9 geohash4 cells (center first, then neighbors), or 6 at a pole
  *
  * @example
  * getGeohash4Neighbors('c23n')
- * // => ['c23n', 'c23p', 'c23q', 'c23j', 'c23m', 'c23k', 'c23h', 'c23e', 'c23s']
+ * // => ['c23n', 'c23p', 'c23r', 'c23q', 'c23m', 'c23j', 'c22v', 'c22y', 'c22z']
  */
 export function getGeohash4Neighbors(geohash4: string): string[] {
   if (geohash4.length !== 4) return [];
@@ -97,77 +96,64 @@ export function geohashToHierarchicalPath(geohash4: string): string {
   return `${c1}/${c2}/${c3}/${c4}`;
 }
 
+/** Whether two cells of one precision are the same or share an edge. */
+function touches(a: string, b: string): boolean {
+  if (a === b) return true;
+  const cellA = decodeGeohash(a);
+  const cellB = decodeGeohash(b);
+  const lng = Math.abs(cellA.lng - cellB.lng);
+  const columns = Math.round(Math.min(lng, 360 - lng) / (2 * cellA.lngErr));
+  const rows = Math.round(Math.abs(cellA.lat - cellB.lat) / (2 * cellA.latErr));
+  return rows + columns <= 1;
+}
+
 /**
- * Compute all geohash cells along the great-circle path between two geohash cells.
- * Samples points along the spherical arc from `from` to `to`, encoding each to a
- * geohash at the given precision, and returns the deduplicated list of intermediate
- * cells (excluding `from` and `to`).
+ * Compute all geohash cells along the great-circle path between two geohash cells,
+ * in order, at the given precision, excluding `from` and `to`. The path runs from
+ * center to center, so it crosses the antimeridian and the poles correctly.
  *
- * Uses spherical linear interpolation (SLERP) via 3D unit vectors, which correctly
- * handles antimeridian crossings and polar paths — both of which flat lat/lng
- * interpolation gets wrong.
+ * The list grows with the distance divided by the cell size: 1,000 km is about
+ * 50 cells at precision 4 and 1,600 at precision 6.
  */
 export function getGeohashPath(from: string, to: string, precision = 4): string[] {
   if (from === to) return [];
 
-  const fromCenter = decodeGeohash(from);
-  const toCenter = decodeGeohash(to);
+  const start = decodeGeohash(from);
+  const end = decodeGeohash(to);
+  const cellAt = (fraction: number): string => {
+    const { lat, lng } = interpolateGreatCircle(start, end, fraction);
+    return encodeGeohash(lat, lng, precision);
+  };
 
-  // Use haversine for accurate great-circle distance (step sizing)
-  const distKm = haversineDistance(
-    { lat: fromCenter.lat, lng: fromCenter.lng },
-    { lat: toCenter.lat, lng: toCenter.lng },
-  );
-
-  // Step every ~15km to avoid skipping any geohash4 cell (~39x19km)
-  const steps = Math.max(2, Math.ceil(distKm / 15));
-
-  // Convert endpoints to unit Cartesian vectors for SLERP
-  const φ1 = (fromCenter.lat * Math.PI) / 180;
-  const λ1 = (fromCenter.lng * Math.PI) / 180;
-  const φ2 = (toCenter.lat * Math.PI) / 180;
-  const λ2 = (toCenter.lng * Math.PI) / 180;
-
-  const x1 = Math.cos(φ1) * Math.cos(λ1);
-  const y1 = Math.cos(φ1) * Math.sin(λ1);
-  const z1 = Math.sin(φ1);
-  const x2 = Math.cos(φ2) * Math.cos(λ2);
-  const y2 = Math.cos(φ2) * Math.sin(λ2);
-  const z2 = Math.sin(φ2);
-
-  // Central angle between the two points
-  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
-  const d = Math.acos(dot);
-  // Near-antipodal fallback: sin(d)≈0 means the great circle is undefined.
-  // Extremely unlikely for geohash path use; fall back to linear lat/lng.
-  const useLinear = Math.abs(Math.sin(d)) < 1e-10;
-
-  const seen = new Set<string>();
-  seen.add(from);
-  seen.add(to);
-
+  const seen = new Set([from, to]);
   const path: string[] = [];
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    let lat: number;
-    let lng: number;
-    if (useLinear) {
-      lat = fromCenter.lat + t * (toCenter.lat - fromCenter.lat);
-      lng = fromCenter.lng + t * (toCenter.lng - fromCenter.lng);
-    } else {
-      const A = Math.sin((1 - t) * d) / Math.sin(d);
-      const B = Math.sin(t * d) / Math.sin(d);
-      const x = A * x1 + B * x2;
-      const y = A * y1 + B * y2;
-      const z = A * z1 + B * z2;
-      lat = (Math.atan2(z, Math.sqrt(x * x + y * y)) * 180) / Math.PI;
-      lng = (Math.atan2(y, x) * 180) / Math.PI;
-    }
-    const hash = encodeGeohash(lat, lng, precision);
-    if (!seen.has(hash)) {
-      seen.add(hash);
-      path.push(hash);
-    }
+  const visit = (cell: string): void => {
+    if (seen.has(cell)) return;
+    seen.add(cell);
+    path.push(cell);
+  };
+
+  // Two samples per cell height find nearly every cell. Where two samples do not
+  // touch (a clipped corner, or the narrow cells near a pole), halve between them.
+  const between = (t0: number, cell0: string, t1: number, cell1: string, depth: number): void => {
+    if (depth === 0 || touches(cell0, cell1)) return;
+    const middle = (t0 + t1) / 2;
+    const cell = cellAt(middle);
+    between(t0, cell0, middle, cell, depth - 1);
+    visit(cell);
+    between(middle, cell, t1, cell1, depth - 1);
+  };
+
+  const cellHeight = 2 * decodeGeohash(cellAt(0)).latErr;
+  const distance =
+    haversineDistance(start, end) / haversineDistance({ lat: 0, lng: 0 }, { lat: 1, lng: 0 });
+  const steps = Math.max(2, Math.ceil((2 * distance) / cellHeight));
+  let previous = cellAt(0);
+  for (let i = 1; i <= steps; i++) {
+    const cell = cellAt(i / steps);
+    between((i - 1) / steps, previous, i / steps, cell, 20);
+    if (i < steps) visit(cell);
+    previous = cell;
   }
 
   return path;

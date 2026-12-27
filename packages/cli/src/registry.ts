@@ -1,10 +1,10 @@
 /**
  * CLI format registry.
  *
- * The CLI extends the formats package's default registry with `mp4` and `gif`
- * formats so `convert()` can produce rendered media like DOCX/PDF/HTML. These
- * exports are Node-only (Playwright + FFmpeg), which is why they live here
- * rather than in the browser-pure formats package.
+ * The CLI extends the formats package's default registry with `mp4`, `gif` and
+ * `png` formats so `convert()` can produce rendered media like DOCX/PDF/HTML.
+ * These exports are Node-only (Playwright, plus FFmpeg for `mp4` and `gif`),
+ * which is why they live here rather than in the browser-pure formats package.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -20,6 +20,7 @@ import type {
   NormalizedInput,
 } from '@bendyline/squisq-formats';
 import type { DashboardStyleId } from '@bendyline/squisq/doc';
+import type { Doc } from '@bendyline/squisq/schemas';
 import type {
   DashboardResolutionId,
   GifDither,
@@ -57,9 +58,9 @@ export interface GifFormatOptions {
 
 /**
  * Per-export options for `convert(..., 'png')` — the Dashboard image.
- * `resolution` names a preset; explicit `width`/`height` (both required
- * together) win over it. `layout`/`style`/`title` override the doc's
- * dashboard frontmatter.
+ * `resolution` names a preset; `width`/`height` (both required together) are
+ * its alternative, and giving both throws. `layout`/`style`/`title` override
+ * the doc's dashboard frontmatter.
  */
 export interface PngFormatOptions {
   onProgress?: (phase: string, percent: number) => void;
@@ -70,6 +71,11 @@ export interface PngFormatOptions {
   /** Cell style variant; unset defers to the doc's own frontmatter. */
   style?: DashboardStyleId;
   title?: boolean;
+}
+
+/** The Doc a rendered format draws. An explicit theme wins over the document's own. */
+function docToRender(input: NormalizedInput, options: ConvertOptions): Doc {
+  return options.themeId ? { ...input.doc, themeId: options.themeId } : input.doc;
 }
 
 /** Sensible defaults for `convert(..., 'mp4')` — a full-quality landscape clip. */
@@ -134,7 +140,7 @@ function mp4Format(): FormatDefinition {
       const outputPath = join(tmpdir(), `squisq-mp4-${randomBytes(8).toString('hex')}.mp4`);
       try {
         const { renderDocToMp4 } = await import('./api.js');
-        await renderDocToMp4(input.doc, input.container, {
+        const result = await renderDocToMp4(docToRender(input, options), input.container, {
           outputPath,
           fps,
           quality,
@@ -151,7 +157,12 @@ function mp4Format(): FormatDefinition {
         const data = await readFile(outputPath, { signal: options.signal });
         options.signal?.throwIfAborted();
         const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        return { bytes, mimeType: 'video/mp4', suggestedFilename: '', warnings: [] };
+        return {
+          bytes,
+          mimeType: 'video/mp4',
+          suggestedFilename: '',
+          warnings: result.warnings,
+        };
       } finally {
         await rm(outputPath, { force: true });
       }
@@ -180,7 +191,7 @@ function gifFormat(): FormatDefinition {
       const outputPath = join(tmpdir(), `squisq-gif-${randomBytes(8).toString('hex')}.gif`);
       try {
         const { renderDocToGif } = await import('./api.js');
-        const result = await renderDocToGif(input.doc, input.container, {
+        const result = await renderDocToGif(docToRender(input, options), input.container, {
           outputPath,
           fps: typeof gifOpts.fps === 'number' ? gifOpts.fps : GIF_DEFAULTS.fps,
           orientation,
@@ -245,7 +256,7 @@ function pngFormat(): FormatDefinition {
       // Lazy-loaded like mp4/gif so api.ts can create this registry without
       // an eager ES-module initialization cycle.
       const { renderDocToDashboardPng } = await import('./api.js');
-      const result = await renderDocToDashboardPng(input.doc, input.container, {
+      const result = await renderDocToDashboardPng(docToRender(input, options), input.container, {
         resolution: pngOpts.resolution,
         width: pngOpts.width,
         height: pngOpts.height,
@@ -257,7 +268,12 @@ function pngFormat(): FormatDefinition {
         onProgress: pngOpts.onProgress,
       });
       options.signal?.throwIfAborted();
-      return { bytes: result.bytes, mimeType: 'image/png', suggestedFilename: '', warnings: [] };
+      return {
+        bytes: result.bytes,
+        mimeType: 'image/png',
+        suggestedFilename: '',
+        warnings: result.warnings,
+      };
     },
   };
 }

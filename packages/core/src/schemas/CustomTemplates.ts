@@ -51,7 +51,8 @@ export interface LayerRepeat {
 
   /**
    * Extra spacing added between consecutive clones, in the same unit as
-   * the layer's `width`/`height`. Defaults to 24.
+   * the layer's `width`/`height`. Defaults to 24, or to 2 when that size is
+   * a percentage.
    */
   gap?: number;
 

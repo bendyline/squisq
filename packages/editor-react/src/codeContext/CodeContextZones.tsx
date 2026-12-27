@@ -52,8 +52,12 @@ export function CodeContextZones({ options }: { options: CodeContext }) {
   }, [fileTop, sections]);
 
   useEffect(() => {
-    if (!manager) return;
-    manager.sync(resolved.map((r) => r.spec));
+    if (!manager || !monacoEditor) return;
+    const sync = () => manager.sync(resolved.map((r) => r.spec));
+    sync();
+    // The manager forgets its zones when the model changes; its own listener
+    // is older, so it has run by the time this one does.
+    const modelListener = monacoEditor.onDidChangeModel(sync);
     // Seed expansion defaults for ids we haven't seen before (sections can
     // arrive after mount).
     setExpandedById((prev) => {
@@ -68,18 +72,17 @@ export function CodeContextZones({ options }: { options: CodeContext }) {
       }
       return next ?? prev;
     });
-  }, [manager, resolved]);
+    return () => modelListener.dispose();
+  }, [manager, monacoEditor, resolved]);
 
   const onToggleSection = options.onToggleSection;
   const handleToggle = useCallback(
     (id: string) => {
-      setExpandedById((prev) => {
-        const expanded = !prev[id];
-        onToggleSection?.(id, expanded);
-        return { ...prev, [id]: expanded };
-      });
+      const expanded = !expandedById[id];
+      setExpandedById((prev) => ({ ...prev, [id]: expanded }));
+      onToggleSection?.(id, expanded);
     },
-    [onToggleSection],
+    [expandedById, onToggleSection],
   );
 
   const handleMeasure = useCallback(

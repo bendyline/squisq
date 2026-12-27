@@ -14,8 +14,7 @@
  * `speakerImage` renders an initials medallion so transcripts never
  * depend on media being present.
  *
- * Adapts font sizes and positioning for different viewports. Shared by
- * both site and app doc renderers.
+ * Adapts font sizes and positioning for different viewports.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -32,11 +31,7 @@ import {
 } from '../utils/themeUtils.js';
 
 const MESSAGE_LINE_HEIGHT = 1.35;
-/**
- * Smallest size a long message steps down to before it clamps (with an
- * ellipsis). It used to clamp at seven lines whatever the room; the bubble
- * holds about twice that at this size.
- */
+/** Smallest size a long message steps down to before it clamps with an ellipsis. */
 const SPEECH_FLOOR_PX = 24;
 const HANDOFF_FLOOR_PX = 22;
 /** The bubble's tallest, as a share of the frame (less with a result line under it). */
@@ -297,10 +292,11 @@ function handoffLayers(
   textColor: string,
   bubbleFill: string,
 ): Layer[] {
-  const { theme } = context;
+  const { theme, viewport } = context;
   const bodyFont = getThemeFont(context, 'body');
   const nameFontSize = themedFontSize(28, context, false);
   const textFontSize = themedFontSize(32, context, true);
+  const arrowY = 0.28 * viewport.height;
   const layers: Layer[] = [
     ...avatarLayers('speaker', input.speaker, input.speakerImage, '26%', '28%', context),
     ...avatarLayers(
@@ -323,8 +319,13 @@ function handoffLayers(
     {
       type: 'path',
       id: 'handoff-arrow',
-      content: { d: 'M 0 0 L 100 0', stroke: accent, strokeWidth: 4, endMarker: 'arrow' },
-      position: { x: '50%', y: '28%', width: '28%', height: '1%', anchor: 'center' },
+      content: {
+        d: `M ${0.34 * viewport.width} ${arrowY} L ${0.66 * viewport.width} ${arrowY}`,
+        stroke: accent,
+        strokeWidth: 4,
+        endMarker: 'arrow',
+      },
+      position: { x: 0, y: 0, width: '100%', height: '100%' },
       animation: { type: 'fadeIn', duration: 0.4, delay: 0.2 },
     },
   ];
@@ -436,9 +437,9 @@ function avatarLayers(
   }
   const initials = name
     .split(/\s+/)
-    .map((part) => part[0] ?? '')
-    .join('')
+    .map((part) => [...part][0] ?? '')
     .slice(0, 2)
+    .join('')
     .toUpperCase();
   return [
     {

@@ -148,7 +148,7 @@
 }
 
 .squisq-folder-view-new:hover {
-  background: var(--squisq-accent);
+  background: var(--squisq-accent-hover);
 }
 
 .squisq-folder-view-new-folder {
@@ -165,29 +165,19 @@
 }
 
 .squisq-folder-view-new-folder:hover {
-  color: var(--squisq-accent);
-  background: rgba(37, 99, 235, 0.08);
+  color: var(--squisq-accent-strong);
+  background: var(--squisq-accent-subtle);
 }
 
 /* ─── Dark mode (data-theme="dark") ──────────────────── */
 
 .squisq-folder-view[data-theme='dark'] {
-  color: var(--squisq-text);
   background: var(--squisq-surface-sunken);
 }
 
 .squisq-folder-view[data-theme='dark'] .squisq-folder-view-header {
   background: var(--squisq-surface);
-  border-bottom-color: var(--squisq-border-subtle);
 }
 .squisq-folder-view[data-theme='dark'] .squisq-folder-view-item:hover {
   background: rgba(255, 255, 255, 0.06);
-}
-
-.squisq-folder-view[data-theme='dark'] .squisq-folder-view-actions {
-  border-top-color: var(--squisq-border-subtle);
-}
-.squisq-folder-view[data-theme='dark'] .squisq-folder-view-new-folder:hover {
-  color: var(--squisq-accent-strong);
-  background: rgba(96, 165, 250, 0.12);
 }

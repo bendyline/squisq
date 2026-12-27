@@ -1,8 +1,19 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { StatusBar } from '../StatusBar';
+
+vi.mock('@bendyline/squisq/markdown', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@bendyline/squisq/markdown')>();
+  return {
+    ...actual,
+    parseMarkdown: (...args: Parameters<typeof actual.parseMarkdown>) => {
+      if (args[0].includes('UNPARSEABLE')) throw new Error('cannot parse');
+      return actual.parseMarkdown(...args);
+    },
+  };
+});
 
 function EditProbe() {
   const { markdownSource, setMarkdownSource, isParsing } = useEditorContext();
@@ -76,5 +87,11 @@ describe('StatusBar', () => {
 
     expect(screen.queryByText('✓ OK')).toBeNull();
     expect(screen.queryByText('⚠ Error')).toBeNull();
+  });
+
+  it('shows the parse error of a document that does not parse', async () => {
+    renderStatusBar('UNPARSEABLE');
+
+    expect((await screen.findByText('⚠ Error')).title).toBe('cannot parse');
   });
 });

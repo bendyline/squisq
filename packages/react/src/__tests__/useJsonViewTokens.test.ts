@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { DARK_SURFACE, LIGHT_SURFACE, DEFAULT_THEME } from '@bendyline/squisq/schemas';
 import { useJsonViewTokens } from '../jsonView/useJsonViewTokens';
@@ -22,11 +22,9 @@ function mockPrefersDark(dark: boolean): void {
 }
 
 describe('useJsonViewTokens', () => {
-  afterEach(() => vi.restoreAllMocks());
-
   it('emits json-prefixed tokens for a static surface', () => {
     const { result } = renderHook(() => useJsonViewTokens(DEFAULT_THEME, LIGHT_SURFACE));
-    const style = result.current.style as StyleBag;
+    const style = result.current as StyleBag;
     expect(style['--squisq-json-bg']).toBe(LIGHT_SURFACE.background);
     expect(style['--squisq-json-text']).toBe(LIGHT_SURFACE.text);
   });
@@ -34,8 +32,7 @@ describe('useJsonViewTokens', () => {
   it("tracks a dark OS preference under surface='auto'", () => {
     mockPrefersDark(true);
     const { result } = renderHook(() => useJsonViewTokens(DEFAULT_THEME, 'auto'));
-    const style = result.current.style as StyleBag;
+    const style = result.current as StyleBag;
     expect(style['--squisq-json-bg']).toBe(DARK_SURFACE.background);
-    expect(result.current.theme.colors.background).toBe(DARK_SURFACE.background);
   });
 });

@@ -72,6 +72,14 @@ describe('code snippet languages', () => {
     expect(monacoLanguageForFence('tf')).toBe('hcl');
   });
 
+  it.each([
+    ['constructor', 'Constructor'],
+    ['__proto__', 'Proto'],
+  ])('treats a fence tagged %s like any unlisted language', (token, label) => {
+    expect(monacoLanguageForFence(token)).toBe(token);
+    expect(codeSnippetLanguageLabel(token)).toBe(label);
+  });
+
   it('creates an explicit language-tagged Markdown fence', () => {
     expect(codeSnippetMarkdown('typescript', 'const n: number = 1;')).toBe(
       '\n```typescript\nconst n: number = 1;\n```\n',

@@ -86,6 +86,16 @@ describe('profileBlockContents', () => {
   it('detects a prominent number paragraph', () => {
     const p = profileOf('$2.3M raised');
     expect(p.hasNumberHighlight).toBe(true);
+    expect(profileOf('Revenue grew 50%.').hasNumberHighlight).toBe(true);
+  });
+
+  it.each([
+    'We met for 3 days in Oslo.',
+    'The company grew 50% last year.',
+    'The mill opened in 1899.',
+    'We walked to the harbor and back.\n\n3 days of sun',
+  ])('leaves an ordinary sentence with a number in it alone: %j', (markdown) => {
+    expect(profileOf(markdown).hasNumberHighlight).toBe(false);
   });
 
   it('detects a YouTube embed via link', () => {
@@ -119,10 +129,9 @@ describe('recommendTemplatesForBlock', () => {
   it('keeps recommended ordering aligned with the input list', () => {
     const profile = profileOf('![a](a.png)');
     const { recommended } = recommendTemplatesForBlock(profile, ALL_TEMPLATES);
-    // imageWithCaption comes before leftFeature/rightFeature in ALL_TEMPLATES
-    expect(recommended.indexOf('imageWithCaption')).toBeLessThan(
-      recommended.indexOf('leftFeature'),
-    );
+    // The rules add `title` after the image templates; ALL_TEMPLATES has it first.
+    expect(recommended[0]).toBe('title');
+    expect(recommended).toContain('imageWithCaption');
   });
 
   it('recommends image templates for blocks with one image (no photoGrid)', () => {

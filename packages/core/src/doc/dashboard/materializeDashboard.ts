@@ -33,6 +33,7 @@ import {
 } from '../../schemas/Viewport.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
 import { buildPreviewDoc } from '../buildPreviewDoc.js';
+import { withoutRepeatedVideos } from '../repeatedVideos.js';
 import type {
   LayerMaterializationDiagnostic,
   LayerMaterializationFailureMode,
@@ -48,7 +49,12 @@ import {
 import { expandPersistentLayers, resolvePersistentLayers } from '../templates/persistentLayers.js';
 import { getThemeFont } from '../utils/themeUtils.js';
 import type { DashboardLayoutDefinition, DashboardTitleSlotDefinition } from './DashboardLayout.js';
-import { resolveLayoutCells, validateDashboardLayoutDefinition } from './DashboardLayout.js';
+import {
+  DEFAULT_TITLE_SLOT,
+  parsePercent,
+  resolveLayoutCells,
+  validateDashboardLayoutDefinition,
+} from './DashboardLayout.js';
 import {
   DASHBOARD_AUTO_LAYOUT_ID,
   chooseDashboardLayout,
@@ -149,7 +155,7 @@ export interface DashboardCell {
   layers: Layer[];
   /**
    * The block's rect in canvas units. Equals the layout cell under `basic`;
-   * under a card style it is the cell inset by the card's padding ring.
+   * under a card style it is the card, inset by the ring its elevation needs.
    */
   rect: LayerRect;
   /** Block rect as percentages of the full canvas. */
@@ -200,7 +206,6 @@ export interface DashboardMaterialization {
   diagnostics: DashboardDiagnostic[];
 }
 
-const DEFAULT_TITLE_SLOT: DashboardTitleSlotDefinition = { placement: 'top', height: '9%' };
 /** Gap between the title band and the content area, as a canvas-height fraction. */
 const TITLE_CONTENT_GAP = 0.015;
 /**
@@ -212,11 +217,6 @@ const TITLE_CONTENT_GAP = 0.015;
  * abuts gets its spacing from {@link TITLE_CONTENT_GAP} instead.
  */
 const CANVAS_MARGIN = 0.02;
-
-function percentNumber(value: string): number {
-  const parsed = Number(value.trim().replace(/%$/, ''));
-  return Number.isFinite(parsed) ? parsed : 0;
-}
 
 function pctOf(value: number, total: number): string {
   return `${Math.round((value / Math.max(1, total)) * 100000) / 1000}%`;
@@ -377,7 +377,7 @@ export function materializeDashboard(
     documentTitle: options.documentTitle,
     interleaveImages: false,
   });
-  let candidates = (preview.blocks ?? []) as Block[];
+  let candidates = withoutRepeatedVideos((preview.blocks ?? []) as Block[]);
   if (candidates.length === 0) {
     diagnostics.push({
       type: 'empty-doc',
@@ -413,7 +413,7 @@ export function materializeDashboard(
   let title: DashboardTitle | null = null;
   if (hasTitleBand) {
     const slot = layoutDef.titleSlot ?? DEFAULT_TITLE_SLOT;
-    const bandPct = Math.min(40, Math.max(2, percentNumber(slot.height)));
+    const bandPct = Math.min(40, Math.max(2, parsePercent(slot.height) ?? 0));
     const bandHeight = (bandPct / 100) * viewport.height;
     const gap = TITLE_CONTENT_GAP * viewport.height;
     const titleRect: LayerRect =
@@ -501,9 +501,9 @@ export function materializeDashboard(
     });
   }
 
-  // 7. Cell zoom: explicit pins win; auto boosts short text-led blocks;
-  //    the picks are quantized so the dashboard uses at most base 1× plus
-  //    ONE boost level (cells stay consistently sized, never free-fitted).
+  // 7. Cell zoom: explicit pins win; auto boosts short text-led blocks, and
+  //    the automatic picks share ONE boost level (cells stay consistently
+  //    sized, never free-fitted).
   const orderedAssignments = assignments.sort((a, b) => a.cellIndex - b.cellIndex);
   const zooms = resolveDashboardZooms(
     orderedAssignments.map(({ candidateIndex, explicitZoom }) => {
@@ -531,9 +531,9 @@ export function materializeDashboard(
       const block = candidates[candidateIndex];
       const zoom = zooms[orderIndex];
       // The style decides where inside its layout cell the block actually
-      // renders: `basic` uses the whole cell, card styles reserve a
-      // padding ring for the surface they paint behind it. The block is
-      // materialized against THAT box, so composition and type scale
+      // renders: `basic` uses the whole cell, card styles leave a ring
+      // around the card for its elevation. The block is materialized
+      // against THAT box, so composition and type scale
       // target the real content area rather than being shrunk after.
       const chrome = buildDashboardCellChrome(style, { theme, rect, index: cellIndex });
       const contentRect = chrome ? chrome.contentRect : rect;

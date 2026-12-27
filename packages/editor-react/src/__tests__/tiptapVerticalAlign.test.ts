@@ -39,10 +39,6 @@ describe('tiptapToMarkdown — vertical alignment', () => {
   it.each(cases)('round-trips %j (%s)', (markdown) => {
     expect(tiptapToMarkdown(markdownToTiptap(markdown)).trim()).toBe(markdown);
   });
-
-  it('does not let the tag-stripper eat the tags', () => {
-    expect(tiptapToMarkdown('<p>x<sup>2</sup></p>').trim()).toBe('x<sup>2</sup>');
-  });
 });
 
 describe('tiptapToMarkdown — sized images', () => {

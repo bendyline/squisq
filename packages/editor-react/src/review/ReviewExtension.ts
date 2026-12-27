@@ -5,8 +5,8 @@
  * load-bearing decision: on an ordinary document change the current
  * `DecorationSet` is MAPPED through the transaction rather than rebuilt. A
  * review pass can take seconds, so without mapping every mark would sit on
- * stale text for the whole of it. Every consumer resolves positions from the
- * live decorations, never from the offsets a pass reported.
+ * stale text for the whole of it. An edit at a finding must take its position
+ * from the live decorations, never from the offsets a pass reported.
  *
  * It registers its own plugin key, so review marks and proofing squiggles
  * coexist rather than one replacing the other.

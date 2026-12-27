@@ -89,13 +89,17 @@ export function needsWriteBack(doc: ImageEditDoc, written: string | null): boole
   return written === null ? !isPristineImageEditDoc(doc) : imageEditSignature(doc) !== written;
 }
 
-/** Read the write-back record. Absent or unreadable records read as null. */
+/**
+ * Read the write-back record. An absent or malformed record reads as null. A
+ * failed read rejects instead: layers without a record can be dropped, and a
+ * storage error does not say that there is none.
+ */
 export async function readWriteBackState(
   container: ContentContainer,
 ): Promise<WriteBackState | null> {
+  const data = await container.readFile(IMAGE_EDIT_WRITE_BACK_FILENAME);
+  if (!data) return null;
   try {
-    const data = await container.readFile(IMAGE_EDIT_WRITE_BACK_FILENAME);
-    if (!data) return null;
     const parsed: unknown = JSON.parse(new TextDecoder().decode(data));
     if (!parsed || typeof parsed !== 'object') return null;
     const record = parsed as Partial<WriteBackRecord>;
@@ -109,7 +113,7 @@ export async function readWriteBackState(
   }
 }
 
-/** Read the recorded signature. Absent or unreadable records read as null. */
+/** Read the recorded signature, as {@link readWriteBackState} does. */
 export async function readWriteBackSignature(container: ContentContainer): Promise<string | null> {
   return (await readWriteBackState(container))?.signature ?? null;
 }

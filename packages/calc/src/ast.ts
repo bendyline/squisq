@@ -93,3 +93,32 @@ export type Expr =
   | BinaryExpr
   | ArrayLit
   | MissingArg;
+
+/** Visit every node, parents first, in source order. Uses no call stack, so depth does not matter. */
+export function visitExpr(root: Expr, visit: (node: Expr) => void): void {
+  const pending: Expr[] = [root];
+  const pushAll = (nodes: Expr[]): void => {
+    for (let i = nodes.length - 1; i >= 0; i--) pending.push(nodes[i]!);
+  };
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    visit(node);
+    switch (node.type) {
+      case 'call':
+        pushAll(node.args);
+        break;
+      case 'binary':
+        pending.push(node.right, node.left);
+        break;
+      case 'unary':
+      case 'percent':
+        pending.push(node.operand);
+        break;
+      case 'array':
+        pushAll(node.rows.flat());
+        break;
+      default:
+        break;
+    }
+  }
+}

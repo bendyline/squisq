@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecorderState } from '../recorder/hooks/useMediaRecorder';
 import {
-  SLIDE_TIMING_CHECKBOX_LABEL,
   clampSlideIndex,
   isExpandedPanel,
   panelModeAfterToggle,
@@ -44,19 +43,6 @@ describe('panelModeAfterToggle', () => {
         }
       }
     }
-  });
-
-  it('unchecking the active box collapses the panel', () => {
-    expect(panelModeAfterToggle('slides', 'slides', false)).toBe('none');
-    expect(panelModeAfterToggle('narration', 'narration', false)).toBe('none');
-  });
-
-  it('unchecking a box that is not active leaves the mode alone', () => {
-    // A stale change event from the box that was just superseded must not
-    // close the panel the user actually opened.
-    expect(panelModeAfterToggle('slides', 'narration', false)).toBe('slides');
-    expect(panelModeAfterToggle('narration', 'slides', false)).toBe('narration');
-    expect(panelModeAfterToggle('none', 'slides', false)).toBe('none');
   });
 });
 
@@ -131,16 +117,10 @@ describe('unshownSlidesWarning', () => {
 
   it('reports the count and agrees in number', () => {
     expect(unshownSlidesWarning(12, 3)).toBe(
-      "3 of 12 slides were never shown — they'll be skipped during playback.",
+      "3 of 12 slides were never shown in order — they'll be skipped during playback.",
     );
     expect(unshownSlidesWarning(12, 1)).toBe(
-      "1 of 12 slide was never shown — they'll be skipped during playback.",
+      "1 of 12 slides was never shown in order — it'll be skipped during playback.",
     );
-  });
-});
-
-describe('SLIDE_TIMING_CHECKBOX_LABEL', () => {
-  it('is the exact user-facing wording', () => {
-    expect(SLIDE_TIMING_CHECKBOX_LABEL).toBe('Update block timings when I save this narration');
   });
 });

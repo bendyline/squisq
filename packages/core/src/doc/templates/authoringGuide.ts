@@ -1,11 +1,9 @@
 /**
  * Authoring guide — what an AI author is told about squisq's slides.
  *
- * Products that let a model write slides (a deck refiner choosing layouts, a
- * video director writing template blocks) used to describe the templates in
- * their own prompts, so a template added here reached none of them and a
- * lesson learned in one never reached the others. This module is the one
- * description they all render from:
+ * The one description that products which let a model write slides (a deck
+ * refiner, a video director) render their prompts from, so an addition here
+ * reaches all of them:
  *
  * - {@link TEMPLATE_GUIDES}: for authors that write template blocks — the
  *   fields each template takes, as an author writes them, and when it earns

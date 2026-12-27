@@ -1,10 +1,9 @@
 /**
- * NarrationStage — the presentational half of the narration stage, extracted
- * from TeleprompterView. Renders the surface docked, portals it into a
- * Document-PiP/popup window, or pumps the canvas rendition for the Safari
- * video-PiP tier; plus the review bar, save notice, record slot, and the
- * full control rail. All state arrives via the NarrationStageHandle from
- * useNarrationStage.
+ * NarrationStage — the presentational half of the narration stage. Renders
+ * the surface docked, portals it into a Document-PiP/popup window, or pumps
+ * the canvas rendition for the Safari video-PiP tier; plus the review bar,
+ * save notice, record slot, and the full control rail. All state arrives via
+ * the NarrationStageHandle from useNarrationStage.
  *
  * Hosts: the Narrate display mode (TeleprompterView) and the Record media
  * dialog (RecorderModal, which turns off the self-view overlay and the
@@ -187,7 +186,6 @@ export function NarrationStage(props: NarrationStageProps) {
           bg: theme.colors.background,
           text: theme.colors.text,
           accent: theme.colors.primary,
-          muted: theme.colors.textMuted ?? theme.colors.text,
         },
         countdownRemaining: controller.countdownRemaining,
         recording: recorder.state === 'recording',
@@ -366,6 +364,14 @@ export function NarrationStage(props: NarrationStageProps) {
         {showSelfView ? <TeleprompterSelfView stream={recorder.cameraStream} /> : null}
       </div>
 
+      {float.openFailed ? (
+        <div className="squisq-teleprompter-review" role="alert">
+          <span className="squisq-teleprompter-warning">
+            <Icon icon="fa-solid fa-triangle-exclamation" /> The prompter window was blocked. Allow
+            pop-ups and try again.
+          </span>
+        </div>
+      ) : null}
       {recorder.limitReached ? (
         <div className="squisq-teleprompter-review" role="status">
           Recording stopped at the {formatRecordingBytes(recorder.maxRecordingBytes)} size limit.

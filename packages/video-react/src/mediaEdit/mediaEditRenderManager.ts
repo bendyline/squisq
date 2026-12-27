@@ -83,7 +83,10 @@ export interface MediaEditRenderManager {
   processedAudio(clip: MediaClip): string | undefined;
   /** Render status for a clip, or null when its recipe renders nothing. */
   status(clip: MediaClip): MediaEditRenderStatus | null;
-  /** Resolves once every render the document needs is ready or has failed. */
+  /**
+   * Resolves once every render the document needs is ready or has failed.
+   * Rejects with an `AbortError` when cancelled or when the manager is disposed.
+   */
   whenReady(doc: Doc, signal?: AbortSignal): Promise<void>;
   /** Re-render a clip even if a render exists (e.g. after a failure). */
   retry(clip: MediaClip): void;
@@ -93,18 +96,21 @@ export interface MediaEditRenderManager {
   bakedMedia(clip: MediaClip): string | undefined;
   /**
    * Make the baked copy of a clip, or reuse a current one, and resolve with
-   * its path. A recipe with a signal chain first gets its processed-audio
-   * render (queued here if it is not already), so the baked sound is the
-   * cleaned-up sound. Rejects when the clip cannot be baked (a browser that
-   * cannot encode video, a failed render) or the job is cancelled.
+   * its path. The file stays until ten minutes after the last bake, so its
+   * caller can read it. A recipe with a signal chain first gets its
+   * processed-audio render (queued here if it is not already), so the baked
+   * sound is the cleaned-up sound. Rejects when the clip cannot be baked (a
+   * browser that cannot encode video, a failed render), and with an
+   * `AbortError` when the job is cancelled or the manager is disposed.
    */
   bake(clip: MediaClip, options?: MediaBakeOptions): Promise<string>;
   /**
    * Delete renders of this document's sources that no current recipe
    * references and that are older than the GC age, and its baked clips that
-   * no current recipe asks for (at once: they are made again on demand).
-   * Files of other sources are never touched — a media folder can be shared
-   * by several documents. Returns the removed paths.
+   * no current recipe asks for and nobody baked in the last ten minutes (they
+   * are made again on demand). Files of other sources are never touched — a
+   * media folder can be shared by several documents. Returns the removed
+   * paths; a file that could not be deleted is left for the next collection.
    */
   collectGarbage(doc: Doc, now?: Date): Promise<string[]>;
   /** Change notifications (index, status, progress). Returns an unsubscribe. */
@@ -133,10 +139,24 @@ export interface MediaEditRenderManagerOptions {
 /** Share of a bake's progress bar that waiting for a processed-audio render takes. */
 const RENDER_SHARE_OF_BAKE = 0.6;
 
+/** How long after the last bake its callers may still be reading the files. */
+const BAKE_HOLD_MS = 10 * 60_000;
+
 interface Job {
   key: string;
   clip: MediaClip;
   fx: string;
+  /** Recipe steps this engine does not know. */
+  skipped: string[];
+}
+
+/**
+ * Tokens that name an op this engine does not have. A misspelt value of an op
+ * it does have is left out: a manifest listing one reads as an older engine's.
+ */
+function unknownOps(tokens: readonly string[]): string[] {
+  const known: readonly string[] = MEDIA_FX_ORDER;
+  return tokens.filter((token) => !known.includes(token.split(':', 1)[0].toLowerCase()));
 }
 
 function sourceSizeOf(sizes: ReadonlyMap<string, number>, src: string): number | null {
@@ -165,16 +185,24 @@ export function createMediaEditRenderManager(
   let version = 0;
   let indexVersion = 0;
   let indexLoad: Promise<void> | null = null;
+  /** A manifest could not be read, so what the index says of its file is unchecked. */
+  let manifestUnread = false;
   let running: { key: string; controller: AbortController } | null = null;
-  let disposed = false;
+  const disposal = new AbortController();
   let latestDoc: Doc | null = null;
   let lastExtras: readonly MediaClip[] = [];
   let bakeIndex = new Map<string, MediaBakeEntry>();
   const bakeManifests = new Map<string, MediaBakeManifest | null>();
   const staleBakes = new Set<string>();
   const bakesInFlight = new Map<string, Promise<string>>();
-  /** Render keys a bake is waiting on: `sync` must not drop them from the queue. */
-  const pinnedRenders = new Set<string>();
+  /**
+   * Bakes their callers may still have to read. An exporter bakes several clips
+   * from a document of its own, while the user goes on editing the synced one.
+   */
+  const requestedBakes = new Set<string>();
+  let lastBakeAt = 0;
+  /** Render keys callers are waiting on: `sync` must not drop them from the queue. */
+  const heldRenders = new Set<ReadonlySet<string>>();
 
   /** What processedAudio can answer: current renders and their paths. */
   const indexSignature = () =>
@@ -189,39 +217,84 @@ export function createMediaEditRenderManager(
     for (const listener of listeners) listener();
   };
 
+  /** A signal that aborts with the caller's or when the manager is disposed. */
+  const linkSignal = (signal: AbortSignal | undefined) => {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const sources = signal ? [disposal.signal, signal] : [disposal.signal];
+    for (const source of sources) {
+      if (source.aborted) abort();
+      source.addEventListener('abort', abort);
+    }
+    return {
+      signal: controller.signal,
+      release: () => {
+        for (const source of sources) source.removeEventListener('abort', abort);
+      },
+    };
+  };
+
+  /** Resolves once `done` answers true, asking after every change; rejects when it throws. */
+  const waitUntil = (done: () => boolean, signal: AbortSignal): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      const settle = (finish: () => void) => {
+        listeners.delete(check);
+        signal.removeEventListener('abort', check);
+        finish();
+      };
+      const check = () => {
+        try {
+          if (done()) settle(resolve);
+          else signal.throwIfAborted();
+        } catch (err: unknown) {
+          settle(() => reject(err));
+        }
+      };
+      listeners.add(check);
+      signal.addEventListener('abort', check);
+      check();
+    });
+
+  /** A stored file's text, '' when the file is gone, or null when it could not be read. */
   const loadText = async (path: string): Promise<string | null> => {
     try {
       const url = await provider.resolveUrl(path);
       const response = await fetchImpl(url);
-      return response.ok ? await response.text() : null;
+      if (response.ok) return await response.text();
+      return response.status === 404 ? '' : null;
     } catch {
       return null;
     }
   };
 
-  const manifestFor = async (key: string): Promise<MediaRenderManifest | null> => {
-    if (manifests.has(key)) return manifests.get(key) ?? null;
-    const entry = index.get(key);
-    const manifest = entry?.manifestPath
-      ? parseMediaRenderManifest((await loadText(entry.manifestPath)) ?? '')
-      : null;
-    manifests.set(key, manifest);
+  /** An entry's manifest, read once; a failed read is tried again by the next caller. */
+  const loadManifest = async <T>(
+    key: string,
+    entry: { manifestPath: string | null } | undefined,
+    cache: Map<string, T | null>,
+    parse: (text: string) => T | null,
+  ): Promise<T | null> => {
+    const known = cache.get(key);
+    if (known !== undefined) return known;
+    const text = entry?.manifestPath ? await loadText(entry.manifestPath) : '';
+    if (text === null) {
+      manifestUnread = true;
+      return null;
+    }
+    const manifest = parse(text);
+    cache.set(key, manifest);
     return manifest;
   };
 
-  const bakeManifestFor = async (key: string): Promise<MediaBakeManifest | null> => {
-    if (bakeManifests.has(key)) return bakeManifests.get(key) ?? null;
-    const entry = bakeIndex.get(key);
-    const manifest = entry?.manifestPath
-      ? parseMediaBakeManifest((await loadText(entry.manifestPath)) ?? '')
-      : null;
-    bakeManifests.set(key, manifest);
-    return manifest;
-  };
+  const manifestFor = (key: string) =>
+    loadManifest(key, index.get(key), manifests, parseMediaRenderManifest);
+  const bakeManifestFor = (key: string) =>
+    loadManifest(key, bakeIndex.get(key), bakeManifests, parseMediaBakeManifest);
 
   const refreshIndex = async (): Promise<void> => {
     const entries = await provider.listMedia();
     const before = indexSignature();
+    manifestUnread = false;
     index = buildMediaRenderIndex(entries);
     sourceSizes = new Map(entries.map((e) => [e.name, e.size]));
     bakeIndex = buildMediaBakeIndex(entries);
@@ -257,11 +330,19 @@ export function createMediaEditRenderManager(
     return indexLoad;
   };
 
+  /** The index for a caller about to use its files: tries a manifest it could not read again. */
+  const checkedIndex = async (): Promise<void> => {
+    await ensureIndex();
+    if (!manifestUnread) return;
+    indexLoad = null;
+    await ensureIndex();
+  };
+
   const isCurrent = (key: string) => index.has(key) && !staleKeys.has(key);
   const isBakeCurrent = (key: string) => bakeIndex.has(key) && !staleBakes.has(key);
 
   const pump = async (): Promise<void> => {
-    if (running || disposed) return;
+    if (running || disposal.signal.aborted) return;
     const job = queue.shift();
     if (!job) return;
     const controller = new AbortController();
@@ -271,6 +352,7 @@ export function createMediaEditRenderManager(
     let lastReported = 0;
     try {
       const source = await loadSource(job.clip.src);
+      controller.signal.throwIfAborted();
       const result = await renderer.render(
         { source, fx: job.fx },
         {
@@ -283,6 +365,7 @@ export function createMediaEditRenderManager(
           },
         },
       );
+      controller.signal.throwIfAborted();
       const renderPath = await provider.addMedia(
         mediaRenderFilePath(job.clip.src, job.key, result.extension),
         result.bytes,
@@ -293,7 +376,7 @@ export function createMediaEditRenderManager(
         src: job.clip.src,
         key: job.key,
         fx: job.fx,
-        ignoredOps: result.ignoredOps,
+        ignoredOps: [...new Set([...result.ignoredOps, ...job.skipped])],
         file: renderPath,
         mimeType: result.mimeType,
         sourceSize: source.size,
@@ -346,7 +429,12 @@ export function createMediaEditRenderManager(
     if (!key || !fx) return;
     if (!force && (isCurrent(key) || statuses.get(key)?.state === 'failed')) return;
     if (running?.key === key || queue.some((job) => job.key === key)) return;
-    queue.push({ key, clip, fx: serializeMediaFx({ ops: fx.ops, unknown: [] }) });
+    queue.push({
+      key,
+      clip,
+      fx: serializeMediaFx({ ops: fx.ops, unknown: [] }),
+      skipped: unknownOps(fx.unknown),
+    });
     statuses.set(key, { key, state: 'queued' });
   };
 
@@ -357,53 +445,79 @@ export function createMediaEditRenderManager(
     return response.blob();
   }
 
-  const cancelled = () => new DOMException('The bake was cancelled.', 'AbortError');
+  /** Queue the renders of `clips` that are missing and wait until `done`; `sync` leaves them queued. */
+  const waitForRenders = async (
+    clips: readonly MediaClip[],
+    done: (keys: readonly string[]) => boolean,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const keys = clips.map((clip) => mediaClipRenderKey(clip)).filter((key) => key != null);
+    const held = new Set(keys);
+    heldRenders.add(held);
+    try {
+      await checkedIndex();
+      for (const clip of clips) enqueue(clip, false);
+      notify();
+      void pump();
+      await waitUntil(() => done(keys), signal);
+    } finally {
+      heldRenders.delete(held);
+    }
+  };
 
   /** The clip's processed-audio render, rendering it first when it is missing. */
   const processedAudioFor = async (
     clip: MediaClip,
     renderKey: string,
-    options: MediaBakeOptions,
+    signal: AbortSignal,
+    onProgress: MediaBakeOptions['onProgress'],
   ): Promise<string> => {
     if (!isCurrent(renderKey)) {
-      pinnedRenders.add(renderKey);
-      try {
-        // A render that failed earlier gets another try: the caller asked for the result.
-        if (statuses.get(renderKey)?.state === 'failed') statuses.delete(renderKey);
-        enqueue(clip, false);
-        notify();
-        void pump();
-        await new Promise<void>((resolve, reject) => {
-          const check = () => {
-            const status = statuses.get(renderKey);
-            if (options.signal?.aborted) settle(() => reject(cancelled()));
-            else if (isCurrent(renderKey)) settle(resolve);
-            else if (status?.state === 'failed') {
-              settle(() => reject(new Error(`Audio cleanup failed: ${status.error}`)));
-            } else options.onProgress?.((status?.progress ?? 0) * RENDER_SHARE_OF_BAKE);
-          };
-          const settle = (finish: () => void) => {
-            unsubscribe();
-            options.signal?.removeEventListener('abort', check);
-            finish();
-          };
-          const unsubscribe = manager.subscribe(check);
-          options.signal?.addEventListener('abort', check);
-          check();
-        });
-      } finally {
-        pinnedRenders.delete(renderKey);
-      }
+      // A render that failed earlier gets another try: the caller asked for the result.
+      if (statuses.get(renderKey)?.state === 'failed') statuses.delete(renderKey);
+      const done = () => {
+        if (isCurrent(renderKey)) return true;
+        const status = statuses.get(renderKey);
+        if (status?.state === 'failed') throw new Error(`Audio cleanup failed: ${status.error}`);
+        onProgress?.((status?.progress ?? 0) * RENDER_SHARE_OF_BAKE);
+        return false;
+      };
+      await waitForRenders([clip], done, signal);
     }
     const path = index.get(renderKey)?.path;
     if (!path) throw new Error('The processed audio for this clip is missing.');
     return path;
   };
 
-  /** Bake keys the current document — plus the editor's extra clips — asks for. */
+  /** Bake keys the current document, the editor's extra clips and recent callers ask for. */
   const referencedBakeKeys = (): Set<string> => {
     const clips = [...(latestDoc ? collectDocMediaClips(latestDoc) : []), ...lastExtras];
-    return new Set([...clips.map((clip) => mediaBakeKey(clip)), ...bakesInFlight.keys()]);
+    return new Set([
+      ...clips.map((clip) => mediaBakeKey(clip)),
+      ...requestedBakes,
+      ...bakesInFlight.keys(),
+    ]);
+  };
+
+  /** Bakes made long enough ago have been read; only the document's recipes keep them. */
+  const releaseReadBakes = (at: Date) => {
+    if (bakesInFlight.size === 0 && at.getTime() - lastBakeAt >= BAKE_HOLD_MS) {
+      requestedBakes.clear();
+    }
+  };
+
+  /** Delete files, and return those that are gone. */
+  const removeFiles = async (paths: readonly string[]): Promise<string[]> => {
+    const removed: string[] = [];
+    for (const path of paths) {
+      try {
+        await provider.removeMedia(path);
+        removed.push(path);
+      } catch {
+        // Still there, so it stays in the index and the next collection tries again.
+      }
+    }
+    return removed;
   };
 
   /** Remove baked clips of `sources` that no current recipe asks for. Returns the removed paths. */
@@ -415,8 +529,9 @@ export function createMediaEditRenderManager(
     }
     const referenced = referencedBakeKeys();
     if (keep) referenced.add(keep);
-    const paths = selectSupersededMediaBakes(bakeIndex, loaded, sources, referenced);
-    for (const path of paths) await provider.removeMedia(path).catch(() => {});
+    const paths = await removeFiles(
+      selectSupersededMediaBakes(bakeIndex, loaded, sources, referenced),
+    );
     for (const [key, entry] of [...bakeIndex]) {
       if (!paths.includes(entry.path)) continue;
       bakeIndex.delete(key);
@@ -426,13 +541,21 @@ export function createMediaEditRenderManager(
     return paths;
   };
 
-  const runBake = async (clip: MediaClip, key: string, options: MediaBakeOptions) => {
+  const runBake = async (
+    clip: MediaClip,
+    key: string,
+    signal: AbortSignal,
+    onProgress: MediaBakeOptions['onProgress'],
+  ) => {
     const renderKey = mediaClipRenderKey(clip);
-    const audioPath = renderKey ? await processedAudioFor(clip, renderKey, options) : null;
+    const audioPath = renderKey
+      ? await processedAudioFor(clip, renderKey, signal, onProgress)
+      : null;
     // With a render to wait for, the bake itself fills the rest of the bar.
     const from = renderKey ? RENDER_SHARE_OF_BAKE : 0;
     const source = await loadSource(clip.src);
     const audio = audioPath ? await loadSource(audioPath) : undefined;
+    signal.throwIfAborted();
     let lastReported = 0;
     const result = await renderer.bake(
       {
@@ -448,14 +571,15 @@ export function createMediaEditRenderManager(
         ...(clip.kind === 'video' && clip.edits?.crop ? { crop: clip.edits.crop } : {}),
       },
       {
-        signal: options.signal,
+        signal,
         onProgress: (fraction) => {
           if (fraction - lastReported < 0.01 && fraction < 1) return;
           lastReported = fraction;
-          options.onProgress?.(from + fraction * (1 - from));
+          onProgress?.(from + fraction * (1 - from));
         },
       },
     );
+    signal.throwIfAborted();
     const size = result.bytes.byteLength;
     const bakePath = await provider.addMedia(
       mediaBakeFilePath(clip.src, key, result.extension),
@@ -507,14 +631,13 @@ export function createMediaEditRenderManager(
       const extras = extraClips ?? lastExtras;
       lastExtras = extras;
       void ensureIndex().then(() => {
-        if (disposed || latestDoc !== doc) return;
+        if (disposal.signal.aborted || latestDoc !== doc) return;
         // Drop queued work the document no longer asks for.
         const clips = [...collectDocMediaClips(doc), ...extras];
-        const wanted = new Set(
-          clips.map((clip) => mediaClipRenderKey(clip)).filter((key): key is string => key != null),
-        );
+        const wanted = requiredKeys(doc);
+        for (const held of heldRenders) for (const key of held) wanted.add(key);
         for (let i = queue.length - 1; i >= 0; i--) {
-          if (!wanted.has(queue[i].key) && !pinnedRenders.has(queue[i].key)) {
+          if (!wanted.has(queue[i].key)) {
             statuses.delete(queue[i].key);
             queue.splice(i, 1);
           }
@@ -534,28 +657,17 @@ export function createMediaEditRenderManager(
       if (isCurrent(key)) return statuses.get(key) ?? { key, state: 'ready' };
       return statuses.get(key) ?? { key, state: 'queued' };
     },
-    whenReady(doc, signal) {
+    async whenReady(doc, signal) {
       manager.sync(doc);
-      return new Promise<void>((resolve, reject) => {
-        const check = () => {
-          if (signal?.aborted) {
-            unsubscribe();
-            reject(new DOMException('Waiting for renders was cancelled.', 'AbortError'));
-            return;
-          }
-          const pending = [...requiredKeys(doc)].some((key) => {
-            if (isCurrent(key)) return false;
-            return statuses.get(key)?.state !== 'failed';
-          });
-          if (!pending && indexLoad) {
-            unsubscribe();
-            resolve();
-          }
-        };
-        const unsubscribe = manager.subscribe(check);
-        signal?.addEventListener('abort', check, { once: true });
-        void ensureIndex().then(check);
-      });
+      const clips = [...collectDocMediaClips(doc), ...lastExtras];
+      const linked = linkSignal(signal);
+      const settled = (key: string) => isCurrent(key) || statuses.get(key)?.state === 'failed';
+      try {
+        await waitForRenders(clips, (keys) => keys.every(settled), linked.signal);
+        if (signal?.aborted) linked.signal.throwIfAborted();
+      } finally {
+        linked.release();
+      }
     },
     retry(clip) {
       const key = mediaClipRenderKey(clip);
@@ -570,22 +682,31 @@ export function createMediaEditRenderManager(
       const key = mediaBakeKey(clip);
       return isBakeCurrent(key) ? bakeIndex.get(key)?.path : undefined;
     },
-    async bake(clip, bakeOptions = {}) {
-      if (bakeOptions.signal?.aborted) throw cancelled();
-      await ensureIndex();
-      const key = mediaBakeKey(clip);
-      const current = isBakeCurrent(key) ? bakeIndex.get(key)?.path : undefined;
-      if (current) {
-        bakeOptions.onProgress?.(1);
-        return current;
+    async bake(clip, { signal: callerSignal, onProgress } = {}) {
+      const { signal, release } = linkSignal(callerSignal);
+      try {
+        signal.throwIfAborted();
+        await checkedIndex();
+        signal.throwIfAborted();
+        const key = mediaBakeKey(clip);
+        releaseReadBakes(now());
+        requestedBakes.add(key);
+        const current = isBakeCurrent(key) ? bakeIndex.get(key)?.path : undefined;
+        if (current) {
+          onProgress?.(1);
+          return current;
+        }
+        // Two requests for the same clip share one job (the first caller's signal governs it).
+        let job = bakesInFlight.get(key);
+        if (!job) {
+          job = runBake(clip, key, signal, onProgress).finally(() => bakesInFlight.delete(key));
+          bakesInFlight.set(key, job);
+        }
+        return await job;
+      } finally {
+        lastBakeAt = now().getTime();
+        release();
       }
-      // Two requests for the same clip share one job (the first caller's signal governs it).
-      let job = bakesInFlight.get(key);
-      if (!job) {
-        job = runBake(clip, key, bakeOptions).finally(() => bakesInFlight.delete(key));
-        bakesInFlight.set(key, job);
-      }
-      return job;
     },
     async collectGarbage(doc, at = now()) {
       await refreshIndex();
@@ -601,8 +722,10 @@ export function createMediaEditRenderManager(
         candidates.set(key, entry);
         loaded.set(key, manifest);
       }
-      const paths = selectMediaRendersForGc(candidates, requiredKeys(doc), loaded, at);
-      for (const path of paths) await provider.removeMedia(path);
+      const paths = await removeFiles(
+        selectMediaRendersForGc(candidates, requiredKeys(doc), loaded, at),
+      );
+      releaseReadBakes(at);
       const bakes = latestDoc === doc ? await pruneBakes(docSources) : [];
       if (bakes.length > 0) notify();
       if (paths.length > 0) {
@@ -625,9 +748,9 @@ export function createMediaEditRenderManager(
     getVersion: () => version,
     getIndexVersion: () => indexVersion,
     dispose() {
-      disposed = true;
       queue.length = 0;
       running?.controller.abort();
+      disposal.abort();
       listeners.clear();
       if (ownsRenderer) renderer.dispose();
     },

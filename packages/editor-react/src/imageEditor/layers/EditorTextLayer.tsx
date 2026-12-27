@@ -8,16 +8,15 @@
  */
 
 import type { ImageEditCanvas, ImageEditLayer } from '@bendyline/squisq/schemas';
+import { resolvePosition } from '../layerGeometry.js';
 
 interface Props {
   layer: ImageEditLayer & { type: 'text' };
   canvas: ImageEditCanvas;
 }
 
-export function EditorTextLayer({ layer, canvas: _canvas }: Props) {
-  const p = layer.position;
-  const x = typeof p.x === 'number' ? p.x : 0;
-  const y = typeof p.y === 'number' ? p.y : 0;
+export function EditorTextLayer({ layer, canvas }: Props) {
+  const { x, y } = resolvePosition(layer, canvas);
   const { text, style } = layer.content;
   const lineHeight = style.lineHeight ?? 1.4;
   const lineHeightPx = style.fontSize * lineHeight;

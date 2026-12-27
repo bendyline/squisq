@@ -29,6 +29,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       host: '127.0.0.1',
       port: readSelectedPort(),
       strictPort: true,
+      // Else it takes the site's `server.open` and opens the developer's browser.
+      open: false,
     },
   });
 

@@ -4,8 +4,9 @@
  *
  *   - `<CustomThemeProvider>` wraps the editor so the picker and dialog can
  *     read/write doc + library theme lists.
- *   - `<CustomThemeDialog>` is the modal designer opened from the ThemePicker's
- *     "+ Create custom theme" affordance.
+ *   - `<CustomThemeDialog>` is the docked, non-modal designer opened from the
+ *     ThemePicker's "+ Create custom theme" affordance. Only its types are
+ *     here: `PreviewControls` loads it the first time it opens.
  *   - the `*LibraryTheme` helpers back the browser-local theme library.
  */
 
@@ -15,23 +16,12 @@ export {
   type CustomThemeContextValue,
   type CustomThemeProviderProps,
 } from './CustomThemeContext';
-export {
-  listLibraryThemes,
-  saveLibraryTheme,
-  deleteLibraryTheme,
-  clearThemeLibrary,
-  THEME_LIBRARY_STORAGE_KEY,
-} from './customThemeLibrary';
+export { saveLibraryTheme, clearThemeLibrary } from './customThemeLibrary';
 export { useDocCustomThemes, type DocCustomThemes } from './useDocCustomThemes';
-export {
-  CustomThemeDialog,
-  type CustomThemeDialogProps,
-  type ThemeSaveTarget,
-  type ThemeSaveExtras,
-} from './CustomThemeDialog';
+export type { ThemeSaveTarget, ThemeSaveExtras } from './CustomThemeDialog';
 export {
   ImportThemeSection,
   type ImportThemeSectionProps,
   type ImportedThemeResult,
 } from './ImportThemeSection';
-export { compileDraft, themeToDraft, draftPatchFromImportedTheme, type Draft } from './themeDraft';
+export { draftPatchFromImportedTheme } from './themeDraft';

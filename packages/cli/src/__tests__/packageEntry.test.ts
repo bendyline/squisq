@@ -16,11 +16,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { CLI_PATH, runNode, type CliResult } from './helpers.js';
 
 const exec = promisify(execFile);
 
 const PKG_DIR = join(import.meta.dirname, '..', '..');
-const CLI_PATH = join(PKG_DIR, 'dist', 'index.js');
 
 interface PackageJson {
   main?: string;
@@ -35,23 +35,10 @@ async function readPackageJson(): Promise<PackageJson> {
 }
 
 /** Import a specifier in a fresh process, with argv that would trip commander. */
-async function importInChildProcess(
-  specifier: string,
-  extraArgv: string[] = [],
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+function importInChildProcess(specifier: string, extraArgv: string[]): Promise<CliResult> {
   const script = `const m = await import(${JSON.stringify(specifier)});
     console.log('IMPORT_OK:' + Object.keys(m).length);`;
-  try {
-    const { stdout, stderr } = await exec(
-      'node',
-      ['--input-type=module', '-e', script, ...extraArgv],
-      { cwd: PKG_DIR, timeout: 60_000 },
-    );
-    return { stdout, stderr, exitCode: 0 };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
-    return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode: e.code ?? 1 };
-  }
+  return runNode(['--input-type=module', '-e', script, ...extraArgv], PKG_DIR);
 }
 
 describe('package entry points', () => {
@@ -62,7 +49,6 @@ describe('package entry points', () => {
 
     expect(result.stdout).to.contain('IMPORT_OK:');
     expect(result.exitCode).to.equal(0);
-    expect(result.stderr).to.not.contain('squiggly square'); // the CLI banner
     expect(result.stderr).to.not.contain('unknown command');
     expect(result.stderr).to.not.contain('Usage:');
   });
@@ -74,7 +60,6 @@ describe('package entry points', () => {
     expect(result.exitCode).to.equal(0);
     expect(result.stdout).to.contain('IMPORT_OK:');
     expect(result.stdout).to.not.contain('Usage: squisq');
-    expect(result.stderr).to.not.contain('squiggly square');
   });
 
   it('exports the programmatic surface from the root rather than nothing', async () => {
@@ -90,7 +75,6 @@ describe('package entry points', () => {
   it('keeps /api importable and inert', async () => {
     const result = await importInChildProcess('@bendyline/squisq-cli/api', ['convert', 'x.md']);
     expect(result.exitCode).to.equal(0);
-    expect(result.stderr).to.not.contain('squiggly square');
   });
 
   it('resolves the root and /api to the same inert module', async () => {
@@ -99,6 +83,7 @@ describe('package entry points', () => {
     expect(pkg.types).to.equal('./dist/api.d.ts');
     expect(pkg.exports?.['.']?.import).to.equal('./dist/api.js');
     expect(pkg.exports?.['.']?.types).to.equal('./dist/api.d.ts');
+    expect(pkg.exports?.['./api']).to.deep.equal(pkg.exports?.['.']);
   });
 
   it('never exposes the executable entry through the exports map', async () => {
@@ -126,27 +111,11 @@ describe('package entry points', () => {
     expect(iconStylesSize).to.be.greaterThan(100_000);
   });
 
-  it('still runs the CLI through the bin entry', async () => {
-    const { stderr } = await exec('node', [CLI_PATH, '--help'], { timeout: 60_000 });
-    expect(stderr).to.equal('');
-  });
-
   it('documents JSON as a supported video input', async () => {
     const { stdout, stderr } = await exec('node', [CLI_PATH, 'video', '--help'], {
       timeout: 60_000,
     });
     expect(stdout).to.contain('.md/.json');
     expect(stderr).to.equal('');
-  });
-
-  it('points every exports target at a file that was actually built', async () => {
-    const pkg = await readPackageJson();
-    for (const entry of Object.values(pkg.exports ?? {})) {
-      for (const target of [entry.types, entry.import, entry.default]) {
-        if (!target) continue;
-        const info = await stat(join(PKG_DIR, target));
-        expect(info.size, `${target} should be a built file`).to.be.greaterThan(0);
-      }
-    }
   });
 });

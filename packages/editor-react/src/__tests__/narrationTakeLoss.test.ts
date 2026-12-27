@@ -1,62 +1,33 @@
 /**
- * @vitest-environment jsdom
- *
  * Losing a take the user just performed is the worst outcome this flow
  * has, so the discard paths get their own coverage.
  *
- * `stop()` nulls `captureRef` BEFORE it decodes the blob and runs
- * `alignNarration` — seconds of work on a long take. From that moment the
- * unmount teardown sees nothing to tear down, so unmounting during
- * "Aligning take…" (a deliberate mode/tab switch — PreviewPanel only
- * exempts Narrate from REPARSE unmounts) dropped the audio on the floor:
- * `setTake` fired on an unmounted hook and the blob went with it. No save
- * opportunity, no warning, no trace.
- *
- * The take lives in hook state, so it cannot be rescued from inside the
- * hook — there is no surface left to render it into and no I/O deps here.
- * What IS fixed is the silence.
+ * `stop()` clears `captureRef` before it aligns the take, so an unmount from
+ * then on loses the take. The hook cannot save it; it must log the loss.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
-import type { NarrationScript } from '@bendyline/squisq/narration';
-import { useNarrationRecorder } from '../teleprompter/recording/useNarrationRecorder';
-import type { MicAnalysisHandle } from '../teleprompter/useMicAnalysis';
-
-class FakeTrack {
-  readyState: 'live' | 'ended' = 'live';
-  constructor(public kind: 'audio' | 'video') {}
-  stop(): void {
-    this.readyState = 'ended';
-  }
-}
-
-class FakeStream {
-  constructor(public tracks: FakeTrack[]) {}
-  getTracks() {
-    return [...this.tracks];
-  }
-  getAudioTracks() {
-    return this.tracks.filter((t) => t.kind === 'audio');
-  }
-  getVideoTracks() {
-    return this.tracks.filter((t) => t.kind === 'video');
-  }
-}
+import { act } from '@testing-library/react';
+import { FakeStream } from './fakeMediaRecorder';
+import { renderNarrationRecorder } from './renderNarrationRecorder';
 
 /** Unlike the startup suite's fake, this one actually fires 'stop'. */
 class StoppableRecorder {
+  static last: StoppableRecorder | null = null;
   state: 'inactive' | 'recording' = 'inactive';
   ondataavailable: ((e: { data: Blob }) => void) | null = null;
   onstart: (() => void) | null = null;
+  onstop: (() => void) | null = null;
   mimeType = 'audio/webm';
   private listeners: Record<string, (() => void)[]> = {};
   start() {
+    StoppableRecorder.last = this;
     this.state = 'recording';
     this.onstart?.();
   }
   stop() {
     this.state = 'inactive';
     this.ondataavailable?.({ data: new Blob(['audio-bytes'], { type: 'audio/webm' }) });
+    this.onstop?.();
     for (const l of this.listeners['stop'] ?? []) l();
   }
   addEventListener(type: string, cb: () => void) {
@@ -68,14 +39,6 @@ class StoppableRecorder {
   }
 }
 
-const script: NarrationScript = {
-  sourceText: 'hello there',
-  tokens: [],
-  blocks: [],
-  totalSyllables: 0,
-  cumulativeSyllables: [0],
-};
-
 /**
  * Gate the decode so a test can unmount while the hook is in 'processing'.
  * jsdom's Blob has no `arrayBuffer()`, which `stop()` reaches BEFORE
@@ -84,28 +47,6 @@ const script: NarrationScript = {
  */
 let releaseDecode: () => void;
 let decodeGate: Promise<void>;
-
-function micHandle(): MicAnalysisHandle {
-  const stream = new FakeStream([new FakeTrack('audio')]);
-  return {
-    status: 'live',
-    stream: stream as unknown as MediaStream,
-    error: null,
-    start: vi.fn(async () => stream as unknown as MediaStream),
-    stop: vi.fn(),
-  } as unknown as MicAnalysisHandle;
-}
-
-function renderRecorder() {
-  return renderHook(() =>
-    useNarrationRecorder({
-      mic: micHandle(),
-      getScript: () => script,
-      getWordPos: () => 0,
-      getMicDeviceId: () => null,
-    }),
-  );
-}
 
 /** Typed so `warn.mock.calls` stays inferable rather than `any[]`. */
 function spyOnWarn() {
@@ -149,7 +90,7 @@ describe('useNarrationRecorder — take loss is never silent', () => {
 
   /** Drive the hook to 'processing' and park it there. */
   async function toProcessing() {
-    const rendered = renderRecorder();
+    const rendered = renderNarrationRecorder();
     await act(async () => {
       await rendered.result.current.start();
     });
@@ -240,11 +181,48 @@ describe('useNarrationRecorder — take loss is never silent', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('keeps a take that was dropped while it aligned from coming back', async () => {
+    const { unmount, stopPromise, result } = await toProcessing();
+    act(() => result.current.retake());
+    await act(async () => result.current.start());
+
+    releaseDecode();
+    await act(async () => {
+      await stopPromise;
+    });
+    expect(result.current.state).toBe('recording');
+    expect(result.current.take).toBeNull();
+    unmount();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not start a take over one that is still aligning', async () => {
+    const { stopPromise, result } = await toProcessing();
+    await act(async () => result.current.start());
+    releaseDecode();
+    await act(async () => {
+      await stopPromise;
+    });
+    expect(result.current.state).toBe('review');
+    expect(result.current.take).not.toBeNull();
+  });
+
   it('stays quiet on an unmount with no take at all', async () => {
-    const { unmount } = renderRecorder();
+    const { unmount } = renderNarrationRecorder();
     warn.mockClear();
     unmount();
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('brings the take to review when the microphone disappears mid-take', async () => {
+    const { result } = renderNarrationRecorder();
+    await act(async () => result.current.start());
+    releaseDecode();
+    // The browser stops the recorder itself once its only track has ended.
+    await act(async () => StoppableRecorder.last?.stop());
+
+    expect(result.current.state).toBe('review');
+    expect(result.current.take?.audioBlob.size).toBeGreaterThan(0);
   });
 
   it('a take that finishes aligning while still mounted is delivered as normal', async () => {

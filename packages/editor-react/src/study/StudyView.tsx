@@ -1,5 +1,5 @@
 /**
- * Write › Study cards: the flashcards and quiz questions kept with each
+ * Edit › Study cards: the flashcards and quiz questions kept with each
  * section, made and edited beside the section they are about. Studying them
  * is Use › Flashcards.
  *

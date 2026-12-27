@@ -1,5 +1,5 @@
 /**
- * Shared footnote collection and numbering for the HTML-family exporters.
+ * Shared footnote collection and numbering for the HTML, EPUB and PDF exporters.
  *
  * GFM footnotes are two separate nodes — a `footnoteReference` in the prose and
  * a `footnoteDefinition` at block level — and the mapping between them is by
@@ -8,11 +8,8 @@
  * both directions: the reference has no number and the definition appears
  * wherever the author happened to put it.
  *
- * That is what the static-HTML and EPUB exporters used to do — `[^1]` rendered
- * as nothing at all and the definition became a stray unmarked paragraph, so a
- * document's footnote markers silently vanished on export. This module owns the
- * numbering pass so both exporters agree, and so a DOCX imported with real Word
- * footnotes survives a trip out to HTML.
+ * This module owns the numbering pass, so those exporters agree and a DOCX
+ * imported with real Word footnotes survives the trip out.
  */
 
 import type {
@@ -55,7 +52,8 @@ export class FootnoteIndex {
       if (!this.numbers.has(id)) this.numbers.set(id, this.numbers.size + 1);
     });
     collectDefinitions(doc.children as MarkdownNode[], (def) => {
-      this.definitions.set(def.identifier, def);
+      // GFM: the first definition of a label counts.
+      if (!this.definitions.has(def.identifier)) this.definitions.set(def.identifier, def);
       // A definition nobody references still gets a number so its content is
       // not dropped on the floor. GFM's reference implementation omits it, but
       // these are CONVERTERS: a footnote whose marker was lost upstream (an
@@ -139,23 +137,30 @@ function collectDefinitions(
   visit: (definition: MarkdownFootnoteDefinition) => void,
 ): void {
   for (const node of nodes) {
-    if (isFootnoteDefinition(node)) {
-      visit(node);
-      continue;
-    }
+    if (isFootnoteDefinition(node)) visit(node);
+    // Also inside a definition: one indented under another is parsed as its child.
     collectDefinitions(childrenOf(node), visit);
   }
+}
+
+/** A label as part of an XML id: what an id cannot hold is written as `.<hex>.`, so no two meet. */
+export function idSafe(label: string): string {
+  return label.replace(
+    /[^A-Za-z0-9_-]/gu,
+    (character) => `.${character.codePointAt(0)!.toString(16)}.`,
+  );
 }
 
 /**
  * Ids for the anchor pair that links a reference to its definition.
  *
  * `occurrence` distinguishes repeat citations of the same footnote; the first
- * keeps the bare id so the common single-citation case reads cleanly.
+ * keeps the bare id so the common single-citation case reads cleanly, unless
+ * the label itself ends like a repeat (`a-2`).
  */
 export function footnoteIds(identifier: string, occurrence = 1): { ref: string; def: string } {
-  const safe = identifier.replace(/[^A-Za-z0-9_-]/g, '-');
-  const suffix = occurrence > 1 ? `-${occurrence}` : '';
+  const safe = idSafe(identifier);
+  const suffix = occurrence > 1 || /-\d+$/.test(safe) ? `-${occurrence}` : '';
   return { ref: `fnref-${safe}${suffix}`, def: `fn-${safe}` };
 }
 

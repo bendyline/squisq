@@ -28,7 +28,6 @@ export async function copyDistFonts(packageDir) {
   await mkdir(to, { recursive: true });
   const fonts = (await readdir(from)).filter((name) => FONT_FILE.test(name));
   await Promise.all(fonts.map((name) => copyFile(path.join(from, name), path.join(to, name))));
-  return fonts;
 }
 
 async function javaScriptFiles(directory) {
@@ -76,7 +75,5 @@ if (process.argv[1] && url.pathToFileURL(process.argv[1]).href === import.meta.u
       console.error(`Bundled fonts are broken in ${packageDir}:\n  ${problems.join('\n  ')}`);
       process.exit(1);
     }
-  } else {
-    await copyDistFonts(packageDir);
   }
 }

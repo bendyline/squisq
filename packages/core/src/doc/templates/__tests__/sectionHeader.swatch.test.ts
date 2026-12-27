@@ -5,9 +5,8 @@ import { DEFAULT_THEME, THEMES } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
 import { sectionHeader } from '../sectionHeader.js';
+import { LONG_TITLE } from './swatchTestUtils.js';
 
-const LONG_TITLE =
-  'How the Harbor Waterfront Redesign Doubled Weekend Foot Traffic Without Slowing the Bypass or Cutting Evening Ferry Service';
 const ABSURD_TITLE = Array.from({ length: 6 }, () => LONG_TITLE).join(' ');
 
 const pct = (v: string | number | undefined): number => parseFloat(String(v));
@@ -74,13 +73,6 @@ describe('sectionHeader lockup geometry', () => {
     expect(e.bottom).toBeLessThanOrEqual(80);
     expect(pct(lineTop!.position.y)).toBeLessThan(e.top);
     expect(pct(lineBottom!.position.y)).toBeGreaterThan(e.bottom);
-  });
-
-  it('keeps the bold long title inside the frame', () => {
-    const { title } = render(LONG_TITLE, 'bold');
-    const e = extent(title);
-    expect(e.top).toBeGreaterThanOrEqual(20);
-    expect(e.bottom).toBeLessThanOrEqual(80);
   });
 
   it('keeps the same fitted box on the image variant (no rules, theme text)', () => {

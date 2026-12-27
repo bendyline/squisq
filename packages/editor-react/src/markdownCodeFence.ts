@@ -4,25 +4,27 @@
  * fence lines, and an unclosed fence remains active through EOF.
  */
 
-interface FenceState {
+export interface FenceState {
   marker: '`' | '~';
   length: number;
+  /** The text after the opening marker: the language, then anything else. */
+  info: string;
 }
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CLOSING_FENCE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
-function openingFence(line: string): FenceState | null {
+export function openingFence(line: string): FenceState | null {
   const match = FENCE_RE.exec(line);
   if (!match) return null;
   const run = match[1];
   const marker = run[0] as '`' | '~';
   // CommonMark forbids backticks in a backtick fence's info string.
   if (marker === '`' && match[2].includes('`')) return null;
-  return { marker, length: run.length };
+  return { marker, length: run.length, info: match[2].trim() };
 }
 
-function isClosingFence(line: string, fence: FenceState): boolean {
+export function isClosingFence(line: string, fence: FenceState): boolean {
   const match = CLOSING_FENCE_RE.exec(line);
   return !!match && match[1][0] === fence.marker && match[1].length >= fence.length;
 }

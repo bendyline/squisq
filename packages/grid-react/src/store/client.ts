@@ -102,7 +102,13 @@ function toPayload(column: StoreColumn): {
 } {
   if (column.kind === 'number' || column.kind === 'boolean') {
     return {
-      payload: { name: column.name, kind: column.kind, data: column.data, valid: column.valid },
+      payload: {
+        name: column.name,
+        kind: column.kind,
+        data: column.data,
+        valid: column.valid,
+        text: column.text,
+      },
       transfer: [column.data.buffer, column.valid.buffer],
     };
   }
@@ -281,10 +287,6 @@ export class TableStoreClient implements TableQueryProvider {
 
   dispose(): void {
     if (this.failure) return;
-    try {
-      this.host.post({ type: 'dispose' });
-    } finally {
-      this.fail(new Error('Table store disposed'));
-    }
+    this.fail(new Error('Table store disposed'));
   }
 }

@@ -10,20 +10,31 @@
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import UPNG from '@pdf-lib/upng';
 
 import { pdfToContainer, pdfToMarkdownDoc, pdfToDoc, insertImageBlocks } from '../pdf/import';
 import type { ExtractedImage } from '../pdf/import';
+import { markdownDocToPdf } from '../pdf/export';
+import * as pdfjs from '../pdf/pdfjs';
+import { pages, save, stream, toBytes } from './pdfFixtures';
 import type {
   MarkdownHeading,
   MarkdownBlockNode,
   MarkdownCodeBlock,
+  MarkdownDocument,
+  MarkdownList,
+  MarkdownListItem,
   MarkdownParagraph,
 } from '@bendyline/squisq/markdown';
+import { parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
 
 /** Structural shape shared by all markdown node types, for recursive walkers. */
 type TreeNode = { type: string; value?: string; children?: TreeNode[] };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 // ============================================
 // Helpers
@@ -62,7 +73,7 @@ async function buildSimplePdf(
   return doc.save();
 }
 
-function flatText(node: MarkdownBlockNode): string {
+function flatText(node: MarkdownBlockNode | MarkdownListItem): string {
   const parts: string[] = [];
   function walk(n: TreeNode) {
     if (n.type === 'text' && n.value) parts.push(n.value);
@@ -73,6 +84,9 @@ function flatText(node: MarkdownBlockNode): string {
   walk(node);
   return parts.join('');
 }
+
+const listsOf = (md: MarkdownDocument): MarkdownList[] =>
+  md.children.filter((node): node is MarkdownList => node.type === 'list');
 
 // ============================================
 // Basic Import
@@ -137,29 +151,48 @@ describe('pdfToMarkdownDoc', () => {
     }
   });
 
-  it('renders bold text as plain text (standard font limitation)', async () => {
-    // pdfjs-dist returns opaque font IDs ("g_d0_f2") for standard PDF fonts,
-    // not the actual font name. Bold/italic detection only works with
-    // embedded fonts whose names contain "Bold"/"Italic" — a known heuristic
-    // limitation. Here we verify the text is still extracted.
+  it('reads bold and italic from the names of the fonts', async () => {
+    const at = (text: string, x: number, y: number, fontName?: string) => ({
+      ...{ text, x, y, fontSize: 11 },
+      fontName,
+    });
     const buffer = await buildSimplePdf([
-      { text: 'Bold text', x: 72, y: 700, fontSize: 11, fontName: 'Helvetica-Bold' },
+      at('The first line is plain, and then', 72, 700),
+      at('some words', 230, 700, 'Helvetica-Bold'),
+      at('stay bold', 72, 686, 'Helvetica-Bold'),
+      at('before others', 122, 686),
+      at('lean over.', 194, 686, 'Helvetica-Oblique'),
     ]);
-    const md = await pdfToMarkdownDoc(buffer);
-    expect(md.children.length).toBeGreaterThanOrEqual(1);
-    const allText = md.children.map(flatText).join(' ');
-    expect(allText).toContain('Bold text');
+    expect(stringifyMarkdown(await pdfToMarkdownDoc(buffer)).trim()).toBe(
+      'The first line is plain, and then **some words stay bold** before others *lean over.*',
+    );
   });
 
-  it('renders italic text as plain text (standard font limitation)', async () => {
-    // Same as bold — standard PDF font names are not exposed by pdfjs-dist.
-    const buffer = await buildSimplePdf([
-      { text: 'Italic text', x: 72, y: 700, fontSize: 11, fontName: 'Helvetica-Oblique' },
+  it('gives back the marks of an exported document', async () => {
+    const markdown = [
+      '# A plain title',
+      'With **bold**, *italic*, ***both*** and `code words`, and un**break**able ones.',
+      '> A quote with an *important* word.',
+      '- An item with **bold — and `code`**\n\n- Another',
+      '1. An *italic* item\n\n2. Another',
+      '| Name | Value |\n| ---- | ----- |\n| *a*  | **1** |\n| b    | 2     |',
+    ].join('\n\n');
+    const pdf = await markdownDocToPdf(parseMarkdown(markdown));
+    expect(stringifyMarkdown(await pdfToMarkdownDoc(pdf)).trim()).toBe(markdown);
+  });
+
+  it('takes no mark from the way a whole heading, quote or document is set', async () => {
+    const quote = await buildSimplePdf([
+      ...[700, 686, 672].map((y) => ({ text: 'Upright words.', x: 72, y, fontSize: 11 })),
+      { text: 'Said once,', x: 110, y: 640, fontSize: 11, fontName: 'Helvetica-Oblique' },
+      { text: 'said twice.', x: 110, y: 626, fontSize: 11, fontName: 'Helvetica-Oblique' },
     ]);
-    const md = await pdfToMarkdownDoc(buffer);
-    expect(md.children.length).toBeGreaterThanOrEqual(1);
-    const allText = md.children.map(flatText).join(' ');
-    expect(allText).toContain('Italic text');
+    const title = { text: 'Big Title', x: 72, y: 700, fontSize: 24, fontName: 'Helvetica-Bold' };
+    const heading = await buildSimplePdf([title, { ...title, text: 'Body', y: 660, fontSize: 11 }]);
+    const heavy = await buildSimplePdf([{ ...title, text: 'All of it is bold.', fontSize: 11 }]);
+    const read = async (bytes: Uint8Array) =>
+      stringifyMarkdown(await pdfToMarkdownDoc(bytes, { bodyFontSize: 11 }));
+    for (const bytes of [quote, heading, heavy]) expect(await read(bytes)).not.toMatch(/[*]/);
   });
 
   it('detects monospace text as inline code', async () => {
@@ -202,8 +235,9 @@ describe('pdfToMarkdownDoc', () => {
     ]);
     const md = await pdfToMarkdownDoc(buffer);
 
-    const lists = md.children.filter((c) => c.type === 'list');
-    expect(lists.length).toBeGreaterThanOrEqual(1);
+    expect(listsOf(md).map((list) => [list.ordered, list.children.map(flatText)])).toEqual([
+      [false, ['First item', 'Second item']],
+    ]);
   });
 
   it('detects ordered list items', async () => {
@@ -213,8 +247,9 @@ describe('pdfToMarkdownDoc', () => {
     ]);
     const md = await pdfToMarkdownDoc(buffer);
 
-    const lists = md.children.filter((c) => c.type === 'list');
-    expect(lists.length).toBeGreaterThanOrEqual(1);
+    expect(listsOf(md).map((list) => [list.ordered, list.children.map(flatText)])).toEqual([
+      [true, ['First step', 'Second step']],
+    ]);
   });
 
   it('detects indented text as blockquote', async () => {
@@ -225,7 +260,7 @@ describe('pdfToMarkdownDoc', () => {
     const md = await pdfToMarkdownDoc(buffer, { detectBlockquotes: true });
 
     const quotes = md.children.filter((c) => c.type === 'blockquote');
-    expect(quotes.length).toBeGreaterThanOrEqual(1);
+    expect(quotes.map(flatText)).toEqual(['This is a quote.']);
   });
 
   it('detects URLs in text as links', async () => {
@@ -240,6 +275,40 @@ describe('pdfToMarkdownDoc', () => {
       return false;
     }
     expect(md.children.some(hasLink)).toBe(true);
+  });
+
+  it('leaves the punctuation around a URL out of its link', async () => {
+    const lines = [
+      ['See https://a.test/page. Then go on.', 'https://a.test/page'],
+      ['It is at https://a.test/x, or elsewhere.', 'https://a.test/x'],
+      ['Is it https://a.test/why?', 'https://a.test/why'],
+      ['An article (https://a.test/Squid_(food)) on it.', 'https://a.test/Squid_(food)'],
+      ['An article (https://a.test/Squid).', 'https://a.test/Squid'],
+      ['A search: https://a.test/?q=1.5&r=a.b;', 'https://a.test/?q=1.5&r=a.b'],
+      ['He said "https://a.test/quoted".', 'https://a.test/quoted'],
+      ['Kept whole: https://a.test/a/ here', 'https://a.test/a/'],
+    ];
+    for (const [text, url] of lines) {
+      const md = await pdfToMarkdownDoc(
+        await buildSimplePdf([{ text: text!, x: 72, y: 700, fontSize: 11 }]),
+      );
+      const { children } = md.children[0] as MarkdownParagraph;
+      expect(flatText(md.children[0]!)).toBe(text);
+      expect(children.find((node) => node.type === 'link')).toMatchObject({
+        url,
+        children: [{ value: url }],
+      });
+    }
+  });
+
+  it('leaves URLs as text when asked to, in paragraphs and in lists', async () => {
+    const buffer = await buildSimplePdf([
+      { text: 'Visit https://example.com for more.', x: 72, y: 700, fontSize: 11 },
+      { text: '\u2022 See https://example.com now', x: 72, y: 660, fontSize: 11 },
+    ]);
+    const md = await pdfToMarkdownDoc(buffer, { detectLinks: false });
+    expect(md.children.map((node) => node.type)).toEqual(['paragraph', 'list']);
+    expect(JSON.stringify(md)).not.toContain('"link"');
   });
 
   it('handles multi-page documents', async () => {
@@ -258,7 +327,11 @@ describe('pdfToMarkdownDoc', () => {
     const buffer = await doc.save();
 
     const md = await pdfToMarkdownDoc(buffer);
-    expect(md.children.length).toBeGreaterThanOrEqual(3);
+    expect(md.children.map(flatText)).toEqual([
+      'Page 1 content',
+      'Page 2 content',
+      'Page 3 content',
+    ]);
   });
 
   it('respects bodyFontSize option', async () => {
@@ -281,6 +354,78 @@ describe('pdfToMarkdownDoc', () => {
     expect(md.children.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('finishes when an indented line is larger than the body text, or monospace', async () => {
+    const subtitle = await pdfToMarkdownDoc(
+      await buildSimplePdf([
+        { text: 'Jane Author', x: 240, y: 720, fontSize: 12 },
+        { text: 'The first line of the text.', x: 72, y: 660, fontSize: 10 },
+        { text: 'The second line of the text.', x: 72, y: 646, fontSize: 10 },
+      ]),
+    );
+    expect(subtitle.children.map(flatText)).toEqual([
+      'Jane Author',
+      'The first line of the text. The second line of the text.',
+    ]);
+
+    const code = await pdfToMarkdownDoc(
+      await buildSimplePdf([
+        { text: 'The first line of the text.', x: 72, y: 700, fontSize: 10 },
+        { text: 'The second line of the text.', x: 72, y: 686, fontSize: 10 },
+        { text: 'npm test', x: 110, y: 640, fontSize: 10, fontName: 'Courier' },
+      ]),
+      { detectCodeBlocks: false },
+    );
+    expect(code.children.map(flatText).join(' ')).toContain('npm test');
+  }, 10_000);
+
+  /** The Markdown of lines set as one block of 11pt text. */
+  async function importedLines(...lines: string[]): Promise<string> {
+    const bytes = await buildSimplePdf(
+      lines.map((text, index) => ({ text, x: 72, y: 700 - index * 14, fontSize: 11 })),
+    );
+    return stringifyMarkdown(await pdfToMarkdownDoc(bytes)).trim();
+  }
+
+  it.each([
+    ['agreed on the final', 'budget. The vote was unanimous and closed the', 'meeting. All left.'],
+    ['The survey was last done in', '1999. The next one is due.'],
+    ['The dose was raised for vitamin', 'C. The other doses stayed the same.'],
+    ['See the note on page', '12. The table there has the totals.'],
+    ['The low that night was', '-5 degrees, and the high was 2.'],
+    ['The result', '\u2014 a surprise to all \u2014 was read out.'],
+    ['Written by', 'J. Smith and others.'],
+  ])('keeps the first word of a wrapped line: %s / %s', async (...lines) => {
+    expect(await importedLines(...lines)).toBe(lines.join(' '));
+  });
+
+  it('keeps a mark that starts a line and is not a bullet', async () => {
+    expect(await importedLines('-5 degrees was the low.')).toBe('-5 degrees was the low.');
+    expect(await importedLines('*Prices exclude tax.')).toBe('\\*Prices exclude tax.');
+    expect(await importedLines('\u2014 Albert Einstein')).toBe('\u2014 Albert Einstein');
+    expect(await importedLines('Yes. That is the plan.')).toBe('Yes. That is the plan.');
+  });
+
+  it('still reads numbered, lettered and dashed lists, each with its own numbers', async () => {
+    const bytes = await buildSimplePdf([
+      { text: 'The steps are:', x: 72, y: 700, fontSize: 11 },
+      { text: '3. Third', x: 72, y: 686, fontSize: 11 },
+      { text: '4. Fourth', x: 72, y: 672, fontSize: 11 },
+      { text: 'a) Apples', x: 72, y: 658, fontSize: 11 },
+      { text: 'b) Pears', x: 72, y: 644, fontSize: 11 },
+      { text: 'i. One', x: 72, y: 630, fontSize: 11 },
+      { text: 'ii. Two', x: 72, y: 616, fontSize: 11 },
+      { text: '- Tea', x: 72, y: 602, fontSize: 11 },
+      { text: '- Coffee', x: 72, y: 588, fontSize: 11 },
+    ]);
+    const md = await pdfToMarkdownDoc(bytes);
+    expect(listsOf(md).map((list) => [list.start ?? null, list.children.map(flatText)])).toEqual([
+      [3, ['Third', 'Fourth']],
+      [null, ['Apples', 'Pears']],
+      [null, ['One', 'Two']],
+      [null, ['Tea', 'Coffee']],
+    ]);
+  });
+
   it('can disable table detection', async () => {
     const buffer = await buildSimplePdf([
       { text: 'Col A', x: 72, y: 700, fontSize: 11 },
@@ -288,15 +433,45 @@ describe('pdfToMarkdownDoc', () => {
       { text: 'Val 1', x: 72, y: 684, fontSize: 11 },
       { text: 'Val 2', x: 250, y: 684, fontSize: 11 },
     ]);
-    const md = await pdfToMarkdownDoc(buffer, { detectTables: false });
-    const tables = md.children.filter((c) => c.type === 'table');
-    expect(tables.length).toBe(0);
+    const types = async (options?: { detectTables: boolean }) =>
+      (await pdfToMarkdownDoc(buffer, options)).children.map((node) => node.type);
+    expect(await types()).toEqual(['table']);
+    expect(await types({ detectTables: false })).toEqual(['paragraph']);
+  });
+
+  it('reads back an exported table: its alignment, and cells drawn in pieces', async () => {
+    const table = [
+      '| Fish  | Kind |  Price |',
+      '| ----- | :--: | -----: |',
+      '| Cod   |   A  | **5**% |',
+      '| Trout | long | 12,500 |',
+    ].join('\n');
+    const pdf = await markdownDocToPdf(parseMarkdown(table));
+    expect(stringifyMarkdown(await pdfToMarkdownDoc(pdf)).trim()).toBe(table);
+  });
+
+  it('takes no table from justified text whose words change font', async () => {
+    const bytes = await buildSimplePdf([
+      { text: 'The vote was', x: 72, y: 700, fontSize: 11 },
+      { text: 'unanimous', x: 142, y: 700, fontSize: 11, fontName: 'Helvetica-Bold' },
+      { text: 'and it closed', x: 72, y: 686, fontSize: 11 },
+      { text: 'the talks', x: 154, y: 686, fontSize: 11, fontName: 'Helvetica-Bold' },
+    ]);
+    const md = await pdfToMarkdownDoc(bytes);
+    expect(md.children.map((node) => node.type)).toEqual(['paragraph']);
+  });
+
+  it('takes no table from indented lines whose font changes at the same place', async () => {
+    const bytes = await buildSimplePdf([
+      { text: 'Battery:', x: 120, y: 700, fontSize: 11, fontName: 'Helvetica-Bold' },
+      { text: 'on', x: 168, y: 700, fontSize: 11 },
+      { text: 'Fuel quantity:', x: 90, y: 686, fontSize: 11, fontName: 'Helvetica-Bold' },
+      { text: 'full', x: 168, y: 686, fontSize: 11 },
+    ]);
+    const md = await pdfToMarkdownDoc(bytes);
+    expect(md.children.map((node) => node.type)).not.toContain('table');
   });
 });
-
-// ============================================
-// pdfToDoc convenience wrapper
-// ============================================
 
 // ============================================
 // insertImageBlocks — page-level image placement (pure)
@@ -308,9 +483,9 @@ describe('insertImageBlocks', () => {
     return { type: 'paragraph', children: [{ type: 'text', value: label }] };
   }
 
-  /** Build a synthetic extracted image on a given page (data/y are irrelevant here). */
+  /** Build a synthetic extracted image on a given page (the data is irrelevant here). */
   function img(index: number, page: number): ExtractedImage {
-    return { path: `images/image${index}.png`, data: new ArrayBuffer(0), page, y: 0 };
+    return { path: `images/image${index}.png`, data: new ArrayBuffer(0), page };
   }
 
   /** Extract a flat list of block descriptors: paragraph label or image url. */
@@ -397,9 +572,42 @@ describe('pdfToDoc', () => {
       { text: 'Some body text.', x: 72, y: 660, fontSize: 11 },
     ]);
     const doc = await pdfToDoc(buffer);
-    expect(doc).toBeDefined();
-    expect(doc.blocks).toBeDefined();
-    expect(doc.blocks.length).toBeGreaterThan(0);
+    expect(doc.blocks.flatMap((block) => block.contents ?? []).map(flatText)).toEqual([
+      'Test Title',
+      'Some body text.',
+    ]);
+  });
+});
+
+describe('configurePdfWorker', () => {
+  it('sets the worker pdf.js loads, in Node too and after a first import', async () => {
+    const options = (await pdfjs.loadPdfjs()).GlobalWorkerOptions!;
+    const own = options.workerSrc;
+    try {
+      for (const url of ['file:///app/pdf.worker.mjs', 'file:///app/other.worker.mjs']) {
+        pdfjs.configurePdfWorker(url);
+        await pdfjs.loadPdfjs();
+        expect(options.workerSrc).toBe(url);
+      }
+    } finally {
+      pdfjs.configurePdfWorker('');
+      options.workerSrc = own;
+    }
+  });
+
+  it('leaves Node its own worker when given an address only a browser can load', async () => {
+    const options = (await pdfjs.loadPdfjs()).GlobalWorkerOptions!;
+    const own = options.workerSrc;
+    try {
+      for (const url of ['https://cdn.example/pdf.worker.mjs', '/assets/pdf.worker.mjs']) {
+        pdfjs.configurePdfWorker(url);
+        await pdfjs.loadPdfjsWithWorker();
+        expect(options.workerSrc).toBe(own);
+      }
+    } finally {
+      pdfjs.configurePdfWorker('');
+      options.workerSrc = own;
+    }
   });
 });
 
@@ -422,5 +630,122 @@ describe('pdfToContainer image extraction', () => {
     const extracted = new Uint8Array((await container.readFile('images/image1.png'))!);
     expect([...extracted.slice(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
     expect(await container.readDocument()).toContain('images/image1.png');
+  });
+
+  /** A PDF whose pages each draw the same 16 x 16 picture, given as its samples. */
+  function pictureOnPages(pageCount: number, dictionary: string, samples: number[]): Uint8Array {
+    const picture = stream(
+      `/Type /XObject /Subtype /Image /Width 16 /Height 16 ${dictionary}`,
+      String.fromCharCode(...samples),
+    );
+    const contents = Array.from({ length: pageCount }, () => 'q 64 0 0 64 100 100 cm /Im1 Do Q');
+    return toBytes(
+      save(pages(contents, { resources: '/XObject << /Im1 10 0 R >>', objects: { 10: picture } })),
+    );
+  }
+  const RED = Array.from({ length: 256 }, () => [255, 0, 0]).flat();
+  const RGB = '/ColorSpace /DeviceRGB /BitsPerComponent 8';
+
+  /** The pixels of an extracted picture, as RGBA. */
+  async function pixels(
+    container: Awaited<ReturnType<typeof pdfToContainer>>,
+    path = 'images/image1.png',
+  ): Promise<number[][]> {
+    const file = await container.readFile(path);
+    if (!file) throw new Error(`${path} was not extracted`);
+    const rgba = new Uint8Array(UPNG.toRGBA8(UPNG.decode(file))[0]!);
+    return Array.from({ length: rgba.length / 4 }, (_unused, i) => [
+      ...rgba.subarray(i * 4, i * 4 + 4),
+    ]);
+  }
+
+  it('finishes when several pages draw the same image', async () => {
+    const signal = AbortSignal.timeout(8_000);
+    const container = await pdfToContainer(pictureOnPages(4, RGB, RED), { signal });
+    const paths = [...(await container.readDocument())!.matchAll(/images\/image\d+\.png/g)];
+    // One picture for each page. pdf.js shares it from the second page on, and
+    // what it shares is written once.
+    expect(paths.map(([path]) => path)).toEqual([
+      'images/image1.png',
+      'images/image2.png',
+      'images/image2.png',
+      'images/image2.png',
+    ]);
+    for (const path of ['images/image1.png', 'images/image2.png']) {
+      expect((await pixels(container, path)).every((pixel) => pixel.join() === '255,0,0,255')).toBe(
+        true,
+      );
+    }
+  }, 10_000);
+
+  it('rejects when it is aborted while it waits for the last image', async () => {
+    const abort = new AbortController();
+    const module = await pdfjs.loadPdfjs();
+    vi.spyOn(pdfjs, 'loadPdfjs').mockResolvedValue({
+      ...module,
+      OPS: module.OPS,
+      getDocument: (params) => ({
+        promise: (async () => {
+          const pdf = (await module.getDocument(params).promise) as {
+            numPages: number;
+            getPage(number: number): Promise<{ objs: { get: unknown } }>;
+          };
+          return {
+            numPages: pdf.numPages,
+            getPage: async (number: number) => {
+              const page = await pdf.getPage(number);
+              // The image never arrives.
+              page.objs.get = () => void setTimeout(() => abort.abort(new Error('stop')), 0);
+              return page;
+            },
+          };
+        })(),
+      }),
+    });
+    await expect(
+      pdfToContainer(pictureOnPages(1, RGB, RED), { signal: abort.signal }),
+    ).rejects.toThrow('stop');
+  });
+
+  it('extracts images where pdf.js would hand over bitmaps, as it does in a browser', async () => {
+    class Canvas {
+      constructor(
+        readonly width: number,
+        readonly height: number,
+      ) {}
+      getContext() {
+        return {
+          createImageData: (width: number, height: number) => ({
+            data: new Uint8ClampedArray(width * height * 4),
+          }),
+          putImageData: () => undefined,
+        };
+      }
+      transferToImageBitmap() {
+        return { width: this.width, height: this.height };
+      }
+    }
+    vi.stubGlobal('OffscreenCanvas', Canvas);
+    const module = await pdfjs.loadPdfjs();
+    vi.spyOn(pdfjs, 'loadPdfjs').mockResolvedValue({
+      ...module,
+      OPS: module.OPS,
+      // pdf.js takes this default from the platform it runs on.
+      getDocument: (params) => module.getDocument({ isOffscreenCanvasSupported: true, ...params }),
+    });
+
+    const container = await pdfToContainer(pictureOnPages(1, RGB, RED));
+    expect(await container.exists('images/image1.png')).toBe(true);
+    expect(await container.readDocument()).toContain('images/image1.png');
+  });
+
+  it('reads a one-bit image as black and white pixels', async () => {
+    // Each row: eight black pixels, then eight white ones.
+    const samples = Array.from({ length: 16 }, () => [0x00, 0xff]).flat();
+    const bytes = pictureOnPages(1, '/ColorSpace /DeviceGray /BitsPerComponent 1', samples);
+    const expected = Array.from({ length: 256 }, (_unused, i) =>
+      i % 16 < 8 ? [0, 0, 0, 255] : [255, 255, 255, 255],
+    );
+    expect(await pixels(await pdfToContainer(bytes))).toEqual(expected);
   });
 });

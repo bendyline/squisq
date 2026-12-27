@@ -72,7 +72,6 @@ export function pruneAccessoryBlocks(blocks: Block[]): Block[] {
           out.push({ ...block, children });
         } else {
           const { children: _dropped, ...rest } = block;
-          void _dropped;
           out.push(rest);
         }
         continue;

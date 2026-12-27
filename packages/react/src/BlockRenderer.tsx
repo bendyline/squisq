@@ -6,7 +6,7 @@
  * Handles positioning, animations, and transitions.
  */
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BuildCursor } from '@bendyline/squisq/schemas';
 import {
   blockBuildSteps,
@@ -30,8 +30,9 @@ import { TreeLayer } from './layers/TreeLayer';
 import { MermaidLayer } from './layers/MermaidLayer';
 import { SvgLayer } from './layers/SvgLayer';
 import { AnnotationOverlay, type CaptionInsets } from './layers/AnnotationOverlay';
+import { useCountClock } from './hooks/useCountClock';
 import { getTransitionClass } from './utils/animationUtils';
-import { largestFittingTextScale, largestShrunkTextScale } from './utils/textFit';
+import { largestFittingTextScale, largestShrunkTextScale, withFinalText } from './utils/textFit';
 
 /** Default viewport dimensions (1080p landscape). */
 const DEFAULT_VIEWPORT = {
@@ -208,8 +209,7 @@ function stepEntranceDelays(layers: readonly Layer[] | undefined): Map<number, n
   return delays;
 }
 
-/** Viewport configuration type */
-export interface ViewportDimensions {
+interface ViewportDimensions {
   width: number;
   height: number;
 }
@@ -219,7 +219,6 @@ interface BlockRendererProps {
   buildPlayback?: 'all' | 'timed' | BuildCursor;
   /** Export hosts use false so system preferences cannot change captured frames. */
   respectReducedMotion?: boolean;
-  /** The block to render */
   block: Block;
   /** Current time relative to block start (seconds) */
   blockTime: number;
@@ -273,6 +272,15 @@ interface BlockRendererProps {
    */
   videoClips?: VideoClipMode;
   /**
+   * What a number that counts up shows: its value at `blockTime` (`timed`,
+   * default); a count that runs by itself from the moment the block, or the
+   * build step holding the number, comes up (`live`, for a slide stepped by
+   * hand, whose `blockTime` stands still); or the `final` number, for a still
+   * such as a preview or a dashboard. Reduced motion and
+   * `animationsEnabled={false}` turn `live` into `final`.
+   */
+  countUps?: 'timed' | 'live' | 'final';
+  /**
    * Draw media that animates on its own wall clock — SVG islands' SMIL and
    * CSS animation — as a still. Set for frame capture, where such motion
    * would make frames nondeterministic. Reduced motion and
@@ -305,10 +313,10 @@ export function BlockRenderer({
   shrinkTextToFit = true,
   videoEmbeds = 'poster',
   videoClips = 'timed',
+  countUps = 'timed',
   staticMedia = false,
   captionInsets,
 }: BlockRendererProps) {
-  // Build transition class and inline style for dynamic duration
   let transitionClass = '';
   const transitionStyle: Record<string, string> = {};
   const activeTransition = animationsEnabled ? (transition ?? block.transition) : undefined;
@@ -323,7 +331,7 @@ export function BlockRenderer({
   // React's instance id keeps SVG fragment references local even when the
   // same block is rendered in a thumbnail, preview, and player at once.
   const instanceId = useId().replace(/:/g, '');
-  const clipId = `vb-clip-${instanceId}-${block.id}`;
+  const clipId = `vb-clip-${instanceId}`;
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [textScale, setTextScale] = useState(1);
   const steps = useMemo(() => blockBuildSteps(block), [block]);
@@ -338,7 +346,8 @@ export function BlockRenderer({
   /** Steps shown when the cursor last moved, so a step revealed by hand can replay its entrances. */
   const shownSteps = useRef<{ block: Block; revealed: number } | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
-  useEffect(() => {
+  // Before the first paint, so that nothing which should stand still moves.
+  useLayoutEffect(() => {
     if (!respectReducedMotion) {
       setReducedMotion(false);
       return;
@@ -433,15 +442,26 @@ export function BlockRenderer({
    * nor after it has sat on its final value.
    */
   const countUpOffset = (layer: Layer): number => {
-    if (layer.buildStep === undefined || layer.animation?.type !== 'countUp') return 0;
-    if (buildPlayback !== 'timed' || !timeline || !block.build) return 0;
+    if (layer.buildStep === undefined || buildPlayback !== 'timed' || !timeline || !block.build)
+      return 0;
     const start = timeline.starts[layer.buildStep];
     const delay = entranceDelays.get(layer.buildStep);
     return start === undefined || delay === undefined ? 0 : start - delay;
   };
+  const liveTime = useCountClock({
+    running: countUps === 'live' && animationsEnabled && !reducedMotion,
+    block,
+    blockTime,
+    revealed: typeof buildPlayback === 'object' ? buildPlayback.revealed : steps.length,
+    stepDelays: entranceDelays,
+  });
+  const layerTime = (layer: Layer): number => {
+    if (layer.animation?.type !== 'countUp') return blockTime;
+    return countUps === 'timed' ? blockTime - countUpOffset(layer) : liveTime(layer);
+  };
   // Charts, timelines and diagrams position their labels against drawn
   // geometry; rescaling that text would detach it from the marks it labels.
-  const fitsText = !isGeometryBoundTemplate((block as { template?: string }).template);
+  const fitsText = !isGeometryBoundTemplate(block.template);
   const growText = growTextToFit && fitsText;
   const shrinkText = shrinkTextToFit && fitsText;
 
@@ -451,7 +471,9 @@ export function BlockRenderer({
     if (!svg) return;
 
     const measure = (): void => {
-      if (cancelled) return;
+      if (!cancelled) withFinalText(svg, fitText);
+    };
+    const fitText = (): void => {
       const targets = Array.from(svg.querySelectorAll<TextFitTarget>('[data-squisq-text-fit]'));
       applyTextScale(targets, 1);
       if ((!growText && !shrinkText) || targets.length === 0) {
@@ -543,7 +565,6 @@ export function BlockRenderer({
         </clipPath>
       </defs>
 
-      {/* All layers clipped to viewBox bounds */}
       <g clipPath={`url(#${clipId})`}>
         {(block.layers ?? []).map((layer) => {
           const rendered = (
@@ -553,7 +574,7 @@ export function BlockRenderer({
               layer={layer}
               basePath={basePath}
               viewport={viewport}
-              blockTime={blockTime - countUpOffset(layer)}
+              blockTime={layerTime(layer)}
               isPlaying={isPlaying}
               muted={muted}
               animationsEnabled={animationsEnabled}
@@ -579,12 +600,12 @@ export function BlockRenderer({
         {block.annotations && block.annotations.length > 0 && (
           <AnnotationOverlay
             annotations={block.annotations}
-            {...(block.annotationAspect ? { aspect: block.annotationAspect } : {})}
+            aspect={block.annotationAspect}
             viewport={viewport}
             blockTime={blockTime}
             animate={!!isPlaying && animationsEnabled && !staticMedia && !reducedMotion}
-            {...(theme ? { theme } : {})}
-            {...(captionInsets ? { captionInsets } : {})}
+            theme={theme}
+            captionInsets={captionInsets}
           />
         )}
       </g>
@@ -611,9 +632,6 @@ interface LayerRendererProps {
   capture: boolean;
 }
 
-/**
- * Dispatch to the appropriate layer component based on type.
- */
 function LayerRenderer({
   block,
   layer,
@@ -720,5 +738,3 @@ function LayerRenderer({
       return null;
   }
 }
-
-export default BlockRenderer;

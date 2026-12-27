@@ -11,13 +11,13 @@
  * deletes it.
  */
 
-import { type DragEvent as ReactDragEvent, useCallback, useRef, useState } from 'react';
+import { type DragEvent as ReactDragEvent, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type { TreeNode } from '@bendyline/squisq/doc';
 import { Icon } from '../Icon';
 import { useTreeViewData } from './treeViewData';
 import { applyTreeCommand, type TreeCommand } from './treeViewCommands';
-import type { TreeDropPosition } from './treeOps';
+import { containsNode, locate, sanitizeTreeLabel, type TreeDropPosition } from './treeOps';
 
 interface TreeOutlineWidgetProps {
   editor: Editor;
@@ -33,22 +33,9 @@ interface TreeDropTarget {
 
 const TREE_DRAG_MIME = 'application/x-squisq-tree-node';
 
-function findNode(nodes: readonly TreeNode[], id: string): TreeNode | null {
-  for (const node of nodes) {
-    if (node.id === id) return node;
-    const child = findNode(node.children, id);
-    if (child) return child;
-  }
-  return null;
-}
-
-function nodeContains(node: TreeNode, id: string): boolean {
-  return node.id === id || node.children.some((child) => nodeContains(child, id));
-}
-
-function canDropNode(nodes: readonly TreeNode[], sourceId: string, targetId: string): boolean {
-  const source = findNode(nodes, sourceId);
-  return source != null && !nodeContains(source, targetId);
+function canDropNode(nodes: TreeNode[], sourceId: string, targetId: string): boolean {
+  const source = locate(nodes, sourceId);
+  return source != null && !containsNode(source.node, targetId);
 }
 
 function dropPositionForPointer(event: ReactDragEvent<HTMLElement>): TreeDropPosition {
@@ -67,26 +54,23 @@ export function TreeOutlineWidget({ editor, blockId }: TreeOutlineWidgetProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<TreeDropTarget | null>(null);
 
-  const dispatch = useCallback(
-    (cmd: TreeCommand) => applyTreeCommand(editor, blockId, cmd),
-    [editor, blockId],
-  );
-  const toggleCollapse = useCallback((id: string) => {
+  const dispatch = (cmd: TreeCommand) => applyTreeCommand(editor, blockId, cmd);
+  const toggleCollapse = (id: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  }, []);
+  };
 
-  const clearDragState = useCallback(() => {
+  const clearDragState = () => {
     activeDragRef.current = null;
     setDraggedId(null);
     setDropTarget(null);
-  }, []);
+  };
 
-  const handleDragStart = useCallback((event: ReactDragEvent<HTMLElement>, id: string) => {
+  const handleDragStart = (event: ReactDragEvent<HTMLElement>, id: string) => {
     event.stopPropagation();
     activeDragRef.current = id;
     setDraggedId(id);
@@ -95,60 +79,54 @@ export function TreeOutlineWidget({ editor, blockId }: TreeOutlineWidgetProps) {
     // Firefox requires a text payload before it starts a native drag.
     event.dataTransfer.setData(TREE_DRAG_MIME, id);
     event.dataTransfer.setData('text/plain', id);
-  }, []);
+  };
 
-  const handleDragOver = useCallback(
-    (event: ReactDragEvent<HTMLElement>, targetId: string) => {
-      const sourceId = activeDragRef.current;
-      if (!sourceId) return;
-      event.preventDefault();
-      event.stopPropagation();
+  const handleDragOver = (event: ReactDragEvent<HTMLElement>, targetId: string) => {
+    const sourceId = activeDragRef.current;
+    if (!sourceId) return;
+    event.preventDefault();
+    event.stopPropagation();
 
-      if (!view || !canDropNode(view.tree.roots, sourceId, targetId)) {
-        event.dataTransfer.dropEffect = 'none';
-        setDropTarget(null);
-        return;
-      }
+    if (!view || !canDropNode(view.tree.roots, sourceId, targetId)) {
+      event.dataTransfer.dropEffect = 'none';
+      setDropTarget(null);
+      return;
+    }
 
-      const position = dropPositionForPointer(event);
-      event.dataTransfer.dropEffect = 'move';
-      setDropTarget((current) =>
-        current?.id === targetId && current.position === position
-          ? current
-          : { id: targetId, position },
-      );
-    },
-    [view],
-  );
+    const position = dropPositionForPointer(event);
+    event.dataTransfer.dropEffect = 'move';
+    setDropTarget((current) =>
+      current?.id === targetId && current.position === position
+        ? current
+        : { id: targetId, position },
+    );
+  };
 
-  const handleDrop = useCallback(
-    (event: ReactDragEvent<HTMLElement>, targetId: string) => {
-      const sourceId = activeDragRef.current;
-      if (!sourceId) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const position = dropPositionForPointer(event);
-      const canMove = view && canDropNode(view.tree.roots, sourceId, targetId);
+  const handleDrop = (event: ReactDragEvent<HTMLElement>, targetId: string) => {
+    const sourceId = activeDragRef.current;
+    if (!sourceId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const position = dropPositionForPointer(event);
+    const canMove = view && canDropNode(view.tree.roots, sourceId, targetId);
 
-      clearDragState();
-      if (!canMove) return;
-      const moved = dispatch({ kind: 'moveItem', id: sourceId, targetId, position });
-      if (moved && position === 'child') {
-        // Make the result visible when a node is dropped into a collapsed row.
-        setCollapsed((current) => {
-          if (!current.has(targetId)) return current;
-          const next = new Set(current);
-          next.delete(targetId);
-          return next;
-        });
-      }
-    },
-    [clearDragState, dispatch, view],
-  );
+    clearDragState();
+    if (!canMove) return;
+    const moved = dispatch({ kind: 'moveItem', id: sourceId, targetId, position });
+    if (moved && position === 'child') {
+      // Make the result visible when a node is dropped into a collapsed row.
+      setCollapsed((current) => {
+        if (!current.has(targetId)) return current;
+        const next = new Set(current);
+        next.delete(targetId);
+        return next;
+      });
+    }
+  };
 
   if (!view) return null;
   const roots = view.tree.roots;
-  const firstRootId = roots[0]?.id;
+  const firstRootId = roots[0].id;
 
   return (
     <div className="squisq-tree-outline">
@@ -157,11 +135,8 @@ export function TreeOutlineWidget({ editor, blockId }: TreeOutlineWidgetProps) {
           type="button"
           className="squisq-tree-btn"
           title="Add file"
-          disabled={!firstRootId}
           onClick={() =>
-            firstRootId
-              ? dispatch({ kind: 'addItem', targetId: firstRootId, position: 'siblingAfter' })
-              : undefined
+            dispatch({ kind: 'addItem', targetId: firstRootId, position: 'siblingAfter' })
           }
         >
           <Icon icon="fa-solid fa-plus" /> Item
@@ -170,16 +145,13 @@ export function TreeOutlineWidget({ editor, blockId }: TreeOutlineWidgetProps) {
           type="button"
           className="squisq-tree-btn"
           title="Add folder"
-          disabled={!firstRootId}
           onClick={() =>
-            firstRootId
-              ? dispatch({
-                  kind: 'addItem',
-                  targetId: firstRootId,
-                  position: 'siblingAfter',
-                  isDir: true,
-                })
-              : undefined
+            dispatch({
+              kind: 'addItem',
+              targetId: firstRootId,
+              position: 'siblingAfter',
+              isDir: true,
+            })
           }
         >
           <Icon icon="fa-solid fa-folder-plus" /> Folder
@@ -187,11 +159,10 @@ export function TreeOutlineWidget({ editor, blockId }: TreeOutlineWidgetProps) {
       </div>
 
       <ul className="squisq-tree-rows" role="tree">
-        {roots.map((node) => (
+        {roots.map((node, index) => (
           <TreeRowView
-            key={node.id}
+            key={index}
             node={node}
-            depth={0}
             collapsed={collapsed}
             draggedId={draggedId}
             dropTarget={dropTarget}
@@ -216,7 +187,7 @@ export function TreeOutlineWidget({ editor, blockId }: TreeOutlineWidgetProps) {
 
 function TreeRowView({
   node,
-  depth,
+  nested = false,
   collapsed,
   draggedId,
   dropTarget,
@@ -228,7 +199,8 @@ function TreeRowView({
   onDragEnd,
 }: {
   node: TreeNode;
-  depth: number;
+  /** Rows nest, so each level adds its indent to the one above. */
+  nested?: boolean;
   collapsed: ReadonlySet<string>;
   draggedId: string | null;
   dropTarget: TreeDropTarget | null;
@@ -242,7 +214,10 @@ function TreeRowView({
   const hasChildren = node.children.length > 0;
   const isCollapsed = collapsed.has(node.id);
   const isDir = node.isDir || hasChildren;
-  const [draft, setDraft] = useState(node.label);
+  // What is being typed, and the label it was typed over: ids and rows can
+  // pass to another node when the fence is rewritten, and the text must not.
+  const [draft, setDraft] = useState<{ text: string; over: string } | null>(null);
+  const label = draft?.over === node.label ? draft.text : node.label;
   const dropPosition = dropTarget?.id === node.id ? dropTarget.position : null;
   const itemClassName = [
     'squisq-tree-item',
@@ -252,14 +227,20 @@ function TreeRowView({
     .filter(Boolean)
     .join(' ');
 
-  const commit = () => {
-    if (draft !== node.label && draft.trim().length > 0) {
-      dispatch({ kind: 'renameItem', id: node.id, label: draft });
-    }
+  /** Save the typed label and run `after` on this row, as one edit. */
+  const commit = (...after: TreeCommand[]) => {
+    // What a label cannot hold is not written; if only that was typed, nothing is.
+    const saved = sanitizeTreeLabel(label);
+    const renamed = label !== node.label && saved !== '' && saved !== node.label;
+    const commands: TreeCommand[] = renamed
+      ? [{ kind: 'renameItem', id: node.id, label }, ...after]
+      : after;
+    const applied = commands.length > 0 && dispatch({ kind: 'batch', commands });
+    if (applied || !renamed) setDraft(null);
   };
 
   return (
-    <li className={itemClassName} role="treeitem" style={{ paddingLeft: `${depth * 18}px` }}>
+    <li className={itemClassName} role="treeitem" style={{ paddingLeft: nested ? 18 : 0 }}>
       <div
         className="squisq-tree-row"
         onDragOver={(event) => onDragOver(event, node.id)}
@@ -287,23 +268,19 @@ function TreeRowView({
         </button>
         <input
           className="squisq-tree-label"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
+          value={label}
+          onChange={(e) => setDraft({ text: e.target.value, over: node.label })}
+          onBlur={() => commit()}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
-              commit();
-              dispatch({ kind: 'addItem', targetId: node.id, position: 'siblingAfter' });
-            } else if (e.key === 'Backspace' && draft.length === 0) {
+              commit({ kind: 'addItem', targetId: node.id, position: 'siblingAfter' });
+            } else if (e.key === 'Backspace' && label.length === 0) {
               e.preventDefault();
-              dispatch({ kind: 'removeItem', id: node.id });
+              commit({ kind: 'removeItem', id: node.id });
             } else if (e.key === 'Tab') {
-              // Structural indent/outdent operate on the committed label's id;
-              // commit the draft first so no typing is lost.
               e.preventDefault();
-              commit();
-              dispatch({ kind: e.shiftKey ? 'outdentItem' : 'indentItem', id: node.id });
+              commit({ kind: e.shiftKey ? 'outdentItem' : 'indentItem', id: node.id });
             }
           }}
         />
@@ -365,11 +342,11 @@ function TreeRowView({
       </div>
       {hasChildren && !isCollapsed ? (
         <ul className="squisq-tree-rows" role="group">
-          {node.children.map((child) => (
+          {node.children.map((child, index) => (
             <TreeRowView
-              key={child.id}
+              key={index}
               node={child}
-              depth={depth + 1}
+              nested
               collapsed={collapsed}
               draggedId={draggedId}
               dropTarget={dropTarget}
@@ -386,5 +363,3 @@ function TreeRowView({
     </li>
   );
 }
-
-export default TreeOutlineWidget;

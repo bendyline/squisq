@@ -63,7 +63,7 @@ export interface MarkdownFormatOptions {
   stringify?: StringifyOptions;
 }
 
-/** Resource limits applied when importing a DBK/ZIP container. */
+/** Limits for importing a DBK/ZIP container, and the compression for exporting one. */
 export type DbkFormatOptions = ZipSafetyLimits & ContainerToZipOptions;
 
 /**
@@ -79,7 +79,11 @@ export interface BuiltinFormatOptions {
   xlsx: XlsxContainerOptions & XlsxExportOptions;
   csv: CsvContainerOptions & CsvExportOptions;
   pdf: PdfImportOptions & PdfExportOptions;
-  html: HtmlImportOptions & Partial<Omit<HtmlExportOptions, 'playerScript'>>;
+  html: Omit<HtmlImportOptions, 'images'> &
+    Partial<Omit<HtmlExportOptions, 'playerScript' | 'images'>> & {
+      /** Reading HTML: what to do with its images. Writing HTML: image bytes by path. */
+      images?: HtmlImportOptions['images'] | HtmlExportOptions['images'];
+    };
   htmlzip: Partial<Omit<HtmlExportOptions, 'playerScript'>>;
   epub: EpubExportOptions;
   dbk: DbkFormatOptions;

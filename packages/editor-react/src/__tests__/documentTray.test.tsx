@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
@@ -17,8 +16,8 @@ import { TiptapAudio } from '../tiptap/TiptapAudio';
 import { TiptapVideo } from '../tiptap/TiptapVideo';
 import { VideoEmbedExtension } from '../videoEmbed/VideoEmbedExtension';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
-import { EditorProvider, useEditorContext, type EditorContextValue } from '../EditorContext';
 import { WysiwygEditor } from '../WysiwygEditor';
+import { captureEditorContext } from './captureEditorContext';
 
 vi.mock('../tiptap/useResolvedMediaSrc', () => ({ useResolvedMediaSrc: (src: string) => src }));
 const editors: Editor[] = [];
@@ -59,19 +58,17 @@ async function mount(markdown: string, enabled = true, editable = true) {
 const items = (editor: Editor) => DOCUMENT_TRAY_KEY.getState(editor.state)!.items;
 
 /** The full editor, as hosts mount it, with a handle on its context. */
-function renderWithContext(source: string) {
-  const live: { ctx: EditorContextValue | null } = { ctx: null };
-  function Probe() {
-    live.ctx = useEditorContext();
-    return null;
-  }
-  const rendered = render(
-    <EditorProvider initialMarkdown={source} initialView="wysiwyg">
-      <WysiwygEditor />
-      <Probe />
-    </EditorProvider>,
-  );
-  return { ...rendered, ctx: () => live.ctx! };
+function renderWithContext(
+  source: string,
+  options: { readOnly?: boolean; hostFrontmatterKeys?: readonly string[] } = {},
+) {
+  const live = captureEditorContext({
+    initialMarkdown: source,
+    initialView: 'wysiwyg',
+    hostFrontmatterKeys: options.hostFrontmatterKeys,
+    children: <WysiwygEditor readOnly={options.readOnly} />,
+  });
+  return { container: document.body, ctx: () => live.current };
 }
 
 /** The `{[audio …]}` paragraph in the editor, hidden or not. */
@@ -86,23 +83,13 @@ const VIDEO =
 describe('document tray', () => {
   it('preserves the complete source, including frontmatter, across tray toggles and layout switches', async () => {
     const source = `---\ntitle: Original title\n---\n\n{[audio src=take.webm anchor=document]}\n\n# Title\n\n${VIDEO}\n\nBody.\n`;
-    const live: { ctx: EditorContextValue | null } = { ctx: null };
-    function Probe() {
-      live.ctx = useEditorContext();
-      return null;
-    }
-    render(
-      <EditorProvider initialMarkdown={source} initialView="wysiwyg">
-        <WysiwygEditor />
-        <Probe />
-      </EditorProvider>,
-    );
+    const { ctx } = renderWithContext(source);
     await screen.findByRole('region', { name: 'Document tray' });
     fireEvent.click(screen.getByRole('button', { name: 'Audio: take.webm' }));
     fireEvent.click(screen.getByRole('button', { name: 'Audio: take.webm' }));
-    expect(live.ctx!.markdownSource).toBe(source);
+    expect(ctx().markdownSource).toBe(source);
     act(() => {
-      live.ctx!.setLayoutMode('block');
+      ctx().setLayoutMode('block');
     });
     // Each card's tray holds the part of the opening run that card shows: the
     // preamble's narration, then the overlay under the first heading.
@@ -110,22 +97,22 @@ describe('document tray', () => {
       expect(screen.queryByRole('button', { name: 'Video: background.mp4' })).toBeNull(),
     );
     screen.getByRole('button', { name: 'Audio: take.webm' });
-    expect(live.ctx!.markdownSource).toBe(source);
+    expect(ctx().markdownSource).toBe(source);
     act(() => {
-      live.ctx!.goToBlock(1);
+      ctx().goToBlock(1);
     });
     await screen.findByRole('button', { name: 'Video: background.mp4' });
     expect(screen.queryByRole('button', { name: 'Audio: take.webm' })).toBeNull();
     expect(document.querySelectorAll('.ProseMirror video')).toHaveLength(0);
-    expect(live.ctx!.markdownSource).toBe(source);
+    expect(ctx().markdownSource).toBe(source);
     act(() => {
-      live.ctx!.setLayoutMode('document');
+      ctx().setLayoutMode('document');
     });
     await screen.findByRole('region', { name: 'Document tray' });
     expect(
       screen.getByRole('button', { name: 'Audio: take.webm' }).getAttribute('aria-expanded'),
     ).toBe('false');
-    expect(live.ctx!.markdownSource).toBe(source);
+    expect(ctx().markdownSource).toBe(source);
   });
 
   it('shows a preamble narration in the first block card instead of its annotation text', async () => {
@@ -159,15 +146,15 @@ describe('document tray', () => {
   });
 
   it('trays a narration under the first heading in block layout exactly when the document does', async () => {
-    const recorded = renderWithContext(
+    const { ctx: recorded } = renderWithContext(
       '# Title\n\n{[audio src=take.webm anchor=document]}\n\nBody.\n\n# Next\n\nMore.\n',
     );
     act(() => {
-      recorded.ctx().setLayoutMode('block');
+      recorded().setLayoutMode('block');
     });
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Next' })).toBeNull());
     await screen.findByRole('button', { name: 'Audio: take.webm' });
-    recorded.unmount();
+    cleanup();
 
     // Prose before the first heading ends the opening run in either layout.
     const source = 'Intro.\n\n# Title\n\n{[audio src=take.webm anchor=document]}\n';
@@ -191,28 +178,16 @@ describe('document tray', () => {
     // through the source; the clip must keep its tray identity, not remount
     // collapsed.
     const source = `${AUDIO}\n`;
-    const live: { ctx: EditorContextValue | null } = { ctx: null };
-    function Probe() {
-      live.ctx = useEditorContext();
-      return null;
-    }
-    render(
-      <EditorProvider initialMarkdown={source} initialView="wysiwyg">
-        <WysiwygEditor />
-        <Probe />
-      </EditorProvider>,
-    );
+    const { ctx } = renderWithContext(source);
     const pill = await screen.findByRole('button', { name: 'Audio: narration.mp3' });
     fireEvent.click(pill);
     expect(pill.getAttribute('aria-expanded')).toBe('true');
-    const editor = live.ctx!.tiptapEditor!;
+    const editor = ctx().tiptapEditor!;
     const [clip] = items(editor);
     expect(editor.state.doc.lastChild?.type.name).toBe('paragraph');
 
     act(() => {
-      live.ctx!.setMarkdownSource(
-        source.replace('<audio ', '<audio data-squisq-audio-fx="denoise" '),
-      );
+      ctx().setMarkdownSource(source.replace('<audio ', '<audio data-squisq-audio-fx="denoise" '));
     });
     await waitFor(() => expect(items(editor)[0]?.node.attrs.editFx).toBe('denoise'));
     expect(items(editor)[0].id).toBe(clip.id);
@@ -221,8 +196,8 @@ describe('document tray', () => {
     ).toBe('true');
     // The place to type is still there, and still left out of the source.
     expect(editor.state.doc.lastChild?.type.name).toBe('paragraph');
-    expect(live.ctx!.markdownSource).toContain('data-squisq-audio-fx="denoise"');
-    expect(live.ctx!.markdownSource.trimEnd().endsWith('</audio>')).toBe(true);
+    expect(ctx().markdownSource).toContain('data-squisq-audio-fx="denoise"');
+    expect(ctx().markdownSource.trimEnd().endsWith('</audio>')).toBe(true);
   });
 
   it('collapses opening media, mounts only one expanded player, and never writes Markdown on toggle', async () => {
@@ -230,7 +205,6 @@ describe('document tray', () => {
       `${AUDIO}\n\n# Title\n\n${VIDEO}\n\nBody.\n\n${AUDIO}\n`,
     );
     const original = editor.getHTML();
-    const originalMarkdown = tiptapToMarkdown(original);
     const tray = screen.getByRole('region', { name: 'Document tray' });
     expect(within(tray).getAllByRole('button')).toHaveLength(2);
     expect(items(editor)).toHaveLength(2);
@@ -246,7 +220,6 @@ describe('document tray', () => {
     fireEvent.click(pill);
     expect(container.querySelectorAll('video')).toHaveLength(0);
     expect(editor.getHTML()).toBe(original);
-    expect(tiptapToMarkdown(editor.getHTML())).toBe(originalMarkdown);
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
@@ -479,24 +452,10 @@ describe('document tray properties', () => {
     readOnly = false,
     hostFrontmatterKeys?: readonly string[],
   ) {
-    const live: { ctx: EditorContextValue | null } = { ctx: null };
-    function Probe() {
-      live.ctx = useEditorContext();
-      return null;
-    }
-    render(
-      <EditorProvider
-        initialMarkdown={source}
-        initialView="wysiwyg"
-        hostFrontmatterKeys={hostFrontmatterKeys}
-      >
-        <WysiwygEditor readOnly={readOnly} />
-        <Probe />
-      </EditorProvider>,
-    );
+    const { ctx } = renderWithContext(source, { readOnly, hostFrontmatterKeys });
     await screen.findByTestId('wysiwyg-editor');
-    await waitFor(() => expect(live.ctx?.tiptapEditor).toBeTruthy());
-    return { ctx: () => live.ctx!, editor: () => live.ctx!.tiptapEditor as Editor };
+    await waitFor(() => expect(ctx().tiptapEditor).toBeTruthy());
+    return { ctx, editor: () => ctx().tiptapEditor as Editor };
   }
 
   const pill = () => screen.getByRole('button', { name: /^Properties \(/ });

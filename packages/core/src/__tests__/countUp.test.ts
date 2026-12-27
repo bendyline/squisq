@@ -37,6 +37,21 @@ describe('parseStatNumber', () => {
     });
   });
 
+  it.each([
+    ['Top-10 finish', 'Top-', 10],
+    ['COVID-19 cases', 'COVID-', 19],
+    ['Down -5%', 'Down ', -5],
+  ])('reads the hyphen of %s as it is meant', (text, prefix, value) => {
+    expect(parseStatNumber(text)).toMatchObject({ prefix, value });
+  });
+
+  it.each(['12,5 %', '99,50 €', '0,500', '1.234,56 €', '1.234.567', 'v1.2.3'])(
+    'refuses %s, whose separators it would misread',
+    (text) => {
+      expect(parseStatNumber(text)).toBeNull();
+    },
+  );
+
   it('refuses prose and bare years', () => {
     expect(parseStatNumber('Unknown')).toBeNull();
     expect(parseStatNumber('1889')).toBeNull();
@@ -64,6 +79,15 @@ describe('formatCountUp', () => {
     expect(formatCountUp('73%', animation, 2.5)).toBe('73%');
     expect(formatCountUp('73%', animation, 99)).toBe('73%');
   });
+
+  it.each(['₹1,50,000', '−5°C', '007 films', '3, then more'])(
+    'ends on %s as written when the template passes the count it read there',
+    (stat) => {
+      const counted = { ...animation, count: countUpSpecFor(stat)! };
+      expect(formatCountUp(stat, counted, 1)).not.toBe(stat);
+      expect(formatCountUp(stat, counted, 2.5)).toBe(stat);
+    },
+  );
 
   it('eases toward the target and keeps decimals and grouping', () => {
     const mid = formatCountUp('12,000 km', animation, 1.5);

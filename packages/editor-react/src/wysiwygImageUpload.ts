@@ -1,8 +1,15 @@
 import type { MediaProvider } from '@bendyline/squisq/schemas';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { EditorView as ProseMirrorView } from '@tiptap/pm/view';
-import { fileReference, mediaMimeType, squisqMediaKind, squisqMediaNode } from './mediaDragMime';
-import { processMediaFiles } from './utils/dropUtils';
+import {
+  fileReference,
+  mediaAltText,
+  mediaMimeType,
+  squisqMediaKind,
+  squisqMediaNode,
+} from './mediaDragMime';
+import { processMediaFiles, storeFile } from './utils/dropUtils';
+import { tiptapBlockInsertion } from './blockInsertion';
 import { caretAfterSelectedMedia } from './caretAfterInsert';
 
 type ImageMutationView = Pick<ProseMirrorView, 'state' | 'dispatch'>;
@@ -42,8 +49,9 @@ export async function uploadAndInsertMediaPlayers(
 
 /**
  * Insert block nodes at the top level: in place of the caret's paragraph when
- * it is empty, otherwise after the caret's top-level block — never inside a
- * list item, whose serializer would drop a nested block.
+ * it is empty, otherwise where any block insert goes after the caret's block
+ * (`tiptapBlockInsertion`) — never inside a list item, nor between a chart and
+ * its data table.
  */
 export function insertTopLevelNodes(view: ImageMutationView, nodes: ProseMirrorNode[]): void {
   const { state } = view;
@@ -56,7 +64,7 @@ export function insertTopLevelNodes(view: ImageMutationView, nodes: ProseMirrorN
   const tr =
     block.type.name === 'paragraph' && block.content.size === 0
       ? state.tr.replaceWith($from.before(1), $from.after(1), nodes)
-      : state.tr.insert($from.after(1), nodes);
+      : state.tr.insert(tiptapBlockInsertion(state, 'afterBlock').pos, nodes);
   view.dispatch(tr.scrollIntoView());
   caretAfterSelectedMedia(view);
 }
@@ -83,7 +91,7 @@ export async function uploadAndInsertImages(
     placeholderTr = placeholderTr.replaceSelectionWith(
       imageType.create({
         src: UPLOAD_PLACEHOLDER_SRC,
-        alt: files[index].name.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' ') || 'Image',
+        alt: mediaAltText(files[index].name) || 'Image',
         title: token,
       }),
     );
@@ -97,22 +105,14 @@ export async function uploadAndInsertImages(
     while (nextIndex < files.length) {
       const index = nextIndex++;
       const file = files[index];
-      const token = placeholders[index];
-      try {
-        const buffer = await file.arrayBuffer();
-        const mimeType = file.type || 'image/png';
-        const name =
-          file.name && file.name !== 'image.png'
-            ? file.name
-            : `pasted-${uniquePasteToken()}.${extFromMime(mimeType)}`;
-        const relativePath = await mediaProvider.addMedia(name, buffer, mimeType);
-        const altText = name.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' ');
-        replaceUploadPlaceholder(view, token, relativePath, altText);
-        onMediaUploaded?.();
-      } catch (err) {
-        removeUploadPlaceholder(view, token);
-        console.error('Failed to upload dropped image:', err);
-      }
+      const mimeType = mediaMimeType(file);
+      const name =
+        file.name && file.name !== 'image.png'
+          ? file.name
+          : `pasted-${uniquePasteToken()}.${extFromMime(mimeType)}`;
+      const path = await storeFile(file, mediaProvider, { name, mimeType });
+      settleUploadPlaceholder(view, placeholders[index], path);
+      if (path) onMediaUploaded?.();
     }
   };
   await Promise.all(Array.from({ length: Math.min(3, files.length) }, uploadNext));
@@ -175,28 +175,18 @@ function findUploadPlaceholder(
   return found;
 }
 
-function replaceUploadPlaceholder(
-  view: ImageMutationView,
-  token: string,
-  src: string,
-  alt: string,
-): void {
+/**
+ * Turn a placeholder into the stored image, or remove it when there is none.
+ * Out of the undo history: the user's one step is the insertion.
+ */
+function settleUploadPlaceholder(view: ImageMutationView, token: string, src: string | null): void {
   const found = findUploadPlaceholder(view, token);
   if (!found) return;
-  view.dispatch(
-    view.state.tr.setNodeMarkup(found.pos, undefined, {
-      ...found.node.attrs,
-      src,
-      alt,
-      title: null,
-    }),
-  );
-}
-
-function removeUploadPlaceholder(view: ImageMutationView, token: string): void {
-  const found = findUploadPlaceholder(view, token);
-  if (!found) return;
-  view.dispatch(view.state.tr.delete(found.pos, found.pos + found.node.nodeSize));
+  const { pos, node } = found;
+  const { tr } = view.state;
+  if (src) tr.setNodeMarkup(pos, undefined, { ...node.attrs, src, title: null });
+  else tr.delete(pos, pos + node.nodeSize);
+  view.dispatch(tr.setMeta('addToHistory', false));
 }
 
 let pasteCounter = 0;

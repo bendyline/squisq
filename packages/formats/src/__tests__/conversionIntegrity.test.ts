@@ -4,17 +4,16 @@ import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { convert } from '../registry/convert.js';
 import type { Doc } from '@bendyline/squisq/schemas';
 const encode = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
-describe('review: conversion integrity', () => {
+describe('conversion integrity', () => {
   it.each([100, 101, 1000])(
-    'preserves a CSV table with %s rows across the sidecar threshold',
+    'writes back a CSV table with %s rows, across the sidecar threshold',
     async (rows) => {
-      const csv =
-        'Name,Value\n' + Array.from({ length: rows }, (_, i) => `item${i},${i}`).join('\n') + '\n';
+      const lines = ['Name,Value', ...Array.from({ length: rows }, (_, i) => `item${i},${i}`)];
       const result = await convert(
-        { kind: 'bytes', data: encode(csv), filename: 'input.csv' },
+        { kind: 'bytes', data: encode(`${lines.join('\n')}\n`), filename: 'input.csv' },
         'csv',
       );
-      expect(new TextDecoder().decode(result.bytes)).toContain(`item${rows - 1},${rows - 1}`);
+      expect(new TextDecoder().decode(result.bytes)).toBe(lines.join('\r\n'));
     },
   );
   it('includes container narration audio in a self-contained HTML ZIP', async () => {

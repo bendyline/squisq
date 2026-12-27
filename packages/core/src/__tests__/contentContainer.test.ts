@@ -3,10 +3,6 @@ import { MemoryContentContainer, findDocumentPath } from '../storage/ContentCont
 import { createMediaProviderFromContainer } from '../storage/MediaProviderFromContainer';
 import type { ContentEntry } from '../storage/ContentContainer';
 
-// ============================================
-// MemoryContentContainer
-// ============================================
-
 describe('MemoryContentContainer', () => {
   let container: MemoryContentContainer;
 
@@ -136,6 +132,31 @@ describe('MemoryContentContainer', () => {
 // Document discovery
 // ============================================
 
+describe('MIME type from the file name', () => {
+  it.each([
+    ['take.m4a', 'audio/mp4'],
+    ['take.aac', 'audio/aac'],
+    ['take.flac', 'audio/flac'],
+    ['take.opus', 'audio/opus'],
+    ['take.oga', 'audio/ogg'],
+    ['take.weba', 'audio/webm'],
+    ['clip.MOV', 'video/quicktime'],
+    ['clip.m4v', 'video/mp4'],
+    ['clip.ogv', 'video/ogg'],
+    ['clip.mkv', 'video/x-matroska'],
+    ['shot.bmp', 'image/bmp'],
+    ['shot.ico', 'image/x-icon'],
+    ['shot.apng', 'image/apng'],
+    ['page.htm', 'text/html'],
+    ['captions.vtt', 'text/vtt'],
+    ['noextension', 'application/octet-stream'],
+  ])('types %s as %s', async (name, mimeType) => {
+    const container = new MemoryContentContainer();
+    await container.writeFile(`files/${name}`, new Uint8Array(1));
+    expect((await container.listFiles())[0].mimeType).toBe(mimeType);
+  });
+});
+
 describe('getDocumentPath', () => {
   let container: MemoryContentContainer;
 
@@ -247,10 +268,6 @@ describe('findDocumentPath', () => {
   });
 });
 
-// ============================================
-// createMediaProviderFromContainer
-// ============================================
-
 describe('createMediaProviderFromContainer', () => {
   let container: MemoryContentContainer;
   let blobCounter = 0;
@@ -281,6 +298,30 @@ describe('createMediaProviderFromContainer', () => {
     const provider = createMediaProviderFromContainer(container);
     const url = await provider.resolveUrl('hero.jpg');
     expect(url).toMatch(/^blob:/);
+    provider.dispose();
+  });
+
+  it('resolveUrl finds a file by its encoded name, or with a query or fragment', async () => {
+    for (const name of ['my photo.png', 'clip.mp4', '100% true.png', 'a%20b.png']) {
+      await container.writeFile(name, new Uint8Array(1));
+    }
+    const provider = createMediaProviderFromContainer(container);
+    const photo = await provider.resolveUrl('my photo.png');
+    for (const reference of ['my%20photo.png', './my%20photo.png?v=2', 'my%20photo.png#top']) {
+      expect(await provider.resolveUrl(reference), reference).toBe(photo);
+    }
+    expect(await provider.resolveUrl('clip.mp4#t=2')).toMatch(/^blob:/);
+    expect(await provider.resolveUrl('100% true.png')).toMatch(/^blob:/);
+    // The name as written comes first.
+    await container.writeFile('a b.png', new Uint8Array(1));
+    expect(await provider.resolveUrl('a%20b.png')).not.toBe(await provider.resolveUrl('a b.png'));
+    expect(await provider.resolveUrl('gone%20file.png?v=1')).toBe('gone%20file.png?v=1');
+
+    // A new picture under the same name replaces the one an encoded reference shows.
+    await provider.addMedia('my photo.png', new Uint8Array(2), 'image/png');
+    const replaced = await provider.resolveUrl('my%20photo.png');
+    expect(replaced).toMatch(/^blob:/);
+    expect(replaced).not.toBe(photo);
     provider.dispose();
   });
 
@@ -320,6 +361,7 @@ describe('createMediaProviderFromContainer', () => {
     await provider.resolveUrl('hero.jpg');
     await provider.removeMedia('hero.jpg');
     expect(await container.exists('hero.jpg')).toBe(false);
+    expect(await provider.resolveUrl('hero.jpg')).toBe('hero.jpg');
     provider.dispose();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * ITEM C regression: the pass-2 "boundary-churn survivor" adoption must
+ * Regression: the pass-2 "boundary-churn survivor" adoption must
  * distinguish "same fence, churned boundaries" from "a DIFFERENT fence now
  * sits where the deleted one used to be".
  *
@@ -10,11 +10,6 @@
  * block through the LENIENT `parse*ForNode` hysteresis gate instead of full
  * detection, so a fence that never qualified gets claimed as interactive.
  *
- * Verified by execution before the fix (see CASE 2 below): a registered
- * two-box diagram followed by a single-box fence (parses to 1 box → passes the
- * lenient gate, fails full detection's ≥2-box threshold). Deleting the first
- * fence promoted the single-box fence into the registry under `ascii-1`.
- *
  * The churn case that pass 2 exists for (language promotion via
  * `setNodeMarkup`) must keep working — covered here and in each family's own
  * "keeps the block id stable across the language-promotion rewrite" test.
@@ -22,22 +17,13 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { AsciiDiagramExtension, ASCII_DIAGRAM_KEY } from '../../asciiDiagram/AsciiDiagramExtension';
 import { applyAsciiDiagramCommand } from '../../asciiDiagram/asciiDiagramCommands';
 import { TreeViewExtension, TREEVIEW_KEY } from '../../treeview/TreeViewExtension';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class RO {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = RO as unknown as typeof ResizeObserver;
-  }
-});
+import '../../__tests__/resizeObserverStub';
+import { trackEditor } from '../../__tests__/testEditors';
 
 const TWO_BOX = [
   '┌────────┐',
@@ -63,21 +49,14 @@ const TREE = ['src/', '├── a.ts', '└── sub/', '    └── b.ts'].
 /** A single bare line: no connector branches, so full tree detection declines. */
 const NOT_A_TREE = 'just one line of prose';
 
-let editors: Editor[] = [];
-
 function makeEditor(md: string, extensions = [AsciiDiagramExtension]): Editor {
-  const editor = new Editor({
-    extensions: [StarterKit.configure({ heading: false }), ...extensions],
-    content: markdownToTiptap(md),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      extensions: [StarterKit.configure({ heading: false }), ...extensions],
+      content: markdownToTiptap(md),
+    }),
+  );
 }
-
-afterEach(() => {
-  for (const e of editors) e.destroy();
-  editors = [];
-});
 
 const diagramEntries = (e: Editor) => ASCII_DIAGRAM_KEY.getState(e.state)?.entries ?? [];
 const treeEntries = (e: Editor) => TREEVIEW_KEY.getState(e.state)?.entries ?? [];
@@ -88,7 +67,7 @@ function deleteNodeAt(editor: Editor, pos: number): void {
   editor.view.dispatch(editor.state.tr.delete(pos, pos + node!.nodeSize));
 }
 
-describe('fence registry identity on deletion (ITEM C)', () => {
+describe('fence registry identity on deletion', () => {
   it('does not promote an UNQUALIFIED neighbour when the fence before it is deleted', () => {
     const editor = makeEditor('```\n' + TWO_BOX + '\n```\n\n```\n' + ONE_BOX + '\n```\n');
 

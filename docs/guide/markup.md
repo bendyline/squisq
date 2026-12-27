@@ -21,7 +21,7 @@ Squiggly Square reads CommonMark plus GitHub's extensions.
 | `` `code` ``                             | Inline code                                                            |
 | `[text](https://…)`, a bare `https://…`  | Links; bare web addresses become links on their own                    |
 | `![alt text](images/harbor.svg)`         | Images                                                                 |
-| `-`, `*`, or `1.` at the start of a line | Bulleted and numbered lists, nested by indenting                       |
+| `-`, `*`, `1.` or `1)` at a line's start | Bulleted and numbered lists, nested by indenting                       |
 | `- [ ]` and `- [x]`                      | Task lists with checkboxes                                             |
 | `>` at the start of a line               | Blockquotes                                                            |
 | `> [!NOTE]` and four more kinds          | [Alerts](#alerts), with an icon and a color                            |
@@ -37,14 +37,17 @@ Squiggly Square reads CommonMark plus GitHub's extensions.
 > Subscript and superscript are written with `<sub>` and `<sup>`. A single tilde (`H~2~O`) is
 > strikethrough in GitHub-flavored Markdown, not subscript.
 
+Markdown works between HTML tags such as `<details>` and `</details>` when a blank line follows the
+opening tags and another one comes before the closing tag.
+
 A dollar sign followed by a number stays a dollar sign, so `$5 and $10` is prose, not math.
 HTML that could run code or load other pages — scripts, styles, forms, and frames other than
 recognized video players — is removed when the document is shown.
 
-> [!WARNING]
-> Put a space after a colon in prose. A colon immediately followed by a letter, as in
-> `ratio:high`, is read as a Markdown directive, and the word after the colon disappears from the
-> rendered views. `Note: high` and times like `10:30` are fine.
+> [!NOTE]
+> A colon and a word, as in `ratio:high` or `re:Invent`, is ordinary text. Only a word followed
+> directly by a label or settings, as in `:term[the text]` or `:term{color=red}`, is read as a
+> Markdown directive.
 
 ### Alerts
 
@@ -308,7 +311,7 @@ under it, and when the body is clearly one kind of thing it picks the matching t
 | A short passage and one table, code sample or quotation                | [Insight](../blocks/insight.md)                                                                      |
 | One table                                                              | [Data Table](../blocks/dataTable.md)                                                                 |
 | One video — a video file or a YouTube or Vimeo link — and nothing else | [Video with Caption](../blocks/videoWithCaption.md)                                                  |
-| Two to four images, with no other text                                 | [Photo Grid](../blocks/photoGrid.md)                                                                 |
+| Two to four images, and nothing else                                   | [Photo Grid](../blocks/photoGrid.md)                                                                 |
 | Paragraphs that include an image                                       | [Left Feature](../blocks/leftFeature.md) and [Right Feature](../blocks/rightFeature.md), alternating |
 | One blockquote                                                         | [Quote](../blocks/quote.md)                                                                          |
 | A short line built around a figure (`18%`, `$2.3M`, `3×`)              | [Stat Highlight](../blocks/statHighlight.md)                                                         |

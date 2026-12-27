@@ -19,7 +19,6 @@ import {
   serialFromIso,
 } from '../dates.js';
 import { isCalcError } from '../errors.js';
-import { formatNumberWithPattern } from '../numfmt.js';
 
 describe('coercion', () => {
   it('coerces like Excel arithmetic', () => {
@@ -37,8 +36,25 @@ describe('coercion', () => {
     expect(formatGeneral(1 / 3)).toBe('0.333333333333333');
   });
 
-  it('rejects thousand-separator text (Excel does not coerce "1,000")', () => {
-    expect(numberFromText('1,000')).toBeNull();
+  it('reads thousands separators only in whole groups of three', () => {
+    expect(numberFromText('1,000')).toBe(1000);
+    expect(numberFromText('-12,345,678.5')).toBe(-12_345_678.5);
+    expect(numberFromText('1,00')).toBeNull();
+    expect(numberFromText('0,123')).toBeNull();
+  });
+
+  it.each([
+    [1e19, '10000000000000000000'],
+    [1e20, '1E+20'],
+    [1.5e-7, '0.00000015'],
+    [1 / 3e6, '3.33333333333333E-07'],
+    [1e-18, '0.000000000000000001'],
+    [1.2e-18, '1.2E-18'],
+    [-1.23456789012345e-100, '-1.2345678901235E-100'],
+    [123_456_789_012_345_000, '123456789012345000'],
+    [0.1 + 0.2, '0.3'],
+  ])('writes %d as Excel does', (value, text) => {
+    expect(formatGeneral(value)).toBe(text);
   });
 });
 
@@ -112,24 +128,10 @@ describe('date serials', () => {
     const withTime = serialFromIso('2024-03-15 13:30', false)!;
     expect(isoFromSerial(withTime, false)).toBe('2024-03-15 13:30');
   });
-});
 
-describe('number formatting (TEXT subset)', () => {
-  it('formats digit patterns', () => {
-    expect(formatNumberWithPattern(1234.5, '#,##0.00', false)).toBe('1,234.50');
-    expect(formatNumberWithPattern(0.185, '0.0%', false)).toBe('18.5%');
-    expect(formatNumberWithPattern(7, '000', false)).toBe('007');
-  });
-
-  it('formats date patterns', () => {
-    const serial = serialFromDateParts(2024, 3, 5, false)!;
-    expect(formatNumberWithPattern(serial, 'yyyy-mm-dd', false)).toBe('2024-03-05');
-    expect(formatNumberWithPattern(serial, 'd mmm yyyy', false)).toBe('5 Mar 2024');
-  });
-
-  it('distinguishes month from minutes by hour adjacency', () => {
-    const serial = serialFromIso('2024-03-05 09:07', false)!;
-    expect(formatNumberWithPattern(serial, 'hh:mm', false)).toBe('09:07');
-    expect(formatNumberWithPattern(serial, 'mm/dd', false)).toBe('03/05');
+  it('keeps ISO text a real date at serial 0 and across midnight', () => {
+    expect(isoFromSerial(0, false)).toBe('1899-12-31');
+    expect(serialFromIso('1899-12-31', false)).toBe(0);
+    expect(isoFromSerial(45_000.999995, false)).toBe('2023-03-16 00:00');
   });
 });

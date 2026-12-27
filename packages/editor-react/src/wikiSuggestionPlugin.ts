@@ -3,6 +3,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { WikiLinkSupport, WikiLinkSuggestion } from '@bendyline/squisq/markdown';
 import { wikiQueryAt, validWikiSuggestions } from './wikiSuggestions';
+import { inheritChromeTheme } from './utils/inheritChromeTheme';
 
 let nextListId = 0;
 
@@ -91,6 +92,7 @@ export function wikiSuggestionPlugin(editor: Editor, getSupport: () => WikiLinkS
         list = ownerDocument.createElement('div');
         list.id = id;
         list.className = 'squisq-wiki-suggestions';
+        inheritChromeTheme(list, view.dom);
         list.setAttribute('role', 'listbox');
         list.setAttribute('aria-label', 'Wiki articles and folders');
         items.forEach((item, index) => {

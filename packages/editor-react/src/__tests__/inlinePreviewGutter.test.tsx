@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { EditorProvider } from '../EditorContext';
+import { BlockPreviewList } from '../BlockPreviewList';
 import { InlinePreviewGutter } from '../InlinePreviewGutter';
 
 /** Exercise preview rendering against the real parser and editor provider. */
+
+const TEAM_CARD =
+  '{"team-card":{"lb":"Team profile","ly":[{"id":"t","ty":"text","po":{"x":"6%","y":"24%","wd":"42%"},"ct":{"tx":"{title}","sy":{"fz":76,"cl":"#000000"}}}]}}';
 
 function renderGutter(markdown: string) {
   return render(
@@ -74,6 +78,25 @@ describe('InlinePreviewGutter', () => {
     expect(cards[1].textContent).toContain('No template tag — still produces a card.');
     expect(labels).toContain('Title');
     expect(labels).toContain('Stat Highlight');
+  });
+
+  it.each([
+    ['the gutter', InlinePreviewGutter],
+    ['the narrow list', BlockPreviewList],
+  ])('names a custom type of the document by its label in %s', async (_name, Previews) => {
+    const { container } = render(
+      <EditorProvider
+        initialMarkdown={`---\nsquisq-custom-templates: ${TEAM_CARD}\n---\n\n# Us {[team-card]}\n`}
+        initialView="wysiwyg"
+      >
+        <Previews />
+      </EditorProvider>,
+    );
+    await waitFor(() =>
+      expect(container.querySelector('.squisq-inline-preview-card-template')?.textContent).toBe(
+        'Team profile',
+      ),
+    );
   });
 
   it('previews authored block types when the slideshow uses dynamic slides', async () => {

@@ -96,7 +96,8 @@ template-params
 - Write booleans in full: `showValues=true`. A bare `showValues` is ignored.
 - `labelColumn` and `valueColumns` accept header names (any capitalization) or column positions
   counted from 0.
-- `unit` adds a space and the unit after every tick and value label (`4 kW`).
+- `unit` adds a space and the unit after every tick and value label (`4 kW`); a currency
+  symbol such as `$` goes before the number, and `%` right after it.
 - `stacked` doesn't apply to areas; overlapping series are drawn over one another, not piled up.
 
 ## Tips

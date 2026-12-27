@@ -37,10 +37,7 @@ const iconStyles = await buildStandaloneIconStyles();
 
 // Both IIFE bundles already contain their animation CSS. Only read the light
 // bundle here, so generation can be repeated without consuming build inputs.
-// Write an ESM module that exports the source as a string. The matching
-// .d.ts lives at `src/standalone-source.d.ts` and is committed —
-// keeping it out of `dist/` lets consumers typecheck against this
-// subpath export without having to build this package first.
+// Write an ESM module that exports the source as a string.
 writeFileSync(
   outJs,
   `/** Auto-generated — do not edit. Contains the squisq-player IIFE bundle as a string. */\n` +

@@ -19,8 +19,8 @@ no engine bytes, ever. There is no CDN fallback.
 
 Proofing is one kind of review. For a provider that streams, can be
 cancelled, and wants document structure — a model-backed reviewer, say — see
-the [review guide](review.md); a proofing engine is adapted into that pipeline
-rather than replaced by it.
+the [review guide](review.md), which also has an adapter that runs a proofing
+engine there.
 
 ## Wiring it up
 
@@ -47,7 +47,8 @@ const proofing = createHarperProofingProvider({
 - **Instance** — the host owns its lifetime. A module-scope singleton
   keeps the warm engine (~5 s cold WASM setup) alive across shell
   remounts. This is what the demo site does
-  (`packages/site/src/harperConfig.ts`).
+  (`packages/site/src/harperConfig.ts`). Passing another instance to a
+  mounted shell, for example one with a new `lintConfig`, switches to it.
 - **Factory** (`() => createHarperProofingProvider(…)`) — the shell
   creates the provider on first use and **disposes it on unmount**.
   Prefer this when different docs need different engine state.
@@ -273,6 +274,10 @@ instance stays safe; the cost is a string comparison per pass.
 plain-data contract — findings carry UTF-16 offsets into the exact
 string that was linted, a category (`spelling` / `grammar` / `style`),
 a message, and typed suggestions (`replace` / `remove` / `insertAfter`).
+If your engine's default dialect is not American, report it as
+`defaultDialect`: a document that names no dialect is checked in it. When
+`lint` rejects, the status bar and the findings panel say so and offer a
+retry.
 Anything that can produce that shape (a different engine, a service, a
 test fake) can power the same UI; the pure helpers (category mapping,
 `{[…]}` masking, joined-segment offset math, frontmatter codecs) live

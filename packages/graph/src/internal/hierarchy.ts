@@ -7,7 +7,6 @@
 import type { LayoutGraph } from '../types.js';
 
 export interface HNode {
-  index: number;
   id: string;
   /** Extent along the layer axis. */
   width: number;
@@ -90,7 +89,6 @@ export function buildHierarchy(
     const w = size(node.width, integer);
     const h = size(node.height, integer);
     return {
-      index: i,
       id: node.id,
       width: transpose ? h : w,
       height: transpose ? w : h,
@@ -99,7 +97,7 @@ export function buildHierarchy(
       depth: depth[i]!,
     };
   });
-  nodes.push({ index: root, id: '', width: 0, height: 0, parent: -1, children: [], depth: 0 });
+  nodes.push({ id: '', width: 0, height: 0, parent: -1, children: [], depth: 0 });
   for (let i = 0; i < n; i++) nodes[parent[i]!]!.children.push(i);
 
   const edges: HEdge[] = [];

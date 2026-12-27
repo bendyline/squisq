@@ -15,21 +15,15 @@ import type {
   MarkdownBlockNode,
 } from '@bendyline/squisq/markdown';
 
+import { parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import { markdownDocToDocx } from '../docx/export';
 import { docxToMarkdownDoc } from '../docx/import';
-
-// ============================================
-// Helpers
-// ============================================
 
 async function roundTrip(doc: MarkdownDocument): Promise<MarkdownDocument> {
   const buffer = await markdownDocToDocx(doc);
   return docxToMarkdownDoc(buffer);
 }
 
-/**
- * Extract plain text from an inline node tree.
- */
 function extractText(node: MarkdownInlineNode): string {
   if (node.type === 'text') return node.value;
   if ('children' in node) return (node.children as MarkdownInlineNode[]).map(extractText).join('');
@@ -43,10 +37,6 @@ function extractBlockText(block: MarkdownBlockNode): string {
   if ('value' in block) return block.value as string;
   return '';
 }
-
-// ============================================
-// Round-trip Tests
-// ============================================
 
 describe('DOCX round-trip', () => {
   it('round-trips headings', async () => {
@@ -122,7 +112,6 @@ describe('DOCX round-trip', () => {
     const para = result.children[0] as MarkdownParagraph;
     expect(para.type).toBe('paragraph');
 
-    // Find the bold node
     const boldNode = para.children.find((c: MarkdownInlineNode) => c.type === 'strong');
     expect(boldNode).toBeDefined();
     expect(extractText(boldNode!)).toBe('bold');
@@ -150,53 +139,20 @@ describe('DOCX round-trip', () => {
     expect(italicNode).toBeDefined();
     expect(extractText(italicNode!)).toBe('italic');
   });
+});
 
-  it('round-trips mixed content document', async () => {
-    const original: MarkdownDocument = {
-      type: 'document',
-      children: [
-        {
-          type: 'heading',
-          depth: 1,
-          children: [{ type: 'text', value: 'Document Title' }],
-        } satisfies MarkdownHeading,
-        {
-          type: 'paragraph',
-          children: [
-            { type: 'text', value: 'This is ' },
-            {
-              type: 'strong',
-              children: [{ type: 'text', value: 'important' }],
-            },
-            { type: 'text', value: ' content.' },
-          ],
-        },
-        {
-          type: 'heading',
-          depth: 2,
-          children: [{ type: 'text', value: 'Details' }],
-        } satisfies MarkdownHeading,
-        {
-          type: 'paragraph',
-          children: [{ type: 'text', value: 'More info here.' }],
-        },
-      ],
-    };
-
-    const result = await roundTrip(original);
-
-    // Should have at least 4 blocks
-    expect(result.children.length).toBeGreaterThanOrEqual(4);
-
-    // First should be heading
-    expect(result.children[0].type).toBe('heading');
-    expect(extractBlockText(result.children[0])).toBe('Document Title');
-
-    // Then paragraph with mixed content
-    expect(result.children[1].type).toBe('paragraph');
-    const fullText = (result.children[1] as MarkdownParagraph).children.map(extractText).join('');
-    expect(fullText).toContain('important');
-    expect(fullText).toContain('content');
+describe('DOCX round-trip — markdown comes back as written', () => {
+  it.each([
+    ['nested lists', '- a\n\n  - b\n\n    - c\n\n- d\n'],
+    ['a list nested in a numbered one', '1. a\n\n   - b\n\n2. d\n\n3. e\n'],
+    ['a list that starts above 1', '5. five\n\n6. six\n'],
+    ['a code block of several lines', '```\nconst a = 1;\n\n  const b = 2;\n```\n'],
+    ['two code blocks in a row', '```\none\n```\n\n```\ntwo\nthree\n```\n'],
+    ['a link in a footnote', 'Text[^1].\n\n[^1]: See [the site](https://example.com).\n'],
+    ['blocks in a footnote', 'Text[^1].\n\n[^1]: Intro\n\n    - item a\n\n    - item b\n'],
+  ])('%s', async (_name, source) => {
+    const back = await roundTrip(parseMarkdown(source));
+    expect(stringifyMarkdown(back)).toBe(source);
   });
 });
 

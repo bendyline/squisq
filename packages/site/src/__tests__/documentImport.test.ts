@@ -32,7 +32,7 @@ describe('the advertised extension list', () => {
   it('names only formats the registry can actually import', () => {
     const registry = defaultRegistry();
     // Two entries are special-cased in importDocumentFile rather than
-    // registry-resolved: `.tsv` rides the CSV importer with a tab delimiter,
+    // registry-resolved: `.tsv` rides the CSV importer,
     // and `.parquet` synthesizes a sidecar container directly.
     const SPECIAL_CASED: Record<string, string | null> = { tsv: 'csv', parquet: null };
     for (const ext of IMPORTABLE_DOCUMENT_EXTENSIONS) {
@@ -73,7 +73,6 @@ describe('importDocumentFile', () => {
 
     expect(result.markdown).toContain('North');
     expect(result.markdown).toContain('120');
-    expect(result.formatLabel).toBe('Excel (XLSX)');
     // XLSX imports container-first now (data sidecars); a small workbook's
     // container holds just the converted doc — no sidecar spilled.
     expect(result.container).not.toBeNull();
@@ -97,12 +96,11 @@ describe('importDocumentFile', () => {
     expect(new TextDecoder().decode(sidecar!)).toBe(csv);
   });
 
-  it('routes .tsv through the CSV importer with a tab delimiter', async () => {
+  it('routes .tsv through the CSV importer and always sidecars it', async () => {
     const tsv = 'Region\tTotal\nNorth\t120\n';
 
     const result = await importDocumentFile(new File([tsv], 'sales.tsv'));
 
-    expect(result.formatLabel).toBe('CSV');
     expect(result.container).not.toBeNull();
     expect(await result.container!.exists('sales_files/data/sales.tsv')).toBe(true);
   });
@@ -112,7 +110,6 @@ describe('importDocumentFile', () => {
 
     const result = await importDocumentFile(new File([bytes], 'metrics.parquet'));
 
-    expect(result.formatLabel).toBe('Parquet');
     expect(result.markdown).toContain('{[dataTable src=');
     expect(await result.container!.exists('metrics_files/data/metrics.parquet')).toBe(true);
     expect(await result.container!.getDocumentPath()).toBe('metrics.md');
@@ -135,13 +132,23 @@ describe('importDocumentFile', () => {
 });
 
 describe('describeImportError', () => {
+  it.each(['docx', 'pptx', 'xlsx', 'zip'])('explains a damaged .%s file', async (ext) => {
+    const name = `broken.${ext}`;
+    const failure = await importDocumentFile(new File(['this is not a zip archive'], name)).then(
+      () => null,
+      (err: unknown) => describeImportError(err, name),
+    );
+    expect(failure).toBe(
+      `${name} could not be read — it may be corrupt or not really a document of that type.`,
+    );
+  });
+
   it('explains a registry failure from its code, not its message', () => {
     const message = describeImportError(
-      new ConversionError('invalid-input', 'Input is not a readable ZIP archive.'),
-      'broken.docx',
+      new ConversionError('missing-dependency', 'Cannot find module', { hint: 'Install it.' }),
+      'notes.pdf',
     );
-    expect(message).toContain('broken.docx');
-    expect(message).toContain('corrupt');
+    expect(message).toContain("needs a converter that isn't available here. Install it.");
   });
 
   it('falls back to the raw message for unknown failures', () => {

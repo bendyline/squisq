@@ -73,7 +73,6 @@ export interface MermaidEditableText {
   origin?: Readonly<Record<string, string | number | boolean>>;
 }
 
-/** A single selection replaces the former independent node/edge selection state. */
 export interface MermaidSelection {
   kind: 'node' | 'edge' | 'text';
   id: string;

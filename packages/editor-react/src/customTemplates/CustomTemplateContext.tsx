@@ -17,7 +17,9 @@
  * into the doc's customTemplates (if it isn't already there) so the
  * doc remains self-sufficient for SSR / export. The block's annotation
  * (`{[name]}`) is what actually selects the template at render time;
- * this just ensures the registry merge has the definition.
+ * this just ensures the registry merge has the definition. The Write
+ * view's block-type picker makes the same copy itself, in the edit that
+ * tags the heading.
  */
 
 import {
@@ -34,7 +36,7 @@ import {
   listLibraryTemplates,
   saveLibraryTemplate as saveLibraryTemplateRaw,
   deleteLibraryTemplate as deleteLibraryTemplateRaw,
-  LIBRARY_STORAGE_KEY,
+  subscribeLibraryTemplates,
 } from './library';
 
 export interface CustomTemplateContextValue {
@@ -56,7 +58,10 @@ export interface CustomTemplateContextValue {
    * `onDocTemplatesChange` so the doc's frontmatter ends up updated.
    */
   upsertDocTemplate: (def: CustomTemplateDefinition) => void;
-  /** Persist a template into the user's library (replaces by name). */
+  /**
+   * Persist a template into the user's library (replaces by name). Throws,
+   * with a message for the user, when the browser does not store it.
+   */
   upsertLibraryTemplate: (def: CustomTemplateDefinition) => void;
   /** Remove a doc-level template by name. */
   removeDocTemplate: (name: string) => void;
@@ -94,17 +99,12 @@ export function CustomTemplateProvider({
     listLibraryTemplates(),
   );
 
-  // Re-read the library when this provider mounts so cross-tab edits
-  // (or initial first-paint quirks) are picked up. We don't subscribe
-  // to localStorage events in v1 — opening the picker re-renders and
-  // re-reads, which is enough for the single-tab common case.
+  // The library is also written outside this provider: by the designer, by
+  // another provider on the page, and in other tabs.
   useEffect(() => {
-    setLibraryTemplates(listLibraryTemplates());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === LIBRARY_STORAGE_KEY) setLibraryTemplates(listLibraryTemplates());
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    const read = () => setLibraryTemplates(listLibraryTemplates());
+    read();
+    return subscribeLibraryTemplates(read);
   }, []);
 
   const upsertDocTemplate = useCallback(
@@ -128,11 +128,11 @@ export function CustomTemplateProvider({
   );
 
   const upsertLibraryTemplate = useCallback((def: CustomTemplateDefinition) => {
-    setLibraryTemplates(saveLibraryTemplateRaw(def));
+    saveLibraryTemplateRaw(def);
   }, []);
 
   const removeLibraryTemplate = useCallback((name: string) => {
-    setLibraryTemplates(deleteLibraryTemplateRaw(name));
+    deleteLibraryTemplateRaw(name);
   }, []);
 
   const applyTemplate = useCallback(

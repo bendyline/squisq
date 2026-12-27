@@ -6,7 +6,8 @@
  *
  * Internally uses OKLCh — perceptually uniform, so lightening by 0.1
  * looks like the same change at any starting point. Out-of-gamut
- * results are clamped to sRGB.
+ * results of `oklchLighten`, `oklchDarken` and `oklchSetChroma` are
+ * clamped to sRGB; `oklchToHex` lowers the chroma instead.
  */
 
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;

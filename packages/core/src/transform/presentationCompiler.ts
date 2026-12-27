@@ -9,12 +9,14 @@ import type { Block, Doc } from '../schemas/Doc.js';
 import type { TemplateBlock } from '../schemas/BlockTemplates.js';
 import { buildNarrationScript } from '../narration/script.js';
 import { flattenRenderableBlocks, getPinnedBlockMeta } from '../doc/markdownToDoc.js';
+import { narrationOfSections, onRecordingClock, recordedSegments } from '../doc/recordingClock.js';
 import { extractDocImages } from './blockAnalyzer.js';
 import { collectPresentationMedia, presentationMediaNode } from './presentationMedia.js';
 import type { MarkdownBlockNode } from '../markdown/types.js';
 import type { MediaClip } from '../schemas/Media.js';
 import { isContainerTemplate } from '../doc/templates/templateNames.js';
 import { pruneAccessoryBlocks } from '../doc/accessoryBlocks.js';
+import { sectionClipsOnSlide } from './sectionClips.js';
 import { conceptBuildStepTexts } from '../doc/templates/conceptBlocks.js';
 import { extractConceptItems } from '../doc/templateInputs.js';
 import {
@@ -37,8 +39,23 @@ import {
   type PresentationPlan,
 } from './presentationPlan.js';
 
+/** Text that ends a sentence as written, with any quote or bracket that closes after it. */
+const ENDS_SENTENCE = /[.!?…。！？।॥؟۔]["'”’»」』）)\]]*$/u;
+
 /** The least time a section's title slide is on screen, when the deck has it to give. */
 const SECTION_TITLE_SECONDS = 2;
+
+/** A file the recorder made, by its format or its name, or one named for the voice in it. */
+const TAKE_FILE = /\.web[am](?:$|[?#])|(?:^|[^a-z])(?:audio-\d{8}|narrat|recording|speech|voice)/iu;
+
+/**
+ * Whether a document-spanning clip is a narration, which slides must follow:
+ * the recorder writes a full-frame video or an audio take. A soundtrack or a
+ * free-running picture-in-picture video plays under any deck.
+ */
+const isNarrationTake = (clip: MediaClip): boolean =>
+  clip.anchor === 'document' &&
+  (clip.kind === 'video' ? clip.placement === 'overlay' : TAKE_FILE.test(clip.src));
 
 export function compilePresentationPlan(doc: Doc, plan: PresentationPlan): Doc {
   const checked = parsePresentationPlan(plan);
@@ -46,20 +63,21 @@ export function compilePresentationPlan(doc: Doc, plan: PresentationPlan): Doc {
   const script = buildNarrationScript(doc);
   if (script.sourceText !== checked.sourceText)
     throw new Error('The document text has changed. Make the presentation again to match it.');
-  const narration = doc.presentationNarration;
-  const hasNarration = (doc.documentMedia ?? []).some(
-    (clip) => clip.anchor === 'document' && clip.src,
-  );
-  if (hasNarration && !narration)
+  if (!doc.presentationNarration && doc.documentMedia?.some(isNarrationTake))
     throw new Error(
       'Narration timings are unavailable. Restore the timing file or generate narration again.',
     );
+  const narration =
+    doc.presentationNarration ??
+    (recordedSegments(doc).length ? narrationOfSections(onRecordingClock(doc)) : undefined);
   if (narration && narration.sourceText !== checked.sourceText)
     throw new Error(
       'The narration no longer matches the document. Record or generate narration again before presenting.',
     );
+  // A single take has one clock, which pinned times would break; sections
+  // recorded one by one are laid out with their pins already.
   if (
-    narration &&
+    narration?.src &&
     flattenRenderableBlocks(doc.blocks).some((block) => {
       const pin = getPinnedBlockMeta(block);
       return pin.duration !== undefined || pin.startTime !== undefined;
@@ -232,23 +250,11 @@ export function compilePresentationPlan(doc: Doc, plan: PresentationPlan): Doc {
     clipsPlaced.add(source.blockId);
     const sectionEnd = sectionEnds.get(source.blockId) ?? end;
     const host = onScreen(start);
-    const shift = (clip: MediaClip) =>
-      start === host.start ? clip : { ...clip, startAt: clip.startAt + start - host.start };
-    const clips = (
-      authoredBlocks.find((block) => block.id === source.blockId)?.media ?? []
-    ).flatMap((clip) => {
-      if (clip.spillover) return [shift(clip)];
-      const room = sectionEnd - start - clip.startAt;
-      if (room <= 0) return [];
-      const clipStart = clip.clipStart ?? 0;
-      return [
-        shift({
-          ...clip,
-          spillover: true,
-          clipEnd: Math.min(clip.clipEnd ?? Infinity, clipStart + room),
-        }),
-      ];
-    });
+    const clips = sectionClipsOnSlide(
+      authoredBlocks.find((block) => block.id === source.blockId)?.media ?? [],
+      { start, end: sectionEnd },
+      host.start,
+    );
     sectionClips.set(host.index, [...(sectionClips.get(host.index) ?? []), ...clips]);
   });
   const mediaStarts = new Map<string, number>();
@@ -477,7 +483,12 @@ function visualBlock(
         template: 'cards',
         title: beat.headline,
         items: beat.points.length
-          ? [beat.points.map((point) => point.trim().replace(/([^.!?])$/u, '$1.')).join(' ')]
+          ? [
+              beat.points
+                .map((point) => point.trim())
+                .map((point) => (ENDS_SENTENCE.test(point) ? point : `${point}.`))
+                .join(' '),
+            ]
           : [],
       };
     case 'statement':

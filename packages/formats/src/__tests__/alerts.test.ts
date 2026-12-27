@@ -3,7 +3,7 @@
  * as alerts on the way out, and read back as alerts where the file can say so.
  */
 import JSZip from 'jszip';
-import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import {
   MARKDOWN_ALERT_KINDS,
@@ -23,6 +23,8 @@ import { markdownDocToPdf } from '../pdf/export';
 import { docToPptx, markdownDocToPptx } from '../pptx/export';
 import { pptxToMarkdownDoc } from '../pptx/import';
 import { alertBlockquote, alertPanelColor } from '../shared/alerts';
+import { pageContent } from './pdfFixtures';
+import { zipPart } from './zipFixtures';
 
 const EVERY_KIND = MARKDOWN_ALERT_KINDS.map(
   (kind) => `> [!${kind.toUpperCase()}]\n> Words of a ${kind}.\n`,
@@ -46,11 +48,6 @@ After.
 
 /** Lists come back spaced out; the comparison is of what the blocks say. */
 const compact = (markdown: string) => markdown.replace(/\n>?\s*(?=\n)/gu, '').trim();
-
-async function part(bytes: ArrayBuffer | Uint8Array | Blob, name: string): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  return zip.file(name)!.async('string');
-}
 
 function xml(source: string): Document {
   const parsed = new DOMParser().parseFromString(source, 'application/xml');
@@ -118,13 +115,13 @@ describe('alerts in EPUB', () => {
 describe('alerts in Word', () => {
   it('stand in a tinted one-cell table under a title in their own style', async () => {
     const bytes = await markdownDocToDocx(parseMarkdown('> [!NOTE]\n> Words.\n'));
-    const document = await part(bytes, 'word/document.xml');
+    const document = await zipPart(bytes, 'word/document.xml');
     const color = ALERT_COLORS_LIGHT.note.slice(1).toUpperCase();
     const fill = alertPanelColor(ALERT_COLORS_LIGHT.note).slice(1).toUpperCase();
     expect(document.toUpperCase()).toContain(`W:FILL="${fill}"`);
     expect(document.toUpperCase()).toContain(`W:COLOR="${color}"`);
     expect(document).toContain('<w:pStyle w:val="AlertNote"/>');
-    const styles = await part(bytes, 'word/styles.xml');
+    const styles = await zipPart(bytes, 'word/styles.xml');
     expect(styles).toContain('w:styleId="AlertNote"');
     // Only the kinds the document uses.
     expect(styles).not.toContain('AlertTip');
@@ -142,7 +139,7 @@ describe('alerts in Word', () => {
       '> [!NOTE]\n> | A | B |\n> | - | - |\n> | 1 | 2 |\n\n> [!TIP] Outer\n> > [!CAUTION] Inner\n> > Words.\n';
     const bytes = await markdownDocToDocx(parseMarkdown(source));
     const cells = Array.from(
-      xml(await part(bytes, 'word/document.xml')).getElementsByTagName('w:tc'),
+      xml(await zipPart(bytes, 'word/document.xml')).getElementsByTagName('w:tc'),
     );
     // Word repairs a file with a cell that does not end in a paragraph.
     for (const cell of cells) expect(cell.lastElementChild?.localName).toBe('p');
@@ -159,17 +156,7 @@ describe('alerts in PDF', () => {
   /** Each page's drawing operators, in page order. */
   async function pages(markdown: string): Promise<string[]> {
     const pdf = await PDFDocument.load(await markdownDocToPdf(parseMarkdown(markdown)));
-    return pdf.getPages().map((page) => {
-      const contents = page.node.Contents();
-      const streams =
-        contents instanceof PDFArray
-          ? contents.asArray().map((ref) => pdf.context.lookup(ref))
-          : [contents];
-      return streams
-        .filter((stream): stream is PDFRawStream => stream instanceof PDFRawStream)
-        .map((stream) => new TextDecoder().decode(decodePDFRawStream(stream).decode()))
-        .join('\n');
-    });
+    return pdf.getPages().map(pageContent);
   }
   const fill = (hex: string) =>
     [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255);
@@ -210,7 +197,7 @@ describe('alerts in PowerPoint', () => {
 
   it('are a group of panel, bar, icon and words on the slide', async () => {
     const bytes = await slide(`## Release\n\n${RICH}`);
-    const parsed = xml(await part(bytes, 'ppt/slides/slide1.xml'));
+    const parsed = xml(await zipPart(bytes, 'ppt/slides/slide1.xml'));
     const groups = Array.from(parsed.getElementsByTagName('p:grpSp'));
     const names = groups.map((group) =>
       Array.from(group.getElementsByTagName('p:cNvPr')).map((node) => node.getAttribute('name')),
@@ -228,7 +215,7 @@ describe('alerts in PowerPoint', () => {
 
   it('keeps every shape of a crowded slide on the slide', async () => {
     const bytes = await slide(`## All of them\n\n${EVERY_KIND}`);
-    const parsed = xml(await part(bytes, 'ppt/slides/slide1.xml'));
+    const parsed = xml(await zipPart(bytes, 'ppt/slides/slide1.xml'));
     expect(parsed.getElementsByTagName('p:grpSp')).toHaveLength(MARKDOWN_ALERT_KINDS.length);
     for (const transform of Array.from(parsed.getElementsByTagName('a:xfrm'))) {
       const y = Number(transform.getElementsByTagName('a:off')[0]!.getAttribute('y'));
@@ -241,7 +228,7 @@ describe('alerts in PowerPoint', () => {
     const bytes = await slide(
       '## Table {[content]}\n\n> [!NOTE]\n> See {[rocket]} below.\n>\n> | A | B |\n> | - | - |\n> | 1 | 2 |\n',
     );
-    const parsed = xml(await part(bytes, 'ppt/slides/slide1.xml'));
+    const parsed = xml(await zipPart(bytes, 'ppt/slides/slide1.xml'));
     const [frame] = Array.from(parsed.getElementsByTagName('p:graphicFrame'));
     expect(frame?.parentElement?.localName).toBe('spTree');
     expect(parsed.getElementsByTagName('p:grpSp')).toHaveLength(1);
@@ -261,8 +248,10 @@ describe('alerts in PowerPoint', () => {
     const bytes = await markdownDocToPptx(
       parseMarkdown('## Slide\n\n:::tip[Try this]\nWords.\n:::\n'),
     );
-    const source = await part(bytes, 'ppt/slides/slide1.xml');
-    expect(source).toMatch(/<a:rPr[^>]* b="1"[^>]*>(?:(?!<\/a:r>).)*<a:t>Try this<\/a:t>/u);
+    const source = await zipPart(bytes, 'ppt/slides/slide1.xml');
+    const [run] = /<a:rPr(?:(?!<\/a:r>).)*<a:t>Try this<\/a:t>/u.exec(source)!;
+    expect(run).toContain(' b="1"');
+    expect(run).toContain(`<a:srgbClr val="${ALERT_COLORS_LIGHT.tip.slice(1).toUpperCase()}"/>`);
     expect(source).toContain('Words.');
   });
 
@@ -278,7 +267,7 @@ describe('alerts in PowerPoint', () => {
     ];
     for (const [template, body, drawn] of slides) {
       const bytes = await slide(`## Heading {[${template}]}\n\n${body}\n`);
-      const source = await part(bytes, 'ppt/slides/slide1.xml');
+      const source = await zipPart(bytes, 'ppt/slides/slide1.xml');
       const text = xml(source).documentElement.textContent ?? '';
       for (const word of body.match(/\p{L}{4,}/gu) ?? []) {
         if (word !== 'CAUTION') expect(text).toContain(word);
@@ -291,14 +280,15 @@ describe('alerts in PowerPoint', () => {
 });
 
 describe('alerts and the fidelity report', () => {
-  it('reports no loss for an alert, and still names another directive', async () => {
+  it('reports no loss for a container it keeps, and still names a directive it drops', async () => {
     const losses = async (markdown: string) =>
       (
         await convert({ kind: 'markdown', markdown: parseMarkdown(markdown) }, 'docx')
       ).warnings.filter((warning) => /unsupported Markdown node/iu.test(warning));
     expect(await losses(`${EVERY_KIND}\n:::warning\nWords.\n:::\n`)).toEqual([]);
-    expect(await losses(':::spoiler\nWords.\n:::\n')).toEqual([
-      expect.stringContaining('containerDirective (1)'),
+    expect(await losses(':::spoiler\nWords.\n:::\n')).toEqual([]);
+    expect(await losses('::toc[Contents]\n')).toEqual([
+      expect.stringContaining('leafDirective (1)'),
     ]);
   });
 });

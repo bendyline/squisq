@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * DataGrid renderer: mounting against a local-host provider, header
  * sort-cycling through `onViewChange`, filter inputs, a11y roles, and the
@@ -129,13 +127,16 @@ describe('DataGrid', () => {
   it('cycles sort asc → desc → none through onViewChange', async () => {
     const provider = makeProvider();
     const changes: TableViewState[] = [];
-    const { host, root } = await mount(
-      <DataGrid provider={provider} view={EMPTY_VIEW} onViewChange={(v) => changes.push(v)} />,
-    );
+    const Harness = controlledHarness(provider, changes);
+    const { host, root } = await mount(<Harness />);
 
     const button = host.querySelectorAll('.squisq-grid-sortbutton')[1] as HTMLButtonElement;
-    await act(async () => button.click());
-    expect(changes[0]?.sort).toEqual([{ column: 'Revenue', dir: 'asc' }]);
+    for (let click = 0; click < 3; click++) await act(async () => button.click());
+    expect(changes.map((view) => view.sort)).toEqual([
+      [{ column: 'Revenue', dir: 'asc' }],
+      [{ column: 'Revenue', dir: 'desc' }],
+      [],
+    ]);
 
     await act(async () => root.unmount());
     provider.dispose();

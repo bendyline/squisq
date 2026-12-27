@@ -6,14 +6,6 @@ import { selectUseMode, switchView, toggleViewPane, viewButton } from './view-ta
 
 const AXE_PATH = resolve(process.cwd(), 'node_modules', 'axe-core', 'axe.min.js');
 
-interface AxeViolation {
-  id: string;
-  impact: string | null;
-  help: string;
-  targets: string[];
-  details: string[];
-}
-
 async function assertNoSeriousAxeViolations(page: Page, selector = 'body'): Promise<void> {
   // Audit the settled interface, not an intermediate opacity during entrance.
   await page
@@ -59,14 +51,13 @@ async function assertNoSeriousAxeViolations(page: Page, selector = 'body'): Prom
         details: violation.nodes.map((node) => node.failureSummary ?? ''),
       }));
   }, selector);
-  expect(violations satisfies AxeViolation[]).toEqual([]);
+  expect(violations).toEqual([]);
 }
 
 /** Every built-in theme's primary: the outline tints its chrome with it. */
-const THEME_PRIMARIES = getAvailableThemes().flatMap((entry) => {
-  const theme = typeof entry === 'string' ? resolveTheme(entry) : entry;
-  return theme.colors?.primary ? [[theme.id, theme.colors.primary] as const] : [];
-});
+const THEME_PRIMARIES = getAvailableThemes().map(
+  (id) => [id, resolveTheme(id).colors.primary] as const,
+);
 
 /**
  * WCAG contrast of the outline's accent-tinted text (the current row and the

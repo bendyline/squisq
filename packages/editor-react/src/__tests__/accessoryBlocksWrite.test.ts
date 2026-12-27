@@ -199,6 +199,34 @@ describe('folded summaries cannot be edited by accident', () => {
     expect(press(closed, 'Delete')).toBe(true);
     expect(isOpen(closed)).toBe(true);
   });
+
+  it.each([
+    ['a list', '- a\n- b'],
+    ['a nested list', '- a\n  - b'],
+    ['a quote', '> b'],
+  ])('opens them on Delete at the end of %s', (_name, block) => {
+    const markdown = `## Results\n\n${block}\n\n### Headline {[summary]}\n\n- detail`;
+    const editor = makeEditor(markdown);
+    const before = markdownOf(editor);
+    // The caret after the "b" that ends the block.
+    let end = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'b') end = pos + 1;
+    });
+    editor.commands.setTextSelection(end);
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }),
+    );
+    expect(markdownOf(editor)).toBe(before);
+    expect(isOpen(editor)).toBe(true);
+  });
+
+  it('leaves Delete inside a list that is not at its end alone', () => {
+    const editor = makeEditor('## Results\n\n- a\n- b\n\n### Headline {[summary]}\n\n- detail');
+    editor.commands.setTextSelection(topLevel(editor, 'ab') + 4);
+    press(editor, 'Delete');
+    expect(isOpen(editor)).toBe(false);
+  });
 });
 
 describe('summaries stay with their section', () => {

@@ -8,7 +8,6 @@
  *
  * Deliberately thin: native browser controls, no autoplay. The
  * MarkdownRenderer swaps this in for raw `<audio>` htmlElements; the
- * editor-react Tiptap audio node reuses it for its NodeView.
  */
 import { useRef } from 'react';
 import type { MediaEdits } from '@bendyline/squisq/schemas';
@@ -22,6 +21,10 @@ export interface InlineAudioPlayerProps {
   basePath?: string;
   /** Whether to show native controls. Defaults to true. */
   controls?: boolean;
+  /** Starts without sound. */
+  muted?: boolean;
+  /** Starts again at its end. */
+  loop?: boolean;
   /** `preload` attribute passthrough. Defaults to `'metadata'`. */
   preload?: 'none' | 'metadata' | 'auto';
   /** Extra className on the wrapper. */
@@ -36,6 +39,8 @@ export function InlineAudioPlayer({
   src,
   basePath = '',
   controls = true,
+  muted,
+  loop,
   preload = 'metadata',
   className,
   label,
@@ -53,6 +58,8 @@ export function InlineAudioPlayer({
         ref={audioRef}
         src={resolvedSrc}
         controls={controls}
+        muted={muted}
+        loop={loop}
         preload={preload}
         aria-label={label}
         title={label}
@@ -60,5 +67,3 @@ export function InlineAudioPlayer({
     </span>
   );
 }
-
-export default InlineAudioPlayer;

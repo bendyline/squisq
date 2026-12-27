@@ -1,11 +1,22 @@
 import { parseMarkdown } from './parse.js';
 import { stringifyHtmlNodes } from './htmlParse.js';
 import { stringifyMarkdown } from './stringify.js';
-import { getChildren, splitFrontmatterBlock } from './utils.js';
-import type { HtmlNode, MarkdownNode, MarkdownBlockNode, MarkdownInlineNode } from './types.js';
+import { getChildren, splitFrontmatterBlock, walkMarkdownTree } from './utils.js';
+import type {
+  HtmlNode,
+  MarkdownBlockNode,
+  MarkdownImage,
+  MarkdownInlineNode,
+  MarkdownLink,
+  MarkdownLinkDefinition,
+  MarkdownNode,
+} from './types.js';
 
 export interface MarkdownReferenceOptions {
-  /** Return undefined to retain a URL. The caller owns source-specific resolution. */
+  /**
+   * Return undefined to retain a URL. The caller owns source-specific resolution.
+   * A reference definition is an `image` when only images use it.
+   */
   rewriteUrl?: (url: string, kind: 'link' | 'image') => string | undefined;
   /** Omit image nodes, retaining their alternative text; default preserve. */
   images?: 'preserve' | 'omit';
@@ -58,6 +69,33 @@ export function rewriteMarkdownReferences(
     });
     return { nodes: output, changed };
   };
+  // Inline HTML arrives one tag at a time: a changed `<a …>` must not gain a
+  // `</a>`, and a `<picture>` is open until its own closing tag comes by.
+  let insidePicture = false;
+  const inlineTag = (rawHtml: string, children: HtmlNode[]): string | null => {
+    const picture = /^<(\/?)picture\b/i.exec(rawHtml);
+    const closesPicture = picture?.[1] === '/' && insidePicture;
+    const transformed = html(children, insidePicture);
+    if (picture && options.images === 'omit') insidePicture = picture[1] !== '/';
+    if (closesPicture) return '';
+    if (!transformed.changed) return null;
+    const [element] = transformed.nodes;
+    const markup = stringifyHtmlNodes(transformed.nodes);
+    return element?.type === 'htmlElement'
+      ? markup.replace(new RegExp(`</${element.tagName}>$`), '')
+      : markup;
+  };
+  const linked = new Set<string>();
+  const pictured = new Set<string>();
+  walkMarkdownTree(document, (node) => {
+    if (node.type === 'linkReference') linked.add(node.identifier);
+    if (node.type === 'imageReference') pictured.add(node.identifier);
+  });
+  const kindOf = (node: MarkdownLink | MarkdownImage | MarkdownLinkDefinition): 'link' | 'image' =>
+    node.type === 'image' ||
+    (node.type === 'definition' && pictured.has(node.identifier) && !linked.has(node.identifier))
+      ? 'image'
+      : 'link';
   type Edit = { start: number; end: number; text: string };
   type Result = { node: MarkdownNode; changed: boolean; pending: boolean; edits: Edit[] };
   const blocks = new Set([
@@ -103,7 +141,13 @@ export function rewriteMarkdownReferences(
     if ((node.type === 'image' || node.type === 'imageReference') && options.images === 'omit') {
       clone = { type: 'text', value: node.alt ?? '' };
       ownChange = true;
-    } else if (node.type === 'htmlBlock' || node.type === 'htmlInline') {
+    } else if (node.type === 'htmlInline') {
+      const rawHtml = inlineTag(node.rawHtml, node.htmlChildren);
+      if (rawHtml !== null) {
+        clone = { ...node, rawHtml };
+        ownChange = true;
+      }
+    } else if (node.type === 'htmlBlock') {
       const transformed = html(node.htmlChildren);
       if (transformed.changed) {
         clone = {
@@ -114,7 +158,7 @@ export function rewriteMarkdownReferences(
         ownChange = true;
       }
     } else if (clone.type === 'link' || clone.type === 'image' || clone.type === 'definition') {
-      const url = options.rewriteUrl?.(clone.url, clone.type === 'image' ? 'image' : 'link');
+      const url = options.rewriteUrl?.(clone.url, kindOf(clone));
       if (url !== undefined && url !== clone.url) {
         clone = { ...clone, url };
         ownChange = true;

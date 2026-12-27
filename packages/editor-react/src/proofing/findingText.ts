@@ -27,9 +27,8 @@ export function proofSuggestionLabel(suggestion: ProofSuggestion): string {
 }
 
 /**
- * A finding's message as prose. Engines quote words with Markdown code
- * spans (Did you mean `opportunity`?), which every surface showed as
- * literal backticks. They read as curly quotes instead, as suggestions do.
+ * A finding's message as prose. Engines quote words with Markdown code spans
+ * (Did you mean `opportunity`?); they become curly quotes, as in suggestions.
  */
 export function proofMessageText(finding: ProofFinding): string {
   return finding.message.replace(/`([^`]+)`/g, '“$1”');

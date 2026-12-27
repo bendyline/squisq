@@ -50,7 +50,7 @@ const LIMIT_CODES: ReadonlySet<ZipSafetyErrorCode> = new Set<ZipSafetyErrorCode>
  *
  * @throws ConversionError `unsupported-input` for files with a password and
  *   pre-2007 Office files; `invalid-input` for a damaged PDF, and for an archive
- *   that is not an Office file.
+ *   that is not an Office file; `missing-dependency` when pdf.js cannot load its worker.
  * @throws ZipSafetyError when an Office file is damaged or passes a limit.
  */
 export async function extractDocumentText(

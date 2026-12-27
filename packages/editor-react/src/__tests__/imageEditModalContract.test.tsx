@@ -1,9 +1,8 @@
-/** @vitest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
-import type { ImageEditDoc, MediaProvider } from '@bendyline/squisq/schemas';
+import type { ImageEditDoc } from '@bendyline/squisq/schemas';
 import { createEmptyImageEditDoc } from '@bendyline/squisq/imageEdit';
 import { useEditorContext } from '../EditorContext';
 
@@ -32,35 +31,20 @@ vi.mock('../WysiwygEditor', () => ({ WysiwygEditor: () => <div /> }));
 vi.mock('../PreviewPanel', () => ({ PreviewPanel: () => <div /> }));
 
 import { EditorShell } from '../EditorShell';
+import { fakeMediaProvider } from './fakeMediaRecorder';
 
 function Trigger({ path }: { path: string }) {
   const { openImageEdit } = useEditorContext();
   return <button onClick={() => openImageEdit(path)}>edit</button>;
 }
 
-function provider(): MediaProvider {
-  return {
-    addMedia: vi.fn(async (name: string) => name),
-    resolveUrl: vi.fn(async (name: string) => `blob:${name}`),
-    listMedia: vi.fn(async () => []),
-    removeMedia: vi.fn(async () => {}),
-    dispose: vi.fn(),
-  };
-}
-
 beforeEach(() => {
   imageEditorProps.length = 0;
-  if (typeof window.matchMedia !== 'function') {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    });
-  }
 });
 
 describe('ImageEditModal storage contract', () => {
   it('writes JPEG bytes/MIME back to a .jpg path', async () => {
-    const mediaProvider = provider();
+    const mediaProvider = fakeMediaProvider();
     render(
       <EditorShell
         initialMarkdown="# image"
@@ -82,9 +66,35 @@ describe('ImageEditModal storage contract', () => {
     );
   });
 
+  it('stores a PNG as a PNG when the browser could not write the picture’s own type', async () => {
+    const mediaProvider = fakeMediaProvider();
+    render(
+      <EditorShell
+        initialMarkdown="# image"
+        workspaceContainer={new MemoryContentContainer()}
+        mediaProvider={mediaProvider}
+        toolbarSlotRight={<Trigger path="photo.webp" />}
+      />,
+    );
+    fireEvent.click(screen.getByText('edit'));
+    await screen.findByTestId('image-editor-contract-stub');
+    await act(async () =>
+      imageEditorProps[0]!.onExport(
+        new Blob(['png'], { type: 'image/png' }),
+        'webp',
+        createEmptyImageEditDoc(1, 1),
+      ),
+    );
+    expect(mediaProvider.addMedia).toHaveBeenCalledWith(
+      'photo.webp',
+      expect.any(Blob),
+      'image/png',
+    );
+  });
+
   it('hashes sidecar paths so sanitized-name collisions remain separate', async () => {
     const parent = new MemoryContentContainer();
-    const mediaProvider = provider();
+    const mediaProvider = fakeMediaProvider();
     const first = render(
       <EditorShell
         initialMarkdown="# image"
@@ -115,11 +125,86 @@ describe('ImageEditModal storage contract', () => {
     expect(paths.filter((path) => path.endsWith('/sentinel'))).toHaveLength(2);
   });
 
+  describe('when the host stores the edited picture under another path', () => {
+    const picture = () => {
+      const blob = new Blob(['edited'], { type: 'image/png' });
+      Object.defineProperty(blob, 'arrayBuffer', {
+        value: async () => new TextEncoder().encode('edited').buffer,
+      });
+      return blob;
+    };
+
+    async function saveAs(stored: string, markdown: string, shown: string) {
+      const container = new MemoryContentContainer();
+      const mediaProvider = fakeMediaProvider({
+        addMedia: vi.fn(async () => stored),
+        resolveUrl: vi.fn(async () => `data:image/png;base64,${btoa(shown)}`),
+      });
+      const sources: string[] = [];
+      render(
+        <EditorShell
+          initialMarkdown={markdown}
+          workspaceContainer={container}
+          mediaProvider={mediaProvider}
+          toolbarSlotRight={<Trigger path="hero.png" />}
+          onChange={(source) => sources.push(source)}
+        />,
+      );
+      fireEvent.click(screen.getByText('edit'));
+      await screen.findByTestId('image-editor-contract-stub');
+      const props = imageEditorProps[imageEditorProps.length - 1]!;
+      await props.filesContainer.writeFile('state.json', new TextEncoder().encode('{}'));
+      let failure: unknown = null;
+      await act(async () => {
+        await props
+          .onExport(picture(), 'png', createEmptyImageEditDoc(1, 1))
+          .catch((err: unknown) => (failure = err));
+      });
+      const sidecars = (await container.listFiles('.imageEdits'))
+        .map((entry) => entry.path)
+        .filter((path) => path.endsWith('/state.json'));
+      return { source: sources[sources.length - 1] ?? markdown, failure, sidecars };
+    }
+
+    it('points the document at the new path and moves the layers with it', async () => {
+      const { source, failure, sidecars } = await saveAs(
+        'hero-1.png',
+        '![Hero](hero.png)\n\n`![x](hero.png)` and [file](hero.png)\n',
+        'original',
+      );
+      expect(failure).toBeNull();
+      expect(source).toBe('![Hero](hero-1.png)\n\n`![x](hero.png)` and [file](hero.png)\n');
+      expect(sidecars).toHaveLength(1);
+      expect(sidecars[0]).toContain('/hero-1.png-');
+      expect(screen.queryByTestId('image-edit-modal')).toBeNull();
+    });
+
+    it('changes nothing when the old reference shows the new picture', async () => {
+      const { source, failure, sidecars } = await saveAs(
+        'notes_files/hero.png',
+        '![Hero](hero.png)\n',
+        'edited',
+      );
+      expect(failure).toBeNull();
+      expect(source).toBe('![Hero](hero.png)\n');
+      expect(sidecars[0]).toContain('/hero.png-');
+    });
+
+    it('fails visibly when no reference could be updated', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { source, failure } = await saveAs('hero-1.png', 'No picture\n', 'original');
+      expect(String(failure)).toContain('hero-1.png');
+      expect(source).toBe('No picture\n');
+      expect(screen.getByTestId('image-edit-modal')).toBeTruthy();
+      error.mockRestore();
+    });
+  });
+
   it('refuses unsupported source formats instead of writing mismatched bytes', async () => {
     render(
       <EditorShell
         initialMarkdown="# image"
-        mediaProvider={provider()}
+        mediaProvider={fakeMediaProvider()}
         toolbarSlotRight={<Trigger path="animated.gif" />}
       />,
     );

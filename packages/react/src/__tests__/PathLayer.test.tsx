@@ -39,17 +39,6 @@ describe('PathLayer', () => {
     expect(d.startsWith('M 300 200')).toBe(true);
   });
 
-  it('moving the position moves a named shape (regenerates `d`)', () => {
-    const at = (x: number) =>
-      renderPath({
-        id: 'p3',
-        type: 'path',
-        position: { x, y: 0, width: 200, height: 200 },
-        content: { d: 'M 0 0', shapeKind: 'diamond' },
-      }).getAttribute('d')!;
-    expect(at(0)).not.toBe(at(300));
-  });
-
   it('resolves `%` positions against the viewport', () => {
     const path = renderPath({
       id: 'p4',

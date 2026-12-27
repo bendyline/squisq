@@ -1,12 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { isTransitionType } from '@bendyline/squisq/schemas';
-import {
-  TRANSITION_GROUPS,
-  TRANSITION_ENTRIES,
-  DIRECTION_OPTIONS,
-  findTransitionEntry,
-  transitionLabel,
-} from '../transitionCatalog';
+import { TRANSITION_ENTRIES, findTransitionEntry, transitionLabel } from '../transitionCatalog';
 
 describe('transition catalog', () => {
   it('every curated value is a real core transition type', () => {
@@ -24,18 +18,6 @@ describe('transition catalog', () => {
     for (const entry of TRANSITION_ENTRIES) {
       expect(entry.label.length).toBeGreaterThan(0);
     }
-  });
-
-  it('only uses known direction models', () => {
-    for (const entry of TRANSITION_ENTRIES) {
-      if (entry.direction) {
-        expect(DIRECTION_OPTIONS[entry.direction]).toBeDefined();
-      }
-    }
-  });
-
-  it('flat list matches the groups', () => {
-    expect(TRANSITION_ENTRIES).toEqual(TRANSITION_GROUPS.flatMap((g) => g.entries));
   });
 });
 

@@ -165,9 +165,12 @@ function normalizeBuiltinStyleId(id: string): string {
 }
 
 function resolveBuiltinStyle(id: string): TransformStyleConfig {
-  return (
-    TRANSFORM_STYLES[normalizeBuiltinStyleId(id)] ?? TRANSFORM_STYLES[DEFAULT_TRANSFORM_STYLE_ID]
-  );
+  const known = normalizeBuiltinStyleId(id);
+  return TRANSFORM_STYLES[
+    Object.prototype.hasOwnProperty.call(TRANSFORM_STYLES, known)
+      ? known
+      : DEFAULT_TRANSFORM_STYLE_ID
+  ];
 }
 
 /**

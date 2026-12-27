@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Host default document theme (`EditorShell` / `PreviewSettingsProvider`
  * `defaultThemeId`): a FALLBACK for documents that name no theme. The
  * document's own theme always wins, an in-session selection wins over both,

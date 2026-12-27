@@ -196,6 +196,29 @@ describe('detectRegions', () => {
     expect(plan.regions[0]!.title).toBe('Q3 Revenue');
   });
 
+  it('keeps the upper of two stacked merged captions', () => {
+    const cells = grid([
+      ['ANNUAL REPORT', ''],
+      ['', ''],
+      ['Q3 Revenue', ''],
+      ['', ''],
+      ['Region', 'Revenue'],
+      ['North', '1200'],
+    ]);
+    const plan = detectRegions(cells, [
+      { top: 0, left: 0, bottom: 0, right: 1 },
+      { top: 2, left: 0, bottom: 2, right: 1 },
+    ]);
+    expect(plan.regions).toEqual([
+      { rect: { top: 0, left: 0, bottom: 0, right: 1 } },
+      {
+        rect: { top: 4, left: 0, bottom: 5, right: 1 },
+        title: 'Q3 Revenue',
+        titleCell: { row: 2, col: 0 },
+      },
+    ]);
+  });
+
   it('coalesces leftover single cells into strays', () => {
     const plan = detectRegions(
       grid([
@@ -225,6 +248,23 @@ describe('detectRegions', () => {
     expect(plan.warnings.join(' ')).toMatch(/3 data islands/);
   });
 
+  it('folds the caption of a region past the cap too', () => {
+    const plan = detectRegions(
+      grid([
+        ['a', 'b'],
+        ['1', '2'],
+        ['', ''],
+        ['Second caption', ''],
+        ['', ''],
+        ['c', 'd'],
+        ['3', '4'],
+      ]),
+      [],
+      { maxRegionsPerSheet: 1 },
+    );
+    expect(plan.strays.map((s) => s.cell.text)).toEqual(['Second caption', 'c', 'd', '3', '4']);
+  });
+
   it('declines and reports degraded past the candidate cap', () => {
     const rows: string[][] = [];
     for (let i = 0; i < 10; i++) rows.push(['x', '', 'y', '', 'z'], ['', '', '', '', '']);
@@ -232,6 +272,32 @@ describe('detectRegions', () => {
     expect(plan.degraded).toBe(true);
     expect(plan.regions).toEqual([]);
     expect(plan.warnings.join(' ')).toMatch(/single grid/);
+  });
+
+  it('finds the islands of a sheet whose values are far apart', () => {
+    const far = Array.from({ length: 16_384 }, () => '');
+    far[0] = 'Name';
+    far[1] = 'Qty';
+    far[16_383] = 'note';
+    const cells = grid([far, ...Array.from({ length: 4_000 }, () => ['a', '1'])]);
+    const plan = detectRegions(cells);
+    expect(plan.regions.map((r) => r.rect)).toEqual([{ top: 0, left: 0, bottom: 4_000, right: 1 }]);
+    expect(plan.strays.map((s) => [s.row, s.col])).toEqual([[0, 16_383]]);
+
+    // A merge covers the blank columns it spans, so the note is part of its island.
+    const merged = detectRegions(cells, [{ top: 0, left: 1, bottom: 0, right: 16_000 }]);
+    expect(merged.regions.map((r) => r.rect.right)).toEqual([16_000]);
+  });
+
+  it('gives loose cells instead of a table that would be nearly all blanks', () => {
+    const wide = Array.from({ length: 16_384 }, () => '');
+    wide[0] = 'a';
+    wide[16_383] = 'b';
+    const cells = grid([wide, ...Array.from({ length: 398 }, () => []), ['c']]);
+    const plan = detectRegions(cells, [], { maxRegionCandidates: 1 });
+    expect(plan.degraded).toBe(false);
+    expect(plan.strays.map((s) => s.cell.text)).toEqual(['a', 'b', 'c']);
+    expect(plan.warnings.join(' ')).toMatch(/loose cells/);
   });
 
   it('returns nothing for an empty grid', () => {

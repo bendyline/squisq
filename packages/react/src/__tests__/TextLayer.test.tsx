@@ -6,6 +6,14 @@ import { iconMarker } from '@bendyline/squisq/icon-marker';
 
 const viewport = { width: 1920, height: 1080 };
 
+function renderText(layer: TextLayerType) {
+  return render(
+    <svg>
+      <TextLayer layer={layer} viewport={viewport} blockTime={0} />
+    </svg>,
+  );
+}
+
 describe('TextLayer', () => {
   it('sets the foreground directly on foreignObject content for export', () => {
     const layer: TextLayerType = {
@@ -22,11 +30,7 @@ describe('TextLayer', () => {
       position: { x: 100, y: 200, width: 900, height: 80 },
     };
 
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
 
     const richContent = container.querySelector<HTMLElement>(
       'foreignObject [data-squisq-text-content="true"]',
@@ -53,11 +57,7 @@ describe('TextLayer', () => {
       },
       position: { x: 100, y: 200, width: 900, height: 80 },
     };
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
     const content = container.querySelector('[data-squisq-text-content]');
     expect(content?.textContent).toBe(' Ready to launch');
     expect(content?.hasAttribute('aria-label')).toBe(false);
@@ -76,11 +76,7 @@ describe('TextLayer', () => {
       position: { x: 100, y: 200, width: 900, height: 400 },
     };
 
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
 
     expect(container.querySelectorAll('ul > li')).toHaveLength(2);
     expect(container.querySelector('ul + p')?.textContent).toBe('Implication: change is happening');
@@ -99,11 +95,7 @@ describe('TextLayer', () => {
       },
       position: { x: 100, y: 200, width: 900, height: 400 },
     };
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
     // The marker attribute survives sanitizing (inline styles do not), and
     // the slide stylesheet hides that item's bullet.
     expect(container.querySelector('li[data-squisq-task]')).not.toBeNull();
@@ -124,11 +116,7 @@ describe('TextLayer', () => {
       position: { x: 100, y: 200, width: 900, height: 400 },
     };
 
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
 
     const gaps = container.querySelectorAll('div[data-squisq-source-gap]');
     expect(gaps).toHaveLength(2);
@@ -147,11 +135,7 @@ describe('TextLayer', () => {
       position: { x: 100, y: 200, width: 900, height: 400 },
     };
 
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
 
     expect(container.querySelectorAll('table th')).toHaveLength(2);
     expect(container.querySelectorAll('table td')).toHaveLength(2);
@@ -165,7 +149,6 @@ describe('TextLayer', () => {
     expect(scopedCss).toContain('border-collapse:separate');
     expect(scopedCss).toContain('border:1px solid rgba(127,127,127,.55)');
     expect(scopedCss).toContain('th{position:sticky;top:0;z-index:1');
-    expect(scopedCss).toContain('tbody tr:nth-child(even)');
     expect(scopedCss).toContain('overflow-wrap:anywhere');
   });
 
@@ -182,11 +165,7 @@ describe('TextLayer', () => {
       },
       position: { x: 100, y: 200, width: 900, height: 400 },
     };
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
     // The column count survives sanitizing, and the rule for it outranks 48em.
     expect(container.querySelector('table')?.getAttribute('data-squisq-table-columns')).toBe('3');
     const scopedCss = container.querySelector('style')?.textContent ?? '';
@@ -250,11 +229,7 @@ describe('TextLayer', () => {
         },
         position: { x: 490, y: 400, width: 700, height: 150, anchor: 'center' },
       };
-      const { container, unmount } = render(
-        <svg>
-          <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-        </svg>,
-      );
+      const { container, unmount } = renderText(layer);
       const transform = container.querySelector('text')!.getAttribute('transform');
       unmount();
       return transform;
@@ -290,11 +265,7 @@ describe('TextLayer', () => {
       position: { x: '50%', y: '74%', anchor: 'center', width: '78%' },
     });
     const firstDy = (layer: TextLayerType): number => {
-      const { container } = render(
-        <svg>
-          <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-        </svg>,
-      );
+      const { container } = renderText(layer);
       const text = container.querySelector('text')!;
       expect(text.getAttribute('y')).toBe(String(1080 * 0.74));
       return Number(container.querySelector('tspan')!.getAttribute('dy'));
@@ -310,11 +281,7 @@ describe('TextLayer', () => {
       content: { text: '125 feet\nat their highest', style: { fontSize: 60, color: '#fff' } },
       position: { x: '50%', y: '50%', anchor: 'center', width: '60%' },
     };
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
     // Copy and screen readers get "feet at", not "feetat".
     expect(container.querySelector('text')!.textContent).toBe('125 feet at their highest');
     const lines = [...container.querySelectorAll('text > tspan')];
@@ -337,11 +304,7 @@ describe('TextLayer', () => {
       content: { text: 'First line\nsecond line', style: { fontSize: 51, color: '#fff' } },
       position: { x: 100, y: 200, width: 900 },
     };
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
     expect(container.querySelector('text')!.getAttribute('dominant-baseline')).toBe(
       'text-before-edge',
     );
@@ -367,14 +330,61 @@ describe('TextLayer', () => {
       },
       position: { x: 100, y: 200, width: 900, height: 80 },
     };
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
     const content = container.querySelector<HTMLElement>('[data-squisq-text-content="true"]')!;
     expect(content.style.position).toBe('relative');
     expect(content.style.top).toBe('0.07em');
+  });
+});
+
+describe('TextLayer with an inline icon', () => {
+  it('starts where the same text without the icon does', () => {
+    const justify = (style: Partial<TextLayerType['content']['style']>, anchor?: 'center') => {
+      const { container } = renderText({
+        id: 'with-icon',
+        type: 'text',
+        content: {
+          text: `${iconMarker('solid', 'rocket')} Launch`,
+          style: { fontSize: 40, color: '#fff', ...style },
+        },
+        position: { x: 0, y: 0, width: 800, height: 500, anchor },
+      });
+      return container.querySelector<HTMLElement>('[data-squisq-text-fit="html"]')!.style
+        .justifyContent;
+    };
+    expect(justify({})).toBe('flex-start');
+    expect(justify({}, 'center')).toBe('center');
+    expect(justify({ verticalAlign: 'middle' })).toBe('center');
+    expect(justify({ verticalAlign: 'bottom' })).toBe('flex-end');
+  });
+});
+
+describe('TextLayer rich text styles', () => {
+  it('keeps one slide’s alert colours out of another with the same layer id', () => {
+    const alert = (note: string): TextLayerType => ({
+      id: 'body',
+      type: 'text',
+      content: {
+        text: 'Note',
+        html: '<div data-squisq-alert="note"><p data-squisq-alert-title>Note</p></div>',
+        style: { fontSize: 40, color: '#fff' },
+        alertColors: { note } as TextLayerType['content']['alertColors'],
+      },
+      position: { x: 0, y: 0, width: 800, height: 500 },
+    });
+    const { container } = render(
+      <svg>
+        <TextLayer layer={alert('#2563eb')} viewport={viewport} blockTime={0} />
+        <TextLayer layer={alert('#40c4ff')} viewport={viewport} blockTime={0} />
+      </svg>,
+    );
+    const boxes = Array.from(container.querySelectorAll<HTMLElement>('[data-squisq-text-content]'));
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0].className).not.toBe(boxes[1].className);
+    for (const box of boxes) {
+      expect(box.className).toMatch(/^[\w-]+$/);
+      expect(box.previousElementSibling!.textContent).toContain(`.${box.className} `);
+    }
   });
 });
 
@@ -415,11 +425,7 @@ describe('TextLayer motion', () => {
         style: { fontSize: 40, color: '#ffffff' },
       },
     };
-    const { container } = render(
-      <svg>
-        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
-      </svg>,
-    );
+    const { container } = renderText(layer);
     const group = container.querySelector<SVGGElement>('.block-layer--text')!;
     expect(group.classList.contains('anim-fadeIn')).toBe(true);
     expect(group.style.getPropertyValue('--anim-delay')).toBe('0.4s');
@@ -442,6 +448,68 @@ describe('TextLayer motion', () => {
     expect(textAt(3)).toBe('73%');
   });
 
+  describe('a statistic long enough to wrap', () => {
+    const linesAt = (text: string, blockTime: number, width = 400): string[] => {
+      const layer = plain({ type: 'countUp', duration: 2 }, text);
+      layer.position = { ...layer.position, width };
+      const { container } = render(
+        <svg>
+          <TextLayer layer={layer} viewport={viewport} blockTime={blockTime} />
+        </svg>,
+      );
+      return Array.from(container.querySelector('text')!.children, (line) =>
+        line.textContent!.trim(),
+      );
+    };
+
+    it('breaks its lines where the final text does for the whole count', () => {
+      expect(linesAt('12,000 active customers', 2)).toEqual(['12,000 active', 'customers']);
+      expect(linesAt('12,000 active customers', 0)).toEqual(['0 active', 'customers']);
+      expect(linesAt('12,000 active customers', 0.2)[1]).toBe('customers');
+    });
+
+    it('fills the pieces of a number that is broken across lines in order', () => {
+      expect(linesAt('$1,234,567,890', 2, 160)).toEqual(['$1,234,5', '67,890']);
+      const early = linesAt('$1,234,567,890', 0, 160);
+      expect(early).toEqual(['$0', '']);
+      const late = linesAt('$1,234,567,890', 1.2, 160);
+      expect(late).toHaveLength(2);
+      expect(late[0]).toHaveLength(8);
+      expect(late.join('')).toMatch(/^\$1,\d{3},\d{3},\d{3}$/);
+    });
+
+    it('measures the final text, so the size does not step while counting', () => {
+      // Every character is 30 wide, as `getBBox` would report a wide face.
+      const getBBox = function (this: SVGElement) {
+        const widest = Math.max(
+          ...Array.from(this.children, (line) => line.textContent!.trim().length),
+        );
+        return { x: 0, y: 0, width: widest * 30, height: 40 } as DOMRect;
+      };
+      const proto = SVGElement.prototype as unknown as { getBBox?: typeof getBBox };
+      proto.getBBox = getBBox;
+      try {
+        const transformAt = (blockTime: number) => {
+          const layer = plain({ type: 'countUp', duration: 2 }, '1,234,567 km');
+          layer.content.style = { ...layer.content.style, shrinkToFit: true };
+          layer.position = { ...layer.position, width: 300 };
+          const { container } = render(
+            <svg>
+              <TextLayer layer={layer} viewport={viewport} blockTime={blockTime} />
+            </svg>,
+          );
+          return container.querySelector('text')!.getAttribute('transform');
+        };
+        const settled = transformAt(2);
+        expect(settled).toContain('scale(0.83');
+        expect(transformAt(0)).toBe(settled);
+        expect(transformAt(0.4)).toBe(settled);
+      } finally {
+        delete proto.getBBox;
+      }
+    });
+  });
+
   it('renders one staggered tspan per word for wordReveal', () => {
     const { container } = render(
       <svg>
@@ -456,15 +524,9 @@ describe('TextLayer motion', () => {
     expect(group.classList.contains('anim-wordReveal')).toBe(true);
     const words = Array.from(container.querySelectorAll<SVGTSpanElement>('tspan.anim-word'));
     expect(words.map((w) => w.textContent)).toEqual(['Hello', 'wide', 'world']);
-    expect(words.map((w) => w.style.getPropertyValue('--anim-delay'))).toEqual([
-      '0.2s',
-      '0.30000000000000004s'.replace(
-        '0.30000000000000004s',
-        words[1].style.getPropertyValue('--anim-delay'),
-      ),
-      words[2].style.getPropertyValue('--anim-delay'),
-    ]);
-    expect(parseFloat(words[2].style.getPropertyValue('--anim-delay'))).toBeCloseTo(0.4, 5);
+    const delays = words.map((w) => w.style.getPropertyValue('--anim-delay'));
+    expect(delays.every((delay) => /^[\d.]+s$/.test(delay))).toBe(true);
+    [0.2, 0.3, 0.4].forEach((delay, i) => expect(parseFloat(delays[i])).toBeCloseTo(delay, 5));
     // Each word's tspan is its glyphs' direct parent, so it needs the baseline too.
     const baseline = container.querySelector('text')!.getAttribute('dominant-baseline');
     expect(words.every((w) => w.getAttribute('dominant-baseline') === baseline)).toBe(true);

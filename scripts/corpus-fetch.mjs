@@ -2,7 +2,7 @@
  * Corpus fetcher for the extended data-corpus test tier (`npm run test:corpus`).
  *
  * The corpus is real-world office files used to stress the importers and to
- * drive the cached-value oracle. Policy (see the analytics program plan):
+ * drive the cached-value oracle. Policy:
  *
  *  - Tier-0 sources are GOVERNMENT OPEN-DATA PORTALS ONLY (agency-published
  *    files, Open Government Licence v3.0). Corpora that ship files of
@@ -22,13 +22,15 @@
  *
  * URL rot is expected: a missing/changed file is REPORTED (and on fetch,
  * skipped) rather than failing the batch; the corpus tests tolerate absent
- * files and assert floors, not exact counts.
+ * files and assert floors, not exact counts. Seeding replaces the committed
+ * list, so it fails instead when the catalogue does not answer or a format
+ * comes back empty.
  */
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST_PATH = resolve(repoRoot, 'tests/corpus/manifest.json');
@@ -90,14 +92,16 @@ async function fetchBytes(url, maxBytes) {
   }
 }
 
-/** Query CKAN for OGL datasets carrying resources of `format`. */
-async function ckanResources(format, wanted) {
+/** Query CKAN for OGL datasets carrying resources of `format`. Throws when it does not answer. */
+export async function ckanResources(format, wanted, fetchImpl = fetch) {
   const picked = [];
   const seenUrls = new Set();
   for (let start = 0; picked.length < wanted && start < 1000; start += 100) {
     const url = `${CKAN}?q=res_format:${format}+license_id:uk-ogl&rows=100&start=${start}`;
-    const res = await fetch(url, { headers: { 'user-agent': USER_AGENT } });
-    if (!res.ok) break;
+    const res = await fetchImpl(url, { headers: { 'user-agent': USER_AGENT } });
+    if (!res.ok) {
+      throw new Error(`data.gov.uk answered HTTP ${res.status}. The manifest is unchanged.`);
+    }
     const data = await res.json();
     const results = data?.result?.results ?? [];
     if (results.length === 0) break;
@@ -123,9 +127,17 @@ async function ckanResources(format, wanted) {
   return picked;
 }
 
-function looksLikeFormat(bytes, format) {
-  if (format === 'xlsx') return bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b; // PK
-  return bytes.length > 0;
+/** The wanted formats a seed got no file for: such a seed must not replace the manifest. */
+export function emptyFormats(counts, limits) {
+  return Object.keys(limits).filter((format) => limits[format] > 0 && !counts[format]);
+}
+
+/** Whether a download can be `format`: portals serve web pages and workbooks under any label. */
+export function looksLikeFormat(bytes, format) {
+  const head = bytes.subarray(0, 512).toString('latin1');
+  if (format === 'xlsx') return head.startsWith('PK\x03\x04');
+  // Text, so no markup and no control characters (zip, old Excel, gzip).
+  return head.length > 0 && !/^(?:\xef\xbb\xbf)?\s*<|^%PDF|[\0-\x08]/.test(head);
 }
 
 async function seed() {
@@ -169,10 +181,6 @@ async function seed() {
       org: candidate.org,
       license: 'OGL-UK-3.0',
       provenance: 'agency-published',
-      // Candidate flag only — the oracle re-filters per workbook
-      // (fullCalcOnLoad, absent caches, volatile functions).
-      oracleEligible: candidate.format === 'xlsx',
-      expected: 'ok',
     });
     counts[candidate.format]++;
     if ((entries.length & 15) === 0) {
@@ -180,6 +188,12 @@ async function seed() {
     }
   }
 
+  const empty = emptyFormats(counts, limits);
+  if (empty.length > 0) {
+    throw new Error(
+      `No ${empty.join(' or ')} file could be downloaded. The manifest is unchanged.`,
+    );
+  }
   mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
   writeFileSync(MANIFEST_PATH, `${JSON.stringify({ version: 1, entries }, null, 2)}\n`);
   const totalBytes = entries.reduce((sum, e) => sum + e.bytes, 0);
@@ -227,5 +241,12 @@ async function fetchFromManifest() {
   for (const problem of problems) console.log(`  ⚠ ${problem}`);
 }
 
-if (SEED) await seed();
-else await fetchFromManifest();
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try {
+    if (SEED) await seed();
+    else await fetchFromManifest();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
+}

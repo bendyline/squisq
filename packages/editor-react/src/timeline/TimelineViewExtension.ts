@@ -214,5 +214,3 @@ export const TimelineViewExtension = Extension.create<TimelineViewExtensionOptio
     ];
   },
 });
-
-export default TimelineViewExtension;

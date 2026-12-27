@@ -2,13 +2,6 @@
  * squisq CLI
  *
  * Command-line tool for converting and processing Squisq documents.
- * Designed for easy addition of future subcommands (e.g., import).
- *
- * Usage:
- *   squisq convert <input> [options]
- *   squisq video <input> [output.mp4|output.gif] [options]
- *   squisq image <input> [output.png] [options]
- *   squisq --help
  *
  * THIS MODULE IS THE `squisq` BIN ENTRY POINT ONLY. Importing it runs the CLI:
  * the module body may print a TTY banner and calls `program.parse()` against

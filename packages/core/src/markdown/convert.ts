@@ -1,13 +1,8 @@
 /**
  * mdast ↔ Squisq Markdown Node Conversion
  *
- * Converts between the remark/mdast AST format and the squisq
- * MarkdownDocument JSON format. This is the bridge layer that allows
- * us to use the battle-tested unified/remark ecosystem for parsing
- * and serialization while exposing our own clean, well-typed interfaces.
- *
- * The conversion is designed for perfect round-tripping:
- * toMdast(fromMdast(tree)) should produce an equivalent mdast tree.
+ * toMdast(fromMdast(tree)) keeps the content of the tree and normalizes its
+ * spelling, such as the order of a heading's trailing tags.
  */
 
 import type {
@@ -23,12 +18,14 @@ import type {
   MarkdownHeading,
   MarkdownImage,
   MarkdownInlineIcon,
+  MarkdownInlineMath,
   HtmlNode,
 } from './types.js';
 import { alertMarkerLine, foldAlertMarker, type MarkdownAlertKind } from './alerts.js';
 import { parseWikiLink } from './wikiLinks.js';
-import { parseHtmlToNodes } from './htmlParse.js';
-import { readRichTableCell } from './richTableCell.js';
+import { parseHtmlToNodes, VOID_ELEMENTS } from './htmlParse.js';
+import { SAFE_LINK_SCHEMES } from './sanitize.js';
+import { readRichTableCell, readRichTableCellHtml } from './richTableCell.js';
 import { resolveIcon } from '../icons/resolve.js';
 import { isReservedAnnotationToken } from '../doc/templates/templateNames.js';
 import { coerceAnnotationValues } from './annotationCoercion.js';
@@ -38,6 +35,7 @@ import {
   tokenizeAttrTokens,
   splitKeyValueToken,
   quoteAttrValue,
+  type TrailingAnnotationMatch,
 } from './attrTokens.js';
 
 // ============================================
@@ -113,7 +111,6 @@ function toMdastPosition(pos: MarkdownSourcePosition): MdastPosition {
   };
 }
 
-/** Conditionally include position in node. */
 function posField(
   pos?: MarkdownSourcePosition,
 ): { position: MarkdownSourcePosition } | Record<string, never> {
@@ -242,72 +239,77 @@ function extractText(node: MdastNode): string {
 function extractTemplateAnnotation(
   children: MarkdownInlineNode[],
 ): HeadingTemplateAnnotation | null {
-  // GFM promotes a literal URL to a link node even when the URL appears
-  // inside a quoted annotation value. Reassemble those autolink fragments
-  // with their surrounding text before matching, otherwise a parameter such
-  // as `imageSrc="https://example.com/photo.jpg"` leaves the whole annotation
-  // visible in the heading and the selected template is never activated.
-  const trail: { value: string; index: number }[] = [];
-  for (let i = children.length - 1; i >= 0; i--) {
-    const child = children[i];
-    if (child.type === 'text') {
-      trail.unshift({ value: child.value, index: i });
-      continue;
-    }
-    const autolink = literalAutolinkText(child);
-    if (autolink != null) {
-      trail.unshift({ value: autolink, index: i });
-      continue;
-    }
-    break;
-  }
-  if (trail.length === 0) return null;
+  const inner = takeTrailingTag(children, matchTrailingTemplateAnnotation);
+  return inner === null ? null : parseAnnotationTokens(inner);
+}
 
-  const joined = trail.map((part) => part.value).join('');
-  const match = matchTrailingTemplateAnnotation(joined);
+/**
+ * Match a tag at the end of a heading's inline children, cut it off them, and
+ * return its trimmed interior; null, with the children untouched, when there is
+ * none.
+ *
+ * The parser can have split the tag's text over several nodes: GFM promotes a
+ * literal URL or email address to a link even inside a quoted value, and a
+ * tree from another parser can hold `:type` as a bare text directive. The run
+ * is matched as the one string the author wrote.
+ */
+function takeTrailingTag(
+  children: MarkdownInlineNode[],
+  matchTag: (text: string) => TrailingAnnotationMatch | null,
+): string | null {
+  const values: string[] = [];
+  let first = children.length;
+  while (first > 0) {
+    const value = tagText(children[first - 1]);
+    if (value === null) break;
+    values.unshift(value);
+    first--;
+  }
+
+  const match = matchTag(values.join(''));
   if (!match) return null;
 
-  const annotation = parseAnnotationTokens(match.inner.trim());
-
-  // `match.index` is an offset into the virtual trailing text run. Keep the
-  // heading text before that boundary and remove the annotation fragments.
-  let scannedLength = 0;
-  for (const part of trail) {
-    if (scannedLength + part.value.length <= match.index) {
-      scannedLength += part.value.length;
-      continue;
-    }
-
-    const boundaryNode = children[part.index];
-    const keepLength = match.index - scannedLength;
-    if (boundaryNode.type === 'text' && keepLength > 0) {
-      const stripped = boundaryNode.value.slice(0, keepLength).replace(/\s+$/, '');
-      if (stripped) {
-        boundaryNode.value = stripped;
-        children.splice(part.index + 1);
-      } else {
-        children.splice(part.index);
-      }
-    } else {
-      children.splice(part.index);
-    }
-    return annotation;
+  // `match.index` is an offset into the joined run: find the child it is in.
+  let index = first;
+  let kept = match.index;
+  while (index < children.length && values[index - first].length <= kept) {
+    kept -= values[index - first].length;
+    index++;
   }
+  const boundary = children[index];
+  if (boundary && kept > 0) {
+    // A URL that runs straight into the braces has taken them for its own.
+    if (boundary.type !== 'text') return null;
+    const heading = boundary.value.slice(0, kept).replace(/\s+$/, '');
+    if (heading) {
+      boundary.value = heading;
+      index++;
+    }
+  }
+  children.splice(index);
+  return match.inner.trim();
+}
 
-  // The annotation consumes the entire trailing run.
-  children.splice(trail[0].index);
-  return annotation;
+/** The source text of an inline node that can be part of a tag, else null. */
+function tagText(node: MarkdownInlineNode): string | null {
+  if (node.type === 'text') return node.value;
+  if (node.type === 'textDirective') {
+    const bare = node.children.length === 0 && Object.keys(node.attributes ?? {}).length === 0;
+    return bare ? `:${node.name}` : null;
+  }
+  return literalAutolinkText(node);
 }
 
 /**
  * Return the authored text for a GFM literal autolink, or null for a normal
  * Markdown link. `remark-gfm` normalizes a bare `www.` target by adding the
- * `http://` scheme to `url`, so that spelling is accepted too.
+ * `http://` scheme to `url`, and an email address by adding `mailto:`, so those
+ * spellings are accepted too.
  */
 function literalAutolinkText(node: MarkdownInlineNode): string | null {
   if (node.type !== 'link' || node.title != null) return null;
   const label = extractInlineText(node.children);
-  if (label === node.url) return label;
+  if (label === node.url || node.url === `mailto:${label}`) return label;
   if (/^www\./i.test(label) && node.url === `http://${label}`) return label;
   return null;
 }
@@ -325,6 +327,7 @@ function literalAutolinkText(node: MarkdownInlineNode): string | null {
 function parseAnnotationTokens(inner: string): HeadingTemplateAnnotation {
   const tokens = tokenizeAttrTokens(inner);
   const params: Record<string, string> = {};
+  const ignoredWords: string[] = [];
 
   // If the first token contains '=', there's no template name —
   // the annotation is purely key-value (e.g., `{[audio=intro.mp3]}`).
@@ -336,6 +339,8 @@ function parseAnnotationTokens(inner: string): HeadingTemplateAnnotation {
     const kv = splitKeyValueToken(tokens[i]);
     if (kv) {
       params[kv.key] = kv.value;
+    } else {
+      ignoredWords.push(tokens[i]);
     }
   }
 
@@ -345,6 +350,9 @@ function parseAnnotationTokens(inner: string): HeadingTemplateAnnotation {
   }
   if (Object.keys(params).length > 0) {
     result.params = params;
+  }
+  if (ignoredWords.length > 0) {
+    result.ignoredWords = ignoredWords;
   }
   return result;
 }
@@ -360,81 +368,13 @@ function parseAnnotationTokens(inner: string): HeadingTemplateAnnotation {
  * fallback; a `(?!\[)` lookahead keeps it from colliding with the
  * squisq-native `{[…]}` template annotation).
  *
- * Unlike `extractTemplateAnnotation()`, this walks backward through both
- * text nodes AND bare `textDirective` nodes. remark-directive may have
- * fragmented a `{key=val:type,…}` attribute block at colon-prefixed
- * segments like `:type` that look like text directives but are really
- * attribute-value fragments. We virtually re-stitch the trailing run as a
- * single string, match against it, and only physically modify the children
- * array if a match is found — so a heading that legitimately contains a
- * non-bare `:directive` is left alone.
+ * Braces that hold anything else (`GET /users/{id}`) are heading text.
  *
  * Returns the parsed `HeadingAttributes`, or null if no match.
  */
 function extractPandocAttributes(children: MarkdownInlineNode[]): HeadingAttributes | null {
-  // Collect the trailing run of [text | bare textDirective] children.
-  const trail: { val: string; idx: number; len: number }[] = [];
-  for (let i = children.length - 1; i >= 0; i--) {
-    const c = children[i];
-    if (c.type === 'text') {
-      trail.unshift({ val: c.value, idx: i, len: c.value.length });
-    } else if (c.type === 'textDirective') {
-      const td = c as {
-        name?: string;
-        children?: unknown[];
-        attributes?: Record<string, string>;
-      };
-      const isBare =
-        (!td.children || td.children.length === 0) &&
-        (!td.attributes || Object.keys(td.attributes).length === 0);
-      if (!isBare) break;
-      const synthesized = ':' + (td.name ?? '');
-      trail.unshift({ val: synthesized, idx: i, len: synthesized.length });
-    } else {
-      break;
-    }
-  }
-  if (trail.length === 0) return null;
-
-  const joined = trail.map((t) => t.val).join('');
-  const match = matchTrailingPandocAttr(joined);
-  if (!match) return null;
-
-  const inner = match.inner.trim();
-  const attrs = parsePandocAttrTokens(inner);
-
-  // Strip the matched portion. `match.index` is an offset into `joined`.
-  // Walk forward through `trail` until we find the child that straddles
-  // the match boundary; trim that child (if text) or drop it (if directive),
-  // and remove everything after it from `children`.
-  const matchStart = match.index;
-  let scannedLen = 0;
-  for (let ti = 0; ti < trail.length; ti++) {
-    const t = trail[ti];
-    if (scannedLen + t.len <= matchStart) {
-      scannedLen += t.len;
-      continue;
-    }
-    const firstNode = children[t.idx];
-    const keepLen = matchStart - scannedLen;
-    if (firstNode.type === 'text') {
-      const trimmed = firstNode.value.slice(0, keepLen).replace(/\s+$/, '');
-      if (trimmed) {
-        (firstNode as { value: string }).value = trimmed;
-        children.splice(t.idx + 1);
-      } else {
-        children.splice(t.idx);
-      }
-    } else {
-      // Match boundary fell inside a textDirective's synthesized ":name"
-      // string — drop the directive and everything after.
-      children.splice(t.idx);
-    }
-    return attrs;
-  }
-  // Match consumes the entire trail.
-  children.splice(trail[0].idx);
-  return attrs;
+  const inner = takeTrailingTag(children, matchTrailingPandocAttr);
+  return inner === null ? null : parsePandocAttrTokens(inner);
 }
 
 /**
@@ -447,7 +387,6 @@ function extractPandocAttributes(children: MarkdownInlineNode[]): HeadingAttribu
  * - `.class` → push onto `attributes.classes`
  * - `key=value` or `key="quoted value"` → `attributes.params[key] = value`
  *
- * Empty `{}` yields `{}` (preserved as an annotation marker for round-tripping).
  * Duplicate ids and keys: last wins, silent.
  */
 export function parsePandocAttrTokens(inner: string): HeadingAttributes {
@@ -482,7 +421,7 @@ export function parsePandocAttrTokens(inner: string): HeadingAttributes {
 
 /**
  * Serialize a HeadingAttributes object back to a Pandoc `{#id .class key=value}` string.
- * Returns null when the attributes object is entirely empty (nothing to emit).
+ * An entirely empty attributes object gives `{}`, which the heading writer drops.
  *
  * Canonical key order: `#id`, then `.classes` (in original order), then
  * params in their original insertion order. Values are quoted via the
@@ -499,8 +438,6 @@ export function serializePandocAttributes(attrs: HeadingAttributes): string | nu
       parts.push(`${key}=${quoteAttrValue(value)}`);
     }
   }
-  // Preserve an empty `{}` annotation marker if it was authored deliberately
-  // (e.g., reserved for downstream tooling). Caller decides whether to emit.
   if (parts.length === 0) return '{}';
   return `{${parts.join(' ')}}`;
 }
@@ -528,6 +465,7 @@ function serializeTemplateAnnotation(annotation: HeadingTemplateAnnotation): str
       parts.push(`${key}=${quoteAttrValue(value)}`);
     }
   }
+  parts.push(...(annotation.ignoredWords ?? []));
   return `{[${parts.join(' ')}]}`;
 }
 
@@ -535,8 +473,6 @@ function serializeTemplateAnnotation(annotation: HeadingTemplateAnnotation): str
  * Convert an mdast Root node to a MarkdownDocument.
  *
  * @param root - The mdast root node (from remark-parse)
- * @param options - Conversion options
- * @returns A MarkdownDocument
  */
 export function fromMdast(root: MdastNode, options?: { parseHtml?: boolean }): MarkdownDocument {
   const doParseHtml = options?.parseHtml !== false;
@@ -584,23 +520,6 @@ function convertInlineChildren(
   return foldPairedInlineHtml(parseHtml ? foldLoneInlineImages(split) : split);
 }
 
-/** Elements that never take a closing tag, so they open no inline scope. */
-const VOID_HTML_ELEMENTS = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'source',
-  'track',
-  'wbr',
-]);
-
 /**
  * Read each inline `<img>` that stands on its own as an image node. micromark
  * hands inline HTML back one tag at a time, so `<picture><source><img></picture>`
@@ -619,7 +538,7 @@ function foldLoneInlineImages(nodes: MarkdownInlineNode[]): MarkdownInlineNode[]
       open = Math.max(0, open - 1);
       return node;
     }
-    if (!VOID_HTML_ELEMENTS.has(name!.toLowerCase()) && !selfClosing) {
+    if (!VOID_ELEMENTS.has(name!.toLowerCase()) && !selfClosing) {
       open++;
       return node;
     }
@@ -640,9 +559,10 @@ function foldLoneInlineImages(nodes: MarkdownInlineNode[]): MarkdownInlineNode[]
  * into a real container node here fixes every consumer at once, and keeps the
  * source form as plain inline HTML.
  *
- * Adding a tag is a two-line change here plus the matching node type — but only
- * do it for tags whose meaning is purely "wrap these children": anything that
- * carries attributes worth keeping belongs in `htmlInline`.
+ * A new tag also needs its node type, `Frame.type` below, and a case in
+ * `inlineChildrenToMdast`, without which it is saved as empty text. Only add tags
+ * whose meaning is purely "wrap these children": anything that carries attributes
+ * worth keeping belongs in `htmlInline`.
  */
 const PAIRED_INLINE_HTML: ReadonlyMap<string, 'superscript' | 'subscript'> = new Map([
   ['sup', 'superscript' as const],
@@ -664,74 +584,40 @@ function bareCloseTag(rawHtml: string): string | null {
 /**
  * Fold balanced runs of bare paired inline-HTML tags into container nodes.
  *
- * Uses an explicit stack so nesting works (`<sup>a<sub>b</sub></sup>`), and
- * commits a fold only when the matching close tag is found in the SAME sibling
- * list. An unmatched tag — `<sup>` with no close, a close with no open, a pair
- * split across a `**bold**` boundary — is left exactly as it was, so malformed
- * or deliberately-literal markup still round-trips as raw `htmlInline`.
+ * Nesting works (`<sup>a<sub>b</sub></sup>`), and a pair is folded only when
+ * both its tags are in the SAME sibling list. An unmatched tag — `<sup>` with
+ * no close, a close with no open, a pair split across a `**bold**` boundary —
+ * is left exactly as it was, so malformed or deliberately-literal markup still
+ * round-trips as raw `htmlInline`.
  */
 function foldPairedInlineHtml(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
   // Cheap bail-out: the overwhelming majority of inline runs have no HTML.
   if (!nodes.some((n) => n.type === 'htmlInline')) return nodes;
 
-  interface Frame {
-    tag: string;
-    type: 'superscript' | 'subscript';
-    open: MarkdownInlineNode;
-    children: MarkdownInlineNode[];
-  }
-  const root: MarkdownInlineNode[] = [];
-  const stack: Frame[] = [];
-  const top = (): MarkdownInlineNode[] => stack[stack.length - 1]?.children ?? root;
-
+  const out: MarkdownInlineNode[] = [];
+  /** Where the tags that are still open stand in `out`, by name. */
+  const opened = new Map([...PAIRED_INLINE_HTML.keys()].map((tag) => [tag, [] as number[]]));
   for (const node of nodes) {
-    if (node.type !== 'htmlInline') {
-      top().push(node);
+    const rawHtml = node.type === 'htmlInline' ? node.rawHtml : '';
+    const closing = bareCloseTag(rawHtml) ?? '';
+    const start = opened.get(closing)?.pop();
+    if (start === undefined) {
+      opened.get(bareOpenTag(rawHtml) ?? '')?.push(out.length);
+      out.push(node);
       continue;
     }
-
-    const open = bareOpenTag(node.rawHtml);
-    const foldType = open ? PAIRED_INLINE_HTML.get(open) : undefined;
-    if (open && foldType) {
-      stack.push({ tag: open, type: foldType, open: node, children: [] });
-      continue;
+    // Tags opened inside this pair never closed. They stay where they are, as written.
+    for (const places of opened.values()) {
+      while (places.length > 0 && places[places.length - 1]! > start) places.pop();
     }
-
-    const close = bareCloseTag(node.rawHtml);
-    let closeIndex = -1;
-    if (close) {
-      for (let i = stack.length - 1; i >= 0; i--) {
-        if (stack[i]!.tag === close) {
-          closeIndex = i;
-          break;
-        }
-      }
-    }
-    if (close && closeIndex >= 0) {
-      // Unwind any frames opened inside this one — they never closed, so they
-      // revert to raw tags rather than silently swallowing the close.
-      while (stack.length - 1 > closeIndex) {
-        const orphan = stack.pop()!;
-        top().push(orphan.open, ...orphan.children);
-      }
-      const frame = stack.pop()!;
-      top().push({
-        type: frame.type,
-        children: frame.children,
-        ...spanPosition(frame.open, node),
-      });
-      continue;
-    }
-
-    top().push(node);
+    const [open, ...children] = out.splice(start);
+    out.push({
+      type: PAIRED_INLINE_HTML.get(closing)!,
+      children,
+      ...spanPosition(open!, node),
+    });
   }
-
-  // Anything still open never closed: restore it verbatim, outermost first.
-  while (stack.length > 0) {
-    const orphan = stack.pop()!;
-    top().push(orphan.open, ...orphan.children);
-  }
-  return root;
+  return out;
 }
 
 /** Source span covering both ends of a folded tag pair, when both are known. */
@@ -749,19 +635,12 @@ function spanPosition(
  * a new array — unresolved tokens are left as literal text so authors
  * can write `{[notathing]}` verbatim if they really mean to.
  *
- * Exposed for the heading code path, which first strips the trailing
- * template annotation and then runs this on what remains.
+ * Also run by the heading path, on what is left once the trailing template
+ * annotation is stripped.
  */
-export function splitInlineIcons(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
-  // First pass: reassemble `text + textDirective + text` patterns
-  // formed when a qualified token like `{[fa-solid:user]}` was split
-  // by remark-directive's colon recognition. We collapse those triples
-  // back into a single text node containing the original token so the
-  // regex below can match.
-  const recombined = recombineDirectiveTokens(nodes);
-
+function splitInlineIcons(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
   const out: MarkdownInlineNode[] = [];
-  for (const node of recombined) {
+  for (const node of nodes) {
     if (node.type !== 'text') {
       out.push(node);
       continue;
@@ -877,8 +756,9 @@ function splitTextOnIcons(value: string, position?: MarkdownSourcePosition): Mar
  * pairs into a single `mention` node. The wire format `@[Display](scheme:id)`
  * comes back from remark as two adjacent nodes — we merge them so consumers
  * see a single atomic mention. A plain link whose URL doesn't have `scheme:id`
- * shape, or that isn't immediately preceded by `@`, is left alone so ordinary
- * links keep working.
+ * shape, that isn't immediately preceded by `@`, or that leads to the web, an
+ * email address or a phone (`@https://…`, `@bob@example.social`) is left alone
+ * so ordinary links keep working.
  */
 function coalesceMentions(inlines: MarkdownInlineNode[]): MarkdownInlineNode[] {
   const out: MarkdownInlineNode[] = [];
@@ -892,7 +772,12 @@ function coalesceMentions(inlines: MarkdownInlineNode[]): MarkdownInlineNode[] {
       prev.value.endsWith('@')
     ) {
       const schemeMatch = cur.url.match(/^([a-z][a-z0-9+.-]*):(.+)$/i);
-      if (schemeMatch && schemeMatch[1] && schemeMatch[2]) {
+      if (
+        schemeMatch &&
+        schemeMatch[1] &&
+        schemeMatch[2] &&
+        !SAFE_LINK_SCHEMES.has(schemeMatch[1].toLowerCase())
+      ) {
         const targetKind = schemeMatch[1];
         const targetId = schemeMatch[2];
         const displayName = extractInlineText(cur.children);
@@ -930,6 +815,23 @@ function extractInlineText(nodes: MarkdownInlineNode[]): string {
 }
 
 /**
+ * An inline math span as it was written. The node keeps only the value, so the
+ * number of dollars comes from the length of its source span. Two characters
+ * more than an even pair of fences is the one space the parser drops at each
+ * end, which it does only inside `$$ … $$`.
+ */
+function mathSourceText(node: MarkdownInlineMath): string {
+  const { start, end } = node.position ?? {};
+  // Across lines the span also holds quote and list markers.
+  const length = start?.line === end?.line ? (end?.offset ?? 0) - (start?.offset ?? 0) : 0;
+  const extra = length - node.value.length - 2;
+  if (extra <= 0) return `$${node.value}$`;
+  if (extra === 2) return `$$${node.value}$$`;
+  const fence = '$'.repeat(Math.floor(extra / 2));
+  return `${fence} ${node.value} ${fence}`;
+}
+
+/**
  * `$…$` inside a `{[…]}` tag is part of the tag's params — `unit=$`,
  * `valueColumns="Revenue ($)"` — never TeX. remark-math reads two such
  * dollars as inline math and splits the tag across nodes (after which a
@@ -937,7 +839,7 @@ function extractInlineText(nodes: MarkdownInlineNode[]): string {
  * printed as text. Put that math and any bare directive back as the text
  * they were written as, merged with their neighbours, so the tag can be read.
  */
-export function foldMathInTags(children: MarkdownInlineNode[]): MarkdownInlineNode[] {
+function foldMathInTags(children: MarkdownInlineNode[]): MarkdownInlineNode[] {
   if (!children.some((child) => child.type === 'inlineMath' || child.type === 'textDirective')) {
     return children;
   }
@@ -960,7 +862,7 @@ export function foldMathInTags(children: MarkdownInlineNode[]): MarkdownInlineNo
   };
   for (const child of children) {
     if (child.type === 'inlineMath' && open) {
-      appendText(`$${child.value}$`, child);
+      appendText(mathSourceText(child), child);
       continue;
     }
     // Once math has split the line, `:desc` in `sort='"Revenue ($)":desc'`
@@ -1227,7 +1129,9 @@ function convertTableCell(
   const children = convertInlineChildren(node.children ?? [], parseHtml);
   // A Write-view rich cell (a checklist or list in a cell) parses as a run of
   // HTML tags; renderers get its readable form, serializing gets the HTML.
-  const rich = readRichTableCell(children);
+  const source = node.data?.richTableCell;
+  const rich =
+    typeof source === 'string' ? readRichTableCellHtml(source) : readRichTableCell(children);
   return {
     type: 'tableCell',
     ...(isHeader ? { isHeader: true } : {}),
@@ -1382,7 +1286,6 @@ function convertInlineNode(node: MdastNode, parseHtml: boolean): MarkdownInlineN
 /**
  * Convert a MarkdownDocument back to an mdast Root node.
  *
- * @param doc - A MarkdownDocument
  * @returns An mdast Root node suitable for remark-stringify
  */
 export function toMdast(doc: MarkdownDocument): MdastNode {
@@ -1434,8 +1337,10 @@ function blockToMdast(node: MarkdownBlockNode): MdastNode {
       if (suffixes.length > 0) {
         const suffix = suffixes.join(' ');
         const lastChild = mdastChildren[mdastChildren.length - 1];
-        if (lastChild && lastChild.type === 'text') {
-          lastChild.value = (lastChild.value ?? '') + ' ' + suffix;
+        if (!lastChild) {
+          mdastChildren.push({ type: 'text', value: suffix });
+        } else if (lastChild.type === 'text') {
+          lastChild.value = lastChild.value ? `${lastChild.value} ${suffix}` : suffix;
         } else {
           mdastChildren.push({ type: 'text', value: ' ' + suffix });
         }
@@ -1851,11 +1756,6 @@ function nodeTreeText(node: unknown): string {
 /**
  * Convert a MarkdownDefinitionList to an HTML <dl> string.
  * Fallback for serialization since mdast doesn't support definition lists.
- *
- * Both halves are real content: a description used to serialize as the
- * literal placeholder `...`, which silently DESTROYED the content of every
- * definition list on stringify, and the term was interpolated with no entity
- * escaping at all (a term containing markup flowed raw into the output).
  */
 function definitionListToHtml(list: {
   children: Array<{ type: string; children?: unknown[] }>;

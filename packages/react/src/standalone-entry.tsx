@@ -60,9 +60,9 @@ export interface MountOptions {
   mode?: 'slideshow' | 'video' | 'static' | 'dashboard' | 'flashcards';
   /** Loop playback when the timeline ends (video mode only, default: false). */
   loop?: boolean;
-  /** Dashboard-mode options (ignored by the other modes). */
   /** Flashcards mode: where the cards come from, which kinds, and answer callbacks. */
   flashcards?: DocPlayerFlashcardOptions;
+  /** Dashboard-mode options (ignored by the other modes). */
   dashboard?: {
     /** Layout id or 'auto'. Overrides doc frontmatter. */
     layout?: string;
@@ -96,7 +96,7 @@ export interface MountOptions {
   pipShape?: VideoPipShape;
   /** Picture-in-picture corner override. Omitted values resolve from the Doc. */
   pipPosition?: VideoPipPosition;
-  /** Auto-play on mount (only for slideshow mode, default: false) */
+  /** Auto-play on mount (slideshow and video modes, default: false) */
   autoPlay?: boolean;
   /**
    * Capture presentation arrow keys without requiring focus (default: true).
@@ -191,9 +191,16 @@ function createInlineMediaProvider(
   return {
     async resolveUrl(relativePath: string): Promise<string> {
       if (relativePath in images) return images[relativePath];
-      const stripped = relativePath.replace(/^\.\//, '');
-      if (stripped !== relativePath && stripped in images) return images[stripped];
-      const filename = relativePath.split('/').pop()!;
+      let path = relativePath.replace(/^\.\//, '');
+      if (path in images) return images[path];
+      // The map is keyed by file path; a document may percent-encode one.
+      try {
+        path = decodeURIComponent(path);
+      } catch {
+        // A bare `%` is part of the name.
+      }
+      if (path in images) return images[path];
+      const filename = path.split('/').pop()!;
       if (filename in byFilename) return byFilename[filename];
       if (
         relativePath.startsWith('http') ||
@@ -207,7 +214,7 @@ function createInlineMediaProvider(
     async listMedia() {
       return Object.keys(images).map((name) => ({
         name,
-        mimeType: inferMimeType(name),
+        mimeType: 'application/octet-stream',
         size: 0,
       }));
     },
@@ -221,22 +228,6 @@ function createInlineMediaProvider(
       // no-op
     },
   };
-}
-
-function inferMimeType(filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
-  const map: Record<string, string> = {
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    png: 'image/png',
-    gif: 'image/gif',
-    webp: 'image/webp',
-    svg: 'image/svg+xml',
-    mp3: 'audio/mpeg',
-    mp4: 'video/mp4',
-    webm: 'video/webm',
-  };
-  return map[ext] ?? 'application/octet-stream';
 }
 
 // ── Audio Rewriting ────────────────────────────────────────────────
@@ -342,14 +333,12 @@ export function mount(element: Element, doc: Doc, options: MountOptions = {}): S
     onCopyCode,
   } = options;
 
-  // Rewrite audio URLs if map provided
   const finalDoc = audio ? rewriteAudioUrls(doc, audio) : doc;
 
-  // Build the media provider if images are provided
   const mediaProvider = images ? createInlineMediaProvider(images, basePath) : null;
   handles.get(element)?.cancel();
   // Dashboard mounts publish a render API too (single-frame capture waits
-  // on it), so both player-backed modes expect one in render mode.
+  // on it), so all three modes below expect one in render mode.
   const handle = createPlayerHandle(
     element,
     (mode === 'slideshow' || mode === 'video' || mode === 'dashboard') && renderMode,
@@ -443,12 +432,10 @@ export function mount(element: Element, doc: Doc, options: MountOptions = {}): S
     });
   }
 
-  // Wrap in MediaContext if provider is available
   if (mediaProvider) {
     content = createElement(MediaContext.Provider, { value: mediaProvider }, content);
   }
 
-  // Create or reuse React root
   let root = roots.get(element);
   if (!root) {
     root = createRoot(element);

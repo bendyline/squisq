@@ -1,19 +1,7 @@
 /**
- * @vitest-environment jsdom
- *
- * The link dialog used to accept any string as a URL. Typing
- * `javascript:alert(1)` inserted it verbatim — in the Raw/Monaco path
- * straight into the markdown as `[text](javascript:…)`.
- *
- * That was never a live XSS: core's `sanitizeUrl` refuses
- * javascript/vbscript/data (even via `extraLinkSchemes`), and
- * `MarkdownRenderer` re-sanitizes every href at RENDER time, so the link
- * is inert in the player and in exported standalone HTML. The real defect
- * was silence — the author was allowed to write a link that would never
- * resolve anywhere, with no feedback.
- *
- * These tests pin the dialog to core's policy rather than a hand-rolled
- * copy of it, which is the part that could drift.
+ * Pins the dialog's accept/reject decision to core's `sanitizeUrl` (see
+ * LinkDialog). It once inserted `javascript:alert(1)` verbatim, with no
+ * feedback.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -59,18 +47,20 @@ describe('LinkDialog — URL scheme validation', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it.each(['vbscript:msgbox(1)', 'data:text/html,<script>alert(1)</script>', 'ftp://host/f'])(
-    'blocks %s — exactly what the renderer would drop',
-    (bad) => {
-      // Premise guard: this suite is only meaningful if core also refuses it.
-      expect(sanitizeUrl(bad, 'link')).toBeNull();
-      const { onConfirm } = renderDialog();
-      typeUrl(bad);
-      expect(screen.getByRole('alert')).toBeTruthy();
-      fireEvent.click(submitBtn());
-      expect(onConfirm).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    'vbscript:msgbox(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://host/f',
+    'workspace-nav:src/a.ts',
+  ])('blocks %s — exactly what the renderer would drop', (bad) => {
+    // Premise guard: this suite is only meaningful if core also refuses it.
+    expect(sanitizeUrl(bad, 'link')).toBeNull();
+    const { onConfirm } = renderDialog();
+    typeUrl(bad);
+    expect(screen.getByRole('alert')).toBeTruthy();
+    fireEvent.click(submitBtn());
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
 
   it.each([
     ['https://example.com', 'absolute http(s)'],
@@ -104,15 +94,6 @@ describe('LinkDialog — URL scheme validation', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     expect(onConfirm).toHaveBeenCalledWith('click me', '');
-  });
-
-  it('honors a host scheme via linkSchemes, matching what that host will render', () => {
-    // Without the allowance the renderer drops it, so the dialog must object…
-    expect(sanitizeUrl('workspace-nav:src/a.ts', 'link')).toBeNull();
-    const { onConfirm } = renderDialog();
-    typeUrl('workspace-nav:src/a.ts');
-    expect(screen.getByRole('alert')).toBeTruthy();
-    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it('accepts a host scheme when the host declared it', () => {

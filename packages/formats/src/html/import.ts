@@ -3,16 +3,18 @@
  *
  * Converts an HTML document (or fragment) into a squisq `MarkdownDocument`.
  * Built on the existing `parseHtmlToNodes` (parse5-backed) + `sanitizeHtmlNodes`
- * from `@bendyline/squisq/markdown`, so no new dependency is introduced.
+ * from `@bendyline/squisq/markdown`.
  *
  * The primary consumer is email: HTML mail bodies are hostile input, so the
  * parse is sanitized by default (scripts/styles/event handlers/dangerous URLs
  * stripped) before the tree is walked into markdown nodes.
  *
- * Two entry points mirror the docx/pdf importers:
- *   - `htmlToMarkdownDoc(data, options?)` → `MarkdownDocument`
+ * Entry points:
+ *   - `htmlToMarkdownDoc(data, options?)` → `MarkdownDocument`, async as in the
+ *     docx/pdf importers; `htmlToMarkdownDocSync` takes a string
  *   - `htmlToMarkdown(html, options?)` → markdown string (convenience for the
  *     string-in/string-out path email body conversion needs)
+ *   - `htmlToPlainText(html, options?)` → the text a reader sees
  */
 
 import {
@@ -28,17 +30,19 @@ import {
   markdownAlertKind,
   parseHtmlToNodes,
   sanitizeHtmlNodes,
+  sanitizeUrl,
   stringifyMarkdown,
   videoEmbedFromIframe,
 } from '@bendyline/squisq/markdown';
 import { docToMarkdown } from '@bendyline/squisq/doc';
-import type { Doc } from '@bendyline/squisq/schemas';
+import { type Doc, taskMarker } from '@bendyline/squisq/schemas';
 import { alertBlockquote } from '../shared/alerts.js';
 import {
   extractFootnoteSection,
   linkFootnoteReferences,
   buildFootnoteDefinitions,
 } from './footnoteImport.js';
+import { extractFilename } from './imageUtils.js';
 import { extractHtmlPageTemplateContent } from './pageTemplate.js';
 
 /** An `<img>` as written, handed to an {@link HtmlImageResolver}. */
@@ -167,9 +171,42 @@ const TRANSPARENT_BLOCK = new Set([
   'figcaption',
   'form',
   'fieldset',
+  'legend',
+  'address',
+  'hgroup',
+  'dialog',
+  'menu',
+  'search',
   'body',
   'html',
   'center',
+]);
+
+/** Elements a browser starts on a line of their own. */
+const BLOCK_TAGS = new Set([
+  ...TRANSPARENT_BLOCK,
+  ...Object.keys(HEADINGS),
+  'p',
+  'pre',
+  'blockquote',
+  'hr',
+  'ul',
+  'ol',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'details',
+  'summary',
+  'iframe',
+  'table',
+  'caption',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
 ]);
 
 // Elements that carry no content we want (and whose text must not leak).
@@ -180,8 +217,37 @@ const INLINE_EM = new Set(['em', 'i']);
 const INLINE_DEL = new Set(['del', 's', 'strike']);
 const INLINE_SUP = new Set(['sup']);
 const INLINE_SUB = new Set(['sub']);
+const INLINE_CODE = new Set(['code', 'kbd', 'samp', 'tt']);
 // Tags with no Markdown counterpart: their CHILDREN are kept, the tag dropped.
-const INLINE_TRANSPARENT = new Set(['span', 'font', 'abbr', 'mark', 'small', 'u']);
+const INLINE_TRANSPARENT = new Set([
+  'span',
+  'font',
+  'abbr',
+  'acronym',
+  'mark',
+  'small',
+  'big',
+  'u',
+  'ins',
+  'cite',
+  'q',
+  'time',
+  'var',
+  'dfn',
+  'data',
+  'output',
+  'label',
+  'bdi',
+  'bdo',
+  'nobr',
+  'wbr',
+  'ruby',
+  'rb',
+  'rt',
+  'rp',
+  'picture',
+  'source',
+]);
 
 const isElement = (n: HtmlNode): n is HtmlElement => n.type === 'htmlElement';
 const isText = (n: HtmlNode): n is { type: 'htmlText'; value: string } => n.type === 'htmlText';
@@ -232,8 +298,7 @@ function readHeadMetadata(nodes: HtmlNode[]): Record<string, string> {
 /**
  * Remove elements whose text must never become document content. This runs
  * BEFORE sanitizing: the sanitizer unwraps elements it does not allow (such
- * as `<title>`) and keeps their text, which is how a page title used to leak
- * into the body as a stray first paragraph.
+ * as `<title>`) and keeps their text.
  */
 function dropContentlessElements(nodes: HtmlNode[]): HtmlNode[] {
   return nodes.flatMap((node): HtmlNode[] => {
@@ -249,30 +314,80 @@ function dropContentlessElements(nodes: HtmlNode[]): HtmlNode[] {
 // sanitizer removes (`style`, `hidden`, non-web schemes), so these passes run
 // on the tree as written.
 
-/** Carries a task's checked state through the sanitizer, which drops `<input>`. */
-const TASK_STATE_ATTR = 'data-squisq-task';
+/**
+ * Carries a task's checked state through the sanitizer, which drops `<input>`.
+ * Any the document wrote is cleared first.
+ */
+const TASK_STATE_ATTR = 'data-squisq-task-state';
+
+const firstContent = (node: HtmlElement): HtmlNode | undefined =>
+  node.children.find((child) => isElement(child) || textContent(child).trim());
+
+/**
+ * The box, bullet or number a squisq slide draws in an element of its own,
+ * in place of the list's marker.
+ */
+function slideMarker(node: HtmlElement): HtmlElement | undefined {
+  if (!('data-squisq-task' in node.attributes || 'data-squisq-build-row' in node.attributes)) {
+    return undefined;
+  }
+  const first = firstContent(node);
+  return first && isElement(first) && first.attributes['aria-hidden'] === 'true'
+    ? first
+    : undefined;
+}
 
 /** The checked state of a `<li>` that opens with a check box, else undefined. */
 function taskState(item: HtmlElement): boolean | undefined {
-  const first = item.children.find((child) => isElement(child) || textContent(child).trim());
+  const marker = slideMarker(item);
+  if (marker) {
+    const box = textContent(marker).trim();
+    return box === taskMarker(true) ? true : box === taskMarker(false) ? false : undefined;
+  }
+  const first = firstContent(item);
   if (!first || !isElement(first)) return undefined;
   const tag = first.tagName.toLowerCase();
-  if (tag === 'p' || tag === 'label') return taskState(first);
+  if (tag === 'p' || tag === 'label' || slideMarker(first)) return taskState(first);
   if (tag !== 'input' || first.attributes.type?.toLowerCase() !== 'checkbox') return undefined;
   return first.attributes.checked !== undefined;
 }
 
-/** Note each checklist item's state on its `<li>`. */
-function markTaskItems(nodes: HtmlNode[]): HtmlNode[] {
+function taskAttributes(item: HtmlElement): Record<string, string> {
+  const { [TASK_STATE_ATTR]: _written, ...attributes } = item.attributes;
+  const checked = taskState(item);
+  return checked === undefined ? attributes : { ...attributes, [TASK_STATE_ATTR]: String(checked) };
+}
+
+/** `<b style="font-weight: normal">`, which Google Docs wraps a whole clipboard in. */
+function isUnsetMark(node: HtmlElement, tag: string): boolean {
+  if (INLINE_STRONG.has(tag)) {
+    const weight = inlineStyle(node.attributes.style).get('font-weight');
+    return weight === 'normal' || Number.parseInt(weight ?? '', 10) < 600;
+  }
+  return INLINE_EM.has(tag) && inlineStyle(node.attributes.style).get('font-style') === 'normal';
+}
+
+/**
+ * Read what the sanitizer takes away: each checklist item's state goes on its
+ * `<li>`, a mark its style turns off becomes a `<span>`, and a page region
+ * such as `<section>` becomes a `<div>`, so that its text stays apart from the
+ * next one's.
+ */
+function readWrittenMarkup(nodes: HtmlNode[]): HtmlNode[] {
   return nodes.map((node): HtmlNode => {
     if (!isElement(node)) return node;
-    const checked = node.tagName.toLowerCase() === 'li' ? taskState(node) : undefined;
+    const tag = node.tagName.toLowerCase();
+    const marker = slideMarker(node);
     return {
       ...node,
-      ...(checked !== undefined
-        ? { attributes: { ...node.attributes, [TASK_STATE_ATTR]: String(checked) } }
-        : {}),
-      children: markTaskItems(node.children),
+      // The sanitizer drops a form with its content; that stays its decision.
+      ...(TRANSPARENT_BLOCK.has(tag) && tag !== 'form'
+        ? { tagName: 'div' }
+        : isUnsetMark(node, tag)
+          ? { tagName: 'span' }
+          : {}),
+      ...(tag === 'li' ? { attributes: taskAttributes(node) } : {}),
+      children: readWrittenMarkup(node.children.filter((child) => child !== marker)),
     };
   });
 }
@@ -451,29 +566,57 @@ function mergeAdjacentText(run: MarkdownInlineNode[]): MarkdownInlineNode[] {
 }
 
 /**
+ * Where a block element starts or ends inside inline content, as in a table
+ * cell holding two paragraphs. It becomes a line break when there is text on
+ * both sides of it, and nothing otherwise.
+ */
+const BLOCK_EDGE: MarkdownInlineNode = { type: 'break' };
+
+/**
  * Lay out one block's inline content the way a browser does: whitespace runs
  * collapse across element boundaries, vanish at the block's edges, and sit
- * outside emphasis and links rather than inside them. Markdown preserves what
- * it is given — edge spaces come out as `&#x20;` and `** bold **` is not
- * emphasis — so pretty-printed HTML must be normalized here.
+ * outside emphasis and links rather than inside them. Line breaks do too: one
+ * at the end of a block shows nothing. Markdown preserves what it is given —
+ * edge spaces come out as `&#x20;` and neither `** bold **` nor a mark ending
+ * in a line break is emphasis — so pretty-printed HTML must be normalized here.
  */
 function normalizeInlineWhitespace(inlines: MarkdownInlineNode[]): MarkdownInlineNode[] {
   // At the start of a block, leading whitespace is dropped as if a space preceded it.
-  const state = { spaced: true };
+  const state = { spaced: true, lineHasContent: false, atEdge: false };
+  const pushBreak = (out: MarkdownInlineNode[]): void => {
+    trimRunEnd(out);
+    out.push({ type: 'break' });
+  };
+  const startContent = (out: MarkdownInlineNode[]): void => {
+    if (state.atEdge && state.lineHasContent) pushBreak(out);
+    state.atEdge = false;
+    state.lineHasContent = true;
+  };
   const walk = (run: MarkdownInlineNode[]): MarkdownInlineNode[] => {
     const out: MarkdownInlineNode[] = [];
     for (const node of run) {
-      if (node.type === 'text') {
+      if (node === BLOCK_EDGE) {
+        state.atEdge = true;
+        state.spaced = true;
+      } else if (node.type === 'text') {
         const value = state.spaced ? node.value.replace(/^ +/, '') : node.value;
         if (!value) continue;
+        startContent(out);
         out.push({ ...node, value });
         state.spaced = value.endsWith(' ');
       } else if (node.type === 'break') {
-        trimRunEnd(out);
-        out.push(node);
+        pushBreak(out);
         state.spaced = true;
+        state.atEdge = false;
+        state.lineHasContent = false;
       } else if (isInlineParent(node)) {
         const children = walk(node.children);
+        while (children[0]?.type === 'break') {
+          children.shift();
+          pushBreak(out);
+        }
+        let breaksAfter = 0;
+        for (; children[children.length - 1]?.type === 'break'; breaksAfter++) children.pop();
         // A leading space inside the container belongs before it.
         const first = children[0];
         if (first?.type === 'text' && first.value.startsWith(' ')) {
@@ -489,15 +632,14 @@ function normalizeInlineWhitespace(inlines: MarkdownInlineNode[]): MarkdownInlin
         if (children.length > 0) {
           out.push({ ...node, children } as MarkdownInlineNode);
         } else if (node.type === 'link') {
+          startContent(out);
           out.push({ ...node, children: [{ type: 'text', value: node.url }] });
-        }
-        if (trailing) {
-          out.push({ type: 'text', value: ' ' });
-          state.spaced = true;
-        } else if (children.length > 0 || node.type === 'link') {
           state.spaced = false;
         }
+        if (trailing) out.push({ type: 'text', value: ' ' });
+        for (; breaksAfter > 0; breaksAfter--) pushBreak(out);
       } else {
+        startContent(out);
         out.push(node);
         state.spaced = false;
       }
@@ -506,20 +648,39 @@ function normalizeInlineWhitespace(inlines: MarkdownInlineNode[]): MarkdownInlin
   };
   const out = walk(inlines);
   trimRunEnd(out);
+  while (out[out.length - 1]?.type === 'break') {
+    out.pop();
+    trimRunEnd(out);
+  }
   return mergeAdjacentText(out);
 }
 
-/** Inline content for one block, laid out as a browser would show it. */
-const blockInlines = (nodes: HtmlNode[], ctx: WalkContext): MarkdownInlineNode[] =>
-  normalizeInlineWhitespace(inlinesFromNodes(nodes, ctx));
+/**
+ * Inline content for one block, laid out as a browser would show it, inside
+ * the marks and link that hold the block.
+ */
+function blockInlines(nodes: HtmlNode[], ctx: WalkContext): MarkdownInlineNode[] {
+  let inlines = inlinesFromNodes(nodes, ctx);
+  if (!isBlankInlines(inlines)) {
+    for (const wrapper of ctx.wrappers) inlines = [{ ...wrapper, children: inlines }];
+  }
+  return normalizeInlineWhitespace(inlines);
+}
 
 // ── walk context ────────────────────────────────────────────────────
+
+/** A mark or link without its content. */
+type InlineWrapper =
+  | { type: 'strong' | 'emphasis' | 'delete' | 'superscript' | 'subscript' }
+  | { type: 'link'; url: string };
 
 interface WalkContext {
   /** `'resolved'`: each `<img>` carries its decision's index. */
   images: 'keep' | 'alt' | 'drop' | 'resolved';
   decisions: readonly HtmlImageDecision[];
   unwrapLayoutTables: boolean;
+  /** The inline elements around the current block, innermost first. */
+  wrappers: readonly InlineWrapper[];
 }
 
 /** Schemes a resolver's URL may not use, whatever the host returned. */
@@ -555,7 +716,7 @@ function containsImage(node: HtmlElement): boolean {
 }
 
 const isBlankInlines = (nodes: MarkdownInlineNode[]): boolean =>
-  nodes.every((n) => n.type === 'text' && !n.value.trim());
+  nodes.every((n) => n.type === 'break' || (n.type === 'text' && !n.value.trim()));
 
 // ── inline conversion ───────────────────────────────────────────────
 
@@ -620,11 +781,23 @@ function inlinesFromNodes(nodes: HtmlNode[], ctx: WalkContext): MarkdownInlineNo
       out.push({ type: 'superscript', children: inlinesFromNodes(node.children, ctx) });
     } else if (INLINE_SUB.has(tag)) {
       out.push({ type: 'subscript', children: inlinesFromNodes(node.children, ctx) });
-    } else if (tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'tt') {
-      out.push({ type: 'inlineCode', value: textContent(node) });
+    } else if (INLINE_CODE.has(tag)) {
+      // A line break in the source is only a space here, as in any other text.
+      out.push(...inlineCodeLines(codeText(node, (value) => value.replace(/\s*\n\s*/g, ' '))));
+    } else if (tag === 'pre') {
+      out.push(BLOCK_EDGE, ...inlineCodeLines(codeText(node)), BLOCK_EDGE);
     } else if (tag === 'a') {
-      const url = node.attributes.href ?? '';
-      const children = inlinesFromNodes(node.children, ctx);
+      const url = node.attributes.href?.trim() ?? '';
+      const wrapper = inlineWrapper(node, tag);
+      const children = inlinesFromNodes(
+        node.children,
+        wrapper ? { ...ctx, wrappers: [wrapper, ...ctx.wrappers] } : ctx,
+      );
+      // A named anchor is a place to link to, not a link.
+      if (!url) {
+        out.push(...children);
+        continue;
+      }
       // A logo or button that was only a picture leaves nothing to click.
       if (ctx.images !== 'keep' && isBlankInlines(children) && containsImage(node)) continue;
       out.push({
@@ -634,6 +807,12 @@ function inlinesFromNodes(nodes: HtmlNode[], ctx: WalkContext): MarkdownInlineNo
       });
     } else if (tag === 'img') {
       out.push(...imageInlines(node, ctx));
+    } else if (tag === 'iframe') {
+      out.push(BLOCK_EDGE, ...videoLink(node), BLOCK_EDGE);
+    } else if (mediaFileUrl(node, tag)) {
+      out.push(...mediaFileInlines(node, tag, ctx));
+    } else if (BLOCK_TAGS.has(tag)) {
+      out.push(BLOCK_EDGE, ...inlinesFromNodes(node.children, ctx), BLOCK_EDGE);
     } else {
       // Unknown / transparent inline (span, font, …): flatten children.
       out.push(...inlinesFromNodes(node.children, ctx));
@@ -642,11 +821,134 @@ function inlinesFromNodes(nodes: HtmlNode[], ctx: WalkContext): MarkdownInlineNo
   return out;
 }
 
-/** Flatten an element's descendant text (for code blocks / inline code). */
+/** Flatten an element's descendant text. */
 function textContent(node: HtmlNode): string {
   if (isText(node)) return node.value;
   if (isElement(node)) return node.children.map(textContent).join('');
   return '';
+}
+
+/**
+ * The text of code, with `<br>` and the edges of block elements (a `<div>` per
+ * line) as line breaks. `readText` maps each text node's own value.
+ */
+function codeText(node: HtmlElement, readText = (value: string): string => value): string {
+  let out = '';
+  let atEdge = false;
+  const endLine = () => {
+    if (atEdge) out += '\n';
+    atEdge = false;
+  };
+  const walk = (nodes: HtmlNode[]) => {
+    for (const child of nodes) {
+      if (isText(child)) {
+        const value = readText(child.value);
+        if (!value) continue;
+        // A line break written between two line elements is the same break.
+        if (value.startsWith('\n')) atEdge = false;
+        endLine();
+        out += value;
+      } else if (isElement(child)) {
+        const tag = child.tagName.toLowerCase();
+        if (tag === 'br') {
+          endLine();
+          out += '\n';
+          continue;
+        }
+        const edge = () => {
+          if (BLOCK_TAGS.has(tag) && out && !out.endsWith('\n')) atEdge = true;
+        };
+        edge();
+        walk(child.children);
+        edge();
+      }
+    }
+  };
+  walk(node.children);
+  return out;
+}
+
+/** Inline code, one span per line. */
+function inlineCodeLines(code: string): MarkdownInlineNode[] {
+  return code
+    .split('\n')
+    .flatMap((value, index): MarkdownInlineNode[] => [
+      ...(index > 0 ? [{ type: 'break' as const }] : []),
+      ...(value ? [{ type: 'inlineCode' as const, value }] : []),
+    ]);
+}
+
+const LANGUAGE_CLASS = /^lang(?:uage)?-([\w+#.-]+)$/u;
+
+/** A code block, with the language its `language-…` class names. */
+function codeFromElement(pre: HtmlElement): MarkdownBlockNode {
+  const code = pre.children
+    .filter(isElement)
+    .find((child) => child.tagName.toLowerCase() === 'code');
+  const lang = [...(code ? classesOf(code) : []), ...classesOf(pre)]
+    .map((name) => LANGUAGE_CLASS.exec(name)?.[1])
+    .find((found) => found !== undefined);
+  return {
+    type: 'code',
+    ...(lang ? { lang } : {}),
+    value: stripTrailingNewline(codeText(pre)),
+  };
+}
+
+/**
+ * A YouTube/Vimeo/… player as a link, else nothing: any other iframe has no
+ * markdown counterpart. A paragraph that is only the link renders as the
+ * player again and reads as a link anywhere else.
+ */
+function videoLink(node: HtmlElement): MarkdownInlineNode[] {
+  const video = videoEmbedFromIframe(node);
+  if (!video) return [];
+  const url = video.embed.watchUrl;
+  return [{ type: 'link', url, children: [{ type: 'text', value: video.title ?? url }] }];
+}
+
+/**
+ * The file a `<video>` or `<audio>` plays: its own `src`, else its first
+ * `<source>` with an address a link can hold. Null for any other element, and
+ * for a player without one, whose content is then all there is to keep.
+ */
+function mediaFileUrl(node: HtmlElement, tag: string): string | null {
+  if (tag !== 'video' && tag !== 'audio') return null;
+  const sources = node.children.filter(isElement).filter((c) => c.tagName === 'source');
+  for (const { attributes } of [node, ...sources]) {
+    const url = sanitizeUrl(attributes.src, 'link');
+    if (url) return url;
+  }
+  return null;
+}
+
+/**
+ * A player as a link to its file, spaced so it never fuses with the text
+ * beside it. The player's content is only for browsers that cannot play it.
+ */
+function mediaFileInlines(node: HtmlElement, tag: string, ctx: WalkContext): MarkdownInlineNode[] {
+  const url = mediaFileUrl(node, tag);
+  if (!url) return [];
+  const { title, 'aria-label': label } = node.attributes;
+  const text = collapseWs(title || label || '').trim() || fileNameOf(url);
+  const inlines: MarkdownInlineNode[] = [{ type: 'text', value: text }];
+  // A link cannot hold a link: the one around the player keeps its address.
+  const linked = ctx.wrappers.some((wrapper) => wrapper.type === 'link');
+  const space: MarkdownInlineNode = { type: 'text', value: ' ' };
+  return [
+    space,
+    ...(linked ? inlines : [{ type: 'link' as const, url, children: inlines }]),
+    space,
+  ];
+}
+
+function fileNameOf(url: string): string {
+  const name = extractFilename(url);
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
 }
 
 // ── block conversion ────────────────────────────────────────────────
@@ -696,30 +998,22 @@ function blockForElement(
     return [{ type: 'heading', depth: HEADINGS[tag]!, children }];
   }
   if (tag === 'p') {
+    // The one block a `<p>` can hold: an embedded player.
+    if (containsTag(node, BLOCK_TAGS)) return blocksFromNodes(node.children, ctx);
     const children = blockInlines(node.children, ctx);
     return children.length > 0 ? [{ type: 'paragraph', children }] : [];
   }
   if (tag === 'br') return 'inline';
   if (tag === 'hr') return [{ type: 'thematicBreak' }];
   if (tag === 'iframe') {
-    // A YouTube/Vimeo/… player becomes the paragraph-that-is-only-a-link
-    // form, which renders as the player again and reads as a link anywhere
-    // else. Any other iframe has no markdown counterpart.
-    const video = videoEmbedFromIframe(node);
-    if (!video) return [];
-    const url = video.embed.watchUrl;
-    return [
-      {
-        type: 'paragraph',
-        children: [{ type: 'link', url, children: [{ type: 'text', value: video.title ?? url }] }],
-      },
-    ];
+    const children = videoLink(node);
+    return children.length > 0 ? [{ type: 'paragraph', children }] : [];
   }
   if (tag === 'blockquote') {
     return [{ type: 'blockquote', children: blocksFromNodes(node.children, ctx) }];
   }
   if (tag === 'pre') {
-    return [{ type: 'code', value: stripTrailingNewline(textContent(node)) }];
+    return [codeFromElement(node)];
   }
   if (tag === 'ul' || tag === 'ol') {
     return [listFromElement(node, tag === 'ol', ctx)];
@@ -727,28 +1021,37 @@ function blockForElement(
   if (tag === 'table') {
     if (ctx.unwrapLayoutTables && isLayoutTable(node)) return unwrapLayoutTable(node, ctx);
     const table = tableFromElement(node, ctx);
-    return table ? [table] : [];
+    return [...captionBlocks(node, ctx), ...(table ? [table] : [])];
   }
   const alert = alertFromElement(node, ctx);
   if (alert) return [alert];
-  if (TRANSPARENT_BLOCK.has(tag)) {
-    return blocksFromNodes(node.children, ctx);
+  if (tag === 'img' || INLINE_CODE.has(tag) || mediaFileUrl(node, tag)) return 'inline';
+  const wrapper = inlineWrapper(node, tag);
+  if (wrapper || tag === 'a' || INLINE_TRANSPARENT.has(tag)) {
+    if (!containsTag(node, BLOCK_TAGS)) return 'inline';
+    // Blocks inside a mark or a link: the blocks stay apart and each carries it.
+    const blocks = blocksFromNodes(
+      node.children,
+      wrapper
+        ? { ...ctx, wrappers: [wrapper, ...ctx.wrappers.filter((w) => w.type !== wrapper.type)] }
+        : ctx,
+    );
+    // A link around empty blocks still has its address to show.
+    return blocks.length === 0 && wrapper?.type === 'link' ? 'inline' : blocks;
   }
-  if (
-    INLINE_STRONG.has(tag) ||
-    INLINE_EM.has(tag) ||
-    INLINE_DEL.has(tag) ||
-    INLINE_TRANSPARENT.has(tag) ||
-    tag === 'a' ||
-    tag === 'img' ||
-    tag === 'code' ||
-    tag === 'kbd' ||
-    tag === 'samp'
-  ) {
-    return 'inline';
-  }
-  // Unknown element: treat as a transparent container so its content survives.
+  // A container or an unknown element: only its content survives.
   return blocksFromNodes(node.children, ctx);
+}
+
+/** The mark or link an inline element stands for, if it is one. */
+function inlineWrapper(node: HtmlElement, tag: string): InlineWrapper | undefined {
+  if (INLINE_STRONG.has(tag)) return { type: 'strong' };
+  if (INLINE_EM.has(tag)) return { type: 'emphasis' };
+  if (INLINE_DEL.has(tag)) return { type: 'delete' };
+  if (INLINE_SUP.has(tag)) return { type: 'superscript' };
+  if (INLINE_SUB.has(tag)) return { type: 'subscript' };
+  const url = tag === 'a' ? node.attributes.href?.trim() : undefined;
+  return url ? { type: 'link', url } : undefined;
 }
 
 const classesOf = (node: HtmlElement): string[] =>
@@ -777,8 +1080,19 @@ function alertFromElement(node: HtmlElement, ctx: WalkContext): MarkdownBlockNod
 
 function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext): MarkdownBlockNode {
   const items: MarkdownListItem[] = [];
+  // Some editors write a nested list beside the `<li>` it belongs to.
+  let outside: HtmlNode[] = [];
+  const flushOutside = () => {
+    const blocks = blocksFromNodes(outside, ctx);
+    outside = [];
+    if (blocks.length === 0) return;
+    const previous = items[items.length - 1];
+    if (previous) previous.children.push(...blocks);
+    else items.push({ type: 'listItem', children: blocks });
+  };
   for (const child of node.children) {
     if (isElement(child) && child.tagName.toLowerCase() === 'li') {
+      flushOutside();
       const blocks = blocksFromNodes(child.children, ctx);
       const checked = child.attributes[TASK_STATE_ATTR];
       items.push({
@@ -786,8 +1100,11 @@ function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext):
         ...(checked !== undefined ? { checked: checked === 'true' } : {}),
         children: blocks,
       });
+    } else {
+      outside.push(child);
     }
   }
+  flushOutside();
   const startAttr = node.attributes.start;
   const start = ordered && startAttr ? Number.parseInt(startAttr, 10) : undefined;
   return {
@@ -798,12 +1115,38 @@ function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext):
   };
 }
 
+/** A table row is one line of Markdown, so a line break in a cell is a `<br>`. */
+function cellLineBreaks(inlines: MarkdownInlineNode[]): MarkdownInlineNode[] {
+  return inlines.map((node): MarkdownInlineNode => {
+    if (node.type === 'break') {
+      const br: HtmlElement = {
+        type: 'htmlElement',
+        tagName: 'br',
+        attributes: {},
+        children: [],
+        selfClosing: true,
+      };
+      return { type: 'htmlInline', rawHtml: '<br>', htmlChildren: [br] };
+    }
+    return isInlineParent(node)
+      ? ({ ...node, children: cellLineBreaks(node.children) } as MarkdownInlineNode)
+      : node;
+  });
+}
+
+/** A table's `<caption>`, which goes before it: Markdown tables have none. */
+function captionBlocks(table: HtmlElement, ctx: WalkContext): MarkdownBlockNode[] {
+  return table.children.flatMap((child) =>
+    tagOf(child) === 'caption' ? blocksFromNodes((child as HtmlElement).children, ctx) : [],
+  );
+}
+
 function tableFromElement(node: HtmlElement, ctx: WalkContext): MarkdownBlockNode | null {
   const rows: MarkdownTableRow[] = [];
   for (const row of tableRowElements(node)) {
     const cells: MarkdownTableCell[] = tableCellElements(row).map((cell) => ({
       type: 'tableCell',
-      children: blockInlines(cell.children, ctx),
+      children: cellLineBreaks(blockInlines(cell.children, ctx)),
     }));
     if (cells.length === 0) continue;
     if (ctx.unwrapLayoutTables && cells.every((cell) => cell.children.length === 0)) continue;
@@ -893,11 +1236,7 @@ function isLayoutTable(table: HtmlElement): boolean {
 
 /** A layout table's content in reading order: each cell's blocks, row by row. */
 function unwrapLayoutTable(table: HtmlElement, ctx: WalkContext): MarkdownBlockNode[] {
-  const out: MarkdownBlockNode[] = [];
-  for (const child of table.children) {
-    if (tagOf(child) === 'caption')
-      out.push(...blocksFromNodes((child as HtmlElement).children, ctx));
-  }
+  const out = captionBlocks(table, ctx);
   for (const row of tableRowElements(table)) {
     for (const cell of tableCellElements(row)) out.push(...blocksFromNodes(cell.children, ctx));
   }
@@ -973,12 +1312,7 @@ export function htmlToMarkdownDocSync(
   const nodes = parseHtmlToNodes(html);
   const embedded = options.embeddedDocs === false ? undefined : findEmbeddedSquisqDoc(nodes);
   if (embedded) return docToMarkdown(parseEmbeddedSquisqDoc(embedded));
-  // Footnotes come apart in HTML: a marker anchor in the prose and a list item
-  // at the foot of the page, joined only by a fragment id. Lift the definitions
-  // out FIRST so they do not also import as an ordinary trailing list, then
-  // reconnect the markers that point at them.
-  //
-  // This runs BEFORE sanitization because the markers ARE the structure: a
+  // Footnotes are lifted out BEFORE sanitization, because the markers ARE the structure: a
   // `<section data-footnotes>` is not on the sanitizer's element allowlist, so
   // by the time it has run the wrapper is gone and only a bare `<ol>` remains.
   // Both halves are sanitized below, so nothing skips the filter — the pass
@@ -996,7 +1330,7 @@ export function htmlToMarkdownDocSync(
     resolveImage,
     decisions: [],
   };
-  const written = markTaskItems(dropContentlessElements(contentNodes));
+  const written = readWrittenMarkup(dropContentlessElements(contentNodes));
   const prepared =
     prepare.dropHidden || prepare.dropTrackingPixels || prepare.baseUrl || resolveImage
       ? prepareNodes(written, prepare)
@@ -1012,6 +1346,7 @@ export function htmlToMarkdownDocSync(
         : 'keep',
     decisions: prepare.decisions,
     unwrapLayoutTables: options.layoutTables === 'unwrap',
+    wrappers: [],
   };
 
   const children = blocksFromNodes(clean(bodyNodes), ctx);

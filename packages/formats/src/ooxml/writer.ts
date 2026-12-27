@@ -22,10 +22,6 @@ import {
 import { xmlDeclaration, escapeXml } from './xmlUtils.js';
 import { assertSafeZipPath } from '../shared/zipSafety.js';
 
-// ============================================
-// Package Builder
-// ============================================
-
 /**
  * Mutable builder for constructing an OOXML package.
  *
@@ -130,13 +126,6 @@ export function createPackage(): OoxmlPackageBuilder {
   };
 }
 
-// ============================================
-// Assembly
-// ============================================
-
-/**
- * Assemble a JSZip archive from parts, relationships, and core properties.
- */
 function assemble(
   parts: PackagePart[],
   relationships: PendingRelationship[],
@@ -148,7 +137,6 @@ function assemble(
   // relationships to the builder-owned array.
   const assembledRelationships = relationships.slice();
 
-  // Write content parts
   for (const part of parts) {
     if (part.content !== undefined) {
       zip.file(part.path, part.content);
@@ -157,7 +145,6 @@ function assemble(
     }
   }
 
-  // Add core properties if set
   if (coreProps) {
     const coreXml = buildCorePropertiesXml(coreProps);
     zip.file('docProps/core.xml', coreXml);
@@ -183,10 +170,8 @@ function assemble(
     }
   }
 
-  // Build and write [Content_Types].xml
   zip.file('[Content_Types].xml', buildContentTypesXml(parts, coreProps));
 
-  // Build and write _rels/*.rels files
   const relsBySource = groupRelationshipsBySource(assembledRelationships);
   for (const [sourcePart, rels] of relsBySource) {
     const relsPath = sourcePart === '' ? '_rels/.rels' : buildRelsPath(sourcePart);
@@ -196,15 +181,10 @@ function assemble(
   return zip;
 }
 
-// ============================================
-// [Content_Types].xml
-// ============================================
-
 function buildContentTypesXml(parts: PackagePart[], coreProps?: CoreProperties): string {
   const lines: string[] = [xmlDeclaration()];
   lines.push(`<Types xmlns="${NS_CONTENT_TYPES}">`);
 
-  // Default extension types
   const extensionTypes = new Map<string, string>();
   extensionTypes.set('rels', CONTENT_TYPE_RELATIONSHIPS);
   extensionTypes.set('xml', 'application/xml');
@@ -223,7 +203,6 @@ function buildContentTypesXml(parts: PackagePart[], coreProps?: CoreProperties):
     lines.push(`  <Default Extension="${escapeXml(ext)}" ContentType="${escapeXml(ct)}"/>`);
   }
 
-  // Override entries for each XML part
   for (const part of parts) {
     if (part.content !== undefined) {
       lines.push(
@@ -232,7 +211,6 @@ function buildContentTypesXml(parts: PackagePart[], coreProps?: CoreProperties):
     }
   }
 
-  // Core properties override
   if (coreProps) {
     lines.push(
       `  <Override PartName="/docProps/core.xml" ContentType="${CONTENT_TYPE_CORE_PROPERTIES}"/>`,
@@ -242,10 +220,6 @@ function buildContentTypesXml(parts: PackagePart[], coreProps?: CoreProperties):
   lines.push('</Types>');
   return lines.join('\n');
 }
-
-// ============================================
-// Relationships XML
-// ============================================
 
 function buildRelationshipsXml(rels: Relationship[]): string {
   const lines: string[] = [xmlDeclaration()];
@@ -266,10 +240,6 @@ function buildRelationshipsXml(rels: Relationship[]): string {
   lines.push('</Relationships>');
   return lines.join('\n');
 }
-
-// ============================================
-// Core Properties XML
-// ============================================
 
 function buildCorePropertiesXml(props: CoreProperties): string {
   const lines: string[] = [xmlDeclaration()];
@@ -304,10 +274,6 @@ function buildCorePropertiesXml(props: CoreProperties): string {
   lines.push('</cp:coreProperties>');
   return lines.join('\n');
 }
-
-// ============================================
-// Helpers
-// ============================================
 
 function getExtension(path: string): string | undefined {
   const dot = path.lastIndexOf('.');

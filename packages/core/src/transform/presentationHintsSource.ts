@@ -5,8 +5,7 @@
  * three frontmatter keys, `slideLayout=` / `supportingSlides=` / `slideCount=`
  * on section headings, and a `{[summary]}` accessory block for each designed
  * slide. The density key is left out at the default length, unless the
- * document would then be read at another (it keeps summaries keyed to a
- * passage, which say how long the summary was when they were made).
+ * document would then be read at another.
  * {@link writePresentationHints} makes the document hold a given design with
  * targeted edits:
  *
@@ -162,11 +161,9 @@ const slideIdentity = (blockId: string, passage: string | undefined) =>
 /** A slide design as it compares: a hidden slide's lone heading is its label either way. */
 function comparable(slide: PresentationSlideHint): string {
   const { label: _label, ...rest } = slide;
-  void _label;
   const labelOnly =
     rest.hidden && !rest.origin && rest.points === undefined && rest.layout === undefined;
   const { headline: _headline, ...withoutHeadline } = rest;
-  void _headline;
   return JSON.stringify(
     canonicalPresentationHints({
       version: 1,
@@ -195,7 +192,9 @@ function verify(
       (read?.layout !== block.layout ||
         read?.inbetweens !== block.inbetweens ||
         read?.count !== block.count) &&
-      !attempt.rejected.some((issue) => issue.blockId === block.blockId && !issue.passage)
+      !attempt.rejected.some(
+        (issue) => issue.blockId === block.blockId && issue.code === 'setting-invalid',
+      )
     ) {
       settings.add(block.blockId);
       issues.push({
@@ -209,7 +208,10 @@ function verify(
       if (options.skipSlides?.has(identity)) continue;
       if (
         attempt.rejected.some(
-          (issue) => issue.blockId === block.blockId && issue.passage === slide.passage,
+          (issue) =>
+            issue.blockId === block.blockId &&
+            issue.code !== 'setting-invalid' &&
+            issue.passage === slide.passage,
         )
       )
         continue;
@@ -344,7 +346,7 @@ function writeOnce(source: string, hints: PresentationHints, options: WriteOptio
     if (edit) edits.push(edit);
   }
 
-  const additions = new Map<string, Array<{ passage?: string; slide: PresentationSlideHint }>>();
+  const additions = new Map<string, PresentationSlideHint[]>();
   for (const [identity, { blockId, slide }] of desired) {
     if (current.has(identity)) continue;
     if (!contentIds.has(blockId)) {
@@ -357,14 +359,10 @@ function writeOnce(source: string, hints: PresentationHints, options: WriteOptio
       continue;
     }
     const list = additions.get(blockId) ?? [];
-    list.push({ ...(slide.passage ? { passage: slide.passage } : {}), slide });
+    list.push(slide);
     additions.set(blockId, list);
   }
-  for (const [blockId, slides] of additions) {
-    const placed = context.addition(blockId, slides);
-    if (placed.edits.length) edits.push(...placed.edits);
-    rejected.push(...placed.rejected);
-  }
+  for (const [blockId, slides] of additions) edits.push(...context.addition(blockId, slides));
 
   return { ...context.located.finish(edits), rejected };
 }
@@ -387,10 +385,7 @@ interface ParseContext {
   headingEdit(block: Block, updates: Record<string, string | null>): SourceTextEdit | null;
   deletion(block: Block): SourceTextEdit | null;
   rewrite(block: Block, slide: PresentationSlideHint): SourceTextEdit[];
-  addition(
-    blockId: string,
-    slides: Array<{ passage?: string; slide: PresentationSlideHint }>,
-  ): { edits: SourceTextEdit[]; rejected: PresentationHintIssue[] };
+  addition(blockId: string, slides: PresentationSlideHint[]): SourceTextEdit[];
 }
 
 function parseContext(source: string): ParseContext {
@@ -435,19 +430,16 @@ function parseContext(source: string): ParseContext {
     return edits;
   }
 
-  function addition(
-    blockId: string,
-    slides: Array<{ passage?: string; slide: PresentationSlideHint }>,
-  ): { edits: SourceTextEdit[]; rejected: PresentationHintIssue[] } {
+  function addition(blockId: string, slides: PresentationSlideHint[]): SourceTextEdit[] {
     const zone = located.zone(blockId, SUMMARY_ACCESSORY_TYPE);
-    if (!zone) return { edits: [], rejected: [] };
+    if (!zone) return [];
     // The opening slide's summary first; the rest after the summaries already there.
     const edits: SourceTextEdit[] = [];
-    const place = (at: number, group: typeof slides) => {
+    const place = (at: number, group: PresentationSlideHint[]) => {
       if (!group.length) return;
       const edit = located.insertion(at, zone.depth, blockId, (of) =>
-        group.map((item) => {
-          const text = slideMarkdown(zone.depth, item.slide, of);
+        group.map((slide) => {
+          const text = slideMarkdown(zone.depth, slide, of);
           return text.list ? `${text.heading}\n\n${text.list}` : text.heading;
         }),
       );
@@ -455,13 +447,13 @@ function parseContext(source: string): ParseContext {
     };
     place(
       zone.start,
-      slides.filter((item) => item.passage === undefined),
+      slides.filter((slide) => !slide.passage),
     );
     place(
       zone.end,
-      slides.filter((item) => item.passage !== undefined),
+      slides.filter((slide) => slide.passage),
     );
-    return { edits, rejected: [] };
+    return edits;
   }
 
   return {

@@ -19,21 +19,14 @@ const H = 40;
 
 interface TemplateThumbnailProps {
   def: CustomTemplateDefinition;
-  /** Override width / height (defaults match the picker icon slot). */
-  width?: number;
-  height?: number;
 }
 
-export function TemplateThumbnail({ def, width = W, height = H }: TemplateThumbnailProps) {
-  // The SVG renders the template's authoring viewport as its viewBox,
-  // so a 1920×1080 design becomes a 56×40 preview at the same aspect.
-  // `preserveAspectRatio="xMidYMid meet"` letterboxes when the
-  // requested width/height don't match — important for very narrow or
-  // very wide custom canvases.
+export function TemplateThumbnail({ def }: TemplateThumbnailProps) {
+  // The whole canvas shows, letterboxed: a 16:9 design is wider than the slot.
   return (
     <svg
-      width={width}
-      height={height}
+      width={W}
+      height={H}
       viewBox={`0 0 ${def.viewport.width} ${def.viewport.height}`}
       preserveAspectRatio="xMidYMid meet"
       className="squisq-template-thumbnail"

@@ -8,21 +8,15 @@ function box(w = 80, h = 30) {
   return { width: w, height: h };
 }
 
-/** Every invariant a layout must keep, whatever the graph. */
+/** Every invariant a layout must keep. The graph's parents exist and form no cycle. */
 function expectValid(graph: LayoutGraph, result: LayoutResult): void {
   expect(result.nodes.map((n) => n.id)).toEqual(graph.nodes.map((n) => n.id));
   const byId = new Map(result.nodes.map((n) => [n.id, n]));
-  const parentOf = new Map<string, string | undefined>();
-  for (const n of graph.nodes) {
-    parentOf.set(
-      n.id,
-      n.parent !== undefined && byId.has(n.parent) && n.parent !== n.id ? n.parent : undefined,
-    );
-  }
+  const parentOf = new Map(graph.nodes.map((n) => [n.id, n.parent]));
   const ancestors = (id: string): Set<string> => {
     const out = new Set<string>();
     let p = parentOf.get(id);
-    while (p !== undefined && !out.has(p)) {
+    while (p !== undefined) {
       out.add(p);
       p = parentOf.get(p);
     }
@@ -35,7 +29,7 @@ function expectValid(graph: LayoutGraph, result: LayoutResult): void {
     expect(n.x + n.width).toBeLessThanOrEqual(result.width + EPS);
     expect(n.y + n.height).toBeLessThanOrEqual(result.height + EPS);
     const p = parentOf.get(n.id);
-    if (p !== undefined && !ancestors(p).has(n.id)) {
+    if (p !== undefined) {
       const c = byId.get(p)!;
       expect(c.container).toBe(true);
       expect(n.x, `${n.id} inside ${p}`).toBeGreaterThanOrEqual(c.x - EPS);
@@ -53,11 +47,10 @@ function expectValid(graph: LayoutGraph, result: LayoutResult): void {
   }
   const overlaps: string[] = [];
   for (const ids of groups.values()) {
-    const unique = [...new Set(ids)];
-    for (let i = 0; i < unique.length; i++) {
-      for (let j = i + 1; j < unique.length; j++) {
-        const a = byId.get(unique[i]!)!;
-        const b = byId.get(unique[j]!)!;
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const a = byId.get(ids[i]!)!;
+        const b = byId.get(ids[j]!)!;
         const overlap =
           a.x < b.x + b.width - EPS &&
           b.x < a.x + a.width - EPS &&
@@ -69,6 +62,7 @@ function expectValid(graph: LayoutGraph, result: LayoutResult): void {
   }
   expect(overlaps).toEqual([]);
 
+  expect(result.edges.length + result.stats.droppedEdges).toBe(graph.edges.length);
   const cuts: string[] = [];
   for (const e of result.edges) {
     expect(e.points.length).toBeGreaterThanOrEqual(2);
@@ -404,6 +398,7 @@ describe('layoutGraph — containers', () => {
       edges: [{ id: 'Ax', source: 'A', target: 'x' }],
     };
     const result = layoutGraph(graph);
+    expect(result.edges).toHaveLength(1);
     expectValid(graph, result);
   });
 
@@ -455,6 +450,8 @@ describe('layoutGraph — random graphs', () => {
     [3, 60, 120, 10],
     [4, 80, 100, 14],
     [5, 30, 90, 3],
+    // One line whose two ends sit a floating-point error apart, at half a hundredth.
+    [3732, 17, 20, 5],
   ];
   for (const [seed, n, e, f] of cases) {
     for (const direction of ['right', 'down'] as const) {

@@ -83,7 +83,8 @@ export function isResourceUrlAllowed(
 
   const resolved = resolvePolicy(policy);
   if (value.startsWith('\\\\')) return false;
-  if (value.startsWith('//')) {
+  // Browsers read `\` as `/`, so any two of them in front of a name name a host.
+  if (/^[\\/]{2}/.test(value)) {
     if (!resolved.allowRemote) return false;
     return hostAllowed(parseUrl(`https:${value}`), resolved.allowedHosts);
   }

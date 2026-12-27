@@ -7,10 +7,10 @@ import { readHeadingBuild } from './headingBuild';
  * heading node — no braces, matching `tiptapBridge`).
  *
  * The transition family (which spans three coupled keys) has its own helpers
- * in `headingTransition.ts`; this module covers the standalone scalar keys the
- * block-properties palette edits — `duration`, `startTime`, `x`, `y`, … — all
- * of which are plain `key=value` params. Parse/serialize is delegated to the
- * shared core helpers so quoting and ordering match the parser exactly.
+ * in `headingTransition.ts`; this module takes any standalone `key=value`
+ * param, and the block-properties palette uses it for `duration` and
+ * `startTime`. Parse/serialize is delegated to the shared core helpers so
+ * quoting and ordering match the parser exactly.
  */
 
 import {
@@ -57,8 +57,8 @@ export function setBlockAttrsValue(
 /**
  * A concise, human-readable summary of a block's authored properties for the
  * on-canvas badge — e.g. `Doors · 1:30 start · 3:20 long`. Returns '' when no
- * properties are set (the badge then shows just its icon). Reads transition
- * from both the Pandoc block and the `{[…]}` params; timing from the block.
+ * properties are set (the badge then shows just its icon). Reads transition and
+ * timing from both the Pandoc block, which wins, and the `{[…]}` params.
  */
 export function summarizeBlockProps(
   blockAttrs: string | null | undefined,
@@ -73,7 +73,7 @@ export function summarizeBlockProps(
     parts.push(transitionLabel(normalizeTransitionType(transition.type) ?? transition.type));
   }
 
-  const params = readBlockAttrsParams(blockAttrs);
+  const params = { ...readBlockAttrsParams(templateParams), ...readBlockAttrsParams(blockAttrs) };
   if (params.startTime) parts.push(`${formatClock(params.startTime)} start`);
   if (params.duration) parts.push(`${formatClock(params.duration)} long`);
 

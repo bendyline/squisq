@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { parseMarkdown } from '../markdown/parse';
 import { markdownToDoc, flattenRenderableBlocks } from '../doc/markdownToDoc';
+import { buildPreviewDoc } from '../doc/buildPreviewDoc';
 import { applyTransform } from '../transform/applyTransform';
 import { allocateTiming } from '../transform/timingAllocator';
-import { isTemplateBlock, type TemplateBlock } from '../schemas/BlockTemplates';
+import type { TemplateBlock } from '../schemas/BlockTemplates';
 import type { Block, Doc } from '../schemas/Doc';
 
 const MD = `# The Numbers
@@ -20,6 +21,24 @@ The expansion cost 1,500,000 dollars and took fourteen months to finish.
 
 Today the product ships to 40 countries and the team keeps growing steadily.
 `;
+
+/** Sections recorded at the given times: `times[i]` to `times[i + 1]`. */
+function recorded(sections: string[], times: number[]): Doc {
+  const doc = markdownToDoc(
+    parseMarkdown(sections.map((body, i) => `# Part ${i + 1}\n\n${body}`).join('\n\n')),
+  );
+  doc.blocks.forEach((block, i) => {
+    block.startTime = times[i]!;
+    block.duration = times[i + 1]! - times[i]!;
+  });
+  const duration = times[times.length - 1]!;
+  doc.duration = duration;
+  doc.audio = { segments: [{ src: 'audio/take.webm', name: 'take', duration, startTime: 0 }] };
+  return doc;
+}
+/** Plain sentences no style promotes. */
+const PLAIN =
+  'The keeper lights the lamps at dusk and walks the wall. The gate is shut behind him when he goes home for the night.';
 
 function makeDoc(): Doc {
   return markdownToDoc(parseMarkdown(MD));
@@ -92,6 +111,78 @@ describe('transform provenance', () => {
       anchoredChecked++;
     }
     expect(anchoredChecked).toBeGreaterThan(0);
+  });
+
+  it('shows several highlights of a section in the order they are spoken', () => {
+    const quote = '"The mountain decides who climbs it," she said quietly at the overlook.';
+    const date = 'In June 1998 the road to the summit was opened after a long dispute.';
+    const stat = 'Visits then grew by 42% within a single year, more than any rival park saw.';
+    const doc = recorded(
+      [[quote, PLAIN, date, PLAIN, stat].join(' '), ...Array(5).fill(PLAIN)],
+      [0, 60, 65, 70, 75, 80, 85],
+    );
+    for (const style of ['data-driven', 'narrative']) {
+      const result = applyTransform(doc, style).doc;
+      const spoken = result.blocks
+        .filter((block) => block.sourceBlockId === doc.blocks[0]!.id)
+        .flatMap((block) => (block as unknown as TemplateBlock).sourceStartTime ?? []);
+      expect(spoken.length, style).toBeGreaterThan(1);
+      expect(spoken, style).toEqual([...spoken].sort((a, b) => a - b));
+      const next = result.blocks.find((block) => block.id === doc.blocks[1]!.id)!;
+      expect(next.startTime, style).toBeCloseTo(60, 5);
+    }
+  });
+
+  it('gives a promoted slide only what is left of its section', () => {
+    const highlight = 'Revenue grew to 4,200 units in 2019, a big jump for the small team.';
+    const doc = recorded([`${PLAIN} ${highlight}`, PLAIN, PLAIN, PLAIN], [0, 40, 50, 60, 90]);
+    const { blocks } = applyTransform(doc, 'documentary').doc;
+    const promoted = blocks[0]! as unknown as TemplateBlock;
+    expect(promoted.sourceStartTime).toBeGreaterThan(20);
+    expect(promoted.sourceStartTime! + promoted.sourceDuration!).toBeCloseTo(40, 5);
+    // It opens the timeline, so the sections after it stay with the voice.
+    expect(blocks.map((block) => block.startTime)).toEqual([0, 40, 50, 60]);
+    expect(buildPreviewDoc({ ...doc, blocks }).blocks.map((block) => block.startTime)).toEqual([
+      0, 40, 50, 60,
+    ]);
+    expect(blocks[3]!.startTime + blocks[3]!.duration).toBeCloseTo(90, 5);
+  });
+
+  it('leaves two highlights said close together on screen long enough to read', () => {
+    const doc = recorded(
+      [
+        `In June 1998 the road opened. Visits then grew by 42% within a year. ${PLAIN}`,
+        ...Array(5).fill(PLAIN),
+      ],
+      [0, 60, 65, 70, 75, 80, 85],
+    );
+    const { blocks } = applyTransform(doc, 'data-driven', {
+      overrides: { insertSectionHeaders: false },
+    }).doc;
+    const highlights = blocks.filter((block) => 'sourceStartTime' in block);
+    expect(highlights.length).toBeGreaterThan(1);
+    for (const block of highlights) expect(block.duration).toBeGreaterThanOrEqual(5);
+    expect(blocks[highlights.length]!.startTime).toBeCloseTo(60, 5);
+  });
+
+  it('keeps sections that were not promoted at their own recorded start', () => {
+    const highlight = 'Revenue grew to 4,200 units in 2019, a big jump for the small team.';
+    const promoted = recorded([PLAIN, PLAIN, `${PLAIN} ${highlight}`], [0, 40, 50, 80]);
+    const { blocks } = applyTransform(promoted, 'documentary').doc;
+    expect(blocks[2]!.sourceBlockId).toBe(promoted.blocks[2]!.id);
+    expect(blocks.slice(0, 2).map((block) => block.startTime)).toEqual([0, 40]);
+
+    // With nothing promoted, every section keeps its place.
+    const plain = recorded([PLAIN, PLAIN, PLAIN], [0, 20, 60, 70]);
+    for (const style of ['documentary', 'minimal'])
+      expect(
+        applyTransform(plain, style).doc.blocks.map((block) => [block.startTime, block.duration]),
+        style,
+      ).toEqual([
+        [0, 20],
+        [20, 40],
+        [60, 10],
+      ]);
   });
 
   it('transformed timelines stay contiguous (no uncovered narration seconds)', () => {
@@ -205,8 +296,5 @@ describe('allocateTiming fallback', () => {
     expect(result[2].startTime).toBe(30);
     // The final block covers through the total duration.
     expect(result[2].startTime + result[2].duration).toBeCloseTo(40, 5);
-    for (const b of result) {
-      expect(isTemplateBlock(b as unknown as TemplateBlock) || true).toBe(true);
-    }
   });
 });

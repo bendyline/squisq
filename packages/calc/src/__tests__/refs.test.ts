@@ -10,7 +10,6 @@ import {
   columnIndexFromLetters,
   columnLetter,
   formatA1,
-  looksLikeA1,
   parseA1,
   parseColOnly,
   parseRowOnly,
@@ -48,13 +47,6 @@ describe('parseA1 / formatA1', () => {
     expect(parseA1('3')).toBeNull();
     expect(parseA1('B3x')).toBeNull();
     expect(parseA1('')).toBeNull();
-  });
-
-  it('looksLikeA1 distinguishes refs from names', () => {
-    expect(looksLikeA1('C10')).toBe(true);
-    expect(looksLikeA1('$C$10')).toBe(true);
-    expect(looksLikeA1('TAX')).toBe(false);
-    expect(looksLikeA1('C10X')).toBe(false);
   });
 });
 

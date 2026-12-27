@@ -17,6 +17,7 @@ import { MemoryContentContainer, type ContentContainer } from '@bendyline/squisq
 import type { TransformStyleInput, TransformStyleRegistry } from '@bendyline/squisq/transform';
 import { ConversionError } from './errors.js';
 import { defaultRegistry } from './registry.js';
+import { officeFormatOf } from '../ooxml/readUtils.js';
 import {
   openBoundedZipArchive,
   resolveZipSafetyLimits,
@@ -136,11 +137,7 @@ async function sniffZip(bytes: Uint8Array, options: ConvertOptions): Promise<For
   }
   const xmlBytes = await archive.read(contentTypes.path, maxContentTypesBytes);
   if (!xmlBytes) return 'dbk';
-  const xml = new TextDecoder().decode(xmlBytes);
-  if (xml.includes('wordprocessingml')) return 'docx';
-  if (xml.includes('presentationml')) return 'pptx';
-  if (xml.includes('spreadsheetml')) return 'xlsx';
-  return 'dbk';
+  return officeFormatOf(new TextDecoder().decode(xmlBytes)) ?? 'dbk';
 }
 
 /** Determine the source format for raw bytes. */
@@ -186,16 +183,11 @@ function baseNameOf(filename: string): string {
 
 // ── Normalization ───────────────────────────────────────────────────
 
-interface Normalized {
-  input: NormalizedInput;
-  warnings: string[];
-}
-
 async function normalizeBytes(
   source: Extract<ConvertSource, { kind: 'bytes' }>,
   options: ConvertOptions,
   registry: FormatRegistry,
-): Promise<Normalized> {
+): Promise<NormalizedInput> {
   const bytes = source.data instanceof Uint8Array ? source.data : new Uint8Array(source.data);
   if (
     options.limits !== false &&
@@ -231,7 +223,6 @@ async function normalizeBytes(
 
   const { markdownToDoc } = await import('@bendyline/squisq/doc');
 
-  const warnings: string[] = [];
   let markdownDoc: MarkdownDocument;
   let container: ContentContainer;
 
@@ -259,16 +250,13 @@ async function normalizeBytes(
   assertDocWithinConversionLimits(doc, options.limits, options.signal);
   const baseName = source.filename ? baseNameOf(source.filename) : 'document';
 
-  return {
-    input: { doc, markdownDoc, container, baseName },
-    warnings,
-  };
+  return { doc, markdownDoc, container, baseName };
 }
 
 async function normalizeMarkdown(
   source: Extract<ConvertSource, { kind: 'markdown' }>,
   options: ConvertOptions,
-): Promise<Normalized> {
+): Promise<NormalizedInput> {
   const { markdownToDoc } = await import('@bendyline/squisq/doc');
 
   const markdownDoc =
@@ -294,13 +282,13 @@ async function normalizeMarkdown(
   assertDocWithinConversionLimits(doc, options.limits, options.signal);
   const baseName = source.baseName ?? 'document';
 
-  return { input: { doc, markdownDoc, container, baseName }, warnings: [] };
+  return { doc, markdownDoc, container, baseName };
 }
 
 async function normalizeDoc(
   source: Extract<ConvertSource, { kind: 'doc' }>,
   options: ConvertOptions,
-): Promise<Normalized> {
+): Promise<NormalizedInput> {
   assertDocWithinConversionLimits(source.doc, options.limits, options.signal);
   let container = source.container;
   if (!container) {
@@ -313,14 +301,14 @@ async function normalizeDoc(
   }
   const baseName = source.baseName ?? 'document';
   // markdownDoc is intentionally omitted — exporters derive it lazily via docToMarkdown.
-  return { input: { doc: source.doc, container, baseName }, warnings: [] };
+  return { doc: source.doc, container, baseName };
 }
 
 async function normalize(
   source: ConvertSource,
   options: ConvertOptions,
   registry: FormatRegistry,
-): Promise<Normalized> {
+): Promise<NormalizedInput> {
   switch (source.kind) {
     case 'bytes':
       return normalizeBytes(source, options, registry);
@@ -340,26 +328,23 @@ async function applyTransformStyle(
   registry?: TransformStyleRegistry,
 ): Promise<string[]> {
   const { applyTransform, extractDocImages } = await import('@bendyline/squisq/transform');
-  const { docToMarkdown, markdownToDoc } = await import('@bendyline/squisq/doc');
+  const { docToMarkdown, readableDoc } = await import('@bendyline/squisq/doc');
   const images = extractDocImages(input.doc.blocks);
   const result = applyTransform(input.doc, transformStyle, { themeId, images, registry });
   input.doc = result.doc;
-  const markdownDoc = docToMarkdown(result.doc);
-  input.markdownDoc = markdownDoc;
+  const readable = readableDoc(result.doc);
+  input.markdownDoc = docToMarkdown(readable);
 
-  // Lossy-path detection: transforms can emit template blocks whose data lives
-  // in template inputs rather than in round-trippable markdown `contents`, so
-  // `docToMarkdown` silently drops them. Re-parse with auto-templating off (so
-  // the comparison stays ~1:1 and isn't confused by content-aware promotion)
-  // and compare block counts. Best-effort — most blocks carry `contents` and
-  // round-trip fine, so this only fires on a genuine collapse.
-  const roundTripped = markdownToDoc(markdownDoc, { autoTemplates: false });
-  if (roundTripped.blocks.length < result.doc.blocks.length) {
-    return [
-      'Transform produced blocks that don’t round-trip to markdown; export may be incomplete.',
-    ];
-  }
-  return [];
+  const unwritten = readable.blocks.some(
+    (block) =>
+      !block.sourceHeading &&
+      !block.standaloneAnnotation &&
+      !block.contents?.length &&
+      !block.children?.length,
+  );
+  return unwritten
+    ? ['Transform produced blocks that don’t round-trip to markdown; export may be incomplete.']
+    : [];
 }
 
 // ── prepare / convert ───────────────────────────────────────────────
@@ -380,9 +365,9 @@ async function prepareConversionInternal(
   throwIfAborted(options.signal);
   const registry = options.registry ?? defaultRegistry();
 
-  let normalized: Normalized;
+  let input: NormalizedInput;
   try {
-    normalized = await normalize(source, options, registry);
+    input = await normalize(source, options, registry);
     throwIfAborted(options.signal);
   } catch (err: unknown) {
     throwIfAborted(options.signal);
@@ -393,22 +378,20 @@ async function prepareConversionInternal(
       cause: err,
     });
   }
-  const { input, warnings } = normalized;
 
   // Respect an existing doc theme; only fill it in from options when absent.
   if (options.themeId && !input.doc.themeId) {
     input.doc = { ...input.doc, themeId: options.themeId };
   }
 
+  let warnings: string[] = [];
   try {
     if (options.transformStyle) {
-      warnings.push(
-        ...(await applyTransformStyle(
-          input,
-          options.transformStyle,
-          options.themeId ?? input.doc.themeId,
-          options.transformRegistry,
-        )),
+      warnings = await applyTransformStyle(
+        input,
+        options.transformStyle,
+        options.themeId ?? input.doc.themeId,
+        options.transformRegistry,
       );
       throwIfAborted(options.signal);
     }

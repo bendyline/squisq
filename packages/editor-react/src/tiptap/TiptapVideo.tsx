@@ -13,43 +13,20 @@
  */
 import { Node, mergeAttributes } from '@tiptap/core';
 import { mediaEditNodeAttributes } from './mediaEditAttributes.js';
+import { mediaSourceAttributes } from './mediaSourceAttributes.js';
 import { MediaEditButton } from '../mediaEdit/MediaEditButton';
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import type { NodeViewProps } from '@tiptap/react';
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { parseMediaCrop, parseMediaCuts } from '@bendyline/squisq/mediaEdit';
 import { mediaCropStyle, useCutTimeMap, useSkipCuts } from '@bendyline/squisq-react';
-import type {
-  VideoPipPosition,
-  VideoPipShape,
-  VideoPipSize,
-  VideoPlacement,
-} from '@bendyline/squisq/schemas';
+import type { VideoPlacement } from '@bendyline/squisq/schemas';
 import { useResolvedMediaSrc } from './useResolvedMediaSrc.js';
+import { useEditorEditable } from '../codeSnippet/fenceEditorHooks';
 import { isDocumentTrayDecoration } from '../documentTray/DocumentTrayExtension';
 
 export interface TiptapVideoOptions {
   HTMLAttributes: Record<string, unknown>;
-}
-
-declare module '@tiptap/core' {
-  interface Commands<ReturnType> {
-    video: {
-      setVideo: (attrs: {
-        src: string;
-        width?: number | string | null;
-        controls?: boolean;
-        placement?: VideoPlacement;
-        lockToBlock?: boolean;
-        pipSize?: VideoPipSize;
-        pipShape?: VideoPipShape;
-        pipPosition?: VideoPipPosition;
-        startAt?: number | string | null;
-        clipStart?: number | string | null;
-        clipEnd?: number | string | null;
-      }) => ReturnType;
-    };
-  }
 }
 
 const PLACEMENT_OPTIONS: Array<{ value: VideoPlacement; label: string; title: string }> = [
@@ -219,6 +196,7 @@ export function VideoMedia({
 }
 
 function VideoNodeView({ node, decorations, editor, updateAttributes, selected }: NodeViewProps) {
+  const editable = useEditorEditable(editor);
   return (
     <NodeViewWrapper>
       {!isDocumentTrayDecoration(decorations) && (
@@ -226,7 +204,7 @@ function VideoNodeView({ node, decorations, editor, updateAttributes, selected }
           attrs={node.attrs}
           updateAttributes={updateAttributes}
           selected={selected}
-          readOnly={!editor.isEditable}
+          readOnly={!editable}
         />
       )}
     </NodeViewWrapper>
@@ -246,7 +224,7 @@ export const TiptapVideo = Node.create<TiptapVideoOptions>({
 
   addAttributes() {
     return {
-      src: { default: null },
+      ...mediaSourceAttributes(),
       width: { default: null },
       height: { default: null },
       poster: { default: null },
@@ -310,28 +288,21 @@ export const TiptapVideo = Node.create<TiptapVideoOptions>({
       clipStart: {
         default: null,
         parseHTML: (el) => el.getAttribute('data-squisq-video-clip-start'),
-        renderHTML: (attrs) => {
-          const placement = normalizeVideoPlacement(attrs.placement);
-          return (placement === 'content' || !normalizeLockToBlock(attrs.lockToBlock)) &&
-            attrs.clipStart != null
+        // The trim belongs to the clip, whatever its placement or lock.
+        renderHTML: (attrs) =>
+          attrs.clipStart != null
             ? { 'data-squisq-video-clip-start': String(attrs.clipStart) }
-            : {};
-        },
+            : {},
       },
       clipEnd: {
         default: null,
         parseHTML: (el) => el.getAttribute('data-squisq-video-clip-end'),
-        renderHTML: (attrs) => {
-          const placement = normalizeVideoPlacement(attrs.placement);
-          return (placement === 'content' || !normalizeLockToBlock(attrs.lockToBlock)) &&
-            attrs.clipEnd != null
-            ? { 'data-squisq-video-clip-end': String(attrs.clipEnd) }
-            : {};
-        },
+        renderHTML: (attrs) =>
+          attrs.clipEnd != null ? { 'data-squisq-video-clip-end': String(attrs.clipEnd) } : {},
       },
-      // The HTML5 `controls` attribute is boolean-presence; parse its
-      // existence (even with an empty string value) as `true`, otherwise
-      // default to true (we want recordings to be playable by default).
+      // The HTML5 `controls` attribute is boolean-presence: a tag without it
+      // parses as false, so it is written back as it was. The default is for
+      // nodes created without the attribute.
       controls: {
         default: true,
         parseHTML: (el) => el.hasAttribute('controls'),
@@ -353,15 +324,4 @@ export const TiptapVideo = Node.create<TiptapVideoOptions>({
   addNodeView() {
     return ReactNodeViewRenderer(VideoNodeView);
   },
-
-  addCommands() {
-    return {
-      setVideo:
-        (attrs) =>
-        ({ commands }) =>
-          commands.insertContent({ type: this.name, attrs }),
-    };
-  },
 });
-
-export default TiptapVideo;

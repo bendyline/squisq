@@ -2,26 +2,29 @@
  * SceneBlockExtension — Tiptap plugin that mounts a Scene-based editor
  * below any heading whose `dataTemplate` is `layout` or `drawing`.
  *
- * Same shape as `DiagramExtension`: each matching heading gets a
+ * Each matching heading gets a
  * ProseMirror widget decoration that renders a `<SceneBlockWidget>`
  * (React) into a contenteditable=false host. Sub-headings of the
- * matched block are hidden via a `data-squisq-scene-child` attribute
- * so the canvas is the sole visual representation of the section in
- * the WYSIWYG view (mirrors the diagram hide rule).
+ * matched block, and the text of a layout's text boxes, are hidden via a
+ * `data-squisq-scene-child` attribute so the canvas is the sole visual
+ * representation of the section in the WYSIWYG view.
  */
 
 import { Extension } from '@tiptap/core';
 import { isAccessoryBlockType } from '@bendyline/squisq/doc';
+import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorState } from '@tiptap/pm/state';
 import type { Editor } from '@tiptap/react';
+import { containFenceWidgetEvents } from '../fenceWidgets/fenceWidgetHost';
 import { mountWidgetRoot, type WidgetRoot } from '../widgetRoot';
 import { createElement } from 'react';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { parsePandocAttrTokens } from '@bendyline/squisq/markdown';
 import { SceneBlockWidget, type SceneBlockMode } from './SceneBlockWidget';
 import type { SceneTextChannel } from './text/sceneTextChannel';
+import { blocksUnder, textBoxBlocks } from './textBoxBlocks';
 
 /** A scene heading's own identity: its `{#id}`, else its text as a slug. */
 function headingIdentity(node: PMNode): string {
@@ -49,10 +52,9 @@ function headingIdentity(node: PMNode): string {
  * identity, with its ordinal from the second heading of the same identity on
  * (`sketch`, `sketch~2`). The key is part of the widget decoration's `key`,
  * so the canvas survives attribute-only commits (drag/resize write the
- * heading's `data-block-attrs`) and edits above it. It once carried the
- * heading's position: typing above a canvas then orphaned it — it drew
- * nothing until ProseMirror rebuilt the widget, and the page shifted by the
- * canvas's height.
+ * heading's `data-block-attrs`) and edits above it. Keep the position out of
+ * it: an edit above the heading would orphan the canvas, which then draws
+ * nothing until ProseMirror rebuilds the widget.
  */
 export function sceneHeadingKeys(doc: PMNode, mode: SceneBlockMode): Map<number, string> {
   const keys = new Map<number, string>();
@@ -99,14 +101,13 @@ const TEMPLATE_MODE: Record<string, SceneBlockMode> = {
 };
 
 interface SceneRoot {
-  el: HTMLElement;
   root: WidgetRoot;
 }
 
 function buildDecorations(
   state: EditorState,
   editor: Editor,
-  textChannel?: SceneTextChannel,
+  { textChannel, mediaProvider }: SceneBlockExtensionOptions,
 ): DecorationSet {
   const decos: Decoration[] = [];
   const keys: Record<SceneBlockMode, Map<number, string>> = {
@@ -114,12 +115,11 @@ function buildDecorations(
     drawing: sceneHeadingKeys(state.doc, 'drawing'),
   };
 
-  state.doc.descendants((node, pos) => {
-    if (node.type.name !== 'heading') return;
+  state.doc.descendants((node, pos, parent, index) => {
+    if (!parent || node.type.name !== 'heading') return;
     const attrs = node.attrs as { level: number; dataTemplate?: string };
     const mode = attrs.dataTemplate ? TEMPLATE_MODE[attrs.dataTemplate] : undefined;
     if (!mode) return;
-    const parentDepth = attrs.level;
     const widgetPos = pos + node.nodeSize;
     const parentPos = pos;
     const headingKey = keys[mode].get(pos);
@@ -131,8 +131,7 @@ function buildDecorations(
           const container = document.createElement('div');
           container.className = 'squisq-scene-widget-host squisq-block-fill-available';
           container.contentEditable = 'false';
-          container.addEventListener('mousedown', (e) => e.stopPropagation());
-          container.addEventListener('keydown', (e) => e.stopPropagation());
+          containFenceWidgetEvents(container);
 
           const root = mountWidgetRoot(
             container,
@@ -144,11 +143,11 @@ function buildDecorations(
               mode,
               host: view.dom.parentElement ?? view.dom,
               textChannel,
+              mediaProvider,
             }),
           );
 
           (container as HTMLElement & { __squisqSceneRoot?: SceneRoot }).__squisqSceneRoot = {
-            el: container,
             root,
           };
           return container;
@@ -161,8 +160,7 @@ function buildDecorations(
           side: 1,
           ignoreSelection: true,
           // Stable key so the canvas survives attribute-only doc changes
-          // (drag/resize commits) — see DiagramExtension for the same
-          // pattern and rationale.
+          // (drag/resize commits) — see `sceneHeadingKeys`.
           key: `squisq-scene-${mode}-${headingKey}`,
         },
       ),
@@ -171,76 +169,69 @@ function buildDecorations(
     // Hide direct sub-headings of this block — the Scene canvas is the
     // visible representation of any nested structure. A summary under it
     // (an accessory block) is not part of the drawing; it folds on its own.
-    let cursor = pos + node.nodeSize;
     let accessoryLevel = 0;
-    while (cursor < state.doc.content.size) {
-      const child = state.doc.nodeAt(cursor);
-      if (!child) break;
-      if (child.type.name === 'heading') {
-        const childLevel = (child.attrs as { level: number }).level;
-        if (childLevel <= parentDepth) break;
-        if (accessoryLevel && childLevel > accessoryLevel) {
-          cursor += child.nodeSize;
-          continue;
-        }
-        accessoryLevel = isAccessoryBlockType(
-          (child.attrs as { dataTemplate?: string | null }).dataTemplate,
-        )
-          ? childLevel
-          : 0;
-        if (accessoryLevel) {
-          cursor += child.nodeSize;
-          continue;
-        }
-        decos.push(
-          Decoration.node(cursor, cursor + child.nodeSize, {
-            'data-squisq-scene-child': 'true',
-          }),
-        );
-      }
-      cursor += child.nodeSize;
+    for (const { node: child, pos: childPos } of blocksUnder(parent, index, pos)) {
+      if (child.type.name !== 'heading') continue;
+      const { level, dataTemplate } = child.attrs as {
+        level: number;
+        dataTemplate?: string | null;
+      };
+      if (accessoryLevel && level > accessoryLevel) continue;
+      accessoryLevel = isAccessoryBlockType(dataTemplate) ? level : 0;
+      if (accessoryLevel) continue;
+      decos.push(
+        Decoration.node(childPos, childPos + child.nodeSize, {
+          'data-squisq-scene-child': 'true',
+        }),
+      );
     }
   });
+
+  for (const [pos, node] of textBoxBlocks(state.doc)) {
+    const attributes = { 'data-squisq-scene-child': 'true' };
+    decos.push(Decoration.node(pos, pos + node.nodeSize, attributes, { textBox: true }));
+  }
 
   return DecorationSet.create(state.doc, decos);
 }
 
 export interface SceneBlockExtensionOptions {
-  /** When false, the extension is inert. */
-  enabled?: boolean;
   textChannel?: SceneTextChannel;
+  /** Where a layout's pictures come from. */
+  mediaProvider?: () => MediaProvider | null;
 }
 
 export const SceneBlockExtension = Extension.create<SceneBlockExtensionOptions>({
   name: 'squisqSceneBlock',
 
   addOptions() {
-    return { enabled: true };
+    return {};
   },
 
   addProseMirrorPlugins() {
     const editor = this.editor as Editor;
-    const enabled = this.options.enabled !== false;
-    if (!enabled) return [];
 
     return [
       new Plugin({
         key: KEY,
         state: {
-          init: (_config, state) => buildDecorations(state, editor, this.options.textChannel),
+          init: (_config, state) => buildDecorations(state, editor, this.options),
           apply: (tr, oldDecos, _oldState, newState) => {
             if (!tr.docChanged) return oldDecos;
-            return buildDecorations(newState, editor, this.options.textChannel);
+            return buildDecorations(newState, editor, this.options);
           },
         },
         props: {
           decorations(state) {
-            return this.getState(state);
+            const all: DecorationSet | undefined = this.getState(state);
+            // Nobody can type in a hidden line, so the one with the caret shows.
+            const { $from, $to } = state.selection;
+            if (!all || $from.depth === 0 || $from.index(0) !== $to.index(0)) return all;
+            const typedIn = all.find($from.pos, $from.pos, (spec) => spec.textBox === true);
+            return typedIn.length > 0 ? all.remove(typedIn) : all;
           },
         },
       }),
     ];
   },
 });
-
-export default SceneBlockExtension;

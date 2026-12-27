@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import type { VideoLayer as VideoLayerType } from '@bendyline/squisq/schemas';
@@ -209,6 +207,37 @@ describe('VideoLayer playback synchronization', () => {
     },
   );
 
+  it('stops an overrunning clip at its out-point and then leaves it alone', () => {
+    const { container } = render(
+      <svg>
+        <VideoLayer
+          layer={layer}
+          basePath="/media"
+          viewport={{ width: 640, height: 360 }}
+          blockTime={1}
+          isPlaying
+        />
+      </svg>,
+    );
+    const video = container.querySelector('video')!;
+    // Every finished seek fires another timeupdate, as in a browser.
+    let time = 8.04;
+    let seeks = 0;
+    Object.defineProperty(video, 'currentTime', {
+      configurable: true,
+      get: () => time,
+      set: (next: number) => {
+        time = next;
+        if (++seeks < 5) fireEvent.timeUpdate(video);
+      },
+    });
+
+    fireEvent.timeUpdate(video);
+    expect(video.pause).toHaveBeenCalled();
+    expect(time).toBe(8);
+    expect(seeks).toBe(1);
+  });
+
   it('holds at the in-point until startAt', async () => {
     const { container } = render(
       <svg>
@@ -272,11 +301,13 @@ describe('VideoLayer player mode', () => {
 describe('VideoLayer on WebKit', () => {
   const iphoneSafari =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+  const desktopChrome =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
   const restores: Array<() => void> = [];
 
   // A 1920×1080 slide shown in a 480×400 box: a quarter scale, letterboxed
   // 65px from the top. jsdom has no layout, so stand in for it.
-  function slideBox(): void {
+  function slideBox(userAgent = iphoneSafari): void {
     const define = (name: string, value: unknown) => {
       Object.defineProperty(SVGSVGElement.prototype, name, {
         configurable: true,
@@ -289,7 +320,7 @@ describe('VideoLayer on WebKit', () => {
     define('viewBox', { baseVal: { x: 0, y: 0, width: 1920, height: 1080 } });
     define('clientWidth', 480);
     define('clientHeight', 400);
-    const spy = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(iphoneSafari);
+    const spy = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(userAgent);
     restores.push(() => spy.mockRestore());
   }
   afterEach(() => {
@@ -365,6 +396,7 @@ describe('VideoLayer on WebKit', () => {
   });
 
   it('keeps the slide-unit box on other engines', () => {
+    slideBox(desktopChrome);
     const { container } = renderClip();
     const fo = container.querySelector('foreignObject')!;
     expect(fo.getAttribute('x')).toBe('960');

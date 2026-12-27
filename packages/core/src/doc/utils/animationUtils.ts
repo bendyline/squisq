@@ -4,8 +4,6 @@
  * Helper functions for mapping Doc animations to CSS classes and styles.
  * Generates the appropriate animation class names and CSS custom properties
  * for duration, delay, and easing.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type {
@@ -23,9 +21,6 @@ interface AnimationResult {
   style: Record<string, string>;
 }
 
-/**
- * Get CSS class and styles for an animation.
- */
 export function getAnimationStyle(
   animation: Animation | undefined,
   _currentTime: number = 0,
@@ -40,9 +35,6 @@ export function getAnimationStyle(
   return { className, style };
 }
 
-/**
- * Map animation type to CSS class name.
- */
 function getAnimationClassName(animation: Animation): string {
   const { type, direction, panDirection } = animation;
 
@@ -55,6 +47,8 @@ function getAnimationClassName(animation: Animation): string {
       // Slow zoom (Ken Burns style) has variants based on direction and pan
       if (panDirection === 'left') return 'anim-slowZoom-panLeft';
       if (panDirection === 'right') return 'anim-slowZoom-panRight';
+      if (panDirection === 'up') return 'anim-slowZoom-panUp';
+      if (panDirection === 'down') return 'anim-slowZoom-panDown';
       if (direction === 'out') return 'anim-slowZoom-out';
       return 'anim-slowZoom-in';
     case 'zoomIn':
@@ -133,9 +127,6 @@ export function motionStateTransform(state: MotionState | undefined): string {
   return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
-/**
- * Generate CSS custom properties for animation timing.
- */
 function getAnimationCSSVars(animation: Animation): Record<string, string> {
   const vars: Record<string, string> = {};
 
@@ -192,9 +183,7 @@ export function wordRevealDelay(animation: Animation, index: number): number {
   return base + (animation.stagger ?? DEFAULT_WORD_STAGGER) * index;
 }
 
-/**
- * Get default duration for an animation type.
- */
+/** Seconds an animation without a `duration` plays for, as the player's stylesheet sets it. */
 export function getDefaultAnimationDuration(type: AnimationType): number {
   switch (type) {
     case 'slowZoom':
@@ -202,7 +191,7 @@ export function getDefaultAnimationDuration(type: AnimationType): number {
     case 'panRight':
       return 8; // Long, slow animations
     case 'typewriter':
-      return 3;
+      return 2;
     case 'fadeIn':
     case 'fadeOut':
       return 1;
@@ -210,6 +199,7 @@ export function getDefaultAnimationDuration(type: AnimationType): number {
     case 'zoomOut':
       return 0.5;
     case 'fadeInUp':
+      return 0.6;
     case 'slideIn':
     case 'reveal':
       return 0.7;
@@ -227,9 +217,6 @@ export function getDefaultAnimationDuration(type: AnimationType): number {
   }
 }
 
-/**
- * Get transition class for slide entry/exit.
- */
 export function getTransitionClass(
   type: TransitionType,
   entering: boolean,

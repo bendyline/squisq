@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import JSZip from 'jszip';
 import { ConversionError } from '../registry/errors';
 import { inferThemeFromFile } from '../infer/index';
 import {
@@ -12,6 +13,19 @@ import {
   buildThemedPptx,
   buildThemedXlsx,
 } from './pptxInferFixtures';
+
+/** The package with the files `edit` renames or rewrites, by path and text. */
+async function repack(
+  data: ArrayBuffer,
+  edit: (path: string, text: string) => [string, string],
+): Promise<ArrayBuffer> {
+  const from = await JSZip.loadAsync(data);
+  const to = new JSZip();
+  for (const [path, file] of Object.entries(from.files)) {
+    if (!file.dir) to.file(...edit(path, await file.async('string')));
+  }
+  return to.generateAsync({ type: 'arraybuffer' });
+}
 
 describe('inferThemeFromFile — PPTX', () => {
   it('maps a light deck onto seeds, palette, schemes, and fonts', async () => {
@@ -64,6 +78,16 @@ describe('inferThemeFromFile — PPTX', () => {
     expect(result.theme.colors.backgroundLight).toBe('#30304a');
   });
 
+  it('finds the color map of a deck whose main part has another name', async () => {
+    const rename = (text: string) => text.replace(/presentation\.xml/g, 'presentation2.xml');
+    const data = await repack(
+      await buildThemedPptx({ clrMapAttrs: 'bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2"' }),
+      (path, text) => [rename(path), rename(text)],
+    );
+    const result = await inferThemeFromFile(data);
+    expect(result.extraction.colorMap).toEqual({ bg1: 'dk1', tx1: 'lt1' });
+  });
+
   it('respects a nameHint over the file theme name', async () => {
     const result = await inferThemeFromFile(await buildThemedPptx(), { nameHint: 'Q3 Deck' });
     expect(result.theme.name).toBe('Q3 Deck');
@@ -85,6 +109,26 @@ describe('inferThemeFromFile — DOCX / XLSX', () => {
     expect(result.extraction.sourceFormat).toBe('docx');
     expect(result.theme.seedColors?.primary).toBe('#4472c4');
     expect(result.theme.colors.background).toBe('#fdfdf8');
+  });
+
+  it('finds the color map of a DOCX whose parts have other names', async () => {
+    const settings =
+      '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:clrSchemeMapping w:bg1="dark1" w:t1="light1"/></w:settings>';
+    const packed = await JSZip.loadAsync(await buildThemedDocx());
+    packed.file('word/settings2.xml', settings);
+    const data = await repack(await packed.generateAsync({ type: 'arraybuffer' }), (path, text) => [
+      path.replace('document.xml', 'document2.xml'),
+      path === 'word/_rels/document.xml.rels'
+        ? text.replace(
+            '</Relationships>',
+            '<Relationship Id="rId9" Target="settings2.xml" Type="http://schemas.openxmlformats.org/' +
+              'officeDocument/2006/relationships/settings"/></Relationships>',
+          )
+        : text.replace(/word\/document\.xml/g, 'word/document2.xml'),
+    ]);
+    const result = await inferThemeFromFile(data);
+    expect(result.extraction.colorMap).toEqual({ bg1: 'dk1', tx1: 'lt1' });
   });
 
   it('extracts from an XLSX theme part', async () => {
@@ -111,6 +155,22 @@ describe('inferThemeFromFile — rejection paths', () => {
   it('rejects non-zip bytes with invalid-input', async () => {
     const junk = new TextEncoder().encode('definitely not a zip').buffer as ArrayBuffer;
     const err = await inferThemeFromFile(junk).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConversionError);
+    expect((err as ConversionError).code).toBe('invalid-input');
+  });
+});
+
+describe('inferThemeFromFile — damaged themes', () => {
+  it.each([
+    ['empty', ''],
+    ['truncated', buildThemeXml().slice(0, 200)],
+    ['plain text', 'not a theme'],
+  ])('rejects an %s theme part with invalid-input', async (_, themeXml) => {
+    const data = await repack(await buildThemedDocx(), (path, text) => [
+      path,
+      path === 'word/theme/theme1.xml' ? themeXml : text,
+    ]);
+    const err = await inferThemeFromFile(data).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ConversionError);
     expect((err as ConversionError).code).toBe('invalid-input');
   });

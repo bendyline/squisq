@@ -1,19 +1,8 @@
-import { describe, expect, it, beforeAll, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/react';
 import { EditorProvider } from '../EditorContext';
 import { InlinePreviewGutter } from '../InlinePreviewGutter';
-
-// jsdom lacks ResizeObserver — the gutter's heading-layout hook wires one
-// up to recompute on editor resizes. Stub a no-op for these tests.
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    globalThis.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  }
-});
+import './resizeObserverStub';
 
 /**
  * The gutter pulls heading data from the parsed Doc (via `useHeadingLayout`)

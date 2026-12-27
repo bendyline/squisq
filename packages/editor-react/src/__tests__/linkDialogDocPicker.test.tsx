@@ -117,6 +117,54 @@ describe('LinkDialog — document picker', () => {
     expect(onConfirm).toHaveBeenCalledWith('Resume', 'resume.md');
   });
 
+  it('picks the best match on Enter in the search, then inserts on Enter', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <LinkDialog
+        mode="insert"
+        initialText=""
+        initialUrl=""
+        onConfirm={onConfirm}
+        onClose={() => {}}
+        documentLinkProvider={provider}
+      />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Browse documents' }));
+    await screen.findByText('Resume');
+    const search = screen.getByLabelText('Search');
+    // `false`: the browser does not go on to submit the form.
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    expect(screen.queryByLabelText('URL')).toBeNull();
+
+    fireEvent.change(search, { target: { value: 'proj' } });
+    await waitFor(() => expect(screen.queryByText('Resume')).toBeNull());
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    const url = screen.getByLabelText('URL') as HTMLInputElement;
+    expect(url.value).toBe('projects.md');
+    await waitFor(() => expect(document.activeElement).toBe(url));
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('says so when the search fails', async () => {
+    render(
+      <LinkDialog
+        mode="insert"
+        initialText=""
+        initialUrl=""
+        onConfirm={() => {}}
+        onClose={() => {}}
+        documentLinkProvider={async () => {
+          throw new Error('search backend down');
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Browse documents' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The documents could not be searched.',
+    );
+    expect(screen.queryByText('No documents')).toBeNull();
+  });
+
   it('preserves a caption the user already typed when picking a document', async () => {
     render(
       <LinkDialog

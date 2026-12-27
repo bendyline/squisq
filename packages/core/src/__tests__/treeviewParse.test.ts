@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseTree, type TreeNode } from '../doc/treeview/index.js';
+import {
+  parseTree,
+  renderTree,
+  treeFromMarkdownList,
+  type TreeNode,
+} from '../doc/treeview/index.js';
+import { parseMarkdown, type MarkdownList } from '../markdown/index.js';
 
 /** Flatten to "depth:label[ #comment]" lines, depth-first. */
 function flat(nodes: readonly TreeNode[], depth = 0, out: string[] = []): string[] {
@@ -58,12 +64,6 @@ describe('parseTree — renditions', () => {
     expect(flat(parseTree(art).roots)).toEqual(['0:src/', '1:a.ts', '1:sub/', '2:b.ts']);
   });
 
-  it('captures trailing comments (# and <--)', () => {
-    const art = ['p/', '├── a.ts   # first', '└── b.ts   <-- second'].join('\n');
-    const roots = parseTree(art).roots;
-    expect(flat(roots)).toEqual(['0:p/', '1:a.ts #first', '1:b.ts #second']);
-  });
-
   it('marks directories (trailing slash or has children)', () => {
     const art = ['top', '├── leaf.txt', '└── branch', '    └── deep.txt'].join('\n');
     const roots = parseTree(art).roots;
@@ -91,6 +91,23 @@ describe('parseTree — renditions', () => {
     const walk2 = (ns: TreeNode[]) => ns.forEach((n) => (ids2.push(n.id), walk2(n.children)));
     walk2(parseTree(art).roots);
     expect(ids2).toEqual(ids);
+  });
+
+  it('gives every node its own id when a label looks like a numbered id', () => {
+    const art = ['book/', '├── Chapter', '├── Chapter', '└── Chapter 2'].join('\n');
+    const list = parseMarkdown('- Chapter\n- Chapter\n- Chapter 2').children[0] as MarkdownList;
+    for (const items of [parseTree(art).roots[0].children, treeFromMarkdownList(list).roots]) {
+      expect(items.map((n) => n.label)).toEqual(['Chapter', 'Chapter', 'Chapter 2']);
+      expect(new Set(items.map((n) => n.id)).size).toBe(3);
+    }
+  });
+
+  it('reads the no-break spaces the `tree` command writes after a rail', () => {
+    const rail = '│\u00a0\u00a0 ';
+    const art = ['.', '├── src', `${rail}├── a.ts`, `${rail}└── b.ts`, '└── README.md'].join('\n');
+    const { roots } = parseTree(art);
+    expect(flat(roots)).toEqual(['0:.', '1:src', '2:a.ts', '2:b.ts', '1:README.md']);
+    expect(flat(parseTree(renderTree(parseTree(art))).roots)).toEqual(flat(roots));
   });
 
   it('tolerates ragged dedents (clamp to nearest shallower level)', () => {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 
 /**
  * E2E tests for the custom template designer.
@@ -8,19 +8,12 @@ import { waitForAppReady } from './appReady';
  * a `hero` template in frontmatter and uses it on two blocks), then
  * verify:
  *   1. The picker surfaces both the custom template + the "+ New" card.
- *   2. Applying a custom template writes the right markdown annotation
- *      and produces the right preview layers (with title/content
- *      tokens substituted).
- *   3. The designer modal opens, accepts edits, and round-trips a new
+ *   2. The designer modal opens, accepts edits, and round-trips a new
  *      template through the markdown frontmatter.
- *   4. The same template renders correctly across viewport presets.
  */
 
 async function loadCustomTemplateSample(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('custom-template-demo');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'custom-template-demo');
 }
 
 async function openTemplatePickerForFirstHeading(page: Page): Promise<void> {
@@ -70,21 +63,13 @@ test.describe('Custom template designer', () => {
   test('sample doc parses the inlined custom template + uses it on at least one block', async ({
     page,
   }) => {
-    // Round-trip is exercised by the core unit tests
-    // (`customTemplateSample.test.ts`). Here we only verify the
-    // editor's perspective: the doc parsed from the sample markdown
-    // exposes the hero template name on its annotated headings, and
-    // the picker recognizes it as a known template.
+    // Core's `customTemplateSample.test.ts` covers the round trip; this checks
+    // that the editor puts the template's name on the annotated headings.
     const annotatedHeadings = await page.evaluate(() => {
       const headings = document.querySelectorAll('.tiptap.ProseMirror h2[data-template]');
       return Array.from(headings).map((h) => h.getAttribute('data-template'));
     });
     expect(annotatedHeadings).toContain('hero');
-    // Open the picker and confirm "Hero Section" appears in the
-    // Custom section — that's our proxy for "the doc's custom
-    // template is wired up to the picker".
-    await openTemplatePickerForFirstHeading(page);
-    await expect(customTemplateSection(page)).toContainText('Hero Section');
   });
 
   test('opening the designer mounts the modal with the placeholder palette', async ({ page }) => {
@@ -92,7 +77,7 @@ test.describe('Custom template designer', () => {
     await page.locator('.squisq-template-gallery-new').click();
     const dialog = page.locator('.squisq-template-designer-panel');
     await expect(dialog).toBeVisible({ timeout: 5_000 });
-    // Token palette should be present with the v1 placeholders.
+    // Token palette should be present with its placeholders.
     const palette = page.locator('.squisq-template-designer-palette');
     await expect(palette).toBeVisible();
     for (const token of ['{title}', '{content}', '{children}', '{image:0}']) {

@@ -97,7 +97,7 @@ describe('well-formed input', () => {
     );
     expect(markup).toContain('xmlns:xlink="http://www.w3.org/1999/xlink"');
     expect(markup).toContain('xlink:href="#dot"');
-    expect(markup).toContain('href="#dot"');
+    expect(markup).toContain('<use href="#dot"');
     expect(markup).toContain('fill="url(#pattern)"');
     expect(markup).toContain('clip-path="url( \'#clip\' )"');
     asXml(markup);
@@ -139,6 +139,21 @@ describe('sizing', () => {
   it('completes a single dimension from the viewBox ratio', () => {
     const result = island('<svg viewBox="0 0 200 100" width="50"/>');
     expect([result.width, result.height]).toEqual([50, 25]);
+  });
+
+  it.each([
+    ['viewBox="0 0 0.0002 0.0004"', 150, 300],
+    ['viewBox="0 0 1000 0.0004"', 1000, 0.001],
+    ['viewBox="0 0 2 1" width="0.0001"', 0.001, 0.001],
+    ['viewBox="0 0 0.0002 0.0004" width="50"', 50, 100],
+  ])('gives a drawing in tiny units a size: %s', (attributes, width, height) => {
+    const result = island(`<svg ${attributes}><rect width="1" height="1"/></svg>`);
+    expect([result.width, result.height, result.aspectRatio]).toEqual([
+      width,
+      height,
+      width / height,
+    ]);
+    expect(result.markup).toContain(`width="${width}" height="${height}"`);
   });
 
   it('ignores relative lengths, falling back to the viewBox', () => {

@@ -1,9 +1,9 @@
 /**
  * XLSX → typed tables. Operates on literal grids, so nothing here touches XML;
- * the workbook-level entry point is covered by the round-trip suite.
+ * dataReaders.test.ts and dataSidecarExport.test.ts cover `xlsxToTables`.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_CELL, type XlsxCell } from '../xlsx/cells';
 import {
   a1,
@@ -169,6 +169,37 @@ describe('gridToTables', () => {
 
     // A caller that would rather not see those raises the floor.
     expect(gridToTables('Sheet', loneRow, [], { minRows: 2 })).toEqual([]);
+  });
+
+  it('returns every island on a crowded sheet, and says so when a cap leaves some out', () => {
+    const crowded: XlsxCell[][] = [];
+    for (let i = 0; i < 70; i++) {
+      crowded.push([str('k'), str('v')], [str(`k${i}`), num(String(i), i)], [blank(), blank()]);
+    }
+    const tables = gridToTables('Busy', crowded);
+    expect(tables).toHaveLength(70);
+    expect(tables[69]).toMatchObject({ anchor: 'A208', rows: [['k69', 69]] });
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(gridToTables('Busy', crowded, [], { maxRegionsPerSheet: 5 })).toHaveLength(5);
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/Busy.*70 data islands/);
+    warn.mockRestore();
+  });
+
+  it('splits a sheet too sparse for the one table that was asked for', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const far = [str('Name'), str('Qty'), ...Array.from({ length: 16_381 }, blank), str('note')];
+    const rows = Array.from({ length: 400 }, () => [str('a'), num('1', 1)]);
+    const [table, ...rest] = gridToTables('S', [far, ...rows], [], { regions: false });
+    expect(table?.columns.map((column) => column.name)).toEqual(['Name', 'Qty']);
+    expect(rest).toEqual([]);
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/too far apart/);
+    warn.mockRestore();
+  });
+
+  it('makes no table out of stray cells', () => {
+    const cover = [[str('Draft')], [], [], [blank(), blank(), blank(), str('note')]];
+    expect(gridToTables('Cover', cover)).toEqual([]);
   });
 
   it('is empty for an empty sheet rather than throwing', () => {

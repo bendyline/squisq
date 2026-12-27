@@ -11,7 +11,7 @@
  *    everything else via the shared collator (`numeric: true`, so "v2" <
  *    "v10" in text columns too);
  *  - blank cells sort LAST regardless of direction (Excel behavior) and
- *    match only `= ''` / `!=` filters;
+ *    match only `= ''` / `!=` / `!~` filters;
  *  - text-matching ops (`= != ~ !~ ^~ $~`) are case-INSENSITIVE by default
  *    (Excel AutoFilter semantics); `clause.caseSensitive` (`*` in the
  *    grammar) makes them exact-case. Numeric equality is unaffected.

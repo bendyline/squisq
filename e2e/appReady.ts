@@ -26,3 +26,11 @@ export async function waitForAppReady(page: Page): Promise<void> {
     await picker.waitFor({ state: 'visible', timeout: 10_000 });
   }
 }
+
+/** Open the site, pick `sample` and wait for it in Write. */
+export async function loadSample(page: Page, sample: string): Promise<void> {
+  await page.goto('/');
+  await waitForAppReady(page);
+  await page.locator('select').first().selectOption(sample);
+  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+}

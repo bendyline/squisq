@@ -233,7 +233,7 @@ Any table block takes `src` — `dataTable` and all seven charts:
 
 ### Adding a data file in the editor
 
-Drop a `.csv`, `.tsv`, `.xlsx`, or `.parquet` file on the editor, upload it in the Files panel, or
+Drop a `.csv`, `.tsv`, `.xlsx`, or `.parquet` file on the editor, add it in the Attachments panel, or
 choose it with **Insert → File**. The editor stores it in the document's data folder and inserts the
 heading and link for you, titled with the file's name. Opening a CSV or TSV file as a document does
 the same: the document is one reference to the file. Importing a large spreadsheet keeps the
@@ -317,11 +317,13 @@ strip with the file's name, size, and row and column counts.
   column's values with the button after it. When the heading owns the file, the grid writes your
   sort and filter into the heading as `sort=` and `filter=`, and **Undo** takes them back.
 - **Edit**: double-click a cell, press **Enter** or **F2**, or just start typing. Edits collect in a
-  bar that counts them, with **Save** and **Discard**; Ctrl/⌘+Z undoes the last one. Saving rewrites
+  bar that counts them, with **Save** and **Discard**; Ctrl/⌘+Z undoes the last one, and brings back
+  a formula you typed a value over. Saving rewrites
   the file in place, keeping its delimiter, line endings, and encoding, and first keeps a backup of
   the previous version in the document's `.versions/data/` folder (the last three are kept).
 - **Copy and paste**: copy a selection to paste into a spreadsheet, or paste a block of cells from
-  one at the selected cell, as one undoable step.
+  one at the selected cell, as one undoable step. A copy holds up to 50,000 cells; the grid says so
+  when it copied fewer rows than you selected.
 - CSV and TSV files are fully editable. An edited text cell that starts like a formula (`=`, `+`,
   `-`, or `@`) is saved with a leading `'`, so a spreadsheet won't run it.
 - Parquet files are read-only.
@@ -334,7 +336,8 @@ it depends on, and every dependent cell recalculates as you go. Saving writes on
 changed back into the workbook, with their new results, and asks Excel to recalculate when it next
 opens the file.
 
-Date cells and the first cell of a shared (filled-down) formula stay locked. A workbook too large to
+Date cells, the first cell of a shared (filled-down) formula, and every cell of a data table or of an
+array formula that fills several cells stay locked. Change those in Excel. A workbook too large to
 recalculate quickly opens for editing values only.
 
 ### Data files in exports
@@ -346,8 +349,8 @@ What happens to a data file depends on the format:
 | ZIP and `.dbk` containers                       | Travels inside, at the same path                                                                              |
 | HTML with assets (`.html.zip`) and HTML bundles | Travels beside the page, so the link still works                                                              |
 | XLSX and CSV                                    | Becomes its full table of values; XLSX puts it back at its `sheet` and `anchor`. Formulas become their values |
-| Single-file HTML and EPUB                       | Stays behind; the export warns that the link won't resolve                                                    |
-| DOCX and PDF                                    | Stays behind; the heading and link remain                                                                     |
-| PPTX                                            | Stays behind; the heading remains                                                                             |
+| Single-file HTML and EPUB                       | Stays behind; the block shows its first rows, and the export warns that the link won't resolve                |
+| DOCX and PDF                                    | Stays behind; the heading, a table of its first rows, and the link remain                                     |
+| PPTX                                            | Stays behind; the block's slide shows its first rows                                                          |
 
 [Import and export](import-export.md) has the full picture for every format.

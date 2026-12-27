@@ -18,6 +18,6 @@ const provider = new TableStoreClient({ headers, cells });
 <DataGrid provider={provider} journal={new EditJournal()} view={{ sort: [], filter: [] }} />;
 ```
 
-Theming: every color resolves through `--squisq-grid-*` CSS custom
+Theming: every color and shadow resolves through `--squisq-grid-*` CSS custom
 properties with literal fallbacks; hosts re-bind them to their own palette
 (editor-react aliases them onto its chrome tokens).

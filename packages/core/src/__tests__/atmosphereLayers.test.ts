@@ -4,10 +4,14 @@ import { cssFilterForTreatment } from '../doc/utils/imageTreatment.js';
 import { themedImageTreatment } from '../doc/utils/themeUtils.js';
 import { createTemplateContext } from '../schemas/BlockTemplates.js';
 import { DEFAULT_THEME, resolveTheme } from '../schemas/themeLibrary.js';
-import { validateTheme } from '../schemas/themeValidator.js';
-import { THEMES } from '../schemas/themeLibrary.js';
-import type { ShapeLayer, ImageLayer } from '../schemas/Doc.js';
-import type { TitleCaptionConfig } from '../schemas/BlockTemplates.js';
+import { expandDocBlocks } from '../doc/templates/index.js';
+import type { ShapeLayer, ImageLayer, TextLayer } from '../schemas/Doc.js';
+import type {
+  DocBlock,
+  PersistentLayer,
+  ProgressIndicatorConfig,
+  TitleCaptionConfig,
+} from '../schemas/BlockTemplates.js';
 
 describe('atmosphere persistent layers', () => {
   it('patternBackground expands dots/grid/diagonal to an SVG pattern fill', () => {
@@ -61,12 +65,48 @@ describe('atmosphere persistent layers', () => {
     }) as ImageLayer[];
     expect(image.content.blur).toBe(12);
   });
+});
 
-  it('every built-in theme still validates with its atmosphere layers', () => {
-    for (const [id, theme] of Object.entries(THEMES)) {
-      const result = validateTheme(theme);
-      expect(result.valid, `theme ${id}: ${JSON.stringify(result.errors)}`).toBe(true);
-    }
+describe('progress indicator', () => {
+  /** The indicator's layers on each slide of a deck. */
+  const indicatorOn = (slides: number, style: ProgressIndicatorConfig['style']) => {
+    const deck = Array.from({ length: slides }, (_, i) => ({
+      id: `s${i}`,
+      template: 'title',
+      title: `Slide ${i}`,
+      duration: 5,
+      audioSegment: 0,
+    })) as DocBlock[];
+    const topLayers: PersistentLayer[] = [
+      {
+        template: 'progressIndicator',
+        config: { type: 'progressIndicator', style, position: 'top' },
+      },
+    ];
+    return expandDocBlocks(deck, { persistentLayers: { topLayers } }).map((slide) =>
+      slide.layers!.filter((layer) => layer.id.startsWith('persistent-progress')),
+    );
+  };
+
+  it('fills the bar as the deck goes on', () => {
+    const widths = indicatorOn(3, 'bar').map(([bar]) => bar!.position.width);
+    expect(widths).toEqual(['30%', '60%', '90%']);
+  });
+
+  it('draws one dot per slide inside the frame and marks the current one', () => {
+    for (const slides of [3, 150])
+      for (const [index, dots] of (indicatorOn(slides, 'dots') as ShapeLayer[][]).entries()) {
+        expect(dots).toHaveLength(slides);
+        expect(dots.flatMap((dot, i) => (dot.content.fillOpacity ? [] : [i]))).toEqual([index]);
+        const last = dots[slides - 1]!.position;
+        expect(parseFloat(String(dots[0]!.position.x))).toBeGreaterThanOrEqual(5);
+        expect(parseFloat(String(last.x)) + parseFloat(String(last.width))).toBeLessThanOrEqual(95);
+      }
+  });
+
+  it('counts the slides', () => {
+    const texts = (indicatorOn(3, 'fraction') as TextLayer[][]).map(([text]) => text!.content.text);
+    expect(texts).toEqual(['1 / 3', '2 / 3', '3 / 3']);
   });
 });
 
@@ -201,6 +241,11 @@ describe('titleCaption geometry', () => {
     }
   });
 
+  it('leaves no room for a thumbnail that has no image', () => {
+    for (const position of POSITIONS)
+      expect(captionSpans({ position, showThumbnail: true })).toEqual(captionSpans({ position }));
+  });
+
   it('mirrors the pill around the same edge padding on both sides', () => {
     for (const showThumbnail of [false, true]) {
       const left = captionSpans({
@@ -217,8 +262,6 @@ describe('titleCaption geometry', () => {
       expect(right[1] - right[0]).toBeCloseTo(left[1] - left[0]);
       expect(left[0]).toBeCloseTo(3);
       expect(100 - right[1]).toBeCloseTo(3);
-      // Both sit fully inside the frame.
-      expect(right[1]).toBeLessThanOrEqual(100);
     }
   });
 

@@ -131,6 +131,27 @@ describe('applyTableQuery', () => {
     expect(applied.rows[0]).toEqual(['North', '2', '800']);
   });
 
+  it.each([
+    ['min', '-3'],
+    ['max', '199999'],
+  ])('finds the %s of a group of 200,000 rows', (aggregate, expected) => {
+    const rows = Array.from({ length: 200_000 }, (_, i) => ['West', String(i === 7 ? -3 : i)]);
+    const result = applyTableQuery(['Region', 'Units'], rows, {
+      summarize: { groupBy: 'Region', aggregate },
+    });
+    expect(result.rows).toEqual([['West', expected]]);
+  });
+
+  it('sorts numbers in hexadecimal by value', () => {
+    const rows = [['0x10'], ['0x02'], [''], ['0x0A']];
+    for (const formattedNumbers of [true, false])
+      expect(
+        applyTableQuery(['H'], rows, { sort: 'H' }, { formattedNumbers }).rows.map(
+          ([cell]) => cell,
+        ),
+      ).toEqual(['0x02', '0x0A', '0x10', '']);
+  });
+
   it('counts rows per group in a Count column', () => {
     const applied = applyTableQuery(ORDERS_HEADERS, ORDERS, {
       summarize: { groupBy: 'Region', aggregate: 'count', valueColumns: 'Revenue' },

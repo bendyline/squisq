@@ -127,6 +127,16 @@ describe('resolveMediaSchedule', () => {
       expect(clip.absoluteEnd).toBe(8);
     });
 
+    it('ends with its file when the authored clipEnd is past it', () => {
+      const d = doc([block({ id: 'b', startTime: 0, duration: 100 })], {
+        documentMedia: [
+          { id: 'v', src: 'rec.webm', kind: 'video', startAt: 0, clipEnd: 30, anchor: 'document' },
+        ],
+      });
+      const [clip] = resolveMediaSchedule(d, { intrinsicDuration: () => 20 });
+      expect(clip.absoluteEnd).toBe(20);
+    });
+
     it('ignores the probe for a video locked to its block (fills the block)', () => {
       const d = doc([
         block({

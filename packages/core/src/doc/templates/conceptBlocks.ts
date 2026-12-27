@@ -2,10 +2,11 @@
  * Concept templates — `cards`, `process`, `cycle` and `layers`, and the kit
  * (lockup, type ramp, motion) the later ones in `conceptShapes.ts` share.
  *
- * Three ways to show a handful of related ideas as a picture of how they
+ * Four ways to show a handful of related ideas as a picture of how they
  * relate rather than as a list: side-by-side cards for parallel ideas, a
- * numbered track for an ordered process, and a ring for a cycle that comes
- * back to its start. They share one type ramp and one grid, so a deck that
+ * numbered track for an ordered process, a ring for a cycle that comes back
+ * to its start, and nested rings for a core and the layers around it. They
+ * share one type ramp and one grid, so a deck that
  * mixes them reads as one design: the same headline lockup, the same label
  * and detail sizes, and the theme's highlight as the accent. A slide sizes
  * all of its items together, so every card or stage on it sets in one size.
@@ -41,6 +42,7 @@ import {
   motionEntrance,
   resolveColorScheme,
   shouldUseShadow,
+  textMarginPct,
   themedFontSize,
   themedSurfaceGradient,
 } from '../utils/themeUtils.js';
@@ -76,8 +78,6 @@ export type { ConceptTemplateName } from './conceptSpecs.js';
 export type Headed = Pick<ConceptInput, 'title' | 'lead' | 'colorScheme'>;
 
 export { splitConceptItem, type ConceptItem } from './conceptItems.js';
-
-const MAX_ITEMS = CONCEPT_MAX_DRAWN;
 
 // ---- Type ramp (1080p reference; themed per viewport and theme) ----------
 
@@ -120,13 +120,12 @@ export interface ItemMeasure {
   gap: number;
   detailH: number;
   height: number;
+  /** A word is wider than the column, so it breaks across lines. */
+  breaks: boolean;
 }
 
-/** The words set beneath an item's label, as they are measured and drawn. */
-const detailText = conceptDetailText;
-
 export function measureItem(item: ConceptItem, sizes: Ramp, width: number): ItemMeasure {
-  const detail = detailText(item);
+  const detail = conceptDetailText(item);
   const labelH = item.label
     ? estimateProseLineCount(item.label, sizes.label, width) * sizes.label * LABEL_LINE_HEIGHT
     : 0;
@@ -139,9 +138,15 @@ export function measureItem(item: ConceptItem, sizes: Ramp, width: number): Item
   // no size that lets it is a fit. Bold display faces run about 0.6em a letter.
   const widest = (text: string, size: number, em: number) =>
     Math.max(0, ...text.split(/\s+/u).map((word) => word.length)) * size * em;
-  const overflows =
+  const breaks =
     widest(item.label, sizes.label, 0.62) > width || widest(detail, size, 0.56) > width;
-  return { labelH, gap, detailH, height: overflows ? Infinity : labelH + gap + detailH };
+  return { labelH, gap, detailH, height: labelH + gap + detailH, breaks };
+}
+
+/** Whether an item's words stand whole within `room`. */
+export function holdsItem(item: ConceptItem, sizes: Ramp, width: number, room: number): boolean {
+  const { height, breaks } = measureItem(item, sizes, width);
+  return !breaks && height <= room;
 }
 
 /**
@@ -165,8 +170,7 @@ export function fitRamp(
   for (const scale of SCALES) {
     const sizes = ramp(context, scale);
     const room = height(scale) * (scale > 1 ? GROW_SHARE : 1);
-    if (items.every((item) => measureItem(item, sizes, width(scale)).height <= room))
-      return { sizes, scale };
+    if (items.every((item) => holdsItem(item, sizes, width(scale), room))) return { sizes, scale };
   }
   return { sizes: ramp(context, MIN_SCALE), scale: MIN_SCALE };
 }
@@ -239,7 +243,7 @@ export function frame(input: Headed, context: TemplateContext, region: FrameRegi
   const { width: W, height: H } = viewport;
   const portrait = H > W;
   const accent = accentColor(input, context);
-  const margin = Math.round(W * (portrait ? 0.08 : 0.07));
+  const margin = Math.round((W * textMarginPct(context, portrait ? 8 : 7)) / 100);
   const left = region.left ?? margin;
   const right = region.right ?? W - margin;
   const layers: Layer[] = [createBackgroundLayer('bg', themedSurfaceGradient(context, 170))];
@@ -383,7 +387,7 @@ export function itemText(
     layers.push(
       textLayer(
         `${id}-detail`,
-        detailText(item, align),
+        conceptDetailText(item, align),
         box(left, top + measure.labelH + measure.gap, width, measure.detailH + slack(size)),
         {
           fontSize: size,
@@ -404,7 +408,7 @@ function itemTexts(input: { items?: unknown }): string[] {
   return (Array.isArray(input.items) ? input.items : [])
     .map((item) => String(item ?? '').trim())
     .filter(Boolean)
-    .slice(0, MAX_ITEMS);
+    .slice(0, CONCEPT_MAX_DRAWN);
 }
 
 export function itemsOf(input: { items?: unknown }): ConceptItem[] {
@@ -432,7 +436,7 @@ export function asListWhenCrowded(
   const items = (Array.isArray(input.items) ? input.items : [])
     .map((item) => String(item ?? '').trim())
     .filter(Boolean);
-  if (items.length <= MAX_ITEMS) return undefined;
+  if (items.length <= CONCEPT_MAX_DRAWN) return undefined;
   return listBlock(
     {
       ...(input as unknown as Omit<ListBlockInput, 'template' | 'items'>),
@@ -473,13 +477,12 @@ export function conceptBuildStepTexts(
   const asProcess = template === 'process' || cycleDrawsAsProcess(shown);
   const dated = asProcess ? timelineItems(shown) : undefined;
   if (dated) return dated.map((item) => `${item.when} ${spokenItem(item)}`.trim());
-  // A cycle of one item draws as a process.
   return shown.map((item, index) => `${index + 1} ${spokenItem(item)}`);
 }
 
 /** An item's words as its layers show them, on one line. */
 function spokenItem(item: ConceptItem): string {
-  return [item.label, detailText(item)].filter(Boolean).join(' ').replace(/\s+/gu, ' ');
+  return [item.label, conceptDetailText(item)].filter(Boolean).join(' ').replace(/\s+/gu, ' ');
 }
 
 // ---- Motion --------------------------------------------------------------
@@ -1505,7 +1508,7 @@ export function layersBlock(input: LayersBlockInput, context: TemplateContext): 
     const labelY = rowTop + firstLine / 2;
     const parts: Part[] = [];
     if (portrait) {
-      const swatch = Math.round(sizes.label * 0.55);
+      const swatch = Math.min(Math.round(sizes.label * 0.55), gap);
       parts.push([
         {
           type: 'shape',
@@ -1576,7 +1579,7 @@ export function splitFigure(stat: string): { number: string; unit: string } {
 }
 
 /**
- * A key number in the deck's lockup (`statHighlight` with a `title`): the
+ * A key number in the deck's lockup (`statHighlight` with a `headline`): the
  * accent rule and headline above, the figure large on the left (counting up
  * where the motion profile counts), and what it means beside it: the line
  * that states it, then a supporting detail. Portrait stacks them.

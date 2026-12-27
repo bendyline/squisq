@@ -1,17 +1,10 @@
 import { BUILD_PARAM_KEYS, buildSpecParams } from '../schemas/Build.js';
-import { getPinnedBlockMeta } from './markdownToDoc.js';
 /**
  * Doc → Markdown Conversion
  *
  * Converts a Doc with a heading-driven Block hierarchy back into a
  * MarkdownDocument. This is the reverse of markdownToDoc() and enables
  * round-tripping: edit a Doc's block tree, then serialize back to markdown.
- *
- * **Algorithm:**
- * Walk the block tree depth-first. For each block:
- * 1. If it has a `sourceHeading`, emit that heading node
- * 2. Emit all nodes in `contents`
- * 3. Recurse into `children`
  *
  * @example
  * ```ts
@@ -34,20 +27,21 @@ import type {
   MarkdownHeading,
   MarkdownParagraph,
 } from '../markdown/types.js';
+import { coerceAnnotationValues } from '../markdown/annotationCoercion.js';
 import { serializeAnnotation } from '../markdown/attrTokens.js';
 import { parseHtmlToNodes } from '../markdown/htmlParse.js';
 import { flattenBlocks } from './markdownToDoc.js';
 import { resolveTemplateName } from './templates/templateNames.js';
 import {
   FRONTMATTER_CUSTOM_TEMPLATES_KEY,
+  readCustomTemplatesFromFrontmatter,
   writeCustomTemplatesToFrontmatter,
 } from './customTemplatesFrontmatter.js';
 import {
   FRONTMATTER_CUSTOM_THEMES_KEY,
+  readCustomThemesFromFrontmatter,
   writeCustomThemesToFrontmatter,
 } from './customThemesFrontmatter.js';
-
-const TRANSITION_PARAM_KEYS = ['transition', 'transitionDuration', 'transitionDirection'] as const;
 
 /** The `markdownToDoc` default, mirrored here so the round-trip agrees by default. */
 const DEFAULT_TEMPLATE = 'sectionHeader';
@@ -110,14 +104,13 @@ export function docToMarkdown(doc: Doc, options: DocToMarkdownOptions = {}): Mar
   }
 
   function emitBlock(block: Block): void {
-    block = reconcileBuildMetadata(block);
+    block = reconcileSettings(block);
     // A promoted body tag is round-tripped lazily: while the block is unedited
     // it stays in the BODY (heading emitted verbatim/unannotated); once edited,
     // it moves onto the heading via the normal `ensureAnnotation` path.
     const promoted = block.promotedBodyAnnotation;
     const promotedUnedited = promoted !== undefined && !isPromotedBodyEdited(block, promoted);
 
-    // Emit the heading node if present
     if (block.sourceHeading) {
       if (promotedUnedited) {
         children.push(block.sourceHeading);
@@ -133,12 +126,19 @@ export function docToMarkdown(doc: Doc, options: DocToMarkdownOptions = {}): Mar
       children.push(synthesizeAnnotationParagraph(block));
     }
 
+    const contents = [...(block.contents ?? [])];
+    // Re-insert the unedited promoted body tag verbatim (it was stripped from
+    // `contents` at parse time so it wouldn't render as literal text/an icon).
+    // Before the clips: they were lifted out first, so the tag was the end of
+    // the body without them.
+    if (promotedUnedited) {
+      reinsertPromotedBodyAnnotation(contents, promoted);
+    }
     // Emit body content, with this block's media annotations re-inserted
     // at their original positions. `origin.index` refers to the ORIGINAL
     // contents array (which included every annotation), so ascending
     // insertion into the stripped contents reproduces the source order.
     const clips = [...(block.media ?? []), ...(docMediaByBlock.get(block.id) ?? [])];
-    const contents = [...(block.contents ?? [])];
     if (clips.length > 0) {
       const anchored = clips
         .filter((clip) => clip.origin)
@@ -155,14 +155,8 @@ export function docToMarkdown(doc: Doc, options: DocToMarkdownOptions = {}): Mar
         contents.unshift(synthesizeMediaParagraph(clip));
       }
     }
-    // Re-insert the unedited promoted body tag verbatim (it was stripped from
-    // `contents` at parse time so it wouldn't render as literal text/an icon).
-    if (promotedUnedited) {
-      reinsertPromotedBodyAnnotation(contents, promoted);
-    }
     children.push(...contents);
 
-    // Recurse into children (sub-headings)
     if (block.children) {
       for (const child of block.children) {
         emitBlock(child);
@@ -178,25 +172,32 @@ export function docToMarkdown(doc: Doc, options: DocToMarkdownOptions = {}): Mar
   // markdown remains the source-of-truth: edits made via the editor's
   // TemplateDesigner round-trip through `docToMarkdown` →
   // `stringifyMarkdown` and are visible to anyone reading the file.
-  const customPayload = writeCustomTemplatesToFrontmatter(doc.customTemplates);
   let frontmatter = doc.frontmatter;
-  if (customPayload) {
+  const customPayload = keepUnreadDefinitions(
+    frontmatter?.[FRONTMATTER_CUSTOM_TEMPLATES_KEY],
+    writeCustomTemplatesToFrontmatter(doc.customTemplates),
+    (payload) =>
+      !!readCustomTemplatesFromFrontmatter({ [FRONTMATTER_CUSTOM_TEMPLATES_KEY]: payload }),
+  );
+  if (customPayload !== undefined) {
     frontmatter = { ...(frontmatter ?? {}), [FRONTMATTER_CUSTOM_TEMPLATES_KEY]: customPayload };
   } else if (frontmatter && FRONTMATTER_CUSTOM_TEMPLATES_KEY in frontmatter) {
     // The doc has no custom templates anymore — drop the stale
     // frontmatter key so the markdown reflects the current state.
     const { [FRONTMATTER_CUSTOM_TEMPLATES_KEY]: _drop, ...rest } = frontmatter;
-    void _drop;
     frontmatter = rest;
   }
 
   // Mirror the same round-trip for `Doc.customThemes` (the theme analog).
-  const customThemesPayload = writeCustomThemesToFrontmatter(doc.customThemes);
-  if (customThemesPayload) {
+  const customThemesPayload = keepUnreadDefinitions(
+    frontmatter?.[FRONTMATTER_CUSTOM_THEMES_KEY],
+    writeCustomThemesToFrontmatter(doc.customThemes),
+    (payload) => !!readCustomThemesFromFrontmatter({ [FRONTMATTER_CUSTOM_THEMES_KEY]: payload }),
+  );
+  if (customThemesPayload !== undefined) {
     frontmatter = { ...(frontmatter ?? {}), [FRONTMATTER_CUSTOM_THEMES_KEY]: customThemesPayload };
   } else if (frontmatter && FRONTMATTER_CUSTOM_THEMES_KEY in frontmatter) {
     const { [FRONTMATTER_CUSTOM_THEMES_KEY]: _dropTheme, ...rest } = frontmatter;
-    void _dropTheme;
     frontmatter = rest;
   }
 
@@ -205,6 +206,50 @@ export function docToMarkdown(doc: Doc, options: DocToMarkdownOptions = {}): Mar
     children,
     ...(frontmatter && Object.keys(frontmatter).length > 0 ? { frontmatter } : {}),
   };
+}
+
+/**
+ * The custom templates or themes payload to write: the doc's current
+ * definitions (`written`) and every one in the authored payload (`raw`) that
+ * the reader refused. The reader skips a definition with a mistake in it so the
+ * rest of the document loads; it was never in the doc, so its absence there
+ * does not mean the author removed it.
+ */
+function keepUnreadDefinitions(
+  raw: unknown,
+  written: string | undefined,
+  isReadable: (payload: unknown) => boolean,
+): unknown {
+  if (raw === undefined || raw === null || raw === '') return written;
+  let authored: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      authored = JSON.parse(raw);
+    } catch {
+      authored = undefined;
+    }
+  }
+  const current = (written ? JSON.parse(written) : {}) as Record<string, unknown>;
+  if (!authored || typeof authored !== 'object') {
+    if (isReadable(raw)) return written;
+    // Text that is not JSON has no names: beside current definitions it is an
+    // entry the reader skips.
+    return written ? JSON.stringify({ ...current, unreadable: raw }) : raw;
+  }
+
+  const kept: Record<string, unknown> = {};
+  let unread = 0;
+  for (const [key, entry] of Object.entries(authored)) {
+    if (key in current) {
+      kept[key] = current[key];
+    } else if (!isReadable(Array.isArray(authored) ? [entry] : { [key]: entry })) {
+      kept[key] = entry;
+      unread++;
+    }
+  }
+  if (unread === 0) return written;
+  if (!written && unread === Object.keys(authored).length) return raw;
+  return JSON.stringify({ ...kept, ...current });
 }
 
 /**
@@ -316,7 +361,6 @@ function ensureAnnotation(
   heading: MarkdownHeading,
   defaultTemplate: string,
 ): MarkdownHeading {
-  const { attributes, transitionParams } = ensureTransitionMetadata(block, heading);
   const existing = heading.templateAnnotation;
 
   const template = resolveAnnotationTemplate(block, existing, defaultTemplate);
@@ -333,25 +377,10 @@ function ensureAnnotation(
     };
   }
 
-  if (transitionParams) {
-    templateAnnotation = {
-      ...(templateAnnotation ?? {}),
-      params: {
-        ...(templateAnnotation?.params ?? {}),
-        ...transitionParams,
-      },
-    };
-  }
+  // Reuse the parsed heading when the reconciled annotation says the same thing.
+  if (annotationsEqual(existing, templateAnnotation)) return heading;
 
-  // Reuse the parsed annotation when the reconciled one says the same thing;
-  // the identity check below then short-circuits the whole heading clone.
-  if (annotationsEqual(existing, templateAnnotation)) templateAnnotation = existing;
-
-  if (attributes === heading.attributes && templateAnnotation === heading.templateAnnotation) {
-    return heading;
-  }
-
-  return { ...heading, children: [...heading.children], attributes, templateAnnotation };
+  return { ...heading, children: [...heading.children], templateAnnotation };
 }
 
 /**
@@ -363,8 +392,7 @@ function ensureAnnotation(
  *   was never written down — emitting it would bake a guess into the source.
  * - A template equal to the `defaultTemplate` the doc was parsed with is what
  *   an un-annotated heading gets for free; annotating it would add `{[…]}` to
- *   every plain heading in the file. (Hard-coding `'sectionHeader'` here made
- *   `markdownToDoc(md, { defaultTemplate: 'title' })` do exactly that.)
+ *   every plain heading in the file.
  * - Otherwise the block's template wins — that is the programmatic edit.
  */
 function resolveAnnotationTemplate(
@@ -408,83 +436,73 @@ function paramsEqual(
   return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && a[key] === b[key]);
 }
 
-function ensureTransitionMetadata(
-  block: Block,
-  heading: MarkdownHeading,
-): {
-  attributes: MarkdownHeading['attributes'];
-  transitionParams: Record<string, string> | undefined;
-} {
-  const transition = block.transition;
-  if (!transition) {
-    return { attributes: heading.attributes, transitionParams: undefined };
-  }
+type BlockSetting = 'build' | 'transition';
 
-  // The transition is written to the squisq-native `{[…]}` params for
-  // author-facing markdown, and to `attributes.blockMeta` for the in-memory
-  // Doc → MarkdownDocument → Doc path (which does not re-parse string params).
-  const attrs = removeTransitionParams(heading.attributes) ?? {};
-  const attributes = {
-    ...attrs,
-    blockMeta: {
-      ...(attrs.blockMeta ?? {}),
-      transition,
-    },
-  };
+const SETTING_PARAM_KEYS: Record<BlockSetting, readonly string[]> = {
+  build: BUILD_PARAM_KEYS,
+  transition: ['transition', 'transitionDuration', 'transitionDirection'],
+};
+
+/** A block's build and transition as `{[…]}` parameters. */
+function settingParams({
+  build,
+  transition,
+}: Pick<Block, BlockSetting>): Record<BlockSetting, Record<string, string>> {
   return {
-    attributes,
-    transitionParams: {
-      transition: transition.type,
-      ...(transition.duration !== undefined
-        ? { transitionDuration: String(transition.duration) }
-        : {}),
-      ...(transition.direction ? { transitionDirection: transition.direction } : {}),
-    },
+    build: build ? buildSpecParams(build) : {},
+    transition: transition
+      ? {
+          transition: transition.type,
+          ...(transition.duration !== undefined
+            ? { transitionDuration: String(transition.duration) }
+            : {}),
+          ...(transition.direction ? { transitionDirection: transition.direction } : {}),
+        }
+      : {},
   };
 }
 
-function removeTransitionParams(
-  attrs: MarkdownHeading['attributes'],
-): MarkdownHeading['attributes'] {
-  if (!attrs?.params) return attrs;
-  const params = { ...attrs.params };
-  for (const key of TRANSITION_PARAM_KEYS) delete params[key];
-  return {
-    ...attrs,
-    ...(Object.keys(params).length > 0 ? { params } : { params: undefined }),
-  };
-}
+/**
+ * Write a block's typed `build` and `transition` into its parameters when they
+ * say something else, and leave the author's spelling alone when they agree.
+ * A wrong value the parser refused is one nobody changed, so it stays.
+ */
+function reconcileSettings(block: Block): Block {
+  const attributes = block.sourceHeading?.attributes;
+  const written = settingParams({
+    ...coerceAnnotationValues(block.templateOverrides ?? {}).blockMeta,
+    ...attributes?.blockMeta,
+  });
+  const current = settingParams(block);
+  const changed = (['build', 'transition'] as const).filter(
+    (setting) => !paramsEqual(written[setting], current[setting]),
+  );
+  if (changed.length === 0) return block;
 
-/** Reconcile edited typed build intent while retaining untouched author spelling. */
-function reconcileBuildMetadata(block: Block): Block {
-  const before = getPinnedBlockMeta(block).build;
-  if (
-    paramsEqual(
-      before ? buildSpecParams(before) : {},
-      block.build ? buildSpecParams(block.build) : {},
-    )
-  )
-    return block;
   const params = { ...block.templateOverrides };
-  for (const key of BUILD_PARAM_KEYS) delete params[key];
-  if (block.build) Object.assign(params, buildSpecParams(block.build));
-  const heading = block.sourceHeading;
-  const attrs = heading?.attributes;
-  const attrParams = { ...attrs?.params };
-  const blockMeta = { ...attrs?.blockMeta };
-  for (const key of BUILD_PARAM_KEYS) delete attrParams[key];
-  delete blockMeta.build;
-  if (block.build) blockMeta.build = block.build;
+  const attrParams = { ...attributes?.params };
+  const blockMeta = { ...attributes?.blockMeta };
+  for (const setting of changed) {
+    for (const key of SETTING_PARAM_KEYS[setting]) {
+      delete params[key];
+      delete attrParams[key];
+    }
+    Object.assign(params, current[setting]);
+    // The in-memory Doc → MarkdownDocument → Doc path reads `blockMeta` and
+    // does not parse the attribute strings again.
+    delete blockMeta[setting];
+    if (block[setting]) Object.assign(blockMeta, { [setting]: block[setting] });
+  }
   return {
     ...block,
-    templateOverrides: Object.keys(params).length ? params : undefined,
-    ...(heading
+    templateOverrides: Object.keys(params).length > 0 ? params : undefined,
+    ...(block.sourceHeading
       ? {
           sourceHeading: {
-            ...heading,
+            ...block.sourceHeading,
             attributes: {
-              ...attrs,
-              params: Object.keys(attrParams).length ? attrParams : undefined,
+              ...attributes,
+              params: Object.keys(attrParams).length > 0 ? attrParams : undefined,
               blockMeta,
             },
           },

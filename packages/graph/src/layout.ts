@@ -7,7 +7,7 @@
  * contents always stay inside it. An edge that leaves a container does so
  * through a port on its border: out on the side the flow runs toward, in on
  * the side it comes from. Edges from one container toward the same outside
- * neighbor share a port, so they leave as one trunk rather than a fringe.
+ * neighbor share a port per direction, so they leave as one trunk.
  *
  * The work happens in a left-to-right frame; a top-to-bottom drawing is the
  * same layout transposed.
@@ -398,6 +398,8 @@ function transposePadding(p: Padding, transpose: boolean): Padding {
 
 function round(value: number, integer: boolean): number {
   if (integer) return Math.round(value);
-  const r = Math.round(value * 100) / 100;
+  // Two ends of one line can differ by a floating-point error, often right at
+  // half a hundredth. The nudge sends both to the same side.
+  const r = Math.round(value * 100 + 1e-6) / 100;
   return Object.is(r, -0) ? 0 : r;
 }

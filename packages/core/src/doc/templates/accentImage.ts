@@ -8,24 +8,17 @@
  * - left-strip: 35% width vertical strip on left, text area shifted to right 65%
  * - right-strip: 35% width vertical strip on right, text area shifted to left 65%
  * - bottom-strip: 35% height horizontal strip at bottom, text area in upper 65%
- * - corner-inset: Small 25% corner image with gradient vignette
+ * - corner-inset: Small image in the bottom right corner, 28% wide and 38% high
  *
  * Positions are authored once per block, but the block renders at whatever
  * viewport the player has. Templates pass the accent through
  * `accentForViewport` first: on a portrait frame the side strips and the
  * corner inset become the bottom strip (see that function for why).
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
-import type {
-  Layer,
-  ImageLayer,
-  ImageTreatment,
-  ShapeLayer,
-  Animation,
-} from '../../schemas/Doc.js';
-import type { AccentImage, AccentPosition } from '../../schemas/BlockTemplates.js';
+import type { Layer, ImageLayer, ImageTreatment, Animation } from '../../schemas/Doc.js';
+import type { AccentImage, AccentPosition, TemplateContext } from '../../schemas/BlockTemplates.js';
+import { themeTextMarginPct } from '../../schemas/LayoutStrategy.js';
 import { getViewportOrientation, type ViewportConfig } from '../../schemas/Viewport.js';
 
 const PERCENTAGE_RE = /^(\d+(?:\.\d+)?)\s*%?$/;
@@ -93,8 +86,7 @@ export function mapAmbientMotion(
  * 35% gives the image enough presence to complement the text without overwhelming it.
  */
 export const ACCENT_STRIP_SIZE = 35;
-const STRIP_SIZE = ACCENT_STRIP_SIZE;
-const STRIP_SIZE_PCT = `${STRIP_SIZE}%`;
+const STRIP_SIZE_PCT = `${ACCENT_STRIP_SIZE}%`;
 
 /**
  * The accent as it should render on `viewport`.
@@ -117,21 +109,43 @@ export function accentForViewport(
 }
 
 /**
+ * The text column of a slide with this accent, or with none. A theme's side
+ * margin moves the edges that face the slide's sides, not the one that faces
+ * the picture.
+ */
+export function textColumn(
+  accent: AccentImage | undefined,
+  context: TemplateContext,
+): AccentLayout {
+  const layout = accent ? getAccentLayout(accent.position) : DEFAULT_LAYOUT;
+  const margin = themeTextMarginPct(context.theme);
+  if (margin === undefined) return layout;
+  const center = parseFloat(layout.textCenterX);
+  const half = parseFloat(layout.textWidth) / 2;
+  const left = accent?.position === 'left-strip' ? center - half : margin;
+  const right =
+    accent?.position === 'right-strip' || accent?.position === 'corner-inset'
+      ? center + half
+      : 100 - margin;
+  return { ...layout, textCenterX: `${(left + right) / 2}%`, textWidth: `${right - left}%` };
+}
+
+/**
  * Get layout adjustments based on accent position.
  */
 export function getAccentLayout(position: AccentPosition): AccentLayout {
   switch (position) {
     case 'left-strip':
       return {
-        textCenterX: `${50 + STRIP_SIZE / 2}%`, // Shift center right
-        textWidth: `${100 - STRIP_SIZE - 8}%`, // Leave margin
+        textCenterX: `${50 + ACCENT_STRIP_SIZE / 2}%`, // Shift center right
+        textWidth: `${100 - ACCENT_STRIP_SIZE - 8}%`, // Leave margin
         textYAdjust: 0,
         adjustY: false,
       };
     case 'right-strip':
       return {
-        textCenterX: `${50 - STRIP_SIZE / 2}%`, // Shift center left
-        textWidth: `${100 - STRIP_SIZE - 8}%`,
+        textCenterX: `${50 - ACCENT_STRIP_SIZE / 2}%`, // Shift center left
+        textWidth: `${100 - ACCENT_STRIP_SIZE - 8}%`,
         textYAdjust: 0,
         adjustY: false,
       };
@@ -155,8 +169,7 @@ export function getAccentLayout(position: AccentPosition): AccentLayout {
 }
 
 /**
- * Create layers for an accent image.
- * Returns the image layer and any overlay/gradient layers needed.
+ * Create the image layer for an accent image.
  */
 export function createAccentLayers(
   accent: AccentImage,
@@ -171,28 +184,24 @@ export function createAccentLayers(
       layers.push(
         createStripImage(src, alt, 'left', slideId, ambientMotion, credit, license, treatment),
       );
-      layers.push(createStripGradient('left', slideId));
       break;
 
     case 'right-strip':
       layers.push(
         createStripImage(src, alt, 'right', slideId, ambientMotion, credit, license, treatment),
       );
-      layers.push(createStripGradient('right', slideId));
       break;
 
     case 'bottom-strip':
       layers.push(
         createBottomStripImage(src, alt, slideId, ambientMotion, credit, license, treatment),
       );
-      layers.push(createBottomStripGradient(slideId));
       break;
 
     case 'corner-inset':
       layers.push(
         createCornerInsetImage(src, alt, slideId, ambientMotion, credit, license, treatment),
       );
-      layers.push(createCornerVignette(slideId));
       break;
   }
 
@@ -224,37 +233,12 @@ function createStripImage(
       ...(treatment ? { treatment } : {}),
     },
     position: {
-      x: side === 'left' ? 0 : `${100 - STRIP_SIZE}%`,
+      x: side === 'left' ? 0 : `${100 - ACCENT_STRIP_SIZE}%`,
       y: 0,
       width: STRIP_SIZE_PCT,
       height: '100%',
     },
     animation: mapAmbientMotion(ambientMotion, 15),
-  };
-}
-
-/**
- * Create a gradient overlay for strip images (fades to background).
- */
-function createStripGradient(side: 'left' | 'right', slideId: string): ShapeLayer {
-  // Gradient from transparent to background color at the edge
-  const gradientId = side === 'left' ? 'accent-gradient-left' : 'accent-gradient-right';
-
-  return {
-    type: 'shape',
-    id: `${slideId}-accent-fade`,
-    content: {
-      shape: 'rect',
-      // SVG gradient will be handled by the renderer
-      // Using a semi-transparent overlay as fallback
-      fill: `url(#${gradientId})`,
-    },
-    position: {
-      x: side === 'left' ? `${STRIP_SIZE - 8}%` : `${100 - STRIP_SIZE}%`,
-      y: 0,
-      width: '10%',
-      height: '100%',
-    },
   };
 }
 
@@ -283,31 +267,11 @@ function createBottomStripImage(
     },
     position: {
       x: 0,
-      y: `${100 - STRIP_SIZE}%`,
+      y: `${100 - ACCENT_STRIP_SIZE}%`,
       width: '100%',
       height: STRIP_SIZE_PCT,
     },
     animation: mapAmbientMotion(ambientMotion, 15),
-  };
-}
-
-/**
- * Create a gradient overlay for bottom strip (fades up to background).
- */
-function createBottomStripGradient(slideId: string): ShapeLayer {
-  return {
-    type: 'shape',
-    id: `${slideId}-accent-fade`,
-    content: {
-      shape: 'rect',
-      fill: 'url(#accent-gradient-bottom)',
-    },
-    position: {
-      x: 0,
-      y: `${100 - STRIP_SIZE - 8}%`,
-      width: '100%',
-      height: '12%',
-    },
   };
 }
 
@@ -342,27 +306,6 @@ function createCornerInsetImage(
       anchor: 'top-left',
     },
     animation: mapAmbientMotion(ambientMotion, 15) ?? { type: 'fadeIn', duration: 2, delay: 0.5 },
-  };
-}
-
-/**
- * Create a vignette overlay around corner inset.
- */
-function createCornerVignette(slideId: string): ShapeLayer {
-  return {
-    type: 'shape',
-    id: `${slideId}-accent-vignette`,
-    content: {
-      shape: 'rect',
-      fill: 'url(#accent-vignette-corner)',
-      borderRadius: 8,
-    },
-    position: {
-      x: '69%',
-      y: '59%',
-      width: '30%',
-      height: '40%',
-    },
   };
 }
 

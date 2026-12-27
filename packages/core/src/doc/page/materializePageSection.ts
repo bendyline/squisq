@@ -29,13 +29,21 @@ import type {
 import { DEFAULT_THEME } from '../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../schemas/Viewport.js';
 import { defaultPageStyle } from '../../schemas/pageStyleDefaults.js';
-import { extractPlainText } from '../../markdown/utils.js';
+import { extractPlainText, getChildren } from '../../markdown/utils.js';
 import { findBlockVideoEmbed, parseVideoEmbedUrl } from '../../markdown/videoEmbed.js';
-import type { MarkdownBlockNode } from '../../markdown/types.js';
-import { extractBodyPlainText, isPictureFence } from '../templateInputs.js';
+import type { MarkdownBlockNode, MarkdownNode } from '../../markdown/types.js';
+import {
+  extractBodyPlainText,
+  extractEmbeddedVideos,
+  extractImages,
+  isMaterializedMediaNode,
+  isPictureFence,
+  isPictureParagraph,
+} from '../templateInputs.js';
 import { isContainerTemplate } from '../templates/templateNames.js';
 import { isTemplatedPageBlock, resolvePageBlock } from './resolvePageBlock.js';
 import { withoutAccessoryBlocks } from '../accessoryBlocks.js';
+import { withoutRepeatedVideos } from '../repeatedVideos.js';
 import { repeatsCoverSubtitle, sameWords } from '../coverLeadingBlock.js';
 import { sectionExtractors, type PageSectionDraft } from './sectionExtractors.js';
 import type {
@@ -71,13 +79,11 @@ export interface MaterializePageSectionOptions {
   /** Document-scoped custom templates (render as canvas embeds). */
   customTemplates?: readonly CustomTemplateDefinition[];
   /**
-   * Fence languages a host renderer claims as widgets (see
-   * `@bendyline/squisq/fence`). Typed-template sections keep only the rich
-   * content they haven't already consumed — historically just mermaid
-   * fences and media. A claimed fence must survive that filter too, or a
-   * host widget inside a callout/card block is dropped before it ever
-   * reaches the renderer. Lowercased language tokens; mermaid is always
-   * kept regardless.
+   * Fence languages a host renderer claims as widgets, as lowercased tokens
+   * (see `@bendyline/squisq/fence`). A typed-template section keeps these
+   * fences although its template did not use them, as it always keeps mermaid
+   * and svg; a widget fence not listed here is dropped from a callout or card
+   * before the renderer sees it.
    */
   widgetFenceLangs?: readonly string[];
   /** Page rendition register (default `'page'`). See `PageVariant`. */
@@ -201,6 +207,8 @@ const PANEL_KINDS: ReadonlySet<PageSectionKind> = new Set([
  * when the cover already carries it (see the cover dedupe below).
  */
 const COVERED_HEADING_KINDS: ReadonlySet<PageSectionKind> = new Set([
+  'quote-band',
+  'feature-split',
   'card-grid',
   'item-list',
   'stat-band',
@@ -223,34 +231,35 @@ function isWidgetFence(node: MarkdownBlockNode, widgetFenceLangs?: readonly stri
   return !!lang && widgetFenceLangs.includes(lang);
 }
 
-function htmlTreeContainsMedia(nodes: unknown[]): boolean {
-  for (const value of nodes) {
-    if (!value || typeof value !== 'object') continue;
-    const node = value as Record<string, unknown>;
-    if (
-      node.type === 'htmlElement' &&
-      typeof node.tagName === 'string' &&
-      ['img', 'video', 'audio'].includes(node.tagName.toLowerCase())
-    ) {
-      return true;
-    }
-    if (Array.isArray(node.children) && htmlTreeContainsMedia(node.children)) return true;
+/** The file each picture, clip and recording in `value` names; '' when it names none itself. */
+function mediaSources(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(mediaSources);
+  if (!value || typeof value !== 'object') return [];
+  const node = value as Record<string, unknown>;
+  if (node.type === 'image') return [String(node.url ?? '')];
+  if (
+    node.type === 'htmlElement' &&
+    ['img', 'video', 'audio'].includes(String(node.tagName).toLowerCase())
+  ) {
+    const own = (element: Record<string, unknown>) =>
+      (element.attributes as Record<string, string> | undefined)?.src;
+    const nested = (Array.isArray(node.children) ? node.children : []).map(own).find(Boolean);
+    return [own(node) || nested || ''];
   }
-  return false;
+  return [...mediaSources(node.htmlChildren), ...mediaSources(node.children)];
 }
 
-function markdownNodeContainsMedia(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false;
-  const node = value as Record<string, unknown>;
-  if (node.type === 'image') return true;
-  if (
-    (node.type === 'htmlBlock' || node.type === 'htmlInline') &&
-    Array.isArray(node.htmlChildren) &&
-    htmlTreeContainsMedia(node.htmlChildren)
-  ) {
-    return true;
-  }
-  return Array.isArray(node.children) && node.children.some(markdownNodeContainsMedia);
+const isBlankInline = (node: MarkdownNode): boolean =>
+  node.type === 'break' || (node.type === 'text' && !node.value.trim());
+
+/** `node` without the pictures and clips in `shown`, or null when that leaves nothing. */
+function withoutShownMedia(node: MarkdownNode, shown: ReadonlySet<string>): MarkdownNode | null {
+  const children = getChildren(node);
+  // A table with a cell missing would shift its columns.
+  if (node.type === 'table' || !mediaSources(node).some((src) => shown.has(src))) return node;
+  if (!children.length) return mediaSources(node).every((src) => shown.has(src)) ? null : node;
+  const kept = children.flatMap((child) => withoutShownMedia(child, shown) ?? []);
+  return kept.every(isBlankInline) ? null : ({ ...node, children: kept } as MarkdownNode);
 }
 
 /** A paragraph that is only a link to `href` (a data reference's link to its file). */
@@ -270,9 +279,6 @@ function unconsumedRichContent(
   widgetFenceLangs?: readonly string[],
 ): PageRichText | undefined {
   if (!block.contents || block.contents.length === 0) return undefined;
-  const templateHasMedia =
-    Boolean(draft.slots.media) ||
-    Boolean(draft.slots.items?.some((item) => item.media !== undefined));
   // A hosted video is never body text (see `isMaterializedMediaNode`), so it
   // must reach the page here — unless the template's own slot plays it.
   const media = draft.slots.media;
@@ -283,11 +289,19 @@ function unconsumedRichContent(
     return video !== null && video.embed.watchUrl !== playedVideo;
   };
   // A canvas embed renders its block through `materializeBlockLayers`, which
-  // already draws that block's picture fences as layers — keeping them here
-  // too would show each diagram twice.
-  const canvasContents = media?.type === 'canvas' ? (media.block as Block).contents : undefined;
+  // already draws that block's picture fences, pictures and videos as layers —
+  // keeping them here too would show each twice.
+  const canvasContents = media?.type === 'canvas' ? media.block.contents : undefined;
   const drawnByCanvas = (node: MarkdownBlockNode): boolean =>
-    isPictureFence(node) && canvasContents?.includes(node) === true;
+    isMaterializedMediaNode(node) && canvasContents?.includes(node) === true;
+  const shown = new Set(
+    [media, ...(draft.slots.items ?? []).map((item) => item.media)].flatMap((used) =>
+      used?.type === 'image' || used?.type === 'video' ? [used.src] : [],
+    ),
+  );
+  for (const src of mediaSources(draft.slots.items?.map((item) => item.markdown))) shown.add(src);
+  for (const { src } of extractImages(canvasContents)) shown.add(src);
+  for (const { src } of extractEmbeddedVideos(canvasContents)) shown.add(src);
   // A chart draws only its data, so the words written with it — a caption,
   // the takeaway — would otherwise vanish from the page. Keep them, but not
   // the table that is the data or the link a data-file reference carries.
@@ -299,14 +313,17 @@ function unconsumedRichContent(
     !isLinkTo(node, dataLink);
   // A section that shows its body as written already holds these nodes.
   const inBody = new Set(draft.slots.body?.markdown);
-  const markdown = block.contents.filter(
-    (node) =>
-      !inBody.has(node) &&
-      ((isWidgetFence(node, widgetFenceLangs) && !drawnByCanvas(node)) ||
-        (!templateHasMedia && markdownNodeContainsMedia(node)) ||
-        isUnplayedVideo(node) ||
-        isChartProse(node)),
-  );
+  const markdown = block.contents
+    .filter(
+      (node) =>
+        !inBody.has(node) &&
+        !drawnByCanvas(node) &&
+        (isWidgetFence(node, widgetFenceLangs) ||
+          mediaSources(node).some((src) => !shown.has(src)) ||
+          isUnplayedVideo(node) ||
+          isChartProse(node)),
+    )
+    .flatMap((node) => (withoutShownMedia(node, shown) as MarkdownBlockNode | null) ?? []);
   if (markdown.length === 0) return undefined;
   return {
     text: markdown
@@ -454,11 +471,7 @@ function overrideFor(
   };
 }
 
-interface SectionSeed {
-  draft: PageSectionDraft;
-  source: PageSectionSource;
-  templateName?: string;
-  diagnostic?: PageSectionDiagnostic;
+interface SectionSeed extends DraftResult {
   override?: PageSectionOverride;
   block?: Block;
   depth: number;
@@ -561,25 +574,18 @@ export function materializePageSection(
  * Cover dedupe for the `document` variant, where the cover (`seeds[0]`)
  * mirrors the title of the leading prose section (`seeds[1]`).
  *
- * A title lifted from an H2 or deeper is a section heading, not the
- * document's name, so the masthead goes and the heading stays where it was
- * written. Otherwise the masthead carries the title and the section keeps
- * its whole body: the first paragraph stays in place with its inline code
- * and links, instead of being flattened into a plain-text subtitle.
+ * The masthead carries the title and the section keeps its whole body: the
+ * first paragraph stays in place with its inline code and links, instead of
+ * being flattened into a plain-text subtitle.
  */
 function dedupeDocumentMasthead(seeds: SectionSeed[]): void {
   const cover = seeds[0];
   const first = seeds[1];
   const slots = { ...first.draft.slots };
-  if ((slots.headingLevel ?? 1) > 1) {
-    seeds.splice(0, 1);
-    return;
-  }
-
   const markdown = slots.body?.markdown;
   const lead = markdown?.[0];
   const subtitle = cover.draft.slots.subtitle;
-  if (subtitle && lead?.type === 'paragraph' && extractPlainText(lead) === subtitle) {
+  if (subtitle && lead?.type === 'paragraph' && repeatsCoverSubtitle(lead, subtitle)) {
     const { subtitle: _mirrored, ...coverSlots } = cover.draft.slots;
     cover.draft = { ...cover.draft, slots: coverSlots };
   }
@@ -591,6 +597,19 @@ function dedupeDocumentMasthead(seeds: SectionSeed[]): void {
   } else {
     seeds.splice(1, 1);
   }
+}
+
+/** Whether a section shows only the picture the cover already shows, without a word. */
+function isCoverPicture({ kind, slots }: PageSectionDraft, heroSrc: string | undefined): boolean {
+  if (!heroSrc || slots.body?.text || slots.richContent) return false;
+  if (kind === 'feature-split') return slots.media?.type === 'image' && slots.media.src === heroSrc;
+  const markdown = slots.body?.markdown ?? [];
+  return (
+    kind === 'prose' &&
+    markdown.length > 0 &&
+    markdown.every(isPictureParagraph) &&
+    extractImages(markdown).every(({ src }) => src === heroSrc)
+  );
 }
 
 /**
@@ -662,7 +681,7 @@ export function materializePageSections(
       }
     }
   };
-  walk(doc.blocks ?? [], 0);
+  walk(withoutRepeatedVideos(doc.blocks ?? []), 0);
 
   // ── Cover dedupe ─────────────────────────────────────────────────
   // The auto-generated cover copies the first H1's title (and its first
@@ -685,13 +704,17 @@ export function materializePageSections(
         };
       }
       seeds.splice(0, 1);
-    } else if (
-      variant === 'document' &&
-      first.draft.kind === 'prose' &&
-      first.draft.slots.title === cover.title
-    ) {
+    } else if (first.draft.slots.title !== cover.title) {
+      // The opening section has a heading of its own.
+    } else if (variant === 'document' && (first.block?.sourceHeading?.depth ?? 1) > 1) {
+      // A title lifted from an H2 or deeper is a section heading, not the
+      // document's name: the masthead goes and the heading stays.
+      seeds.splice(0, 1);
+    } else if (variant === 'document' && first.draft.kind === 'prose') {
       dedupeDocumentMasthead(seeds);
-    } else if (first.draft.kind === 'prose' && first.draft.slots.title === cover.title) {
+    } else if (isCoverPicture(first.draft, cover.heroSrc)) {
+      seeds.splice(1, 1);
+    } else if (first.draft.kind === 'prose') {
       const slots = { ...first.draft.slots };
       delete slots.title;
       delete slots.headingLevel;
@@ -717,13 +740,10 @@ export function materializePageSections(
       } else {
         seeds.splice(1, 1);
       }
-    } else if (
-      COVERED_HEADING_KINDS.has(first.draft.kind) &&
-      first.draft.slots.title === cover.title
-    ) {
-      // The opening section is a list, cards, figures or a table under the
-      // same heading and lead the cover shows. Its content stays; the words
-      // the reader has just read go.
+    } else if (COVERED_HEADING_KINDS.has(first.draft.kind)) {
+      // The opening section is a list, cards, figures, a quote or a table
+      // under the same heading and lead the cover shows. Its content stays;
+      // the words the reader has just read go.
       const { title: _title, subtitle, ...slots } = first.draft.slots;
       const repeatsLead = !!subtitle && sameWords(subtitle, cover.subtitle ?? '');
       first.draft = {

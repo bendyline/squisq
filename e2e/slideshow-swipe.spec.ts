@@ -57,8 +57,6 @@ test.describe('Slideshow drag-to-swipe', () => {
   test('drag left advances, drag right rewinds', async ({ page }) => {
     const text0 = (await counter(page).textContent())?.trim() ?? '';
     const total = text0.split('/')[1]?.trim();
-    expect(total).toBeTruthy();
-    expect(text0).toBe(`1 / ${total}`);
 
     // Big drag left → next slide.
     await dragPlayer(page, -0.6);

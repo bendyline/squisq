@@ -1,12 +1,12 @@
 /**
- * Emoji Dataset
+ * Emoji and Icon Dataset
  *
- * Curated set of common emoji grouped by Unicode CLDR category. Used by
- * `EmojiPicker` for both the category tabs and the search index.
+ * Curated set of common emoji grouped by Unicode CLDR category, plus the
+ * three FontAwesome families. Used by `EmojiPicker` for both the category
+ * tabs and the search index.
  *
- * Each entry is a flat tuple `[char, name, ...keywords]` so the data
- * stays compact in source and is cheap to scan for the typeahead
- * search. Categories follow the official Unicode buckets in display
+ * Each entry holds one lowercased `keywords` string, which is all the
+ * search scans. Categories follow the official Unicode buckets in display
  * order (CLDR v44 grouping), trimmed to common picks per category —
  * we deliberately don't ship the whole Unicode emoji set (thousands)
  * because the picker is meant for quick insertion, not exhaustive
@@ -878,7 +878,6 @@ const EMOJI_CATEGORIES: EmojiCategory[] = [
       e('🔐', 'locked with key'),
       e('🔒', 'locked'),
       e('🔓', 'unlocked'),
-      e('🧿', 'amulet'),
       e('🪬', 'hamsa'),
     ],
   },
@@ -1218,8 +1217,7 @@ const EMOJI_CATEGORIES: EmojiCategory[] = [
 
 // ── Unified picker entries (emoji + FontAwesome icons) ─────────────
 
-import { ICONS } from '@bendyline/squisq/icons';
-import { canonicalIconToken } from '@bendyline/squisq/icons';
+import { canonicalIconToken, ICONS } from '@bendyline/squisq/icons';
 import type { IconEntry, IconFamily } from '@bendyline/squisq/icons';
 
 /**
@@ -1301,8 +1299,14 @@ export function searchPickerEntries(query: string, limit = 80): PickerEntry[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const out: PickerEntry[] = [];
+  // Some emoji are in two categories.
+  const emoji = new Set<string>();
   for (const entry of ALL_PICKER_ENTRIES) {
     if (entry.keywords.includes(q)) {
+      if (entry.kind === 'emoji') {
+        if (emoji.has(entry.char)) continue;
+        emoji.add(entry.char);
+      }
       out.push(entry);
       if (out.length >= limit) break;
     }

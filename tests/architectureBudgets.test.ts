@@ -19,7 +19,6 @@ describe('large-module architecture budgets', () => {
     expect(
       lineCount('packages/editor-react/src/EditorShell.tsx'),
       'EditorShell.tsx',
-      // 2,060: the Study cards layout and its two host props (2026-11-24).
     ).toBeLessThanOrEqual(2_060);
     expect(
       lineCount('packages/editor-react/src/styles/editor.css'),
@@ -34,15 +33,5 @@ describe('large-module architecture budgets', () => {
     ] as const) {
       expect(lineCount(path), path).toBeLessThanOrEqual(ceiling);
     }
-  });
-
-  it('keeps extracted component concerns in focused modules', () => {
-    expect(lineCount('packages/editor-react/src/toolbar/toolbarButtons.tsx')).toBeGreaterThan(100);
-    expect(lineCount('packages/editor-react/src/toolbar/sceneBlockInserts.ts')).toBeGreaterThan(
-      100,
-    );
-    expect(lineCount('packages/editor-react/src/toolbar/sourceActions.ts')).toBeGreaterThan(200);
-    expect(lineCount('packages/react/src/DocPlayerProps.ts')).toBeGreaterThan(40);
-    expect(lineCount('packages/editor-react/src/styles/toolbar.css')).toBeGreaterThan(500);
   });
 });

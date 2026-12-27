@@ -57,7 +57,7 @@ export interface CutTimelineProps {
   describedBy?: string;
   onSeek: (time: number) => void;
   onSelect: (selection: TimeRange | null) => void;
-  /** An edge drag or nudge is starting: the moment to take an undo snapshot. */
+  /** An edge drag or nudge is starting: what it changes is one undo step. */
   onEdgeEditStart: () => void;
   onMoveEdge: (index: number, edge: CutEdge, time: number) => void;
   onRemoveCut: (index: number) => void;
@@ -208,17 +208,25 @@ export function CutTimeline({
     else if (clientX < rect.left + EDGE_SCROLL_ZONE_PX) scroller.scrollLeft -= EDGE_SCROLL_STEP_PX;
   };
 
-  /** Run `onMove` for each pointer move until the button is released. */
-  const trackPointer = (onMove: (event: PointerEvent) => void, onEnd?: (x: number) => void) => {
+  /** Run `onMove` for each move of the pointer until it is released (`onEnd`) or cancelled. */
+  const trackPointer = (
+    { pointerId }: ReactPointerEvent,
+    onMove: (event: PointerEvent) => void,
+    onEnd?: (x: number) => void,
+  ) => {
+    const move = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) onMove(event);
+    };
     const finish = (event: PointerEvent) => {
-      window.removeEventListener('pointermove', onMove);
+      if (event.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
       draggingRef.current = false;
-      onEnd?.(event.clientX);
+      if (event.type === 'pointerup') onEnd?.(event.clientX);
     };
     draggingRef.current = true;
-    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
   };
@@ -233,6 +241,7 @@ export function CutTimeline({
     const origin = timeAt(originX);
     let dragged = false;
     trackPointer(
+      event,
       (move) => {
         if (!dragged && Math.abs(move.clientX - originX) < DRAG_THRESHOLD_PX) return;
         dragged = true;
@@ -260,7 +269,7 @@ export function CutTimeline({
       event.stopPropagation();
       event.currentTarget.focus({ preventScroll: true });
       onEdgeEditStart();
-      trackPointer((move) => {
+      trackPointer(event, (move) => {
         scrollNearEdge(move.clientX);
         onMoveEdge(index, edge, timeAt(move.clientX));
       });
@@ -382,6 +391,10 @@ export function CutTimeline({
                 aria-label={`Restore cut ${number} on the timeline`}
                 title="Restore this section"
                 onClick={() => onRemoveCut(index)}
+                onKeyDown={(event) => {
+                  // The timeline's Space plays, and would cancel this press.
+                  if (event.key === ' ') event.stopPropagation();
+                }}
               >
                 ×
               </button>

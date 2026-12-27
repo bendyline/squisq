@@ -2,6 +2,7 @@
  * Pagination interactions and host-content refresh regressions for PaginatedDocView.
  * Mock scroll geometry preserves browser navigation semantics in jsdom.
  */
+import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { PaginatedDocView } from '../PaginatedDocView.js';
@@ -93,6 +94,71 @@ describe('PaginatedDocView', () => {
     fireEvent.scroll(scroller);
 
     await waitFor(() => expect(container.textContent).toContain('3 / 3'));
+  });
+});
+
+describe('PaginatedDocView keyboard', () => {
+  const page = (key: string, content: ReactNode = key) => ({ key, label: key, content });
+
+  it('takes focus once, when it mounts', () => {
+    const view = (...keys: string[]) => (
+      <>
+        <input aria-label="Search" />
+        <PaginatedDocView pages={keys.map((key) => page(key))} />
+      </>
+    );
+    const { getByRole, rerender } = render(view('a'));
+    expect(document.activeElement).toBe(getByRole('region'));
+    getByRole('textbox').focus();
+    rerender(view('a', 'b'));
+    expect(document.activeElement).toBe(getByRole('textbox'));
+  });
+
+  it('leaves arrow keys to fields, players, handled events and shortcuts', async () => {
+    const { container, getByRole, getByTestId } = render(
+      <PaginatedDocView
+        pages={[
+          page(
+            'one',
+            <>
+              <input />
+              <video data-testid="video" />
+              <button onKeyDown={(event) => event.preventDefault()}>Own keys</button>
+            </>,
+          ),
+          page('two'),
+        ]}
+        focusOnMount={false}
+      />,
+    );
+    const scroller = getByRole('region');
+    configureScroller(container, scroller);
+    const right = { key: 'ArrowRight' };
+    expect(fireEvent.keyDown(getByRole('textbox'), right)).toBe(true);
+    expect(fireEvent.keyDown(getByTestId('video'), right)).toBe(true);
+    fireEvent.keyDown(getByRole('button', { name: 'Own keys' }), right);
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) {
+      expect(fireEvent.keyDown(scroller, { ...right, [modifier]: true })).toBe(true);
+    }
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(container.textContent).toContain('1 / 2');
+    expect(fireEvent.keyDown(scroller, right)).toBe(false);
+  });
+
+  it('turns pages in a reader that a dialog holds, not from a dialog in a page', () => {
+    const { container, getAllByRole, getByRole } = render(
+      <div role="dialog" aria-modal="true">
+        <PaginatedDocView
+          pages={[page('one', <div role="dialog" tabIndex={-1} />), page('two')]}
+          focusOnMount={false}
+        />
+      </div>,
+    );
+    const scroller = getByRole('region');
+    configureScroller(container, scroller);
+    const right = { key: 'ArrowRight' };
+    expect(fireEvent.keyDown(getAllByRole('dialog')[1]!, right)).toBe(true);
+    expect(fireEvent.keyDown(scroller, right)).toBe(false);
   });
 });
 

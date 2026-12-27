@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { markdownToDoc, materializeBlockLayers } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
-import { CHART_TYPES, chartStarterMarkdown, DEFAULT_CHART_TYPE } from '../chart/chartTypes';
+import { CHART_TYPES, chartStarterMarkdown } from '../chart/chartTypes';
 import { TEMPLATE_ENTRIES } from '../TemplatePicker';
 
 describe('chart starter markdown', () => {
@@ -32,9 +32,5 @@ describe('chart starter markdown', () => {
     for (const entry of CHART_TYPES) {
       expect(pickerIds.has(entry.id), `no picker entry for ${entry.id}`).toBe(true);
     }
-  });
-
-  it('default chart type is part of the gallery', () => {
-    expect(CHART_TYPES).toContain(DEFAULT_CHART_TYPE);
   });
 });

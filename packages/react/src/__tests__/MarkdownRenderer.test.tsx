@@ -19,8 +19,6 @@ vi.mock('mermaid', () => ({
   },
 }));
 
-// ── Helpers ────────────────────────────────────────────────────────
-
 function text(value: string): MarkdownInlineNode {
   return { type: 'text', value };
 }
@@ -59,8 +57,6 @@ function mediaProviderWith(name: string): MediaProvider {
     },
   };
 }
-
-// ── Tests ──────────────────────────────────────────────────────────
 
 describe('MarkdownRenderer', () => {
   it('renders superscript and subscript as real sup/sub elements', () => {
@@ -188,6 +184,33 @@ describe('MarkdownRenderer', () => {
     expect(evil.container.querySelector('a.squisq-md-link')).toBeNull();
   });
 
+  it.each(['<div><a href="URL">a</a></div>', 'Text <a href="URL">a</a>.'])(
+    'linkSchemes covers links written as HTML: %s',
+    (html) => {
+      const href = (url: string, linkSchemes?: string[]) =>
+        render(
+          <MarkdownRenderer
+            nodes={parseNodes(html.replace('URL', url))}
+            linkSchemes={linkSchemes}
+          />,
+        )
+          .container.querySelector('a')
+          ?.getAttribute('href') ?? null;
+      expect(href('workspace-nav:x')).toBeNull();
+      expect(href('workspace-nav:x', ['workspace-nav'])).toBe('workspace-nav:x');
+      expect(href('javascript:alert(1)', ['javascript'])).toBeNull();
+    },
+  );
+
+  it.each(['video', 'audio'])('keeps the muted and loop attributes of <%s>', (tag) => {
+    const player = (attrs: string) =>
+      render(
+        <MarkdownRenderer nodes={parseNodes(`<${tag} src="a.webm" controls${attrs}></${tag}>`)} />,
+      ).container.querySelector<HTMLMediaElement>(tag);
+    expect(player(' muted loop')).toMatchObject({ muted: true, loop: true });
+    expect(player('')).toMatchObject({ muted: false, loop: false });
+  });
+
   it('renders an image', () => {
     const nodes: MarkdownBlockNode[] = [
       paragraph({
@@ -249,6 +272,29 @@ describe('MarkdownRenderer', () => {
     // An ordinary picture is still a picture, and no media reference became one.
     const imgs = [...container.querySelectorAll('img.squisq-md-image')];
     expect(imgs.map((i) => i.getAttribute('alt'))).toEqual(['A photo']);
+  });
+
+  it('resolves a picture written as HTML through the MediaProvider', async () => {
+    const provider: MediaProvider = {
+      ...mediaProviderWith('images/logo.png'),
+      async resolveUrl(path: string) {
+        return `blob:resolved/${path}`;
+      },
+    };
+    const { container } = render(
+      <MediaContext.Provider value={provider}>
+        <MarkdownRenderer
+          nodes={parseNodes(
+            '<div align="center"><img class="logo" src="images/logo.png" alt="Logo" width="120"></div>',
+          )}
+        />
+      </MediaContext.Provider>,
+    );
+    const img = container.querySelector('img');
+    await waitFor(() => expect(img?.getAttribute('src')).toBe('blob:resolved/images/logo.png'));
+    expect(img?.className).toBe('logo');
+    expect(img?.alt).toBe('Logo');
+    expect(img?.getAttribute('width')).toBe('120');
   });
 
   it('drops a media reference whose URL is unsafe', () => {
@@ -461,11 +507,30 @@ describe('MarkdownRenderer', () => {
     const { container } = render(<MarkdownRenderer nodes={nodes} />);
 
     expect(container.querySelector('script')).toBeNull();
-    expect(container.querySelector('img')?.getAttribute('src')).toBe('x.jpg');
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('./x.jpg');
     expect(container.querySelector('img')?.getAttribute('onerror')).toBeNull();
     expect(container.querySelector('span')?.getAttribute('onclick')).toBeNull();
     expect(container.textContent).toContain('ok');
     expect(container.textContent).not.toContain('alert(1)');
+  });
+
+  it('puts the Markdown between two HTML tags inside the element', () => {
+    const source =
+      '<details>\n<summary>More</summary>\n\nSome **bold** text.\n\n> quoted\n\nhttps://youtu.be/dQw4w9WgXcQ\n\n</details>\n\nAfter.';
+    const { container } = render(<MarkdownRenderer nodes={parseNodes(source)} />);
+    const details = container.querySelector('details')!;
+    expect(details.querySelector('strong')?.textContent).toBe('bold');
+    expect(details.querySelector('blockquote')?.textContent).toBe('quoted');
+    expect(details.querySelector('iframe')).not.toBeNull();
+    expect(details.textContent).not.toContain('After.');
+    expect(container.textContent).not.toContain('\uFFFC');
+
+    const quoted = source.replace(/^/gm, '> ');
+    const inQuote = render(<MarkdownRenderer nodes={parseNodes(quoted)} />);
+    expect(inQuote.container.querySelector('details strong')).not.toBeNull();
+
+    const stripped = render(<MarkdownRenderer nodes={parseNodes(source)} htmlPolicy="strip" />);
+    expect(stripped.container.querySelector('strong')?.textContent).toBe('bold');
   });
 
   it('strips raw HTML when requested', () => {
@@ -547,7 +612,9 @@ describe('MarkdownRenderer', () => {
       const { container } = render(
         <MarkdownRenderer nodes={parseNodes(html)} htmlPolicy="trusted" />,
       );
-      return container.querySelector('a');
+      const a = container.querySelector('a');
+      expect(a?.textContent).toBe('x');
+      return a;
     };
 
     it('forces noopener on target=_blank authored without rel', () => {
@@ -593,17 +660,124 @@ describe('MarkdownRenderer', () => {
     });
   });
 
-  it('drops a raw <style> on the verbatim path when htmlChildren was not parsed', () => {
-    // parseHtml:false leaves htmlChildren empty while rawHtml keeps the
-    // markup — the raw-string backstop must still refuse the fast path.
-    const node = {
-      type: 'htmlBlock',
-      rawHtml: '<style>body{font-family:monospace}</style><p>play</p>',
-      htmlChildren: [],
-    } as unknown as MarkdownBlockNode;
-    const { container } = render(<MarkdownRenderer nodes={[node]} htmlPolicy="trusted" />);
+  it('shows HTML that was parsed with parseHtml: false, under the same policy', () => {
+    const { children } = parseMarkdown(
+      '<div><style>body{font-family:monospace}</style><p>play</p></div>\n\nPress <kbd>Ctrl</kbd>.',
+      { parseHtml: false },
+    );
+    const { container } = render(<MarkdownRenderer nodes={children} htmlPolicy="trusted" />);
     expect(container.querySelector('style')).toBeNull();
-    expect(container.textContent).not.toContain('font-family');
+    expect(container.querySelector('.squisq-md-html-block p')?.textContent).toBe('play');
+    expect(container.querySelector('kbd')?.textContent).toBe('Ctrl');
+    expect(container.textContent).toBe('playPress Ctrl.');
+  });
+
+  it.each([
+    [
+      'elements round their text',
+      'Press <kbd>Ctrl</kbd>, <a href="https://example.test">read **more**</a>',
+      'Press <span><kbd>Ctrl</kbd></span>, <span><a href="https://example.test">read <strong>more</strong></a></span>',
+    ],
+    ['nested elements', '<u>a <mark>b</mark></u>', '<span><u>a <mark>b</mark></u></span>'],
+    [
+      'a summary as the label of its details',
+      'a <details><summary>b</summary>c</details>',
+      'a <span><details><summary>b</summary>c</details></span>',
+    ],
+    ['the words of a tag that is not allowed', 'a <font>b</font> c', 'a <span>b</span> c'],
+    [
+      'what stands in a tag that is not allowed',
+      'a <font>b<br>c</font> d',
+      'a <span>b<br>c</span> d',
+    ],
+    ['a script as inert words', 'a <script>b()</script> c', 'a <span>b()</span> c'],
+    ['a tag that is never closed', 'a <b>b', 'a <span><b></b></span>b'],
+    [
+      'tags closed out of order',
+      '<b>a<i>b</b>c</i>',
+      '<span><b>a<i></i>b</b></span>c<span></span>',
+    ],
+    [
+      'a link in a link as links in a row',
+      '<a id="b">c [d](#e)</a>',
+      '<span><a id="b"></a></span>c <a href="#e" target="_blank" rel="noopener noreferrer">d</a><span></span>',
+    ],
+  ])('draws inline HTML: %s', (_name, markdown, html) => {
+    const { container } = render(<MarkdownRenderer nodes={parseNodes(markdown)} />);
+    expect(container.querySelector('p')?.innerHTML.replace(/ class="[^"]*"/g, '')).toBe(html);
+  });
+
+  it('draws the words of a trusted text field, which takes no elements', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        nodes={parseNodes('a <textarea>b *c* d</textarea> e')}
+        htmlPolicy="trusted"
+      />,
+    );
+    expect(container.querySelector('textarea')).not.toBeNull();
+    expect(container.textContent).toBe('a b c d e');
+  });
+
+  it('draws thousands of nested inline tags without running out of stack', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        nodes={parseNodes(`a ${'<b>'.repeat(3000)}deep${'</b>'.repeat(3000)} z`)}
+      />,
+    );
+    expect(container.textContent).toBe('a deep z');
+    expect(container.querySelector('b b b')).not.toBeNull();
+  });
+
+  it.each([
+    ['video', '<video controls><source src="clips/a.mp4" type="video/mp4"></video>'],
+    ['video', '<video controls>\n<source src="clips/a.mp4" type="video/mp4">\n</video>'],
+    ['video', '<div><video controls><source src="clips/a.mp4"></video></div>'],
+    ['video', '<video src="clips/a.mp4" controls></video>'],
+    ['audio', '<audio controls><source src="clips/a.mp4"></audio>'],
+    ['audio', '<audio src="clips/a.mp4" controls></audio>'],
+  ])('plays a raw <%s> from the path a picture would use: %j', (tag, markdown) => {
+    const { container } = render(<MarkdownRenderer nodes={parseNodes(markdown)} />);
+    const players = container.querySelectorAll<HTMLMediaElement>(tag);
+    expect(players).toHaveLength(1);
+    expect(players[0]!.getAttribute('src')).toBe('./clips/a.mp4');
+    expect(players[0]!.controls).toBe(true);
+    expect(container.querySelector('source')).toBeNull();
+  });
+
+  it('never plays an unsafe nested source', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        nodes={parseNodes('<video controls><source src="javascript:alert(1)"></video>')}
+        htmlPolicy="trusted"
+      />,
+    );
+    expect(container.querySelector('video')).toBeNull();
+    expect(container.innerHTML).not.toContain('javascript:');
+  });
+
+  it('keeps the spans, numbering and alignment of raw tables and lists', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        nodes={parseNodes(
+          '<table><tr><td colspan="2" align="center">Total</td><th rowspan="3" scope="col">H</th></tr></table>\n\n<ol start="5" type="a"><li>x</li><li value="9">y</li></ol>\n\n<div start="3">z</div>',
+        )}
+      />,
+    );
+    const cell = container.querySelector('td')!;
+    expect([cell.colSpan, cell.align]).toEqual([2, 'center']);
+    const header = container.querySelector('th')!;
+    expect([header.rowSpan, header.scope]).toEqual([3, 'col']);
+    const list = container.querySelector('ol')!;
+    expect([list.start, list.type]).toEqual([5, 'a']);
+    expect(container.querySelectorAll('li')[1]!.value).toBe(9);
+    expect(container.querySelector('div[start]')).toBeNull();
+  });
+
+  it('gives a heading the id its attribute block sets', () => {
+    const { container } = render(
+      <MarkdownRenderer nodes={parseNodes('## Set up {#setup}\n\n## Other')} />,
+    );
+    expect([...container.querySelectorAll('h2')].map((h) => h.id)).toEqual(['setup', '']);
   });
 
   it('renders an alert with its title, icon and body instead of a quotation', () => {

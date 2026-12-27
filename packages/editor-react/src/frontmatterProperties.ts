@@ -25,10 +25,10 @@ import {
   readFrontmatterScalar,
   renameFrontmatterKeys,
   setFrontmatterValues,
-  splitFrontmatterBlock,
   type FrontmatterUpdateValue,
 } from '@bendyline/squisq/markdown';
 import { PROOF_FRONTMATTER_KEYS } from '@bendyline/squisq/proof';
+import { FRONTMATTER_RE } from './frontmatter';
 import { FRONTMATTER_EDITOR_KEYS, FRONTMATTER_SETTING_KEYS } from './frontmatterSettings';
 
 // ── Which keys are properties ─────────────────────────────────────
@@ -86,8 +86,6 @@ export interface CustomProperty {
   text: string;
 }
 
-const FRONTMATTER_INNER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
-
 /** A list item that survives a trip through comma-separated text unchanged. */
 function isListItem(item: unknown): boolean {
   if (typeof item === 'number' || typeof item === 'boolean') return true;
@@ -117,8 +115,7 @@ function describeValue(value: unknown): { kind: CustomPropertyKind; text: string
  * Accepts a whole source or just its frontmatter block.
  */
 export function readCustomProperties(source: string): CustomProperty[] {
-  const block = splitFrontmatterBlock(source).frontmatter;
-  const inner = block ? FRONTMATTER_INNER_RE.exec(block)?.[1] : undefined;
+  const inner = FRONTMATTER_RE.exec(source)?.[1];
   if (!inner) return [];
   const frontmatter = parseFrontmatter(inner);
   if (!frontmatter) return [];
@@ -136,7 +133,8 @@ function typedText(text: string): string | number | boolean {
 
 /**
  * The value to write for a property's text. A value that was text stays text
- * (`version: "1.0"` keeps its quotes). A list splits on commas. Anything else
+ * (`version: "1.0"` keeps its quotes). A list splits on commas: the items it
+ * already had keep their type, and one added to a list of text is text. Anything else
  * — a new property, a number, a true/false — is typed the way the same text
  * typed into the frontmatter by hand would be: `true` is true and `42` a
  * number. Commas in a new property's value are just text: a list is made in
@@ -147,11 +145,18 @@ export function coercePropertyText(
   original?: Pick<CustomProperty, 'kind' | 'value'>,
 ): Exclude<FrontmatterUpdateValue, null | undefined> {
   if (original?.kind === 'list') {
+    const before: unknown[] = Array.isArray(original.value) ? [...original.value] : [];
+    const allText = before.length > 0 && before.every((item) => typeof item === 'string');
     return text
       .split(',')
       .map((item) => item.trim())
       .filter((item) => item !== '')
-      .map(typedText);
+      .map((item) => {
+        const index = before.findIndex((old) => String(old) === item);
+        const [old] = index < 0 ? [] : before.splice(index, 1);
+        if (typeof old === 'number' || typeof old === 'boolean') return old;
+        return allText || typeof old === 'string' ? item : typedText(item);
+      });
   }
   if (typeof original?.value === 'string') return text.trim();
   return typedText(text);

@@ -126,5 +126,3 @@ export function LinkSafetyDialog({ inspection, canTrust, onOpen, onClose }: Link
     </div>
   );
 }
-
-export default LinkSafetyDialog;

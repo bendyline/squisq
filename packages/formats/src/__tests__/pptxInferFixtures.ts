@@ -34,12 +34,7 @@ export interface ThemeXmlOptions {
   name?: string;
   dk1?: string; // inner color XML, e.g. '<a:srgbClr val="111111"/>'
   lt1?: string;
-  dk2?: string;
-  lt2?: string;
   accents?: string[]; // hex values without '#', accent1..N (missing slots omitted)
-  hlink?: string;
-  majorFont?: string;
-  minorFont?: string;
   omitFontScheme?: boolean;
 }
 
@@ -51,8 +46,8 @@ export function buildThemeXml(opts: ThemeXmlOptions = {}): string {
   const fontScheme = opts.omitFontScheme
     ? ''
     : `<a:fontScheme name="Test">` +
-      `<a:majorFont><a:latin typeface="${opts.majorFont ?? 'Playfair Display'}"/></a:majorFont>` +
-      `<a:minorFont><a:latin typeface="${opts.minorFont ?? 'Aptos'}"/></a:minorFont>` +
+      `<a:majorFont><a:latin typeface="Playfair Display"/></a:majorFont>` +
+      `<a:minorFont><a:latin typeface="Aptos"/></a:minorFont>` +
       `</a:fontScheme>`;
   return (
     xmlDeclaration() +
@@ -61,10 +56,10 @@ export function buildThemeXml(opts: ThemeXmlOptions = {}): string {
     `<a:clrScheme name="Test">` +
     `<a:dk1>${opts.dk1 ?? '<a:srgbClr val="1a1a2e"/>'}</a:dk1>` +
     `<a:lt1>${opts.lt1 ?? '<a:srgbClr val="fdfdf8"/>'}</a:lt1>` +
-    `<a:dk2>${opts.dk2 ?? '<a:srgbClr val="30304a"/>'}</a:dk2>` +
-    `<a:lt2>${opts.lt2 ?? '<a:srgbClr val="efefe4"/>'}</a:lt2>` +
+    `<a:dk2><a:srgbClr val="30304a"/></a:dk2>` +
+    `<a:lt2><a:srgbClr val="efefe4"/></a:lt2>` +
     accentXml +
-    `<a:hlink>${opts.hlink ?? '<a:srgbClr val="0563c1"/>'}</a:hlink>` +
+    `<a:hlink><a:srgbClr val="0563c1"/></a:hlink>` +
     `<a:folHlink><a:srgbClr val="954f72"/></a:folHlink>` +
     `</a:clrScheme>` +
     fontScheme +
@@ -81,29 +76,21 @@ export interface PhSpOptions {
   idx?: number;
   /** EMU geometry; omit xfrm entirely when absent. */
   rect?: { x: number; y: number; cx: number; cy: number };
-  /** a:lvl1pPr defRPr attributes, e.g. 'sz="4400" b="1"'. */
-  lvl1DefRPr?: string;
-  /** ph@orient value (e.g. 'vert'). */
-  orient?: string;
 }
 
 /** A placeholder `p:sp` for a layout/master/slide part. */
 export function phSp(opts: PhSpOptions, id = 2): string {
   const typeAttr = opts.type ? ` type="${opts.type}"` : '';
   const idxAttr = opts.idx !== undefined ? ` idx="${opts.idx}"` : '';
-  const orientAttr = opts.orient ? ` orient="${opts.orient}"` : '';
   const xfrm = opts.rect
     ? `<a:xfrm><a:off x="${opts.rect.x}" y="${opts.rect.y}"/>` +
       `<a:ext cx="${opts.rect.cx}" cy="${opts.rect.cy}"/></a:xfrm>`
     : '';
-  const lstStyle = opts.lvl1DefRPr
-    ? `<a:lstStyle><a:lvl1pPr><a:defRPr ${opts.lvl1DefRPr}/></a:lvl1pPr></a:lstStyle>`
-    : `<a:lstStyle/>`;
   return (
     `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="ph${id}"/><p:cNvSpPr/>` +
-    `<p:nvPr><p:ph${typeAttr}${idxAttr}${orientAttr}/></p:nvPr></p:nvSpPr>` +
+    `<p:nvPr><p:ph${typeAttr}${idxAttr}/></p:nvPr></p:nvSpPr>` +
     `<p:spPr>${xfrm}</p:spPr>` +
-    `<p:txBody><a:bodyPr/>${lstStyle}<a:p><a:endParaRPr/></a:p></p:txBody></p:sp>`
+    `<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p></p:txBody></p:sp>`
   );
 }
 
@@ -179,6 +166,8 @@ export interface ThemedPptxOptions {
   layouts?: string[]; // layout part XMLs (layoutXml())
   slides?: FixtureSlide[];
   sldSz?: { cx: number; cy: number };
+  /** Where the presentation part is; default the conventional path. */
+  mainPart?: string;
 }
 
 export async function buildThemedPptx(opts: ThemedPptxOptions = {}): Promise<ArrayBuffer> {
@@ -186,10 +175,11 @@ export async function buildThemedPptx(opts: ThemedPptxOptions = {}): Promise<Arr
   const slides = opts.slides ?? [{ xml: slideXml('My Title', [{ texts: ['First bullet'] }]) }];
   const layouts = opts.layouts ?? [];
   const sldSz = opts.sldSz ?? SLDSZ;
+  const mainPart = opts.mainPart ?? 'ppt/presentation.xml';
 
   const sldIds = slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rIdS${i + 1}"/>`).join('');
   pkg.addPart(
-    'ppt/presentation.xml',
+    mainPart,
     `${xmlDeclaration()}<p:presentation xmlns:p="${NS_PML}" xmlns:r="${NS_R}">` +
       `<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdM1"/></p:sldMasterIdLst>` +
       `<p:sldIdLst>${sldIds}</p:sldIdLst>` +
@@ -200,9 +190,9 @@ export async function buildThemedPptx(opts: ThemedPptxOptions = {}): Promise<Arr
   pkg.addRelationship('', {
     id: 'rId1',
     type: REL_OFFICE_DOCUMENT,
-    target: 'ppt/presentation.xml',
+    target: mainPart,
   });
-  pkg.addRelationship('ppt/presentation.xml', {
+  pkg.addRelationship(mainPart, {
     id: 'rIdM1',
     type: REL_SLIDE_MASTER,
     target: 'slideMasters/slideMaster1.xml',
@@ -254,7 +244,7 @@ export async function buildThemedPptx(opts: ThemedPptxOptions = {}): Promise<Arr
   slides.forEach((slide, i) => {
     const path = `ppt/slides/slide${i + 1}.xml`;
     pkg.addPart(path, slide.xml, CONTENT_TYPE_PPTX_SLIDE);
-    pkg.addRelationship('ppt/presentation.xml', {
+    pkg.addRelationship(mainPart, {
       id: `rIdS${i + 1}`,
       type: REL_SLIDE,
       target: `slides/slide${i + 1}.xml`,
@@ -277,7 +267,7 @@ export async function buildThemedPptx(opts: ThemedPptxOptions = {}): Promise<Arr
 
 // ── DOCX / XLSX minimal themed packages ──────────────────────────────
 
-export async function buildThemedDocx(themeXml?: string): Promise<ArrayBuffer> {
+export async function buildThemedDocx(): Promise<ArrayBuffer> {
   const pkg = createPackage();
   pkg.addPart(
     'word/document.xml',
@@ -285,7 +275,7 @@ export async function buildThemedDocx(themeXml?: string): Promise<ArrayBuffer> {
       `<w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>`,
     CONTENT_TYPE_DOCX_DOCUMENT,
   );
-  pkg.addPart('word/theme/theme1.xml', themeXml ?? buildThemeXml(), CONTENT_TYPE_PPTX_THEME);
+  pkg.addPart('word/theme/theme1.xml', buildThemeXml(), CONTENT_TYPE_PPTX_THEME);
   pkg.addRelationship('', { id: 'rId1', type: REL_OFFICE_DOCUMENT, target: 'word/document.xml' });
   pkg.addRelationship('word/document.xml', {
     id: 'rId2',
@@ -295,7 +285,7 @@ export async function buildThemedDocx(themeXml?: string): Promise<ArrayBuffer> {
   return pkg.toArrayBuffer();
 }
 
-export async function buildThemedXlsx(themeXml?: string): Promise<ArrayBuffer> {
+export async function buildThemedXlsx(): Promise<ArrayBuffer> {
   const pkg = createPackage();
   pkg.addPart(
     'xl/workbook.xml',
@@ -303,7 +293,7 @@ export async function buildThemedXlsx(themeXml?: string): Promise<ArrayBuffer> {
       `<sheets/></workbook>`,
     CONTENT_TYPE_XLSX_WORKBOOK,
   );
-  pkg.addPart('xl/theme/theme1.xml', themeXml ?? buildThemeXml(), CONTENT_TYPE_PPTX_THEME);
+  pkg.addPart('xl/theme/theme1.xml', buildThemeXml(), CONTENT_TYPE_PPTX_THEME);
   pkg.addRelationship('', { id: 'rId1', type: REL_OFFICE_DOCUMENT, target: 'xl/workbook.xml' });
   pkg.addRelationship('xl/workbook.xml', {
     id: 'rId2',

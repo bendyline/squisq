@@ -22,8 +22,6 @@
  * a wide face or CJK text runs past the column.
  *
  * Supports optional accent images that appear as tasteful side/bottom strips.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -36,13 +34,9 @@ import {
   themedSurfaceGradient,
   themedImageTreatment,
 } from '../utils/themeUtils.js';
-import {
-  accentForViewport,
-  createAccentLayers,
-  getAccentLayout,
-  DEFAULT_LAYOUT,
-} from './accentImage.js';
+import { accentForViewport, createAccentLayers, textColumn } from './accentImage.js';
 import { createBackgroundLayer, fitProse } from './captionUtils.js';
+import { parsePercent } from '../../schemas/LayoutStrategy.js';
 
 /** Vertical band (fractions of the frame) the lockup may occupy. */
 const SAFE_TOP = 0.08;
@@ -63,8 +57,7 @@ export function factCard(input: FactCardInput, context: TemplateContext): Layer[
   const { theme, viewport } = context;
   const accentImage = accentForViewport(input.accentImage, viewport);
 
-  // Get layout adjustments if accent image is present
-  const accentLayout = accentImage ? getAccentLayout(accentImage.position) : DEFAULT_LAYOUT;
+  const accentLayout = textColumn(accentImage, context);
 
   // Scale font sizes for viewport. The explanation sits at ~60% of the fact
   // size — large enough to read comfortably as the secondary line while still
@@ -93,7 +86,33 @@ export function factCard(input: FactCardInput, context: TemplateContext): Layer[
   const safeTopPx = SAFE_TOP * frameH;
   const safeBottomPx =
     (accentLayout.adjustY ? SAFE_BOTTOM + accentLayout.textYAdjust / 100 : SAFE_BOTTOM) * frameH;
-  const availablePx = Math.max(explainFontSize * 3, safeBottomPx - safeTopPx);
+
+  // Source: one or two lines, never more. It follows the explanation, unless
+  // the theme gives a third line its own place (`tertiaryY`): then the rest
+  // stands above it, in at least half of the band.
+  const sourceFit = source
+    ? fitProse({
+        text: source,
+        baseFontSize: sourceFontSize,
+        minFontSize: sourceFontSize,
+        maxWidthPx: columnPx,
+        maxHeightPx: 2 * sourceFontSize * SOURCE_LINE_HEIGHT,
+        lineHeight: SOURCE_LINE_HEIGHT,
+      })
+    : null;
+  const sourceBoxH = sourceFit ? sourceFit.heightPx + sourceFontSize * 0.3 : 0;
+  const sourceGap = sourceFit ? Math.round(explainFontSize * 0.9) : 0;
+  const sourcePct = parsePercent(theme.renderStyle.layoutOverrides?.tertiaryY);
+  const pinnedSourceTop =
+    sourceFit && sourcePct !== undefined
+      ? Math.max(
+          (safeTopPx + safeBottomPx) / 2 + sourceGap,
+          Math.min(safeBottomPx - sourceBoxH, (sourcePct / 100) * frameH - sourceBoxH / 2),
+        )
+      : undefined;
+  const lockupBottomPx = pinnedSourceTop === undefined ? safeBottomPx : pinnedSourceTop - sourceGap;
+  const sourceRoomPx = pinnedSourceTop === undefined ? sourceGap + sourceBoxH : 0;
+  const availablePx = Math.max(explainFontSize * 3, lockupBottomPx - safeTopPx);
 
   // Hero: a long heading promoted into the fact slot steps down (to half
   // size) rather than leaving the frame; at the floor it clamps to 3 lines.
@@ -109,26 +128,12 @@ export function factCard(input: FactCardInput, context: TemplateContext): Layer[
 
   const gap = explanation ? Math.round(factFit.fontSize * 0.8) : 0;
 
-  // Source: one or two lines, never more.
-  const sourceFit = source
-    ? fitProse({
-        text: source,
-        baseFontSize: sourceFontSize,
-        minFontSize: sourceFontSize,
-        maxWidthPx: columnPx,
-        maxHeightPx: 2 * sourceFontSize * SOURCE_LINE_HEIGHT,
-        lineHeight: SOURCE_LINE_HEIGHT,
-      })
-    : null;
-  const sourceBoxH = sourceFit ? sourceFit.heightPx + sourceFontSize * 0.3 : 0;
-  const sourceGap = sourceFit ? Math.round(explainFontSize * 0.9) : 0;
-
   // Explanation: shrink to whatever height remains, keeping a little slack
   // for faces that wrap earlier than the estimate.
   const explainSlack = explainFontSize * EXPLAIN_LINE_HEIGHT * 0.4;
   const explainMaxPx = Math.max(
     explainFontSize * EXPLAIN_LINE_HEIGHT,
-    availablePx * 0.95 - factBoxH - gap - sourceGap - sourceBoxH - explainSlack,
+    availablePx * 0.95 - factBoxH - gap - sourceRoomPx - explainSlack,
   );
   const explainFit = explanation
     ? fitProse({
@@ -143,14 +148,14 @@ export function factCard(input: FactCardInput, context: TemplateContext): Layer[
   const explainBoxH = explainFit ? explainFit.heightPx + explainSlack : 0;
 
   // ---- Place -------------------------------------------------------------
-  const totalH = factBoxH + gap + explainBoxH + sourceGap + sourceBoxH;
+  const totalH = factBoxH + gap + explainBoxH + sourceRoomPx;
   const groupTop = Math.min(
     Math.max(safeTopPx, OPTICAL_CENTER * frameH - totalH / 2),
-    Math.max(safeTopPx, safeBottomPx - totalH),
+    Math.max(safeTopPx, lockupBottomPx - totalH),
   );
   const factTop = groupTop;
   const explainTop = factTop + factBoxH + gap;
-  const sourceTop = explainTop + explainBoxH + sourceGap;
+  const sourceTop = pinnedSourceTop ?? explainTop + explainBoxH + sourceGap;
 
   const pct = (px: number) => `${Number(((px / frameH) * 100).toFixed(3))}%`;
   const box = (top: number, height: number) => ({
@@ -161,7 +166,6 @@ export function factCard(input: FactCardInput, context: TemplateContext): Layer[
     anchor: 'center' as const,
   });
 
-  // Fact (main statement)
   layers.push({
     type: 'text',
     id: 'fact',
@@ -206,7 +210,6 @@ export function factCard(input: FactCardInput, context: TemplateContext): Layer[
     });
   }
 
-  // Add source if provided
   if (sourceFit) {
     layers.push({
       type: 'text',

@@ -227,5 +227,3 @@ export const SvgIslandExtension = Extension.create<SvgIslandExtensionOptions>({
     ];
   },
 });
-
-export default SvgIslandExtension;

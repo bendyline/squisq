@@ -14,9 +14,7 @@ import {
 function renderFixpoint(timeline: AsciiTimeline, style?: 'unicode' | 'ascii'): string {
   const first = renderAsciiTimeline(timeline, style ? { style } : {});
   const second = renderAsciiTimeline(parseAsciiTimeline(first));
-  const third = renderAsciiTimeline(parseAsciiTimeline(second));
   expect(second).toBe(first);
-  expect(third).toBe(first);
   return first;
 }
 
@@ -286,6 +284,29 @@ describe('renderAsciiTimeline', () => {
       ['done', 'Done'],
     ]);
   });
+
+  it.each(['V 8 engine', 'v 2 release', '^ up', '▲ up', 'Plan v 2'])(
+    'keeps the label %j and its side',
+    (label) => {
+      const events: AsciiTimeline['tracks'][number]['events'] = [
+        { id: 'a', label, column: 22, side: 'above', marker: 'filled' },
+        { id: 'b', label: 'Next', column: 38, side: 'above', marker: 'filled' },
+        { id: 'c', label, column: 55, side: 'below', marker: 'filled' },
+      ];
+      for (const style of ['unicode', 'ascii'] as const) {
+        const art = renderFixpoint(
+          { ...timeline, tracks: [{ ...timeline.tracks[0], events }], links: [] },
+          style,
+        );
+        const parsed = parseAsciiTimeline(art).tracks[0].events;
+        expect(parsed.map((event) => [event.id, event.label, event.side])).toEqual([
+          ['a', label, 'above'],
+          ['b', 'Next', 'above'],
+          ['c', label, 'below'],
+        ]);
+      }
+    },
+  );
 
   it('does not treat marker letters beside double hyphens as ASCII events', () => {
     const doubleHyphen: AsciiTimeline = {

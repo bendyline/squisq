@@ -68,7 +68,7 @@ Inside a quoted value, a backslash escapes the same kind of quote (`"She said \"
 switching quote styles is easier to read and survives copying between tools.
 
 Every parameter needs an `=`. A bare word after the template name, such as `useTopLayer` on its
-own, is ignored; write `useTopLayer=true`.
+own, is ignored, and `squisq validate` reports it; write `useTopLayer=true`.
 
 **Typed values.** Parameters arrive as text, and each template converts the ones it knows:
 
@@ -91,8 +91,8 @@ block pages show how.
 
 **The tolerant parts.** A doubled closer (`{[quote]}]}`) is read as one tag. An unclosed quote
 doesn't break the heading, though the value keeps the stray quote mark. An unknown template
-name doesn't break the document: the slide falls back to a plain heading design, and
-`squisq validate` reports the name with a suggestion.
+name doesn't break the document: the slide shows the heading, the body and a notice naming the
+template, and `squisq validate` reports the name with a suggestion.
 
 **The canonical form.** When Squiggly Square writes a tag back out — for example, after you
 change a block in the editor's Write view — it tidies the parameters: double quotes by default,
@@ -177,8 +177,9 @@ piece, and in Video mode the steps play on their own.
 
 `buildEffect` sets how each step enters, `buildDuration` how long its entrance takes (default
 `0.4` seconds), and `buildPrevious=dim` fades the earlier steps. Builds work on blocks that show
-their body as text — `{[content]}`, `{[list]}`, and untagged sections. On other templates the
-content simply appears complete.
+their body as text — `{[content]}`, `{[list]}`, and untagged sections — and on those that draw its
+items, such as `{[cards]}`, `{[process]}`, and `{[compare]}`. On other templates the content simply
+appears complete.
 
 ### Color schemes
 
@@ -199,13 +200,14 @@ switch themes. The templates that take `colorScheme` list it on their block page
 
 ### Other shared parameters
 
-Three more parameters work with every built-in template:
+Four more parameters work with every built-in template:
 
-| Parameter        | What it does                                                                                              |
-| ---------------- | --------------------------------------------------------------------------------------------------------- |
-| `imageTreatment` | Overrides the theme's photo grade for this block's pictures: `none`, `mono`, `duotone`, `warm`, or `cool` |
-| `useTopLayer`    | `false` hides the document's top persistent layers on this block                                          |
-| `useBottomLayer` | `false` hides the document's bottom persistent layers on this block                                       |
+| Parameter         | What it does                                                                                              |
+| ----------------- | --------------------------------------------------------------------------------------------------------- |
+| `useHeaderFooter` | `false` leaves the document's [header and footer](frontmatter.md#header-and-footer) off this block        |
+| `imageTreatment`  | Overrides the theme's photo grade for this block's pictures: `none`, `mono`, `duotone`, `warm`, or `cool` |
+| `useTopLayer`     | `false` hides the document's top persistent layers on this block                                          |
+| `useBottomLayer`  | `false` hides the document's bottom persistent layers on this block                                       |
 
 ### Summary settings
 
@@ -371,21 +373,24 @@ tag:
 | A block setting        | `duration=6`, `transition=fade`, and the rest of the [block settings](#block-settings) |
 | Any other `key=value`  | Kept with the block as extra information for apps that read it                         |
 
+Every word in the block must be an `#id`, a `.class`, or a `key=value`. Other text in braces, as in
+`## GET /users/{id}`, is part of the heading.
+
 Without an `#id`, a block's id comes from its heading text in lowercase with hyphens
 (`## Dock crew` becomes `dock-crew`), with `-2`, `-3`, and so on added to repeats.
 
-## Legacy names
+## Template aliases {#legacy-names}
 
-Documents written for earlier versions keep working. These old template names are read as the
-new ones; choosing a template in the editor writes the new name:
+These other names are read as the template beside them; choosing a template in the editor writes
+the template's own name:
 
-| Old name                      | Current name |
-| ----------------------------- | ------------ |
-| `titleBlock`                  | `title`      |
-| `quoteBlock`                  | `quote`      |
-| `mapBlock`                    | `map`        |
-| `listBlock`                   | `list`       |
-| `diagramBlock`, `diagramNode` | `diagram`    |
+| Alias                         | Template  |
+| ----------------------------- | --------- |
+| `titleBlock`                  | `title`   |
+| `quoteBlock`                  | `quote`   |
+| `mapBlock`                    | `map`     |
+| `listBlock`                   | `list`    |
+| `diagramBlock`, `diagramNode` | `diagram` |
 
 ## Checking your tags
 
@@ -399,19 +404,13 @@ Among the things it reports:
 
 | Diagnostic            | Means                                                                                                           |
 | --------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `unknown-template`    | The tag names no built-in, legacy, or document-defined template, with a suggestion when one is close            |
+| `unknown-template`    | The tag names no built-in template, alias, or document-defined template, with a suggestion when one is close    |
 | `unknown-input`       | A parameter the template doesn't have — often a typo, such as `colour`                                          |
 | `invalid-input-value` | A value outside the allowed set, such as `captionPosition=left`                                                 |
+| `ignored-word`        | A word in a tag without an `=`, such as `isTitle` on its own                                                    |
 | `missing-input`       | A required input that neither the tag nor the body supplies                                                     |
-| `invalid-attribute`   | A malformed setting in a `{…}` attribute block, such as `{duration=soon}`                                       |
+| `invalid-attribute`   | A malformed setting in a tag or a `{…}` attribute block, such as `{[content duration=soon]}`                    |
 | `unparsed-annotation` | `{[…]}` text that wasn't recognized: broken quoting, a tag inside a list item or blockquote, or an unknown icon |
 
-Add `--strict` to make warnings fail the run, or `--json` for machine-readable output. The full
-list of diagnostics is in the [format specification](../SquigglySquare.md).
-
-> [!NOTE]
-> Two gaps to know about. A malformed setting inside a `{[…]}` tag, such as
-> `{[content duration=soon]}`, is ignored without a warning, so check values carefully there. And
-> `squisq validate` reports `unparsed-annotation` for a tag at the end of a body paragraph even
-> though that tag is applied (see [tags in a section's body](markup.md#tags-in-a-sections-body));
-> moving the tag onto the heading clears the warning.
+Add `--strict` to make warnings fail the run, or `--json` for machine-readable output. The
+[format specification](../SquigglySquare.md#validation) describes more of them.

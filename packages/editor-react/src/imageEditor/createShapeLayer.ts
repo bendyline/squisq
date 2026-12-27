@@ -32,13 +32,6 @@ export function isLinearShapeKind(kind: string): boolean {
   return LINEAR_KINDS.has(kind);
 }
 
-/** Native `ShapeLayer` primitive kinds (the rest compile to a `PathLayer`). */
-const NATIVE: Record<string, 'rect' | 'circle' | 'line'> = {
-  rectangle: 'rect',
-  circle: 'circle',
-  line: 'line',
-};
-
 export function createShapeLayer(kind: string, x: number, y: number): ImageEditLayerInput {
   const width = DEFAULT_WIDTH;
   const height = DEFAULT_HEIGHT;
@@ -105,8 +98,7 @@ export function createShapeLayer(kind: string, x: number, y: number): ImageEditL
     };
   }
 
-  const native = NATIVE[kind];
-  if (native === 'rect') {
+  if (kind === 'rectangle') {
     return {
       type: 'shape',
       name,
@@ -120,7 +112,7 @@ export function createShapeLayer(kind: string, x: number, y: number): ImageEditL
       },
     };
   }
-  if (native === 'circle') {
+  if (kind === 'circle') {
     return {
       type: 'shape',
       name,
@@ -133,7 +125,7 @@ export function createShapeLayer(kind: string, x: number, y: number): ImageEditL
       },
     };
   }
-  if (native === 'line') {
+  if (kind === 'line') {
     return {
       type: 'shape',
       name,
@@ -178,8 +170,9 @@ export function createShapeLayer(kind: string, x: number, y: number): ImageEditL
 
 /**
  * Create a line-based shape layer from a drag gesture (start point → end point).
- * Used for `line`, `arrow`, and `redline-arrow` where the user drags to set both
- * endpoints rather than clicking to drop a fixed-size shape.
+ * Used for the LINEAR_KINDS, where the user drags to set both endpoints
+ * (`redline-rect`: opposite corners) rather than clicking to drop a
+ * fixed-size shape.
  */
 export function createLinearShapeLayer(
   kind: string,

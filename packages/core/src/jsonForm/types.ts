@@ -48,7 +48,11 @@ export interface SquisqWhen {
   field: string;
   equals?: unknown;
   oneOf?: readonly unknown[];
-  /** ECMAScript regex source; matched against the string value. */
+  /**
+   * ECMAScript regex source; matched against the string value. A pattern that could backtrack
+   * without limit never holds: more than one unbounded quantifier, a quantified group that holds
+   * a quantifier or `|`, a lookaround, a named group, a backreference, or over 256 characters.
+   */
   matches?: string;
   /** When true, condition holds if value is truthy; when false, if falsy. */
   truthy?: boolean;
@@ -70,7 +74,10 @@ export interface SquisqHints {
   /** Placeholder text for empty fields. */
   placeholder?: string;
 
-  /** Suggested layout sizing in a parent grid. Renderers may ignore on narrow viewports. */
+  /**
+   * How much of its group's row the field takes. Without it, or with `auto`, all of it. A narrow
+   * form or view stacks its fields whatever they ask for.
+   */
   width?: 'full' | 'half' | 'third' | 'auto';
 
   /** Hide the field — literal, or a `SquisqWhen` evaluated against root data. */
@@ -78,10 +85,13 @@ export interface SquisqHints {
   /** Disable the field — literal, or a `SquisqWhen` evaluated against root data. */
   disabled?: boolean | SquisqWhen;
 
-  /** Override schema's required-ness for the UI only. */
+  /**
+   * Whether the form marks the field as required, over the group's `required` list. It changes
+   * only the mark, not what a validator reports. The read-only view marks nothing.
+   */
   required?: boolean;
 
-  /** For arrays of objects: how to label each card in a `card-stack`. */
+  /** How to label each card in a `card-stack`. Read from the `items` schema, not from the array. */
   itemLabel?: string | { fromField: string };
   /** Label for the "+ Add" button on arrays. */
   addLabel?: string;

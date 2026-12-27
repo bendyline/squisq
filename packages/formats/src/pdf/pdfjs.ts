@@ -10,22 +10,21 @@ export interface PdfjsModule {
 /** Module-level storage for the worker source URL. */
 let configuredWorkerSrc: string | undefined;
 
+/** Whether pdf.js came with a worker of its own, as it does in Node. */
+let hasOwnWorker: boolean | undefined;
+
 /**
  * Configure the pdfjs-dist PDF worker source URL.
  *
- * pdfjs-dist requires a worker for PDF parsing. In the **browser**, bundlers
- * (Vite, webpack) typically handle this automatically, or you can point to a
- * CDN-hosted worker script. In **Node.js / SSR / test** environments, call
- * this with a `file://` URL to the worker module **before** any import call.
+ * pdfjs-dist requires a worker for PDF parsing. In the **browser**, call this
+ * **before** any import call, with the worker file your bundler emits or a
+ * CDN-hosted one. **Node.js** needs no call while pdf.js can find the worker
+ * file beside it; a bundled app passes the `file://` URL of its copy. Any
+ * other URL is for browsers, and Node imports ignore it.
  *
  * @example
  * ```ts
- * // Browser — CDN
  * configurePdfWorker('https://cdn.jsdelivr.net/npm/pdfjs-dist@4/legacy/build/pdf.worker.min.mjs');
- *
- * // Node / vitest — file URL
- * import { pathToFileURL } from 'url';
- * configurePdfWorker(pathToFileURL(require.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href);
  * ```
  */
 export function configurePdfWorker(workerSrc: string): void {
@@ -41,11 +40,13 @@ export async function loadPdfjs(): Promise<PdfjsModule> {
   } catch {
     pdfjs = (await import('pdfjs-dist')) as unknown as PdfjsModule;
   }
-  // If no workerSrc is set, pdfjs-dist's legacy build will attempt its
-  // built-in fake-worker fallback. In browsers this usually works; in
-  // Node.js the caller must have called configurePdfWorker() first.
-  if (pdfjs.GlobalWorkerOptions && !pdfjs.GlobalWorkerOptions.workerSrc && configuredWorkerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = configuredWorkerSrc;
+  const options = pdfjs.GlobalWorkerOptions;
+  if (options) {
+    hasOwnWorker ??= !!options.workerSrc;
+    // Code that server and browser share configures the browser's URL, which Node cannot import.
+    if (configuredWorkerSrc && (!hasOwnWorker || configuredWorkerSrc.startsWith('file:'))) {
+      options.workerSrc = configuredWorkerSrc;
+    }
   }
   return pdfjs;
 }
@@ -59,7 +60,7 @@ export async function loadPdfjsWithWorker(): Promise<PdfjsModule> {
   const pdfjs = await loadPdfjs();
   const { process } = globalThis as { process?: { versions?: { node?: string } } };
   const workerSrc = pdfjs.GlobalWorkerOptions?.workerSrc;
-  if (!workerSrc || (process?.versions?.node && !configuredWorkerSrc)) {
+  if (!workerSrc || (process?.versions?.node && workerSrc !== configuredWorkerSrc)) {
     // Loading the module is enough: it registers itself with pdf.js.
     // @ts-expect-error pdfjs-dist has no types for its worker.
     await import('pdfjs-dist/legacy/build/pdf.worker.mjs');

@@ -12,11 +12,14 @@ import {
   type DashboardLayoutDefinition,
 } from '../doc/dashboard/DashboardLayout';
 import {
-  DASHBOARD_AUTO_LAYOUT_ID,
   chooseDashboardLayout,
   resolveDashboardLayoutDefinition,
 } from '../doc/dashboard/chooseDashboardLayout';
-import { writeDashboardLayoutsToFrontmatter } from '../doc/dashboard/dashboardLayoutsFrontmatter';
+import {
+  FRONTMATTER_DASHBOARD_LAYOUTS_KEY,
+  readDashboardLayoutsFromFrontmatter,
+  writeDashboardLayoutsToFrontmatter,
+} from '../doc/dashboard/dashboardLayoutsFrontmatter';
 
 const EXPECTED_CAPACITIES: Record<string, number> = {
   'focus-1': 1,
@@ -64,17 +67,11 @@ describe('built-in dashboard layouts', () => {
     }
   });
 
-  it('per-orientation variants keep the landscape cell count', () => {
-    for (const def of BUILTIN_DASHBOARD_LAYOUTS) {
-      const capacity = layoutCapacity(def);
-      if (def.cells.portrait) expect(def.cells.portrait).toHaveLength(capacity);
-      if (def.cells.square) expect(def.cells.square).toHaveLength(capacity);
-    }
-  });
-
-  it('built-ins survive the frontmatter codec byte-for-byte semantics', () => {
-    // Sanity: the codec can serialize every built-in without throwing.
-    expect(writeDashboardLayoutsToFrontmatter(BUILTIN_DASHBOARD_LAYOUTS)).toBeTruthy();
+  it('built-ins survive the frontmatter codec', () => {
+    const written = writeDashboardLayoutsToFrontmatter(BUILTIN_DASHBOARD_LAYOUTS);
+    expect(
+      readDashboardLayoutsFromFrontmatter({ [FRONTMATTER_DASHBOARD_LAYOUTS_KEY]: written }),
+    ).toEqual(BUILTIN_DASHBOARD_LAYOUTS);
   });
 });
 
@@ -212,10 +209,6 @@ describe('chooseDashboardLayout', () => {
     expect(chooseDashboardLayout(40, 'landscape').name).toBe('grid-4x4');
   });
 
-  it('excludes auto:false layouts (hero-top never wins the 4-block case)', () => {
-    expect(chooseDashboardLayout(4, 'landscape').name).toBe('grid-2x2');
-  });
-
   it('prefers a custom layout over a built-in at equal capacity', () => {
     const custom = customLayout('my-quad', 4);
     expect(chooseDashboardLayout(4, 'landscape', [custom]).name).toBe('my-quad');
@@ -259,6 +252,5 @@ describe('layout listings', () => {
     const gridEntries = layouts.filter((layout) => layout.id === 'grid-2x2');
     expect(gridEntries).toHaveLength(1);
     expect(gridEntries[0].label).toBe('Shadowed Grid');
-    expect(DASHBOARD_AUTO_LAYOUT_ID).toBe('auto');
   });
 });

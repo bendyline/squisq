@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
+import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { probeVideoDurations, resolveVideoDurations } from '../hooks/useMediaClipDurations';
 
 /**
@@ -60,5 +61,16 @@ describe('probeVideoDurations', () => {
       basePath: '/clips/',
     });
     expect([...durations]).toEqual([['a-probe.webm', 12.5]]);
+  });
+
+  it('requests nothing for a file the workspace does not have', async () => {
+    stubVideoMetadata({ 'gone.mp4': 42, '/gone.mp4': 42, 'broken.mp4': 42, '/broken.mp4': 42 });
+    const provider = {
+      resolveUrl: async (path: string) => {
+        if (path === 'broken.mp4') throw new Error('unreadable');
+        return path;
+      },
+    } as unknown as MediaProvider;
+    expect([...(await probeVideoDurations(['gone.mp4', 'broken.mp4'], { provider }))]).toEqual([]);
   });
 });

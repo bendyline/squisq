@@ -38,6 +38,11 @@ describe('setHeadingLineTemplate', () => {
     expect(setHeadingLineTemplate('## Revenue {[statHighlight]}', '')).toBe('## Revenue');
   });
 
+  it('writes inside the closing hashes of a closed heading', () => {
+    expect(setHeadingLineTemplate('## Revenue ##', 'quote')).toBe('## Revenue {[quote]}');
+    expect(setHeadingLineTemplate('## Revenue {[list]} ##', 'quote')).toBe('## Revenue {[quote]}');
+  });
+
   it('keeps block-level params and drops the previous template’s own', () => {
     expect(
       setHeadingLineTemplate(

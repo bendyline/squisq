@@ -7,16 +7,18 @@
  *
  *   | <div data-squisq-table-cell=""><ul data-type="taskList"><li data-checked="false" …>…</li></ul></div> |
  *
- * Parsed as Markdown, that is a run of inline HTML tags around the text, and
- * every renderer other than the editor printed the tags verbatim — on slides,
- * in PDF and Word. {@link readRichTableCell} turns the run into inline content
+ * Parsed as Markdown, that is a run of inline HTML tags around the text, which
+ * a renderer other than the editor would print verbatim. The text between them
+ * is HTML too: a URL or a `*` in it is not Markdown.
+ * {@link readRichTableCellHtml} turns the envelope into inline content
  * any renderer can draw: one line per paragraph or list item, list items
  * marked •, 1., ☐ or ☑, the lines joined by hard breaks, bold, italic, code
  * and links kept. The original envelope is returned too, so writing the
  * document back to Markdown reproduces the cell the editor can reopen.
  */
 
-import type { MarkdownInlineNode } from './types.js';
+import type { HtmlNode, MarkdownInlineNode } from './types.js';
+import { parseHtmlToNodes } from './htmlParse.js';
 
 export const RICH_TABLE_CELL_OPEN = '<div data-squisq-table-cell="">';
 const RICH_TABLE_CELL_CLOSE = '</div>';
@@ -43,32 +45,6 @@ const BLOCK_TAGS = new Set([
 ]);
 const HEADING_TAG = /^h[1-6]$/;
 
-interface Tag {
-  name: string;
-  closing: boolean;
-  attributes: Record<string, string>;
-}
-
-function readTag(rawHtml: string): Tag | null {
-  const match = /^<(\/)?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>$/.exec(rawHtml.trim());
-  if (!match) return null;
-  const attributes: Record<string, string> = {};
-  for (const attr of match[3].matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*"([^"]*)")?/g)) {
-    attributes[attr[1].toLowerCase()] = decodeEntities(attr[2] ?? '');
-  }
-  return { name: match[2].toLowerCase(), closing: Boolean(match[1]), attributes };
-}
-
-function decodeEntities(value: string): string {
-  return value
-    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, code: string) => String.fromCodePoint(parseInt(code, 16)))
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
-}
-
 /** Escape text the way the Write view writes it into the envelope. */
 function escapeCellText(value: string): string {
   return value
@@ -80,13 +56,24 @@ function escapeCellText(value: string): string {
     .replace(/\n/g, '&#10;');
 }
 
-/** Drop the innermost open mark of `kind`, if any. */
-function closeMark(marks: Mark[], kind: Mark['kind']): void {
-  for (let i = marks.length - 1; i >= 0; i--) {
-    if (marks[i].kind === kind) {
-      marks.splice(i, 1);
-      return;
-    }
+function markOf(name: string, attributes: Record<string, string>): Mark | null {
+  switch (name) {
+    case 'strong':
+    case 'b':
+      return { kind: 'strong' };
+    case 'em':
+    case 'i':
+      return { kind: 'emphasis' };
+    case 's':
+    case 'del':
+    case 'strike':
+      return { kind: 'delete' };
+    case 'code':
+      return { kind: 'code' };
+    case 'a':
+      return { kind: 'link', url: attributes.href ?? '', title: attributes.title || null };
+    default:
+      return null;
   }
 }
 
@@ -109,110 +96,129 @@ function wrap(text: string, marks: readonly Mark[]): MarkdownInlineNode {
  * When `children` (a table cell's parsed inline content) is a Write-view rich
  * cell, its readable inline form and its original HTML envelope; otherwise
  * null. Only cells made purely of the envelope's tags, text and line breaks
- * qualify, so an ordinary cell is never touched.
+ * qualify, so an ordinary cell is never touched. `parseMarkdown` reads the
+ * cell from its source instead, where its text can hold anything.
  */
 export function readRichTableCell(
   children: readonly MarkdownInlineNode[],
 ): { inlines: MarkdownInlineNode[]; html: string } | null {
-  const first = children[0];
-  const last = children[children.length - 1];
-  if (
-    children.length < 2 ||
-    first?.type !== 'htmlInline' ||
-    first.rawHtml !== RICH_TABLE_CELL_OPEN ||
-    last?.type !== 'htmlInline' ||
-    last.rawHtml !== RICH_TABLE_CELL_CLOSE ||
-    children.some((child) => child.type !== 'htmlInline' && child.type !== 'text')
-  ) {
+  const html: string[] = [];
+  for (const child of children) {
+    if (child.type === 'htmlInline') html.push(child.rawHtml);
+    else if (child.type === 'text') html.push(escapeCellText(child.value));
+    else return null;
+  }
+  if (html[0] !== RICH_TABLE_CELL_OPEN || html[html.length - 1] !== RICH_TABLE_CELL_CLOSE) {
     return null;
   }
+  return readRichTableCellHtml(html.join(''));
+}
+
+/** {@link readRichTableCell} for a whole envelope as the source has it. */
+export function readRichTableCellHtml(
+  html: string,
+): { inlines: MarkdownInlineNode[]; html: string } | null {
+  const [envelope, ...beside] = parseHtmlToNodes(html);
+  if (envelope?.type !== 'htmlElement' || beside.length > 0) return null;
 
   const lines: MarkdownInlineNode[][] = [[]];
   let lineHasText = false;
-  const marks: Mark[] = [];
-  const lists: ListFrame[] = [];
   const startLine = () => {
     if (lines[lines.length - 1].length > 0) lines.push([]);
     lineHasText = false;
   };
-  const html: string[] = [];
 
-  for (const child of children) {
-    if (child.type === 'text') {
-      html.push(escapeCellText(child.value));
-      if (child.value.length === 0) continue;
-      lines[lines.length - 1].push(wrap(child.value, marks));
-      lineHasText = true;
-      continue;
-    }
-    if (child.type !== 'htmlInline') continue;
-    html.push(child.rawHtml);
-    const tag = readTag(child.rawHtml);
-    if (!tag) continue;
-    const { name, closing, attributes } = tag;
-
-    if (name === 'br') {
-      lines.push([]);
-      lineHasText = false;
-      continue;
-    }
-    if (name === 'ul' || name === 'ol') {
-      if (closing) lists.pop();
-      else if (name === 'ol') lists.push({ kind: 'ordered', next: Number(attributes.start) || 1 });
-      else lists.push({ kind: attributes['data-type'] === 'taskList' ? 'task' : 'bullet' });
-      continue;
-    }
-    if (BLOCK_TAGS.has(name)) {
-      if (closing) {
-        if (HEADING_TAG.test(name)) closeMark(marks, 'strong');
-        if (lineHasText) startLine();
+  const read = (
+    nodes: readonly HtmlNode[],
+    marks: readonly Mark[],
+    lists: readonly ListFrame[],
+  ): void => {
+    for (const node of nodes) {
+      if (node.type === 'htmlText') {
+        // `\|` is the row's own spelling of a pipe.
+        const text = node.value.replace(/\\\|/g, '|');
+        lines[lines.length - 1].push(wrap(text, marks));
+        lineHasText = true;
         continue;
       }
-      // A paragraph inside a list item continues the item's own line.
-      if (lineHasText) startLine();
-      if (name === 'li') {
-        const list = lists[lists.length - 1];
-        const indent = '  '.repeat(Math.max(0, lists.length - 1));
-        const marker =
-          list?.kind === 'task'
-            ? attributes['data-checked'] === 'true'
-              ? '☑ '
-              : '☐ '
-            : list?.kind === 'ordered'
-              ? `${String(list.next++)}. `
-              : '• ';
-        lines[lines.length - 1].push({ type: 'text', value: indent + marker });
-      }
-      if (HEADING_TAG.test(name)) marks.push({ kind: 'strong' });
-      continue;
-    }
-    const markKind =
-      name === 'strong' || name === 'b'
-        ? 'strong'
-        : name === 'em' || name === 'i'
-          ? 'emphasis'
-          : name === 's' || name === 'del' || name === 'strike'
-            ? 'delete'
-            : name === 'code'
-              ? 'code'
-              : name === 'a'
-                ? 'link'
-                : null;
-    if (!markKind) continue;
-    if (closing) {
-      closeMark(marks, markKind);
-    } else if (markKind === 'link') {
-      marks.push({ kind: 'link', url: attributes.href ?? '', title: attributes.title || null });
-    } else {
-      marks.push({ kind: markKind });
-    }
-  }
+      if (node.type !== 'htmlElement') continue;
+      const { tagName: name, attributes, children } = node;
 
-  const kept = lines.filter((line) => line.length > 0);
+      if (name === 'br') {
+        lines.push([]);
+        lineHasText = false;
+      } else if (name === 'ul' || name === 'ol') {
+        const start = Number.parseInt(attributes.start ?? '', 10);
+        const list: ListFrame =
+          name === 'ol'
+            ? { kind: 'ordered', next: Number.isNaN(start) ? 1 : start }
+            : { kind: attributes['data-type'] === 'taskList' ? 'task' : 'bullet' };
+        read(children, marks, [...lists, list]);
+      } else if (BLOCK_TAGS.has(name)) {
+        // A paragraph inside a list item continues the item's own line. The item
+        // itself always has a line of its own, even with nothing after its marker.
+        if (lineHasText || name === 'li') startLine();
+        if (name === 'li') {
+          const list = lists[lists.length - 1];
+          const indent = '  '.repeat(Math.max(0, lists.length - 1));
+          const marker =
+            list?.kind === 'task'
+              ? attributes['data-checked'] === 'true'
+                ? '☑ '
+                : '☐ '
+              : list?.kind === 'ordered'
+                ? `${String(list.next++)}. `
+                : '• ';
+          lines[lines.length - 1].push({ type: 'text', value: indent + marker });
+        }
+        read(children, HEADING_TAG.test(name) ? [...marks, { kind: 'strong' }] : marks, lists);
+        if (lineHasText || name === 'li') startLine();
+      } else {
+        const mark = markOf(name, attributes);
+        read(children, mark ? [...marks, mark] : marks, lists);
+      }
+    }
+  };
+  read([envelope], [], []);
+
   const inlines: MarkdownInlineNode[] = [];
-  kept.forEach((line, index) => {
-    if (index > 0) inlines.push({ type: 'break' });
-    inlines.push(...line);
-  });
-  return { inlines, html: html.join('') };
+  lines
+    .filter((line) => line.length > 0)
+    .forEach((line, index) => {
+      if (index > 0) inlines.push({ type: 'break' });
+      inlines.push(...line);
+    });
+  return { inlines, html };
+}
+
+interface SourceNode {
+  type: string;
+  value?: string;
+  children?: SourceNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+  data?: { richTableCell?: string };
+}
+
+/**
+ * Keep, on each rich cell of a tree the Markdown parser just made from
+ * `source`, the envelope as it was written: the parser has read the text in it
+ * as Markdown.
+ */
+export function keepRichTableCellSource(tree: SourceNode, source: string): void {
+  if (!source.includes(RICH_TABLE_CELL_OPEN)) return;
+  // The parser does not count a byte order mark.
+  const text = source.replace(/^\uFEFF/, '');
+  const visit = (node: SourceNode): void => {
+    if (node.type !== 'tableCell') {
+      node.children?.forEach(visit);
+      return;
+    }
+    const first = node.children?.[0];
+    const last = node.children?.[node.children.length - 1];
+    if (first?.value === RICH_TABLE_CELL_OPEN && last?.value === RICH_TABLE_CELL_CLOSE) {
+      const html = text.slice(first.position?.start.offset, last.position?.end.offset);
+      node.data = { ...node.data, richTableCell: html };
+    }
+  };
+  visit(tree);
 }

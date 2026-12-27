@@ -28,7 +28,6 @@ describe('code in slide text', () => {
     expect(body).not.toBeNull();
     expect(body!.querySelector('img, svg, circle')).toBeNull();
     expect(body!.textContent).toContain('<img src="x" onerror=');
-    expect((window as { __squisqInjected?: boolean }).__squisqInjected).toBeUndefined();
   });
 
   it('keeps a rich text layer’s escaped text as text', () => {

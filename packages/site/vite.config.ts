@@ -20,18 +20,16 @@ const crossOriginHeaders = {
 };
 
 /**
- * Vite plugin to serve content sample .zip files from the repo-root
+ * Vite plugin to serve the content samples (.zip, .dbk) from the repo-root
  * `samplecontent/` directory under the `/samples/` URL prefix.
  *
  * - Dev + preview: middleware intercepts `/samples/*` and streams from disk.
- * - Build: copies every *.zip into `dist/samples/` (for static deploys).
+ * - Build: copies every sample into `dist/samples/` (for static deploys).
  *
  * Both the dev server (`vite`) and the preview server (`vite preview`) share
  * the same middleware so a sample streams the current bytes off disk in
- * either mode. Previously only the dev server had a middleware and preview
- * relied entirely on the `writeBundle` copy — so `vite preview` against a
- * `dist/` built before a sample was added served the SPA fallback instead of
- * the file, and the sample failed to load.
+ * either mode. The `writeBundle` copy alone is not enough for preview: a
+ * sample added after the build would get the SPA fallback instead of the file.
  */
 function sampleContentPlugin(): Plugin {
   const sampleDir = path.resolve(__dirname, '../../samplecontent');
@@ -296,7 +294,6 @@ function docsSitePlugin(): Plugin {
 }
 
 export default defineConfig({
-  base: process.env.VITE_BASE || '/',
   plugins: [
     react(),
     sampleContentPlugin(),
@@ -342,7 +339,6 @@ export default defineConfig({
     include: ['monaco-editor/esm/vs/editor/editor.api.js'],
     exclude: [
       '@bendyline/squisq',
-      '@bendyline/squisq-core',
       '@bendyline/squisq-calc',
       // The IronCalc wasm JS shim is reached only via dynamic import from
       // the calc /ironcalc subpath; pre-bundling would break its
@@ -401,11 +397,6 @@ export default defineConfig({
               name: 'tiptap-vendor',
               test: /node_modules[\\/]@tiptap[\\/]/,
               priority: 19,
-            },
-            {
-              name: 'fontawesome-vendor',
-              test: /node_modules[\\/]@fortawesome[\\/]/,
-              priority: 18,
             },
             {
               name: 'squisq-standalone-player',

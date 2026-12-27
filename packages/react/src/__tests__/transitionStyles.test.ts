@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TransitionDirection, TransitionType } from '@bendyline/squisq/schemas';
 import { TRANSITION_TYPES } from '@bendyline/squisq/schemas';
-import { getTransitionClass } from '../utils/animationUtils';
+import { getAnimationStyle, getTransitionClass } from '../utils/animationUtils';
 
 const transitionCss = readFileSync(
   resolve(process.cwd(), 'packages/react/src/styles/doc-animations.css'),
@@ -56,14 +56,6 @@ function collectGeneratedTransitionClasses(): string[] {
   return [...classNames].sort();
 }
 
-describe('transition CSS coverage', () => {
-  it('contains enter and exit selectors for every generated transition class', () => {
-    for (const className of collectGeneratedTransitionClasses()) {
-      expect(transitionCss, className).toContain(`.${className}`);
-    }
-  });
-});
-
 /** All `@keyframes <name>` defined in the stylesheet. */
 function definedKeyframes(): Set<string> {
   const names = new Set<string>();
@@ -108,6 +100,35 @@ describe('transition keyframe integrity', () => {
       else if (!keyframes.has(keyframe)) broken.push(`${selector}: missing @keyframes ${keyframe}`);
     }
     expect(broken, broken.join('\n')).toEqual([]);
+  });
+
+  it('every masked entrance ends with the whole slide showing', () => {
+    // A slideshow keeps the entrance class on the slide it has arrived at, so
+    // a mask left on would hide part of the slide for good.
+    const masked = [...transitionCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+      ([, selector, body]) => /-enter\s*(?:,|$)/.test(selector) && /mask-image:/.test(body),
+    );
+    expect(masked.length).toBeGreaterThan(0);
+    for (const [, selector, body] of masked) {
+      const name = /animation:\s*(\w+)/.exec(body)![1];
+      const start = transitionCss.indexOf(`@keyframes ${name} {`);
+      const keyframes = transitionCss.slice(start, transitionCss.indexOf('\n}', start));
+      const last = keyframes.slice(keyframes.search(/\b(?:to|100%) \{/));
+      expect(last, `${selector.trim()} (${name})`).toMatch(/\bmask-image: none/);
+    }
+  });
+
+  it('every slow-zoom pan moves, and rests under reduced motion', () => {
+    const reduced = transitionCss.slice(transitionCss.indexOf('(prefers-reduced-motion: reduce)'));
+    for (const panDirection of cardinalDirections) {
+      const { className } = getAnimationStyle({ type: 'slowZoom', panDirection }, 0);
+      const rule = new RegExp(`\\.${className} \\{\\s*animation:\\s*(\\w+)`).exec(transitionCss);
+      expect(rule, className).not.toBeNull();
+      const axis = /left|right/.test(panDirection) ? 'translateX' : 'translateY';
+      const keyframes = transitionCss.split(`@keyframes ${rule![1]} {`)[1]?.split('\n}')[0];
+      expect(keyframes, className).toContain(`${axis}(-5%) scale(1.12)`);
+      expect(reduced, className).toContain(`.${className},`);
+    }
   });
 
   it('every generated transition class resolves to a defined keyframe', () => {

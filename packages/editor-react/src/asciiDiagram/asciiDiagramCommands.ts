@@ -11,6 +11,7 @@
  */
 
 import type { Editor } from '@tiptap/react';
+import { Fragment } from '@tiptap/pm/model';
 import {
   arrangeAsciiDiagram,
   canvasToAsciiCell,
@@ -84,7 +85,9 @@ export function replaceAsciiFenceText(
         tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: ensureLanguage });
       }
       if (textChanged) {
-        tr.replaceWith(pos + 1, pos + node.nodeSize - 1, state.schema.text(nextText));
+        // Empty once the last box or row is deleted; a text node cannot be.
+        const content = nextText ? state.schema.text(nextText) : Fragment.empty;
+        tr.replaceWith(pos + 1, pos + node.nodeSize - 1, content);
       }
       return true;
     })
@@ -129,7 +132,9 @@ function applyOp(
     : sourceDiagram;
 
   const next = op(diagram);
-  if (next === diagram && diagram === sourceDiagram) return false;
+  // An edit that changes nothing leaves the author's art as written, even when
+  // the canvas shows it shifted by the gutter.
+  if (next === diagram) return false;
 
   // Verify before committing: the art must re-parse to the same diagram, or
   // we'd write art the canvas can't read back. When the boxes as placed
@@ -146,6 +151,51 @@ function applyOp(
   return replaceAsciiFenceText(editor, pos, rendered, 'diagram');
 }
 
+/**
+ * The diagram after one command. Ops keep node ids, so every id in a batch
+ * still names the box the canvas showed; only the next parse renumbers them.
+ */
+function runCommand(diagram: AsciiDiagram, cmd: DiagramCommand): AsciiDiagram {
+  switch (cmd.kind) {
+    case 'moveNode': {
+      const { col, row } = canvasToAsciiCell(cmd.x, cmd.y);
+      return moveNodeOp(diagram, cmd.nodeId, col, row);
+    }
+    case 'resizeNode': {
+      const wCols = Math.max(3, Math.round(cmd.width / ASCII_CHAR_W));
+      const hRows = Math.max(3, Math.round(cmd.height / ASCII_CHAR_H));
+      // A north/west resize changes position and size. Apply both to the
+      // same parsed model and render once so collision/layout normalization
+      // cannot run between the two halves of one pointer gesture.
+      let next = diagram;
+      if (cmd.x !== undefined && cmd.y !== undefined) {
+        const { col, row } = canvasToAsciiCell(cmd.x, cmd.y);
+        next = moveNodeOp(next, cmd.nodeId, col, row);
+      }
+      return resizeNodeOp(next, cmd.nodeId, wCols, hRows);
+    }
+    case 'addConnection':
+      return addEdgeOp(diagram, cmd.source, cmd.target, cmd.type);
+    case 'removeConnection':
+      return removeEdgeOp(diagram, cmd.source, cmd.target, cmd.type);
+    case 'renameNode':
+      return renameNodeOp(diagram, cmd.nodeId, cmd.newLabel);
+    case 'addNode': {
+      const { col, row } = canvasToAsciiCell(cmd.x, cmd.y);
+      return addNodeOp(diagram, { col, row }).diagram;
+    }
+    case 'removeNode':
+      return removeNodeOp(diagram, cmd.nodeId);
+    case 'autoArrange':
+      return arrangeAsciiDiagram(diagram, { direction: cmd.direction });
+    case 'batch':
+      return cmd.commands.reduce(runCommand, diagram);
+  }
+  const _exhaustive: never = cmd;
+  void _exhaustive;
+  return diagram;
+}
+
 /** Full pipeline for a canvas command against a registered fence block. */
 export function applyAsciiDiagramCommand(
   editor: Editor,
@@ -157,44 +207,5 @@ export function applyAsciiDiagramCommand(
   // editor's current authority at dispatch time, not only in widget props.
   if (!editor.isEditable) return false;
 
-  const apply = (op: (diagram: AsciiDiagram) => AsciiDiagram) =>
-    applyOp(editor, blockId, op, options);
-  switch (cmd.kind) {
-    case 'moveNode': {
-      const { col, row } = canvasToAsciiCell(cmd.x, cmd.y);
-      return apply((d) => moveNodeOp(d, cmd.nodeId, col, row));
-    }
-    case 'resizeNode': {
-      const wCols = Math.max(3, Math.round(cmd.width / ASCII_CHAR_W));
-      const hRows = Math.max(3, Math.round(cmd.height / ASCII_CHAR_H));
-      return apply((d) => {
-        // A north/west resize changes position and size. Apply both to the
-        // same parsed model and render once so collision/layout normalization
-        // cannot run between the two halves of one pointer gesture.
-        let next = d;
-        if (cmd.x !== undefined && cmd.y !== undefined) {
-          const { col, row } = canvasToAsciiCell(cmd.x, cmd.y);
-          next = moveNodeOp(next, cmd.nodeId, col, row);
-        }
-        return resizeNodeOp(next, cmd.nodeId, wCols, hRows);
-      });
-    }
-    case 'addConnection':
-      return apply((d) => addEdgeOp(d, cmd.source, cmd.target, cmd.type));
-    case 'removeConnection':
-      return apply((d) => removeEdgeOp(d, cmd.source, cmd.target, cmd.type));
-    case 'renameNode':
-      return apply((d) => renameNodeOp(d, cmd.nodeId, cmd.newLabel));
-    case 'addNode': {
-      const { col, row } = canvasToAsciiCell(cmd.x, cmd.y);
-      return apply((d) => addNodeOp(d, { col, row }).diagram);
-    }
-    case 'removeNode':
-      return apply((d) => removeNodeOp(d, cmd.nodeId));
-    case 'autoArrange':
-      return apply((d) => arrangeAsciiDiagram(d, { direction: cmd.direction }));
-  }
-  const _exhaustive: never = cmd;
-  void _exhaustive;
-  return false;
+  return applyOp(editor, blockId, (diagram) => runCommand(diagram, cmd), options);
 }

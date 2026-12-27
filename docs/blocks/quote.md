@@ -20,16 +20,15 @@ Choose [Pull Quote](pullQuote.md) to set the quote over a photo, or
 
 ## How it reads your section
 
-- **Body** — the quotation. Write it as a Markdown blockquote (`>`). The slide uses the text of
-  the whole body, so keep anything that isn't the quote out of it.
+- **Body** — the quotation, from the body's first blockquote (`>`); without one, the body's text is
+  used. A closing `— Name` in the blockquote is read as the attribution.
 - **Heading** — a small, muted title above the quote.
 - **`attribution=`** — the speaker or source, shown under the quote. The dash is added for you.
 - **An image** — the first one in the body becomes an accent strip down the left edge (along the
   bottom on a portrait stage), and the quote moves over beside it.
 
 A heading whose body is only a blockquote becomes a Quote automatically, so the tag is optional
-there — though you still need the tag to add an `attribution`. See
-[automatic templates](../guide/markup.md#automatic-templates).
+there. See [automatic templates](../guide/markup.md#automatic-templates).
 
 ## Examples
 
@@ -72,10 +71,10 @@ read from the section.
 
 ## Tips
 
-- Give every Quote a body. A heading-only Quote uses the heading as the quotation, and a slide
-  then shows those words twice — as the title and as the quote.
-- Put the attribution in the tag, not on a `— Name` line inside the blockquote. A line inside the
-  quote is set as part of the quotation.
+- Give every Quote a body. A heading-only Quote uses the heading as the quotation, with no title
+  above it.
+- Name the speaker either in the tag or on a closing `— Name` line of the blockquote. The tag wins
+  when both are there.
 - Long quotes shrink to fit and stay inside the frame, but a quote reads best at a sentence or two.
   Trim with an ellipsis rather than squeezing in the whole paragraph.
 - On a [dashboard](../guide/display-modes.md#dashboard), a short quote renders with larger type

@@ -2,7 +2,7 @@
  * MediaClipLayer
  *
  * Player-level audio/video elements for the media-clip schedule. Renders one
- * element per scheduled clip (audio, or document-spanning video) and keeps each
+ * element per uncut clip (audio, or document-spanning video) and keeps each
  * mounted so re-entry doesn't reload; the drive effect seeks/plays only the
  * clips active at the current time. Multiple concurrent clips (e.g. a
  * document-spanning narration plus a block clip) are independent elements and
@@ -80,6 +80,7 @@ function pipCornerStyle(position: PipPosition): CSSProperties {
   }
 }
 
+/** Portrait frames get a proportionally larger picture so the presenter stays legible. */
 function pipWidth(size: PipSize, orientation: 'landscape' | 'portrait'): string {
   if (orientation === 'portrait') return size === 'large' ? '23%' : '15%';
   return size === 'large' ? '15%' : '9%';
@@ -221,20 +222,13 @@ export function MediaClipLayer({
   );
 }
 
-interface MediaClipElementProps {
+interface MediaClipElementProps extends MediaVideoStyleOptions {
   clip: ScheduledClip;
-  active: boolean;
   currentTime: number;
   isPlaying: boolean;
   basePath: string;
   renderMode: boolean;
   muted: boolean;
-  presentation: VideoPresentation;
-  pipSize: PipSize;
-  pipShape: PipShape;
-  pipPosition: PipPosition;
-  pipOrientation: 'landscape' | 'portrait';
-  pipFrameStyle?: Pick<CSSProperties, 'border' | 'borderRadius' | 'boxShadow'>;
 }
 
 function MediaClipElement({
@@ -336,7 +330,6 @@ function MediaClipElement({
   };
 
   if (isVideo) {
-    // Document-spanning video renders full-bleed behind the blocks.
     return (
       <video
         {...common}

@@ -37,8 +37,9 @@ export function ShapeLayer({ layer, viewport, blockTime }: ShapeLayerProps) {
   // Resolve position values to pixels
   const rawX = resolveValue(position.x, viewport.width);
   const rawY = resolveValue(position.y, viewport.height);
-  const width = position.width ? resolveValue(position.width, viewport.width) : 100;
-  const height = position.height ? resolveValue(position.height, viewport.height) : 100;
+  // A zero size is real: a level line has no height.
+  const width = resolveValue(position.width ?? 100, viewport.width);
+  const height = resolveValue(position.height ?? 100, viewport.height);
 
   // Apply anchor offset (e.g., 'center' shifts x by -width/2 and y by -height/2)
   const anchorOffset = getAnchorOffset(position.anchor, width, height);
@@ -59,14 +60,12 @@ export function ShapeLayer({ layer, viewport, blockTime }: ShapeLayerProps) {
   const paintWidth = width + overscan * 2;
   const paintHeight = height + overscan * 2;
 
-  // Get animation styles
   const animStyle = getAnimationStyle(animation, blockTime);
 
   const fill = content.fill || 'none';
-  // Legacy: a CSS gradient string baked into `fill` (e.g. from older docs)
-  // only works as an HTML background, so rect renders it via foreignObject.
-  // The structured `content.gradient` (preferred) is handled below for all
-  // shapes via an SVG <linearGradient>.
+  // A CSS gradient string in `fill` only works as an HTML background, so rect
+  // renders it via foreignObject. The structured `content.gradient` is handled
+  // below for all shapes via an SVG <linearGradient>.
   const isCSSGradient = typeof fill === 'string' && fill.includes('gradient(');
   // Frosted glass blurs whatever lies behind the rect, which only an HTML
   // `backdrop-filter` can do; the fill (a translucent colour, typically) tints it.
@@ -176,5 +175,3 @@ export function ShapeLayer({ layer, viewport, blockTime }: ShapeLayerProps) {
     </g>
   );
 }
-
-export default ShapeLayer;

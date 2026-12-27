@@ -43,10 +43,10 @@ If none of these finds a number, the heading itself is shown as the big figure.
 - **An image** — the first one in the body becomes an accent strip down the left edge (along the
   bottom on a portrait stage).
 
-An untagged heading whose body is only paragraphs, with a figure that stands out, becomes a Stat
-Highlight automatically (see [automatic templates](../guide/markup.md#automatic-templates)). An
-automatic one keeps your heading: it becomes the line under the figure, and the rest of the body
-moves down to the detail line.
+An untagged heading whose body is only paragraphs, the first a short line that opens or closes with
+a figure ("$2.3M raised", "Revenue grew 50%"), becomes a Stat Highlight automatically (see
+[automatic templates](../guide/markup.md#automatic-templates)). An automatic one keeps your heading:
+it becomes the line under the figure, and the rest of the body moves down to the detail line.
 
 ## Examples
 
@@ -102,7 +102,8 @@ tag only to override. `colorScheme` names come from the theme (see
   Bold only the figure and its unit — the description is whatever follows.
 - Keep the description to a sentence. It shrinks to fit, but a short line reads at a glance.
 - In themes with livelier motion — Bold, Documentary, Cinematic, Tech Dark, and Warm Earth — the
-  figure counts up from zero as the slide appears.
+  figure counts up from zero when its slide comes up, in a slideshow and in a video. Previews,
+  pages, and dashboards show it in full.
 - A heading-only block such as `## 42% {[statHighlight]}` shows just the figure.
 - In [page view](../guide/display-modes.md#page), the block becomes a stat band: the figure, the
   description, and the detail.

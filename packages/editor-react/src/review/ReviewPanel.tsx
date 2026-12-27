@@ -9,9 +9,16 @@
  */
 
 import { useReviewState } from './ReviewContext.js';
-import type { ReviewFinding } from '@bendyline/squisq/review';
+import type { ReviewFinding, ReviewSeverity } from '@bendyline/squisq/review';
 import type { ReactElement } from 'react';
 import type { ReviewProviderStatus } from './runner.js';
+
+const SEVERITY_RANK: Record<ReviewSeverity, number> = {
+  error: 0,
+  warning: 1,
+  suggestion: 2,
+  info: 3,
+};
 
 export function ReviewPanel(): ReactElement | null {
   const state = useReviewState();
@@ -50,6 +57,10 @@ function ProviderGroup({
   provider: ReviewProviderStatus;
   state: NonNullable<ReturnType<typeof useReviewState>>;
 }): ReactElement {
+  // What matters most first, in document order within a severity.
+  const findings = [...provider.findings].sort(
+    (a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.start - b.start,
+  );
   return (
     <section className="squisq-review-panel-group">
       <h3 className="squisq-review-panel-group-title">{provider.label}</h3>
@@ -70,9 +81,13 @@ function ProviderGroup({
       )}
 
       <ul className="squisq-review-panel-list">
-        {provider.findings.map((finding) => (
+        {findings.map((finding) => (
           <li key={finding.id}>
-            <Row finding={finding} onGo={state.goToFinding} onDismiss={state.dismissFinding} />
+            <Row
+              finding={finding}
+              onGo={state.goToFinding}
+              onDismiss={provider.canDismiss === false ? undefined : state.dismissFinding}
+            />
           </li>
         ))}
       </ul>
@@ -87,7 +102,7 @@ function Row({
 }: {
   finding: ReviewFinding;
   onGo: (id: string) => void;
-  onDismiss: (id: string) => void;
+  onDismiss?: (id: string) => void;
 }): ReactElement {
   return (
     <div className="squisq-review-panel-row">
@@ -110,15 +125,17 @@ function Row({
           )}
         </span>
       </button>
-      <button
-        type="button"
-        className="squisq-review-panel-button"
-        title="Dismiss"
-        aria-label={`Dismiss: ${finding.message}`}
-        onClick={() => onDismiss(finding.id)}
-      >
-        ×
-      </button>
+      {onDismiss && (
+        <button
+          type="button"
+          className="squisq-review-panel-button"
+          title="Dismiss"
+          aria-label={`Dismiss: ${finding.message}`}
+          onClick={() => onDismiss(finding.id)}
+        >
+          ×
+        </button>
+      )}
     </div>
   );
 }

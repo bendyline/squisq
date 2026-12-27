@@ -29,14 +29,6 @@ async function enterSlideshow(page: Page) {
   await expect(counter(page)).toHaveText('Cover');
 }
 
-async function sourceText(page: Page): Promise<string> {
-  await switchView(page, 'Markdown');
-  const lines = page.locator('[data-testid="raw-editor"] .monaco-editor .view-lines').first();
-  await lines.waitFor({ state: 'visible', timeout: 15_000 });
-  // Monaco renders spaces as non-breaking ones.
-  return (await lines.innerText()).replaceAll(String.fromCharCode(160), ' ');
-}
-
 test.describe('Slideshow block-type picker', () => {
   test.beforeEach(async ({ page }) => {
     // Wide enough that the picker sits inline rather than in the overflow menu.
@@ -73,7 +65,10 @@ test.describe('Slideshow block-type picker', () => {
     // Still on the same slide, now drawn as the new type.
     await expect(counter(page)).toHaveText(/^1 \/ \d+$/);
 
-    expect(await sourceText(page)).toContain('{[pullQuote]}');
+    await switchView(page, 'Markdown');
+    await expect(
+      page.locator('[data-testid="raw-editor"] .monaco-editor .view-lines').first(),
+    ).toContainText('{[pullQuote]}', { timeout: 15_000 });
   });
 
   test('follows the deck from slide to slide', async ({ page }) => {

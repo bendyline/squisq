@@ -30,14 +30,18 @@ import type { ViewportConfig } from '../../schemas/Viewport.js';
 import { extractPlainText } from '../../markdown/utils.js';
 import { alertText, readAlertBody, readInsight, readKeyPoint } from '../bodyShape.js';
 import { featureTableWidthEm, fitFeatureTable } from '../featureTable.js';
-import { placeLayersInRect, stripFullViewportBackdrop } from '../richMediaLayout.js';
-import { renderInlineHtml, renderMarkdownBlocksHtml } from '../templateInputs.js';
+import {
+  placeLayersInRect,
+  stripFullViewportBackdrop,
+  type LayerRect,
+} from '../richMediaLayout.js';
+import { extractListItems, renderInlineHtml, renderMarkdownBlocksHtml } from '../templateInputs.js';
 import { getThemeFont, shouldUseShadow, themedFontSize } from '../utils/themeUtils.js';
 import { buildChartData, normalizeChartTable } from './chart/parse.js';
 import { renderChart, valueLabelsCollide } from './chart/render.js';
 import { formatChartDataValue } from './chart/scale.js';
 import type { ChartData } from './chart/types.js';
-import { estimateProseLineCount, fitProse } from './captionUtils.js';
+import { estimateProseLineCount, fitProse, tableRowsHeight } from './captionUtils.js';
 import {
   accentColor,
   box,
@@ -51,13 +55,6 @@ import {
 import { bodyParagraphs, listParagraphs, plainParagraphText } from './contentBlock.js';
 import { paintedLineCount } from './featureBlock.js';
 import { measurePoints, pointParts, type Point } from './groupBlocks.js';
-
-interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
 
 const BODY_LINE_HEIGHT = 1.4;
 
@@ -192,8 +189,8 @@ function chartCaption({ data }: ChartReading): string {
 
 // ---- insight: evidence ---------------------------------------------------
 
-/** Evidence measured for a width: how tall it stands, and its layers once placed. */
-interface Evidence {
+/** Something measured for a width: how tall it stands, and its layers once placed. */
+interface Measured {
   height: number;
   draw(at: { x: number; y: number }): Layer[];
 }
@@ -206,7 +203,7 @@ const enter = (layer: Layer, context: TemplateContext, kind: Entrance, at: numbe
   animation: entrance(context, kind, at),
 });
 
-function panelLayer(id: string, rect: Rect, context: TemplateContext): Layer {
+function panelLayer(id: string, rect: LayerRect, context: TemplateContext): Layer {
   const { text } = context.theme.colors;
   return enter(
     {
@@ -238,7 +235,7 @@ function chartEvidence(
   maxHeight: number,
   context: TemplateContext,
   forced: boolean,
-): Evidence | null {
+): Measured | null {
   const caption = chartCaption(reading);
   const size = themedFontSize(CAPTION_BASE, context, false);
   const captionH = caption ? estimateProseLineCount(caption, size, width) * size * 1.3 : 0;
@@ -270,7 +267,7 @@ function chartEvidence(
     height,
     draw: ({ x, y }) => {
       const top = y + captionH + captionGap;
-      const rect: Rect = {
+      const rect: LayerRect = {
         x: x - local.width * margin,
         y: top - local.height * margin,
         width: local.width,
@@ -307,7 +304,7 @@ function tableEvidence(
   width: number,
   maxHeight: number,
   context: TemplateContext,
-): Evidence | null {
+): Measured | null {
   const table = normalizeChartTable(input);
   if (!table.headers.length && !table.rows.length) return null;
   const { theme } = context;
@@ -322,14 +319,8 @@ function tableEvidence(
   if (fit.fontSize <= minimum && fit.height >= maxHeight) return null;
   const accent = accentColor(input, context);
   const wrap = featureTableWidthEm(table) * fit.fontSize > width;
-  // An unwrapped table is framed at its box, so the box is exactly its rows:
-  // 2.4em each, the rules between them, the header's 2px rule and the frame.
-  const rowCount = table.rows.length + (table.headers.length ? 1 : 0);
-  const rowsHeight =
-    rowCount * fit.fontSize * 2.4 +
-    (table.headers.length ? 2 : 0) +
-    Math.max(0, table.rows.length - 1) +
-    3;
+  // An unwrapped table is framed at its box, so the box is exactly its rows.
+  const rowsHeight = tableRowsHeight(table.rows.length, table.headers.length > 0, fit.fontSize);
   const height = wrap ? fit.height : Math.min(maxHeight, rowsHeight);
   return {
     height,
@@ -383,13 +374,16 @@ function flatPoints(list: MarkdownList | undefined, items: readonly string[]): P
   return points.every(Boolean) ? (points as Point[]) : null;
 }
 
+const listed = (input: InsightBlockInput) =>
+  lines((Array.isArray(input.items) ? input.items : []).join('\n'));
+
 function listEvidence(
   input: InsightBlockInput,
   list: MarkdownList | undefined,
   width: number,
   maxHeight: number,
   context: TemplateContext,
-): Evidence | null {
+): Measured | null {
   const items = (Array.isArray(input.items) ? input.items : [])
     .map((item) => String(item ?? '').trim())
     .filter(Boolean);
@@ -470,7 +464,7 @@ function codeEvidence(
   width: number,
   maxHeight: number,
   context: TemplateContext,
-): Evidence | null {
+): Measured | null {
   const code = String(input.code ?? '')
     .replace(/\t/gu, '  ')
     .replace(/\n+$/u, '');
@@ -529,7 +523,7 @@ function quoteEvidence(
   width: number,
   maxHeight: number,
   context: TemplateContext,
-): Evidence | null {
+): Measured | null {
   const quote = String(input.quote ?? '').trim();
   if (!quote) return null;
   const { theme } = context;
@@ -617,7 +611,7 @@ function measureEvidence(
   width: number,
   maxHeight: number,
   context: TemplateContext,
-): Evidence | null {
+): Measured | null {
   switch (input.evidence) {
     case 'table': {
       if (input.chart !== 'none') {
@@ -640,13 +634,10 @@ function measureEvidence(
     }
     case 'list': {
       const body = readInsight(context.block?.contents, { limit: false })?.evidence;
-      return listEvidence(
-        input,
-        body?.type === 'list' ? body : undefined,
-        width,
-        maxHeight,
-        context,
-      );
+      // The body's own markup, but only while the items are still the body's.
+      const own =
+        body?.type === 'list' && lines(extractListItems([body]).join('\n')) === listed(input);
+      return listEvidence(input, own ? body : undefined, width, maxHeight, context);
     }
     case 'code':
       return codeEvidence(input, width, maxHeight, context);
@@ -664,11 +655,6 @@ const TAKEAWAY_MIN = 24;
 /** A few words set large; a paragraph sets at reading size. */
 const takeawayBase = (length: number) => (length <= 90 ? 46 : length <= 180 ? 40 : 34);
 
-interface Prose {
-  height: number;
-  draw(at: { x: number; y: number }): Layer[];
-}
-
 /** The takeaway (and any prose that follows the evidence) beside an accent bar. */
 function measureTakeaway(
   input: InsightBlockInput,
@@ -676,7 +662,7 @@ function measureTakeaway(
   maxHeight: number,
   accent: string,
   context: TemplateContext,
-): Prose | null {
+): Measured | null {
   const { theme, viewport } = context;
   const body = readInsight(context.block?.contents, { limit: false });
   const text = lines(input.takeaway);
@@ -709,7 +695,7 @@ function measureTakeaway(
     value: string,
     nodes: readonly MarkdownBlockNode[] | undefined,
     size: number,
-    at: Rect,
+    at: LayerRect,
     delay: number,
   ): Layer =>
     enter(

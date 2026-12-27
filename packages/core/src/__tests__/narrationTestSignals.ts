@@ -10,10 +10,6 @@ import { markdownToDoc } from '../doc/markdownToDoc.js';
 import { buildNarrationScript } from '../narration/script.js';
 import type { NarrationScript } from '../narration/types.js';
 
-export function silence(sec: number, sampleRate: number): Float32Array {
-  return new Float32Array(Math.max(0, Math.round(sec * sampleRate)));
-}
-
 /** Seeded white noise at a target RMS (uniform noise: rms = amp/√3). */
 export function noise(sec: number, sampleRate: number, rms: number, seed: number): Float32Array {
   const rng = new SeededRandom(seed);
@@ -77,7 +73,6 @@ export function overlay(
 
 export interface SyllableTrainOptions {
   burstSec?: number;
-  noiseRms?: number;
   totalSec?: number;
   seed?: number;
 }
@@ -89,7 +84,7 @@ export function syllableTrain(
   options?: SyllableTrainOptions,
 ): Float32Array {
   const burstSec = options?.burstSec ?? 0.16;
-  const noiseRms = options?.noiseRms ?? 0.003;
+  const noiseRms = 0.003;
   const seed = options?.seed ?? 1;
   const last = onsetsSec.length > 0 ? Math.max(...onsetsSec) : 0;
   const totalSec = options?.totalSec ?? last + burstSec + 0.5;
@@ -123,12 +118,12 @@ export function takeFromScript(
   wpm: number,
   sampleRate: number,
   seed: number,
-  opts?: { leadInSec?: number; extraOnsets?: number[]; dropTokenSyllable?: number[] },
+  opts?: { extraOnsets?: number[]; dropTokenSyllable?: number[] },
 ): SyntheticTake {
   const meanSylPerWord = Math.max(1, script.totalSyllables / Math.max(1, script.tokens.length));
   const sylPeriod = 60 / wpm / meanSylPerWord;
   const burstSec = Math.min(0.16, sylPeriod * 0.7);
-  const leadIn = opts?.leadInSec ?? 0.6;
+  const leadIn = 0.6;
   const dropSet = new Set(opts?.dropTokenSyllable ?? []);
 
   const onsets: number[] = [];

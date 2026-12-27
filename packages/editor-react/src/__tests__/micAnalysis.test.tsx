@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMicAnalysis } from '../teleprompter/useMicAnalysis';
@@ -100,6 +99,28 @@ describe('useMicAnalysis capture stream ownership', () => {
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
     unmount();
     expect(stream.getTracks()[0].readyState).toBe('ended');
+  });
+
+  it('releases the microphone when stopped before the analysis is set up', async () => {
+    vi.stubGlobal(
+      'AudioContext',
+      class extends FakeAudioContext {
+        state = 'suspended';
+        // A browser leaves this pending until it allows the page to play audio.
+        resume = () => new Promise<void>(() => {});
+      },
+    );
+    const microphone = new FakeStream();
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockResolvedValue(
+      microphone as unknown as MediaStream,
+    );
+    const { result } = renderHook(() => useMicAnalysis());
+    await act(async () => {
+      void result.current.start(null);
+    });
+    expect(microphone.active).toBe(true);
+    act(() => result.current.stop());
+    expect(microphone.active).toBe(false);
   });
 
   it('keeps borrowed capture alive if audio analysis fails', async () => {

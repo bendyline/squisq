@@ -3,11 +3,11 @@ import StarterKit from '@tiptap/starter-kit';
 import { act, fireEvent, waitFor } from '@testing-library/react';
 import {
   afterEach,
-  beforeAll,
   beforeEach,
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
   type MockInstance,
 } from 'vitest';
@@ -20,6 +20,10 @@ import {
   isMermaidSourceVisible,
   toggleMermaidSource,
 } from '../MermaidDiagramExtension';
+import '../../__tests__/resizeObserverStub';
+
+// jsdom has no PointerEvent, and a plain Event carries no coordinates.
+globalThis.PointerEvent ??= class extends MouseEvent {} as unknown as typeof PointerEvent;
 
 vi.mock('mermaid', () => ({
   default: {
@@ -108,16 +112,6 @@ let consoleError: MockInstance<typeof console.error>;
 beforeEach(() => {
   // Keep logging enabled, but fail this suite if its React synchronization regresses.
   consoleError = vi.spyOn(console, 'error');
-});
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver !== 'undefined') return;
-  class ResizeObserverStub {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 });
 
 async function makeEditor(markdown: string, enabled = true): Promise<Editor> {
@@ -367,7 +361,7 @@ describe('MermaidDiagramExtension', () => {
     await waitFor(() => {
       expect(root.querySelector('[aria-label="Mermaid node shapes"]')).not.toBeNull();
     });
-    expect(root.querySelectorAll('[aria-label="Mermaid node shapes"] button')).toHaveLength(48);
+    expect(root.querySelectorAll('[aria-label="Mermaid node shapes"] button')).toHaveLength(53);
 
     fireEvent.click(
       root.querySelector<HTMLButtonElement>(
@@ -495,8 +489,7 @@ describe('MermaidDiagramExtension', () => {
     await waitFor(() => {
       const markdown = tiptapToMarkdown(editor.getHTML());
       expect(markdown).not.toContain('-->');
-      expect(markdown).toContain('start@{ shape: rect, label: "Start" }');
-      expect(markdown).toContain('next@{ shape: rect, label: "Next" }');
+      expect(markdown).toContain('  start["Start"]\n  next["Next"]');
     });
   });
 
@@ -571,6 +564,157 @@ describe('MermaidDiagramExtension', () => {
       expect(fitButton.getAttribute('aria-pressed')).toBe('true');
       expect(diagram.style.transform).toBe('translate3d(0px, 0px, 0)');
     });
+  });
+
+  describe('toolbar popovers', () => {
+    const FLOWCHART = 'flowchart LR\n  start["Start"] --> next["Next"]';
+    const GANTT = 'gantt\n  title Plan\n  Design :a, 2024-01-01, 3d';
+
+    async function openPopover(source: string, button: string, dialog: string) {
+      const editor = await makeEditor(`Intro\n\n\`\`\`mermaid\n${source}\n\`\`\`\n`);
+      // Listeners on the document only see events from an attached editor.
+      const host = editor.view.dom.parentElement!;
+      document.body.appendChild(host);
+      onTestFinished(() => host.remove());
+      const root = editor.view.dom;
+      const node = await waitFor(() => {
+        const found = root.querySelector('g[data-squisq-node-id]');
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      fireEvent.click(node);
+      const popover = () => root.querySelector(`[role="dialog"][aria-label="${dialog}"]`);
+      const open = async () => {
+        await waitFor(() => {
+          const found = [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+            (item) => item.textContent?.trim() === button,
+          );
+          expect(found?.disabled).toBe(false);
+          fireEvent.click(found!);
+        });
+        expect(popover()).not.toBeNull();
+      };
+      await open();
+      return { editor, root, node, popover, open };
+    }
+
+    it('keeps text pasted into the shape search out of the document', async () => {
+      const { editor, popover } = await openPopover(FLOWCHART, 'Shape', 'Mermaid node shapes');
+      const clipboardData = {
+        types: ['text/plain'],
+        files: [],
+        items: [],
+        getData: (type: string) => (/plain|text$/i.test(type) ? 'PASTED' : ''),
+      };
+      const before = tiptapToMarkdown(editor.getHTML());
+      fireEvent.paste(popover()!.querySelector('input[type="search"]')!, { clipboardData });
+      expect(tiptapToMarkdown(editor.getHTML())).toBe(before);
+      // The same event on the document itself does paste. jsdom cannot scroll to it.
+      editor.setOptions({ editorProps: { handleScrollToSelection: () => true } });
+      act(() => void fireEvent.paste(editor.view.dom, { clipboardData }));
+      expect(tiptapToMarkdown(editor.getHTML())).toContain('PASTED');
+    });
+
+    it('writes what is typed in the properties form', async () => {
+      const { editor, popover } = await openPopover(
+        GANTT,
+        'Properties',
+        'Mermaid diagram properties',
+      );
+      const title = popover()!.querySelector<HTMLInputElement>('input[type="text"]')!;
+      fireEvent.change(title, { target: { value: 'Plan A' } });
+      fireEvent.change(title, { target: { value: 'Plan AB' } });
+      expect(title.value).toBe('Plan AB');
+      fireEvent.click(popover()!.querySelector('button[type="submit"]')!);
+      expect(tiptapToMarkdown(editor.getHTML())).toContain('title Plan AB');
+    });
+
+    it('keeps the height it opened with while the page scrolls', async () => {
+      // The content fits its box, whose 1px borders scrollHeight leaves out.
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (
+        this: Element,
+      ) {
+        return (parseFloat((this as HTMLElement).style.maxHeight) || 302) - 2;
+      });
+      onTestFinished(() => void vi.restoreAllMocks());
+      const { popover } = await openPopover(GANTT, 'Properties', 'Mermaid diagram properties');
+      const height = () => (popover() as HTMLElement).style.maxHeight;
+      expect(height()).toBe('302px');
+      for (let i = 0; i < 3; i++) fireEvent.scroll(window);
+      expect(height()).toBe('302px');
+    });
+
+    it.each([
+      ['Shape', 'Mermaid node shapes', FLOWCHART],
+      ['Direction', 'Flowchart layout gallery', FLOWCHART],
+      ['Properties', 'Mermaid diagram properties', GANTT],
+    ])('closes %s on Escape and on a press on the canvas', async (button, dialog, source) => {
+      const { node, popover, open } = await openPopover(source, button, dialog);
+      const outside = vi.fn();
+      document.addEventListener('keydown', outside);
+      onTestFinished(() => document.removeEventListener('keydown', outside));
+      fireEvent.keyDown(popover()!.querySelector('input, button')!, { key: 'Escape' });
+      expect(popover()).toBeNull();
+      expect(outside).not.toHaveBeenCalled();
+
+      await open();
+      fireEvent.pointerDown(popover()!);
+      expect(popover()).not.toBeNull();
+      fireEvent.pointerDown(node);
+      expect(popover()).toBeNull();
+    });
+  });
+
+  it('says why an edit was refused, also in full screen', async () => {
+    const editor = await makeEditor('```mermaid\nflowchart LR\n  start --> next\n```\n');
+    const node = (id: string) =>
+      waitFor(() => {
+        const found = document.querySelector(`g[data-squisq-node-id="${id}"]`);
+        expect(found).not.toBeNull();
+        return found!;
+      });
+    document.body.appendChild(editor.view.dom.parentElement!);
+    onTestFinished(() => document.body.replaceChildren());
+    await node('start');
+    fireEvent.click(document.querySelector('button[title^="Maximize"]')!);
+    const overlay = document.querySelector('.squisq-diagram-maximized-overlay')!;
+    fireEvent.click(await node('start'));
+    const connect = await waitFor(() => {
+      const found = overlay.querySelector<HTMLButtonElement>(
+        'button[title="Connect two Mermaid nodes"]',
+      );
+      expect(found?.disabled).toBe(false);
+      return found!;
+    });
+    fireEvent.click(connect);
+    fireEvent.click(await node('next'));
+    expect(
+      overlay.querySelector('[role="status"].squisq-mermaid-edit-notice')?.textContent,
+    ).toMatch(/already connected/);
+  });
+
+  it('zooms on Ctrl + wheel without zooming the page as well', async () => {
+    const editor = await makeEditor(`\`\`\`mermaid\n${SAMPLE}\n\`\`\`\n`);
+    const canvas = editor.view.dom.querySelector('.squisq-mermaid-canvas-scroll')!;
+    // `fireEvent` returns false when the page's own zoom was prevented.
+    expect(fireEvent.wheel(canvas, { deltaY: -100 })).toBe(true);
+    expect(fireEvent.wheel(canvas, { deltaY: -100, ctrlKey: true })).toBe(false);
+    const scale = editor.view.dom.querySelector('.squisq-scene-view-controls')!;
+    await waitFor(() => expect(scale.textContent).toContain('110%'));
+  });
+
+  it('goes back to the old height when the system takes a height drag', async () => {
+    const editor = await makeEditor(`\`\`\`mermaid\n${SAMPLE}\n\`\`\`\n`);
+    const inline = editor.view.dom.querySelector<HTMLElement>('.squisq-diagram-inline')!;
+    const before = inline.style.height;
+    fireEvent.pointerDown(inline.querySelector('.squisq-diagram-resize-handle')!, { clientY: 100 });
+    fireEvent.pointerMove(window, { clientY: 700 });
+    expect(inline.style.height).not.toBe(before);
+    fireEvent.pointerCancel(window);
+    fireEvent.pointerMove(window, { clientY: 900 });
+    fireEvent.pointerUp(window, { clientY: 900 });
+    expect(inline.style.height).toBe(before);
+    expect(document.body.style.userSelect).toBe('');
   });
 
   it('can be disabled without registering a plugin state', async () => {

@@ -58,4 +58,14 @@ describe('capture toggles', () => {
     expect(captureSummary(true, true, true, false)).toMatch(/two video clips/);
     expect(captureSummary(true, false, false, true)).toMatch(/pick a screen or tab/);
   });
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])('promises system audio with the screen only when it is on (mic %s, camera %s)', (mic, cam) => {
+    expect(captureSummary(mic, cam, true, false)).not.toMatch(/system audio/i);
+    expect(captureSummary(mic, cam, true, true)).toMatch(/system audio .*when available/i);
+  });
 });

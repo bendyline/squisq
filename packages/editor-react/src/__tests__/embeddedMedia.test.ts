@@ -17,6 +17,7 @@ describe('mediaKindFromUrl', () => {
   it('classifies by extension', () => {
     expect(mediaKindFromUrl('a/clip.webm')).toBe('video');
     expect(mediaKindFromUrl('take1.mp3')).toBe('audio');
+    expect(mediaKindFromUrl('./audio/take.webm')).toBe('audio');
     expect(mediaKindFromUrl('photo.png')).toBeNull();
     expect(mediaKindFromUrl('https://x.com/page')).toBeNull();
   });

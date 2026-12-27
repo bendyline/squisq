@@ -59,7 +59,7 @@ export interface UseNarrationRecorderOptions {
   audioRecorderOptions?: NarrationMediaRecorderOptions;
   /** MediaRecorder hints for the camera companion file. */
   cameraRecorderOptions?: NarrationMediaRecorderOptions;
-  /** Combined audio/camera soft stop threshold; defaults to 90 MiB. Final chunks are retained. */
+  /** Combined audio/camera soft stop threshold; defaults to 900 MiB. Final chunks are retained. */
   maxRecordingBytes?: number;
   /**
    * Awaited once every device is live, immediately before the first byte is
@@ -175,11 +175,10 @@ export function useNarrationRecorder(
   // `takeRef` mirrors the take state a teardown would drop on the floor.
   const processingRef = useRef(false);
   const takeRef = useRef<NarrationTake | null>(null);
-  const unmountedRef = useRef(false);
-  // Bumped whenever an in-flight start() must be abandoned (stop during
-  // startup, unmount, retake, discard, or a newer start). start() compares
-  // its own generation after every await and unwinds if it no longer matches,
-  // so a superseded attempt can never install itself or reach 'recording'.
+  // Bumped whenever an in-flight start() or stop() must be abandoned (stop
+  // during startup, unmount, retake, discard, or a newer start). Both compare
+  // their own generation after awaiting and unwind if it no longer matches,
+  // so a superseded attempt can never install itself or bring back its take.
   const generationRef = useRef(0);
   const startingRef = useRef(false);
   const optionsRef = useRef(options);
@@ -198,6 +197,7 @@ export function useNarrationRecorder(
 
   const teardownCapture = useCallback(() => {
     cancelPendingStart();
+    processingRef.current = false;
     const capture = captureRef.current;
     captureRef.current = null;
     if (!capture) return;
@@ -221,7 +221,7 @@ export function useNarrationRecorder(
   }, [cancelPendingStart]);
 
   const start = useCallback(async () => {
-    if (captureRef.current || startingRef.current) return;
+    if (captureRef.current || startingRef.current || processingRef.current) return;
     const opts = optionsRef.current;
     const generation = ++generationRef.current;
     const superseded = () => generationRef.current !== generation;
@@ -358,6 +358,10 @@ export function useNarrationRecorder(
       audioRecorder.onstart = () => {
         capture.audioStartMs = performance.now();
       };
+      // The browser ends the recorder itself when the microphone goes away.
+      audioRecorder.onstop = () => {
+        if (captureRef.current === capture) void stopRef.current();
+      };
       if (cameraRecorder) {
         cameraRecorder.ondataavailable = (e) => {
           retainChunk(capture.cameraChunks, e.data);
@@ -422,6 +426,7 @@ export function useNarrationRecorder(
       return;
     }
     captureRef.current = null;
+    const generation = generationRef.current;
     if (capture.traceTimer !== null) clearInterval(capture.traceTimer);
     optionsRef.current.onRecordingStop?.();
     processingRef.current = true;
@@ -434,7 +439,7 @@ export function useNarrationRecorder(
       ...(capture.cameraRecorder ? [stopRecorder(capture.cameraRecorder)] : []),
     ]);
     for (const track of capture.cameraStream?.getTracks() ?? []) track.stop();
-    setCameraStream(null);
+    setCameraStream((current) => (current === capture.cameraStream ? null : current));
 
     const audioMime = capture.audioRecorder.mimeType || capture.audioMime;
     const audioBlob = new Blob(capture.audioChunks, { type: audioMime });
@@ -473,26 +478,18 @@ export function useNarrationRecorder(
       }
     }
 
+    // Decode + alignment take seconds on a long take. Discard, retake and
+    // unmount (which logs the loss) in that window end it here.
+    if (generationRef.current !== generation) return;
     processingRef.current = false;
-
-    // Decode + alignment take seconds on a long take. If the view was torn
-    // down in that window (mode switch, tab change) there is nothing left to
-    // render the take into, and the recording is gone. Say so — a silent drop
-    // of audio the user just performed is the worst possible outcome here.
-    if (unmountedRef.current) {
-      console.warn(
-        '[squisq-editor] Narration take discarded: the teleprompter was closed while the ' +
-          `${wallClockSec.toFixed(1)}s recording was still being aligned. The audio was not saved.`,
-      );
-      return;
-    }
 
     applyTake({
       audioBlob,
       audioMime,
       audioExt: capture.audioExt,
       cameraBlob,
-      cameraMime: cameraBlob ? (capture.cameraMime ?? 'video/webm') : null,
+      // The probed type is '' when the browser was left to pick one.
+      cameraMime: cameraBlob ? capture.cameraMime || cameraBlob.type : null,
       cameraExt: cameraBlob ? capture.cameraExt : null,
       durationSec,
       cameraOffsetSec:
@@ -559,9 +556,7 @@ export function useNarrationRecorder(
   // to render into and no I/O deps here), so the least we owe the user is a
   // record that their audio was thrown away.
   useEffect(() => {
-    unmountedRef.current = false;
     return () => {
-      unmountedRef.current = true;
       if (processingRef.current) {
         console.warn(
           '[squisq-editor] Narration take discarded: the teleprompter was closed while a ' +

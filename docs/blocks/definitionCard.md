@@ -80,8 +80,7 @@ The accent image itself comes from the first image in the body.
 
 ## Tips
 
-- Always write a definition. A heading-only card repeats the term in the definition slot on a
-  slide.
+- Always write a definition. A heading-only card shows the term and leaves the rest empty.
 - One term per card. A glossary of five terms is five headings, or a [List](list.md) if the
   definitions are a few words each.
 - On a [dashboard](../guide/display-modes.md#dashboard), a short card renders with larger type to

@@ -163,6 +163,7 @@ function TrayItem({
           aria-labelledby={`${id}-pill`}
           data-squisq-media-src={item.src}
           data-squisq-media-kind={item.kind}
+          data-squisq-document-tray-item={item.id}
         >
           {item.embed ? (
             <div

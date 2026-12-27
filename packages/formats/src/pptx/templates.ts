@@ -9,6 +9,8 @@
 import { escapeXml, xmlDeclaration } from '../ooxml/xmlUtils.js';
 import { NS_PML, NS_DRAWINGML, NS_R } from '../ooxml/namespaces.js';
 import {
+  NOTES_HEIGHT,
+  NOTES_WIDTH,
   SLIDE_WIDTH,
   SLIDE_HEIGHT,
   TITLE_LEFT,
@@ -28,7 +30,6 @@ export function buildPresentationXml(
   slideCount: number,
   slideRelIds: string[],
   slideMasterRelId: string,
-  _themeRelId: string,
   embeddedFonts: Array<{ typeface: string; relId: string }> = [],
   /** Present when any slide carries speaker notes. */
   notesMasterRelId?: string,
@@ -68,7 +69,7 @@ export function buildPresentationXml(
       : '') +
     `<p:sldIdLst>${sldIdList.join('')}</p:sldIdLst>` +
     `<p:sldSz cx="${SLIDE_WIDTH}" cy="${SLIDE_HEIGHT}" type="screen16x9"/>` +
-    `<p:notesSz cx="${SLIDE_HEIGHT}" cy="${SLIDE_WIDTH}"/>` +
+    `<p:notesSz cx="${NOTES_WIDTH}" cy="${NOTES_HEIGHT}"/>` +
     embeddedFontList +
     `</p:presentation>`
   );
@@ -105,7 +106,7 @@ export function buildSlideMasterXml(layoutRelId: string): string {
 /**
  * Build a minimal slide layout (slideLayout1.xml) — title + content.
  */
-export function buildSlideLayoutXml(_masterRelId: string): string {
+export function buildSlideLayoutXml(): string {
   return (
     xmlDeclaration() +
     `<p:sldLayout xmlns:a="${NS_DRAWINGML}" xmlns:r="${NS_R}" xmlns:p="${NS_PML}"` +
@@ -147,9 +148,9 @@ export function buildSlideLayoutXml(_masterRelId: string): string {
 }
 
 /**
- * Build a minimal DrawingML theme (theme1.xml).
+ * Build a minimal DrawingML theme (theme1.xml), whose links are in `linkColor`.
  */
-export function buildThemeXml(): string {
+export function buildThemeXml(linkColor: string): string {
   return (
     xmlDeclaration() +
     `<a:theme xmlns:a="${NS_DRAWINGML}" name="Office Theme">` +
@@ -166,7 +167,7 @@ export function buildThemeXml(): string {
     `<a:accent4><a:srgbClr val="FFC000"/></a:accent4>` +
     `<a:accent5><a:srgbClr val="5B9BD5"/></a:accent5>` +
     `<a:accent6><a:srgbClr val="70AD47"/></a:accent6>` +
-    `<a:hlink><a:srgbClr val="0563C1"/></a:hlink>` +
+    `<a:hlink><a:srgbClr val="${linkColor}"/></a:hlink>` +
     `<a:folHlink><a:srgbClr val="954F72"/></a:folHlink>` +
     `</a:clrScheme>` +
     // Font scheme

@@ -29,16 +29,24 @@ describe('worker engine edges', () => {
   });
 
   it('an error response rejects only the request that caused it', async () => {
-    // A transport whose host is bypassed for one poisoned request id.
-    const transport = createLocalCalcTransport();
+    const local = createLocalCalcTransport();
+    let receive: (message: CalcWorkerResponse) => void = () => {};
+    const transport: CalcWorkerTransport = {
+      ...local,
+      onMessage: (fn) => {
+        receive = fn;
+        local.onMessage(fn);
+      },
+    };
     const engine = await createWorkerCalcEngine({ transport });
-    // No workbook loaded → graph queries still answer (empty), but a
-    // request the host cannot serve errors: force it by disposing the
-    // host-side engine through the protocol while keeping the client open.
+    const served = engine.getCells([{ sheet: 'S', row: 0, col: 0 }]);
+    // Dispose the host-side engine while the client stays open, so the next
+    // request errors, and does so before the first one is answered.
     transport.post({ type: 'dispose' });
-    await expect(engine.getCells([{ sheet: 'S', row: 0, col: 0 }])).rejects.toThrow(
-      /engine not created/,
-    );
+    const refused = engine.getCells([{ sheet: 'S', row: 0, col: 0 }]);
+    receive({ type: 'error', id: 999, message: 'no such request' });
+    await expect(refused).rejects.toThrow(/engine not created/);
+    expect(await served).toHaveLength(1);
     engine.dispose();
   });
 
@@ -67,7 +75,7 @@ describe('worker engine edges', () => {
     await expect(engine.loadWorkbook({ sheets: [] })).rejects.toThrow(/dispose/);
   });
 
-  it('the host ignores unknown ids and un-created engines quietly', () => {
+  it('before create, the host drops mutations and answers requests with an error', () => {
     const posts: CalcWorkerResponse[] = [];
     const host = createCalcWorkerHost((message) => posts.push(message));
     // Mutations before create are dropped, not errors (fire-and-forget).

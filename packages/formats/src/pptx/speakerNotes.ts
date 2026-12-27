@@ -16,7 +16,7 @@ import type {
 } from '@bendyline/squisq/markdown';
 import { NS_DRAWINGML, NS_PML, NS_R } from '../ooxml/namespaces.js';
 import { escapeXml, xmlDeclaration } from '../ooxml/xmlUtils.js';
-import { extractPlainText } from '../shared/text.js';
+import { extractPlainText, stripHtmlTags } from '../shared/text.js';
 
 type AnyNode = { type: string; children?: unknown; [key: string]: unknown };
 
@@ -44,6 +44,9 @@ export function collectFootnoteDefinitions(
 function definitionText(def: MarkdownFootnoteDefinition): string {
   const parts: string[] = [];
   const visit = (node: AnyNode) => {
+    // Code and math hold their text themselves, and so does HTML.
+    if (typeof node.value === 'string') parts.push(node.value);
+    if (typeof node.rawHtml === 'string') parts.push(stripHtmlTags(node.rawHtml));
     const kids = childNodes(node);
     if (kids.length > 0 && kids.every((kid) => !isBlockLike(kid))) {
       parts.push(extractPlainText(kids as unknown as MarkdownInlineNode[]));
@@ -69,6 +72,13 @@ const BLOCK_TYPES = new Set([
   'tableRow',
   'tableCell',
   'code',
+  'math',
+  'htmlBlock',
+  'leafDirective',
+  'definitionList',
+  'definitionTerm',
+  'definitionDescription',
+  'thematicBreak',
 ]);
 
 function isBlockLike(node: AnyNode): boolean {

@@ -1,6 +1,6 @@
 import type { Editor as TiptapEditor, JSONContent } from '@tiptap/core';
 import type { SelectionTaskItem } from '../selectionConversions';
-import { TASK_LIST_ITEMS, TASK_LIST_MARKDOWN } from './toolbarButtons';
+import { TASK_LIST_MARKDOWN } from './toolbarButtons';
 
 function paragraphContent(text: string): JSONContent {
   return text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' };
@@ -19,12 +19,7 @@ export function tableContent(rows: string[][]): JSONContent {
   };
 }
 
-export function taskListContent(
-  items: readonly SelectionTaskItem[] = TASK_LIST_ITEMS.map((text) => ({
-    checked: false,
-    text,
-  })),
-): JSONContent {
+export function taskListContent(items: readonly SelectionTaskItem[]): JSONContent {
   return {
     type: 'taskList',
     content: items.map((item) => ({

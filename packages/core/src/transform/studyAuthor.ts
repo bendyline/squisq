@@ -319,6 +319,21 @@ const ABOUT_THE_PASSAGE = /\b(?:the|this) (?:passage|text|excerpt|section|docume
 /** A field ending in `{…}` would be read back as heading settings. */
 const ENDS_IN_SETTINGS = /\{[^}]*\}\s*$/u;
 
+/**
+ * Whether one answer holds another ("In their leaves and roots", "In their
+ * leaves"). Digits count as whole numbers: "14" and "4.5" do not hold "4".
+ */
+function containsAnswer(answer: string, part: string): boolean {
+  const [whole, held] = [answer, part].map((text) =>
+    studyCardTextKey(text.replace(/(\d)[.,](?=\d)/gu, '$1')),
+  ) as [string, string];
+  const splitsNumber = (at: number) => /^\d\d/u.test(whole.slice(Math.max(0, at - 1), at + 1));
+  for (let at = whole.indexOf(held); at >= 0; at = whole.indexOf(held, at + 1)) {
+    if (!(at > 0 && splitsNumber(at)) && !splitsNumber(at + held.length)) return true;
+  }
+  return false;
+}
+
 /** A card accepted by the gates, ready to write; or why it was refused. */
 export type StudyCardJudgement = { card: StudyCardText; notes: string[] } | { problem: string };
 
@@ -385,7 +400,7 @@ export function judgeStudyCard(
       continue;
     }
     // A wrong answer that contains the right one (or is contained in it) may be right too.
-    if (key.includes(rightKey) || rightKey.includes(key)) {
+    if (containsAnswer(choice, correct) || containsAnswer(correct, choice)) {
       notes.push(`Dropped the choice "${choice}": it may also be right.`);
       continue;
     }

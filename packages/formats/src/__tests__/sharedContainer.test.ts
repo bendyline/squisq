@@ -16,12 +16,18 @@ describe('buildContainer', () => {
       new Map([
         ['images/a.png', { data: BYTES_A.buffer, mimeType: 'image/png' }],
         ['images/b.jpg', { data: BYTES_B.buffer, mimeType: 'image/jpeg' }],
+        // An extension the container cannot guess a type from.
+        ['images/c.emf', { data: BYTES_B.buffer, mimeType: 'image/emf' }],
       ]),
     );
 
     expect(await container.readDocument()).toContain('Hello');
-    expect(await container.exists('images/a.png')).toBe(true);
-    expect(await container.exists('images/b.jpg')).toBe(true);
+    const types = (await container.listFiles('images/')).map((file) => [file.path, file.mimeType]);
+    expect(types.sort()).toEqual([
+      ['images/a.png', 'image/png'],
+      ['images/b.jpg', 'image/jpeg'],
+      ['images/c.emf', 'image/emf'],
+    ]);
     expect(new Uint8Array((await container.readFile('images/a.png'))!)).toEqual(BYTES_A);
     expect(new Uint8Array((await container.readFile('images/b.jpg'))!)).toEqual(BYTES_B);
   });

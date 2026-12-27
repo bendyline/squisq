@@ -4,12 +4,11 @@
  * channel; this decides how many parallel tracks the channel needs and which
  * track each run takes.
  *
- * Runs that converge on one attach point share a track, as do runs that fan
- * out of one point toward targets nobody else uses, so a fan reads as a tree
- * instead of a comb. Two groups whose spans overlap must take different
- * tracks; their left-to-right order is the one that crosses fewer horizontal
- * stubs, settled for the whole channel through the same feedback-arc order
- * the layering uses.
+ * Runs that share an attach point share a track, grouped by whichever end
+ * gathers more runs, so a fan reads as a tree instead of a comb. Two groups
+ * whose spans overlap must take different tracks; their left-to-right order is
+ * the one that crosses fewer horizontal stubs, settled for the whole channel
+ * through the same feedback-arc order the layering uses.
  */
 
 import { feedbackRanks, type WeightedArc } from './cycles.js';

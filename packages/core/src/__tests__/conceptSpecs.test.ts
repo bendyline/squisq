@@ -234,12 +234,8 @@ describe('a matrix read from its items', () => {
   });
   it('places items written in another order, and declines what does not place itself', () => {
     const shuffled = [quadrants[1]!, quadrants[3]!, quadrants[0]!, quadrants[2]!];
-    expect(readMatrixItems(shuffled)).toMatchObject({ reordered: true });
-    expect(readMatrixItems(shuffled)?.items.map((item) => item.split(':')[0])).toEqual(
-      readMatrixItems(shuffled)!.xAxis === 'Effort'
-        ? ['Quick wins', 'Big bets', 'Fill-ins', 'Time sinks']
-        : ['Fill-ins', 'Quick wins', 'Time sinks', 'Big bets'],
-    );
+    expect(readMatrixItems(shuffled)).toMatchObject({ xAxis: 'Effort', reordered: true });
+    expect(readMatrixItems(shuffled)?.items).toEqual(quadrants);
     expect(readMatrixItems(quadrants.slice(0, 3))).toBeUndefined();
     expect(readMatrixItems(['A: one', 'B: two', 'C: three', 'D: four'])).toBeUndefined();
     // Two items claiming the same corner do not make a matrix.

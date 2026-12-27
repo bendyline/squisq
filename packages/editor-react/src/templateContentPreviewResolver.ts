@@ -17,11 +17,15 @@ import {
   extractHostedVideos,
   extractBlockquoteText,
   extractImages,
+  isAsciiDiagramFence,
+  isAsciiTimelineFence,
   isPictureFence,
+  isTreeFence,
   materializeBlockLayers,
   type MaterializeBlockLayersOptions,
 } from '@bendyline/squisq/doc';
-import { extractPlainText } from '@bendyline/squisq/markdown';
+import { extractPlainText, type MarkdownBlockNode } from '@bendyline/squisq/markdown';
+import { profileBlockContents } from '@bendyline/squisq/recommend';
 
 export interface TemplatePreviewSource {
   block: Block;
@@ -37,17 +41,27 @@ export interface TemplatePreviewResult {
   warning?: string;
 }
 
-const NUMBER_RE =
-  /(?:[$\u20ac\u00a3\u00a5]\s?\d+(?:[.,]\d+)*(?:\s?(?:[MBK]|million|billion|thousand))?|\d+(?:[.,]\d+)*\s?(?:%|\u2030|x|\u00d7|[MBK]|million|billion|thousand|percent|years?|days?|hours?)|\d{3,}(?:[.,]\d+)*)/i;
+/** "4 Sept 2021": a date core does not recommend Date Event for, but one all the same. */
+const DAY_SHORT_MONTH_RE =
+  /\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.?\s+\d{4}\b/i;
 
-const DATE_RE =
-  /\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4}|Q[1-4]\s+\d{4}|\d{4}s|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{4})\b/i;
+const textParagraph = (value: string): MarkdownBlockNode => ({
+  type: 'paragraph',
+  children: [{ type: 'text', value }],
+});
 
-export function resolveTemplateContentPreview(
-  templateName: string,
-  source: TemplatePreviewSource,
-): Block | null {
-  return resolveTemplateContentPreviewResult(templateName, source).visual;
+/** Whether the slide would show a figure: one in the heading, or one core takes from the body. */
+function hasStat(headingText: string, contents: Block['contents']): boolean {
+  const statIn = (nodes: Block['contents']) =>
+    hasText(deriveTemplateInputs('statHighlight', '', nodes)?.stat);
+  return statIn(contents) || statIn([textParagraph(headingText)]);
+}
+
+function hasDate(headingText: string, contents: Block['contents'], text: string): boolean {
+  return (
+    profileBlockContents([textParagraph(headingText), ...(contents ?? [])]).hasDate ||
+    DAY_SHORT_MONTH_RE.test(text)
+  );
 }
 
 export function resolveTemplateContentPreviewResult(
@@ -214,11 +228,15 @@ function buildTemplatePreviewInputs(
       };
     }
     case 'statHighlight':
-      if (!hasAuthoredHeadingInput && !hasTextOrNumber(provided.stat) && !NUMBER_RE.test(text)) {
+      if (
+        !hasAuthoredHeadingInput &&
+        !hasTextOrNumber(provided.stat) &&
+        !hasStat(headingText, contents)
+      ) {
         return { inputs: null, warning: 'No stat found in this block' };
       }
       return {
-        inputs: deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }),
+        inputs: deriveTemplateInputs(templateName, headingText, contents),
       };
     case 'quote':
     case 'fullBleedQuote': {
@@ -228,17 +246,15 @@ function buildTemplatePreviewInputs(
           quoteText ||
           hasAuthoredHeadingInput ||
           hasTextOrNumber(provided[templateName === 'quote' ? 'quote' : 'text'])
-            ? (deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }) ??
-              {})
+            ? (deriveTemplateInputs(templateName, headingText, contents) ?? {})
             : null,
       };
     }
     case 'pullQuote': {
-      const inputs = derivePullQuoteInputs(block, headingText, bodyText);
       const hasImage =
         hasMediaSource(provided.backgroundImage) || extractImages(contents, 1).length > 0;
       return {
-        inputs: hasImage ? (inputs ?? { text: bodyText || headingText }) : null,
+        inputs: hasImage ? deriveTemplateInputs(templateName, headingText, contents) : null,
         ...(hasImage ? {} : { warning: 'No image found in this block' }),
       };
     }
@@ -249,13 +265,11 @@ function buildTemplatePreviewInputs(
           headingText &&
           (bodyText ||
             hasTextOrNumber(provided[templateName === 'factCard' ? 'explanation' : 'definition']))
-            ? deriveTemplateInputs(templateName, headingText, contents, { placeholders: false })
+            ? deriveTemplateInputs(templateName, headingText, contents)
             : null,
       };
     case 'twoColumn': {
-      const derived = deriveTemplateInputs(templateName, headingText, contents, {
-        placeholders: false,
-      });
+      const derived = deriveTemplateInputs(templateName, headingText, contents);
       const hasColumns = !!(derived?.left ?? provided.left) && !!(derived?.right ?? provided.right);
       return {
         inputs: hasColumns ? (derived ?? {}) : null,
@@ -263,11 +277,15 @@ function buildTemplatePreviewInputs(
       };
     }
     case 'dateEvent':
-      if (!hasAuthoredHeadingInput && !hasTextOrNumber(provided.date) && !DATE_RE.test(text)) {
+      if (
+        !hasAuthoredHeadingInput &&
+        !hasTextOrNumber(provided.date) &&
+        !hasDate(headingText, contents, text)
+      ) {
         return { inputs: null, warning: 'No date found in this block' };
       }
       return {
-        inputs: deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }),
+        inputs: deriveTemplateInputs(templateName, headingText, contents),
       };
     case 'comparisonBar': {
       // The bars come from the block's own values, never from its body.
@@ -281,10 +299,10 @@ function buildTemplatePreviewInputs(
     }
     case 'leftFeature':
     case 'rightFeature': {
-      const hasFeature = hasText(provided.imageSrc) || hasVisualFeature(contents, headingText);
+      const hasFeature = hasText(provided.imageSrc) || hasVisualFeature(contents);
       return {
         inputs: hasFeature
-          ? (deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }) ?? {
+          ? (deriveTemplateInputs(templateName, headingText, contents) ?? {
               title: headingText,
               body: bodyText,
             })
@@ -297,7 +315,7 @@ function buildTemplatePreviewInputs(
     case 'mediaOnly': {
       // Like `content`, these read the original AST from `context.block`;
       // without media they would only repeat the content preview.
-      const hasFeature = hasVisualFeature(contents, headingText);
+      const hasFeature = hasVisualFeature(contents);
       return {
         inputs: hasFeature ? { title: headingText } : null,
         ...(hasFeature ? {} : { warning: 'No image or video found in this block' }),
@@ -317,8 +335,7 @@ function buildTemplatePreviewInputs(
       return {
         inputs: needsMoreImages
           ? null
-          : (deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }) ??
-            {}),
+          : (deriveTemplateInputs(templateName, headingText, contents) ?? {}),
         ...(needsMoreImages
           ? {
               warning:
@@ -343,9 +360,7 @@ function buildTemplatePreviewInputs(
     }
     case 'videoWithCaption':
     case 'videoPullQuote': {
-      const inputs = deriveTemplateInputs(templateName, headingText, contents, {
-        placeholders: false,
-      });
+      const inputs = deriveTemplateInputs(templateName, headingText, contents);
       const hasVideo =
         templateName === 'videoWithCaption'
           ? hasText(provided.videoSrc) || hasText(inputs?.videoSrc)
@@ -364,7 +379,7 @@ function buildTemplatePreviewInputs(
     case 'diagram':
       return {
         inputs:
-          deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }) ??
+          deriveTemplateInputs(templateName, headingText, contents) ??
           (block.children?.length || (Array.isArray(provided.nodes) && provided.nodes.length > 0)
             ? { title: headingText }
             : null),
@@ -383,9 +398,7 @@ function buildTemplatePreviewInputs(
     case 'scatterChart':
     case 'dataTable': {
       const chartInputs =
-        deriveTemplateInputs(templateName, headingText, contents, {
-          placeholders: false,
-        }) ??
+        deriveTemplateInputs(templateName, headingText, contents) ??
         (Array.isArray(provided.headers) && Array.isArray(provided.rows) && provided.rows.length > 0
           ? {}
           : null);
@@ -396,7 +409,7 @@ function buildTemplatePreviewInputs(
     }
     case 'list': {
       const inputs =
-        deriveTemplateInputs(templateName, headingText, contents, { placeholders: false }) ??
+        deriveTemplateInputs(templateName, headingText, contents) ??
         (Array.isArray(provided.items) && provided.items.length > 0 && provided.items.every(hasText)
           ? {}
           : null);
@@ -411,9 +424,7 @@ function buildTemplatePreviewInputs(
     case 'compare':
     case 'groups':
     case 'pairs': {
-      const derived = deriveTemplateInputs(templateName, headingText, contents, {
-        placeholders: false,
-      });
+      const derived = deriveTemplateInputs(templateName, headingText, contents);
       const authored = {
         insight: hasText(provided.takeaway),
         keyPoint: hasText(provided.point),
@@ -426,9 +437,7 @@ function buildTemplatePreviewInputs(
       return { inputs, ...(inputs ? {} : { warning: BODY_SHAPE_NEEDS[templateName] }) };
     }
     default: {
-      const inputs = deriveTemplateInputs(templateName, headingText, contents, {
-        placeholders: false,
-      });
+      const inputs = deriveTemplateInputs(templateName, headingText, contents);
       if (inputs || !isConceptTemplate(templateName)) return { inputs };
       const authored = Array.isArray(provided.items) && provided.items.length > 0;
       return authored ? { inputs: {} } : { inputs: null, warning: 'No list found in this block' };
@@ -437,36 +446,20 @@ function buildTemplatePreviewInputs(
 }
 
 /** Body media a feature template can lead with: pictures, clips, players, diagrams. */
-function hasVisualFeature(contents: Block['contents'], headingText: string): boolean {
-  // Only drawn fences: a plain list can be read as a tree, but a feature
-  // template sets it as text.
-  const fences = (contents ?? []).filter((node) => node.type === 'code');
+function hasVisualFeature(contents: Block['contents']): boolean {
   return (
     extractImages(contents, 1).length > 0 ||
     extractEmbeddedVideos(contents, 1).length > 0 ||
     extractHostedVideos(contents, 1).length > 0 ||
-    fences.some((node) => isPictureFence(node) && !!node.value.trim()) ||
-    ['diagram', 'tree', 'timeline'].some(
-      (template) => !!deriveTemplateInputs(template, headingText, fences, { placeholders: false }),
+    (contents ?? []).some(
+      (node) =>
+        node.type === 'code' &&
+        ((isPictureFence(node) && !!node.value.trim()) ||
+          isAsciiDiagramFence(node) ||
+          isTreeFence(node) ||
+          isAsciiTimelineFence(node)),
     )
   );
-}
-
-function derivePullQuoteInputs(
-  block: Block,
-  headingText: string,
-  bodyText: string,
-): Record<string, unknown> | null {
-  const image = extractImages(block.contents, 1)[0];
-  const text = extractBlockquoteText(block.contents) || bodyText || headingText;
-  if (!image || !text) return null;
-  return {
-    text,
-    backgroundImage: {
-      src: image.src,
-      alt: image.alt || headingText,
-    },
-  };
 }
 
 function hasTextOrNumber(value: unknown): boolean {

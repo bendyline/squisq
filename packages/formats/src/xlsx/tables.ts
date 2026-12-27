@@ -19,8 +19,14 @@
  * and meaningless to a query, so a consumer asking for tables gets neither.
  */
 
-import { type CellRect, type XlsxCell, type XlsxCellKind, isOccupied } from './cells.js';
-import { detectRegions } from './regions.js';
+import {
+  EMPTY_CELL,
+  type CellRect,
+  type XlsxCell,
+  type XlsxCellKind,
+  isOccupied,
+} from './cells.js';
+import { planSheet, sliceRect, usedRect } from './regions.js';
 
 /** One column of a detected table. */
 export interface XlsxTableColumn {
@@ -56,8 +62,11 @@ export interface XlsxTable {
 export interface XlsxTablesOptions {
   /** Restrict to one sheet, by zero-based index or by name. */
   sheet?: number | string;
+  /** Cap on tables per sheet; islands past it are left out with a console warning. Default: no cap. */
   maxRegionsPerSheet?: number;
   minRegionCells?: number;
+  /** Split each sheet into its data islands. Default true; false gives one table per sheet. */
+  regions?: boolean;
   /** Skip regions with fewer than this many body rows. Default 1. */
   minRows?: number;
   signal?: AbortSignal;
@@ -125,19 +134,6 @@ export function dominantKind(kinds: readonly XlsxCellKind[]): XlsxCellKind | 'mi
   return bestCount * 2 > total ? best : 'mixed';
 }
 
-/** Slice a region's rectangle out of the sheet grid. */
-function sliceRegion(grid: readonly (readonly XlsxCell[])[], rect: CellRect): XlsxCell[][] {
-  const out: XlsxCell[][] = [];
-  for (let r = rect.top; r <= rect.bottom; r++) {
-    const row: XlsxCell[] = [];
-    for (let c = rect.left; c <= rect.right; c++) {
-      row.push(grid[r]?.[c] ?? { text: '', kind: 'empty' });
-    }
-    out.push(row);
-  }
-  return out;
-}
-
 /** Turn one detected region into a table, or null when it holds no data. */
 export function regionToTable(
   sheet: string,
@@ -146,7 +142,7 @@ export function regionToTable(
   title: string | undefined,
   minRows: number,
 ): XlsxTable | null {
-  const cells = sliceRegion(grid, rect);
+  const cells = sliceRect(grid, rect, EMPTY_CELL);
   if (cells.length === 0) return null;
 
   const hasHeader = regionHasHeader(cells);
@@ -173,7 +169,7 @@ export function regionToTable(
     columns,
     hasHeader,
     rows: body.map((row) =>
-      Array.from({ length: width }, (_, c) => cellValue(row[c] ?? { text: '', kind: 'empty' })),
+      Array.from({ length: width }, (_, c) => cellValue(row[c] ?? EMPTY_CELL)),
     ),
   };
 }
@@ -194,24 +190,19 @@ export function gridToTables(
   if (grid.length === 0) return [];
   const minRows = options.minRows ?? 1;
 
-  const plan = detectRegions(grid as XlsxCell[][], merges, {
-    ...(options.maxRegionsPerSheet !== undefined
-      ? { maxRegionsPerSheet: options.maxRegionsPerSheet }
-      : {}),
+  const plan = planSheet(grid as XlsxCell[][], merges, {
+    ...(options.regions !== undefined ? { regions: options.regions } : {}),
+    maxRegionsPerSheet: options.maxRegionsPerSheet ?? Number.POSITIVE_INFINITY,
     ...(options.minRegionCells !== undefined ? { minRegionCells: options.minRegionCells } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });
 
+  for (const warning of plan.warnings) console.warn(`XLSX tables: ${sheet}: ${warning}`);
+
   // Detection declining is a functional outcome, not a failure: the sheet
   // still yields data, just as one table instead of several.
-  if (plan.degraded || plan.regions.length === 0) {
-    const rect: CellRect = {
-      top: 0,
-      left: 0,
-      bottom: grid.length - 1,
-      right: grid.reduce((max, row) => Math.max(max, row.length), 1) - 1,
-    };
-    const whole = regionToTable(sheet, grid, rect, undefined, minRows);
+  if (plan.degraded) {
+    const whole = regionToTable(sheet, grid, usedRect(grid), undefined, minRows);
     return whole ? [whole] : [];
   }
 

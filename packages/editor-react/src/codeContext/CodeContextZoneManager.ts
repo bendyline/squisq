@@ -18,8 +18,8 @@ type MonacoEditor = MonacoEditorNs.IStandaloneCodeEditor;
  *   ones display:none'd by Monaco). They sit BELOW `.view-lines` in hit-test
  *   order, so the stylesheet raises `.squisq-ccx-zone` with a z-index and
  *   `pointer-events: auto` to make section content clickable.
- * - Model swaps invalidate zone ids; the owner listens to onDidChangeModel
- *   and rebuilds.
+ * - Model swaps invalidate zone ids; the manager then forgets its zones, and
+ *   the next {@link sync} call creates them again.
  */
 export class CodeContextZoneManager {
   private readonly editor: MonacoEditor;
@@ -69,7 +69,7 @@ export class CodeContextZoneManager {
         if (!entry) continue;
         entry.spec = spec;
         entry.delegate.afterLineNumber = Math.max(spec.line - 1, 0);
-        setOrdinal(entry.delegate, spec.ordinal);
+        entry.delegate.ordinal = spec.ordinal;
         accessor.layoutZone(entry.zoneId);
       }
       for (const spec of add) {
@@ -81,8 +81,8 @@ export class CodeContextZoneManager {
           heightInPx: CodeContextZoneManager.INITIAL_HEIGHT_PX,
           domNode,
           suppressMouseDown: true,
+          ordinal: spec.ordinal,
         };
-        setOrdinal(delegate, spec.ordinal);
         const zoneId = accessor.addZone(delegate);
         this.entries.set(spec.id, { zoneId, delegate, domNode, spec });
       }
@@ -105,10 +105,6 @@ export class CodeContextZoneManager {
 
   getDomNode(id: string): HTMLDivElement | undefined {
     return this.entries.get(id)?.domNode;
-  }
-
-  liveIds(): string[] {
-    return [...this.entries.keys()];
   }
 
   /** Fires after sync/model-change so the React layer rebuilds its portals. */
@@ -138,12 +134,4 @@ export class CodeContextZoneManager {
   private emit(): void {
     for (const cb of [...this.listeners]) cb();
   }
-}
-
-/**
- * `ordinal` orders zones sharing an afterLineNumber (monaco 0.50 supports it
- * but the public IViewZone typing lags behind) — hence the structural write.
- */
-function setOrdinal(zone: MonacoEditorNs.IViewZone, ordinal: number): void {
-  (zone as MonacoEditorNs.IViewZone & { ordinal?: number }).ordinal = ordinal;
 }

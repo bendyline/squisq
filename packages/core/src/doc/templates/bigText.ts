@@ -24,8 +24,6 @@
  * subject stays in view. `videoSrc` plays a muted clip behind the title in the
  * image's place (a feed viewer decides on the first second, and a moving
  * picture holds better than a still).
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
@@ -36,6 +34,7 @@ import {
   isLightSurface,
   lightHeadlineWash,
   motionEntrance,
+  textMarginPct,
   themedImageTreatment,
 } from '../utils/themeUtils.js';
 import { withAlpha } from '../../schemas/colorUtils.js';
@@ -55,8 +54,8 @@ import {
 import { estimateDisplayTextWidth } from '../utils/textMetrics.js';
 
 const BIG_TEXT_LINE_HEIGHT = 1.05;
-/** Fraction of the frame the display text may span — the rest is padding. */
-const BIG_TEXT_WIDTH_FRACTION = 0.92;
+/** Side margin of the display text, in percent of the width. */
+const BIG_TEXT_MARGIN_PCT = 4;
 const BIG_TEXT_HEIGHT_FRACTION = 0.86;
 
 /** Where a big-text title may sit (`BigTextInput.placement`). */
@@ -114,8 +113,9 @@ export function fitBigTextSize(
   title: string,
   viewport: ViewportConfig,
   heightFraction: number = BIG_TEXT_HEIGHT_FRACTION,
+  marginPct: number = BIG_TEXT_MARGIN_PCT,
 ): number {
-  const availWidth = viewport.width * BIG_TEXT_WIDTH_FRACTION;
+  const availWidth = viewport.width * ((100 - marginPct * 2) / 100);
   const availHeight = viewport.height * heightFraction;
   const wordLengths = title
     .trim()
@@ -136,8 +136,7 @@ export function fitBigTextSize(
 
   let low = BIG_TEXT_MIN_PX;
   let high = Math.min(widthCap, singleLineCap);
-  if (high <= low) return Math.max(BIG_TEXT_MIN_PX, Math.floor(high));
-  if (!fits(low)) return BIG_TEXT_MIN_PX;
+  if (high <= low || !fits(low)) return BIG_TEXT_MIN_PX;
   for (let i = 0; i < 24; i += 1) {
     const mid = (low + high) / 2;
     if (fits(mid)) low = mid;
@@ -147,8 +146,8 @@ export function fitBigTextSize(
   return Math.floor(low);
 }
 
-/** Widest a frosted plate may be, as a share of the frame width. */
-const BIG_TEXT_FROSTED_WIDTH_FRACTION = 0.9;
+/** Side margin a frosted plate keeps at least, in percent of the frame width. */
+const BIG_TEXT_FROSTED_MARGIN_PCT = 5;
 /**
  * Tallest a frosted plate may be, as a share of the frame's shorter side. Without it
  * a short name stacks into a wall of glass ("LA / PAZ" at a third of a vertical
@@ -172,7 +171,7 @@ export interface FrostedBigTextLayout {
 
 /**
  * Lay out a frosted big-text card: the largest size whose balanced lines, padded by
- * the plate, fit {@link BIG_TEXT_FROSTED_WIDTH_FRACTION} of the frame width and the
+ * the plate, fit the frame width inside its side margins and the
  * placement band's height (at most {@link BIG_TEXT_FROSTED_HEIGHT_SHARE} of the shorter
  * side). The plate is centred on the band.
  */
@@ -180,8 +179,9 @@ export function frostedBigTextLayout(
   displayTitle: string,
   viewport: ViewportConfig,
   band: { y: number; height: number } = BIG_TEXT_BANDS.center,
+  marginPct: number = BIG_TEXT_FROSTED_MARGIN_PCT,
 ): FrostedBigTextLayout {
-  const maxPlateWidth = viewport.width * BIG_TEXT_FROSTED_WIDTH_FRACTION;
+  const maxPlateWidth = viewport.width * ((100 - marginPct * 2) / 100);
   const maxPlateHeight = Math.min(
     viewport.height * band.height,
     Math.min(viewport.width, viewport.height) * BIG_TEXT_FROSTED_HEIGHT_SHARE,
@@ -261,7 +261,8 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
   const videoSrc = input.videoSrc && !isVideoEmbedUrl(input.videoSrc) ? input.videoSrc : undefined;
   const hasMedia = !!imageSrc || !!videoSrc;
   const frosted = input.backdrop === 'frosted' && hasMedia;
-  const titleFontSize = fitBigTextSize(displayTitle, viewport, band.height);
+  const marginPct = textMarginPct(context, BIG_TEXT_MARGIN_PCT);
+  const titleFontSize = fitBigTextSize(displayTitle, viewport, band.height, marginPct);
 
   const layers: Layer[] = [];
 
@@ -275,6 +276,7 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
         ...((input.posterSrc ?? imageSrc) ? { posterSrc: input.posterSrc ?? imageSrc } : {}),
         alt: imageAlt || title,
         fit: 'cover',
+        muted: true,
         clipStart,
         clipEnd: Math.max(clipStart, input.clipEnd ?? clipStart + Math.max(0, input.duration)),
         ...(input.sourceDuration !== undefined ? { sourceDuration: input.sourceDuration } : {}),
@@ -355,7 +357,12 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
   }
 
   if (frosted) {
-    const layout = frostedBigTextLayout(displayTitle, viewport, band);
+    const layout = frostedBigTextLayout(
+      displayTitle,
+      viewport,
+      band,
+      textMarginPct(context, BIG_TEXT_FROSTED_MARGIN_PCT),
+    );
     const lightText = frostedUnderLightText(context);
     layers.push(frostedPlateLayer('bigtext-plate', layout.plate, context), {
       type: 'text',
@@ -388,7 +395,7 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
   }
 
   // The title is the whole composition: gigantic, centered, spanning the
-  // frame minus the padding fraction reserved by fitBigTextSize. The size
+  // frame minus the margins reserved by fitBigTextSize. The size
   // here is still an estimate — `shrinkToFit` has the renderer measure the
   // real glyphs and scale down to the box, so a wide display face can never
   // spill past the frame, and the wrapped block centers on the frame middle
@@ -413,7 +420,7 @@ export function bigText(input: BigTextInput, context: TemplateContext): Layer[] 
       x: '50%',
       y: `${band.y * 100}%`,
       anchor: 'center',
-      width: `${BIG_TEXT_WIDTH_FRACTION * 100}%`,
+      width: `${100 - marginPct * 2}%`,
       height: `${band.height * 100}%`,
     },
     animation: motionEntrance(context, { type: 'fadeIn', duration: 1 }),

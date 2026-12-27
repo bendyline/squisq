@@ -67,12 +67,8 @@ export interface DocsFileSource {
 
 export interface BuildDocsSiteOptions {
   source: DocsFileSource;
-  /** Repo-relative documentation root. Default `docs`. */
-  docsRoot?: string;
   /** The standalone player IIFE (`PLAYER_BUNDLE`); live examples need it. */
   playerScript?: string;
-  /** Where unpublished repository files are linked. */
-  repoUrl?: string;
   /** The site's base path, for example images the editor opens. Default `/`. */
   siteBase?: string;
 }
@@ -85,9 +81,7 @@ export interface DocsProblem {
 export interface DocsPageInfo {
   /** Output path under the docs output directory, e.g. `guide/tags.html`. */
   path: string;
-  title: string;
   source: string;
-  tab: string | null;
   previews: number;
 }
 
@@ -152,7 +146,9 @@ interface Preview {
   editor: string;
 }
 
-const DEFAULT_REPO_URL = 'https://github.com/bendyline/squisq';
+const REPO_URL = 'https://github.com/bendyline/squisq';
+/** Repo-relative documentation root. */
+const DOCS_ROOT = 'docs';
 const THEME_DIR = '_theme';
 const IMAGE_DIR = 'images';
 /** Stands in for the relative path to the site root; resolved per page. */
@@ -188,6 +184,15 @@ function joinPath(base: string, relative: string): string | null {
   return parts.join('/');
 }
 
+/** A link's path as a file name. A malformed percent sequence stays as written, to be reported. */
+function decodePath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 /** Relative URL from output page `from` to output file `to`. */
 function relativeHref(from: string, to: string): string {
   const fromParts = dirname(from).split('/').filter(Boolean);
@@ -200,7 +205,9 @@ function relativeHref(from: string, to: string): string {
   ) {
     common += 1;
   }
-  return [...fromParts.slice(common).map(() => '..'), ...toParts.slice(common)].join('/');
+  return encodeURI(
+    [...fromParts.slice(common).map(() => '..'), ...toParts.slice(common)].join('/'),
+  );
 }
 
 /** Relative prefix from an output page to the site root (the folder above `docs/`). */
@@ -226,15 +233,13 @@ function splitFragment(url: string): [path: string, fragment: string] {
 
 export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
   const { source, playerScript } = options;
-  const docsRoot = options.docsRoot ?? 'docs';
-  const repoUrl = (options.repoUrl ?? DEFAULT_REPO_URL).replace(/\/$/, '');
   const siteBase = options.siteBase ?? '/';
   const files = new Map<string, string | Uint8Array>();
   const problems: DocsProblem[] = [];
   const problem = (page: string, message: string) => problems.push({ page, message });
 
-  const manifestText = source.readText(`${docsRoot}/${THEME_DIR}/nav.json`);
-  const template = source.readText(`${docsRoot}/${THEME_DIR}/page.html`);
+  const manifestText = source.readText(`${DOCS_ROOT}/${THEME_DIR}/nav.json`);
+  const template = source.readText(`${DOCS_ROOT}/${THEME_DIR}/page.html`);
   if (!manifestText || !template) {
     problem(THEME_DIR, `missing ${THEME_DIR}/nav.json or ${THEME_DIR}/page.html`);
     return { files, pages: [], problems };
@@ -277,7 +282,7 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
     const title = text_('title') || plainText(h1) || repoPath.split('/').pop()!;
     const templateId = text_('template') || undefined;
     const page = newPage({
-      out: repoPath.slice(docsRoot.length + 1).replace(/\.md$/i, '.html'),
+      out: repoPath.slice(DOCS_ROOT.length + 1).replace(/\.md$/i, '.html'),
       source: repoPath,
       doc,
       title,
@@ -294,25 +299,30 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
 
   // ── Navigation ───────────────────────────────────────────────────
 
-  const homePage = loadPage(`${docsRoot}/${manifest.home}`, null, '');
+  const homePage = loadPage(`${DOCS_ROOT}/${manifest.home}`, null, '');
   const tabs: NavTab[] = manifest.tabs.map((tabSpec) => {
     const sections: NavTab['sections'] = [];
     for (const spec of tabSpec.sections) {
       if ('generate' in spec) {
         for (const group of groupedTemplateIds()) {
           const groupPages = group.ids.map((id) =>
-            loadPage(`${docsRoot}/blocks/${id}.md`, tabSpec.id, group.title, templateLabel(id)),
+            loadPage(`${DOCS_ROOT}/blocks/${id}.md`, tabSpec.id, group.title, templateLabel(id)),
           );
           sections.push({ title: group.title, pages: groupPages.filter(isPage) });
         }
       } else if ('split' in spec) {
-        const split = splitReference(`${docsRoot}/${spec.split}`, spec.dir, tabSpec.id, spec.title);
+        const split = splitReference(
+          `${DOCS_ROOT}/${spec.split}`,
+          spec.dir,
+          tabSpec.id,
+          spec.title,
+        );
         sections.push({ title: spec.title, pages: split });
       } else {
         const sectionPages = spec.pages.map((ref) =>
           typeof ref === 'string'
-            ? loadPage(`${docsRoot}/${ref}`, tabSpec.id, spec.title)
-            : loadPage(`${docsRoot}/${ref.path}`, tabSpec.id, spec.title, ref.label),
+            ? loadPage(`${DOCS_ROOT}/${ref}`, tabSpec.id, spec.title)
+            : loadPage(`${DOCS_ROOT}/${ref.path}`, tabSpec.id, spec.title, ref.label),
         );
         sections.push({ title: spec.title, pages: sectionPages.filter(isPage) });
       }
@@ -323,7 +333,7 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
   const pageOrder = [homePage, ...tabs.flatMap(tabPages)].filter(isPage);
 
   for (const id of templateIds()) {
-    if (!pagesBySource.has(`${docsRoot}/blocks/${id}.md`)) {
+    if (!pagesBySource.has(`${DOCS_ROOT}/blocks/${id}.md`)) {
       problem(`blocks/${id}.md`, `template "${id}" has no gallery page`);
     }
   }
@@ -354,7 +364,7 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
     if (!page.html.some((entry) => entry.name === 'block-cards')) continue;
     // Gallery thumbnails reuse each block page's first example.
     for (const id of templateIds()) {
-      const example = pagesBySource.get(`${docsRoot}/blocks/${id}.md`)?.previews[0];
+      const example = pagesBySource.get(`${DOCS_ROOT}/blocks/${id}.md`)?.previews[0];
       if (!example) continue;
       page.thumbs.set(id, page.previews.length);
       page.previews.push({ ...example, images: rebaseImages(example.images, page) });
@@ -375,7 +385,10 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
       htmlPolicy: 'sanitize',
       externalResources: 'deny',
     });
-    const body = decorateBody(parts.bodyHtml, page)
+    const headingIds = collectHeadings(asLoose(page.doc)).map(
+      (heading) => heading.attributes?.id ?? '',
+    );
+    const body = decorateBody(parts.bodyHtml, headingIds)
       .replace(/<p>@@squisq-docs-preview-(\d+)@@<\/p>/g, (_match, index: string) =>
         previewFigure(page.previews[Number(index)], Number(index)),
       )
@@ -402,9 +415,10 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
       },
       { templatePath: `${THEME_DIR}/page.html`, outputPath: page.out },
     )
-      .replace('<!--docs:tabs-->', tabsHtml(page))
-      .replace('<!--docs:sidebar-->', tab ? sidebarHtml(page, tab) : '')
-      .replace('<!--docs:toc-->', tocHtml(page))
+      // As functions, so a `$` in a label or heading is text and not a replacement pattern.
+      .replace('<!--docs:tabs-->', () => tabsHtml(page))
+      .replace('<!--docs:sidebar-->', () => (tab ? sidebarHtml(page, tab) : ''))
+      .replace('<!--docs:toc-->', () => tocHtml(page))
       .replace('__DOCS_LAYOUT__', tab ? 'sq-layout--nav' : 'sq-layout--home')
       .split(ROOT_PLACEHOLDER)
       .join(siteRootPrefix(page.out));
@@ -413,24 +427,22 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
     searchEntries.push(searchEntry(page));
     pageInfos.push({
       path: page.out,
-      title: page.title,
       source: page.source,
-      tab: page.tab,
       previews: page.previews.length,
     });
   }
 
   // ── Assets ───────────────────────────────────────────────────────
 
-  for (const path of source.listFiles(`${docsRoot}/${THEME_DIR}`)) {
-    const name = path.slice(docsRoot.length + 1);
+  for (const path of source.listFiles(`${DOCS_ROOT}/${THEME_DIR}`)) {
+    const name = path.slice(DOCS_ROOT.length + 1);
     if (/\.(?:html|md)$/.test(name) || name.endsWith('nav.json')) continue;
     const text = source.readText(path);
     if (text !== null) files.set(name, text);
   }
   for (const asset of copiedAssets) {
     const bytes = source.readBinary(asset);
-    if (bytes) files.set(asset.slice(docsRoot.length + 1), bytes);
+    if (bytes) files.set(asset.slice(DOCS_ROOT.length + 1), bytes);
   }
   if (playerScript) files.set(`${THEME_DIR}/squisq-player.js`, playerScript);
   files.set(`${THEME_DIR}/search-index.json`, JSON.stringify(searchEntries));
@@ -598,7 +610,7 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
     if (entry?.name === 'block-cards') {
       const group = groupedTemplateIds()[Number(entry.arg)];
       const cards = (group?.ids ?? []).map((id) => {
-        const target = pagesBySource.get(`${docsRoot}/blocks/${id}.md`);
+        const target = pagesBySource.get(`${DOCS_ROOT}/blocks/${id}.md`);
         if (!target) return '';
         const thumb = page.thumbs.get(id);
         return [
@@ -667,7 +679,7 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
     for (const match of snippet.matchAll(
       /(?<![\w/.])images\/[\w./-]+\.(?:svg|png|jpe?g|webp|gif)/g,
     )) {
-      const repoPath = `${docsRoot}/${match[0]}`;
+      const repoPath = `${DOCS_ROOT}/${match[0]}`;
       if (!source.exists(repoPath)) {
         problem(page.out, `example image ${match[0]} does not exist`);
         continue;
@@ -748,7 +760,7 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
       if (!owner.anchors.has(fragment)) problem(page.out, `link "${url}" names a missing anchor`);
       return owner === page ? null : relativeHref(page.out, owner.out) + hash;
     }
-    const resolved = joinPath(dirname(page.source), decodeURIComponent(path));
+    const resolved = joinPath(dirname(page.source), decodePath(path));
     if (resolved === null) {
       problem(page.out, `link "${url}" climbs out of the repository`);
       return null;
@@ -765,17 +777,17 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
       problem(page.out, `broken link "${url}"`);
       return null;
     }
-    if (resolved.startsWith(`${docsRoot}/${IMAGE_DIR}/`)) {
+    if (resolved.startsWith(`${DOCS_ROOT}/${IMAGE_DIR}/`)) {
       copiedAssets.add(resolved);
-      return relativeHref(page.out, resolved.slice(docsRoot.length + 1));
+      return relativeHref(page.out, resolved.slice(DOCS_ROOT.length + 1));
     }
     // Top-level docs/*.md files may be internal notes, linked on GitHub; a page
     // in a published folder that is missing from the navigation is a mistake.
-    if (resolved.endsWith('.md') && dirname(resolved).startsWith(`${docsRoot}/`)) {
+    if (resolved.endsWith('.md') && dirname(resolved).startsWith(`${DOCS_ROOT}/`)) {
       problem(page.out, `link "${url}" points at a page missing from nav.json`);
     }
     const kind = source.isDirectory(resolved) ? 'tree' : 'blob';
-    return `${repoUrl}/${kind}/main/${resolved}${hash}`;
+    return `${REPO_URL}/${kind}/main/${resolved}${hash}`;
   }
 
   function splitOwner(repoPath: string, fragment: string): Page | undefined {
@@ -788,14 +800,14 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
     const images = new Map<string, string>();
     for (const url of collectImageUrls(asLoose(page.doc))) {
       if (isExternal(url) || url.startsWith('/')) continue;
-      const resolved = joinPath(dirname(page.source), splitFragment(url)[0]);
+      const resolved = joinPath(dirname(page.source), decodePath(splitFragment(url)[0]));
       if (resolved === null || !source.exists(resolved)) {
         problem(page.out, `missing image "${url}"`);
-      } else if (!resolved.startsWith(`${docsRoot}/`)) {
-        problem(page.out, `image "${url}" lives outside ${docsRoot}/`);
+      } else if (!resolved.startsWith(`${DOCS_ROOT}/`)) {
+        problem(page.out, `image "${url}" lives outside ${DOCS_ROOT}/`);
       } else {
         copiedAssets.add(resolved);
-        images.set(url, relativeHref(page.out, resolved.slice(docsRoot.length + 1)));
+        images.set(url, relativeHref(page.out, resolved.slice(DOCS_ROOT.length + 1)));
       }
     }
     return images;
@@ -845,7 +857,7 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
   }
 
   function pager(page: Page): string {
-    const edit = `<a class="sq-edit" href="${escapeHtml(`${repoUrl}/edit/main/${page.source}`)}">Edit this page on GitHub</a>`;
+    const edit = `<a class="sq-edit" href="${escapeHtml(`${REPO_URL}/edit/main/${page.source}`)}">Edit this page on GitHub</a>`;
     if (page.kind === 'home') return `<footer class="sq-page-footer">${edit}</footer>`;
     const order = pageOrder.filter((candidate) => candidate.tab === page.tab);
     const index = order.indexOf(page);
@@ -878,7 +890,9 @@ export function buildDocsSite(options: BuildDocsSiteOptions): DocsSiteBuild {
         .filter((heading) => (heading.depth ?? 1) > 1 && (heading.depth ?? 1) <= 4)
         .map((heading) => [plainText(heading), heading.attributes?.id ?? '']),
       k: declaredNames(loose).join(' '),
-      x: proseText(loose).slice(0, 6000),
+      x: proseText(loose)
+        .replace(/@@squisq-docs-\w+-\d+@@ ?/g, '')
+        .slice(0, 6000),
     };
   }
 }
@@ -945,22 +959,25 @@ function spliceBlocks(root: LooseNode, replace: (node: LooseNode) => LooseNode[]
 
 /**
  * Give headings their ids and anchor links, and highlight code. The exporter
- * writes `<hN>` with no attributes, in the document order
- * {@link collectHeadings} walks.
+ * writes a heading's id if the author gave one, and nothing else on the tag;
+ * `ids` holds the id of every heading in the order it writes them.
  */
-function decorateBody(html: string, page: Page): string {
-  const ids = collectHeadings(asLoose(page.doc)).map((heading) => heading.attributes?.id ?? '');
+export function decorateBody(html: string, ids: readonly string[]): string {
   let headingIndex = 0;
   return html
-    .replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (match, depth: string, inner: string) => {
-      const id = ids[headingIndex++];
-      if (!id) return match;
-      const anchor =
-        depth === '1'
-          ? ''
-          : `<a class="sq-anchor" href="#${escapeHtml(id)}" aria-label="Link to this section">#</a>`;
-      return `<h${depth} id="${escapeHtml(id)}">${inner}${anchor}</h${depth}>`;
-    })
+    .replace(
+      /<h([1-6])(?: id="([^"]*)")?>([\s\S]*?)<\/h\1>/g,
+      (match, depth: string, written: string | undefined, inner: string) => {
+        const id = written || escapeHtml(ids[headingIndex] ?? '');
+        headingIndex += 1;
+        if (!id) return match;
+        const anchor =
+          depth === '1'
+            ? ''
+            : `<a class="sq-anchor" href="#${id}" aria-label="Link to this section">#</a>`;
+        return `<h${depth} id="${id}">${inner}${anchor}</h${depth}>`;
+      },
+    )
     .replace(
       /<pre class="squisq-code-block"><code(?: class="language-([\w+-]+)")?>([\s\S]*?)<\/code><\/pre>/g,
       (_match, lang: string | undefined, code: string) => {

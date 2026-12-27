@@ -25,14 +25,8 @@ describe('buildReviewRequest', () => {
     // Masking is equal-length, so a finding reported against masked text still
     // points at the right characters of the document.
     const request = buildReviewRequest({ source: DOC, documentRef: REF });
-    for (const block of request.blocks) {
-      expect(block.text.length).toBe(
-        DOC.slice(block.offset, block.offset + block.text.length).length,
-      );
-      expect(request.source.slice(block.offset, block.offset + block.text.length)).toHaveLength(
-        block.text.length,
-      );
-    }
+    const opening = request.blocks.map((block) => DOC.slice(block.offset).split('\n')[0]);
+    expect(opening).toEqual(['# Title', '## Section']);
   });
 
   it('masks code so a reviewer never rewrites it', () => {
@@ -59,12 +53,15 @@ describe('buildReviewRequest', () => {
     expect(request.blocks[1]?.heading).toBe('Section');
   });
 
+  it('reads a heading of either form, without its annotation', () => {
+    const source = '## Budget {[barChart]}\n\na\n\nSecond\n---\n\nb\n';
+    const request = buildReviewRequest({ source, documentRef: REF });
+    expect(request.blocks.map((block) => block.heading)).toEqual(['Budget', 'Second']);
+  });
+
   it('reports a start line that matches the source', () => {
     const request = buildReviewRequest({ source: DOC, documentRef: REF });
-    for (const block of request.blocks) {
-      const line = DOC.split('\n')[block.startLine - 1] ?? '';
-      expect(block.text.startsWith(line.slice(0, 5))).toBe(true);
-    }
+    expect(request.blocks.map((block) => block.startLine)).toEqual([1, 5]);
   });
 
   it('sends no block for an empty document', () => {

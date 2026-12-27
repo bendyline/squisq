@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -23,26 +23,22 @@ const PORTALED_MENUS = [
   'squisq-view-mode-menu',
   'squisq-cover-slide-menu',
   'squisq-mention-popover',
+  'squisq-toolbar-document-menu',
+  'squisq-summarize-style-menu',
   'squisq-tooltip',
+  'squisq-wiki-suggestions',
 ];
 
 const STYLE_ROOT = join(process.cwd(), 'packages/editor-react/src');
-const UX_FONT = /\bfont(?:-family)?\s*:[^;]*var\(\s*--squisq-ux-font\b/;
-
-function cssFiles(dir: string, acc: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    if (statSync(full).isDirectory()) cssFiles(full, acc);
-    else if (entry.endsWith('.css')) acc.push(full);
-  }
-  return acc;
-}
+/** The comma is the fallback: outside the shell the token may be unset. */
+const UX_FONT = /\bfont(?:-family)?\s*:[^;]*var\(\s*--squisq-ux-font\s*,/;
 
 /** Every rule whose selector list names `.cls` on its own, across all sheets. */
 function bareRules(): Map<string, string[]> {
   const bodies = new Map<string, string[]>();
-  for (const file of cssFiles(STYLE_ROOT)) {
-    const css = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const file of readdirSync(STYLE_ROOT, { recursive: true, encoding: 'utf8' })) {
+    if (!file.endsWith('.css')) continue;
+    const css = readFileSync(join(STYLE_ROOT, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       for (const selector of selectors.split(',')) {
         const bare = /^\.([a-z0-9-]+)$/.exec(selector.trim());

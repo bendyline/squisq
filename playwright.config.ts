@@ -33,12 +33,7 @@ const TOUCH_SPECS = /-touch\.spec\.ts/;
 // PLAYWRIGHT_HTML_OPEN configured globally.
 process.env.PLAYWRIGHT_HTML_OPEN = htmlReportOpenMode;
 
-/**
- * Playwright configuration for squisq E2E tests.
- *
- * Targets the dev site (packages/site) running on Vite.
- * Tests cover the editor shell, DocPlayer preview, and sample interaction.
- */
+/** The suite runs against the built site, which e2e/globalSetup.ts serves. */
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,

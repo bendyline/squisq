@@ -1,8 +1,7 @@
 /* Timeline view: the track of block and media bars below the editor
    (TimelineTrack), its touch-screen sizing, the docked video and composition
    panes (TimelineVideoPanel, TimelineCompositionPanel), and the portaled item
-   menu (TimelineItemMenu). Split out of editor.css; index.css loads it right
-   after, so it keeps its place in the cascade. */
+   menu (TimelineItemMenu). */
 
 /* ─── Timeline track ─────────────────────────────────────
    Horizontal strip of block + media bars shown below the editor in Timeline
@@ -227,7 +226,7 @@
   background: var(--squisq-media-well);
   border: 1px solid var(--squisq-border-subtle);
   border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 8px 24px rgb(var(--squisq-shadow-rgb) / 32%);
 }
 
 .squisq-timeline-composition-stage {
@@ -242,7 +241,7 @@
   background: var(--squisq-media-well);
   border: 1px solid var(--squisq-border-subtle);
   border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 8px 24px rgb(var(--squisq-shadow-rgb) / 32%);
 }
 
 .squisq-timeline-composition-stage > .doc-player {
@@ -283,23 +282,13 @@
   color: var(--squisq-text);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-timeline-preview-panel {
-  border-left-color: var(--squisq-desk-border);
-}
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-video-close:hover {
   background: var(--squisq-surface);
-  color: var(--squisq-text-strong);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-timeline-toolbar {
-  border-bottom-color: var(--squisq-desk-border);
-  background: var(--squisq-desk-rail);
-  color: var(--squisq-text-soft);
-}
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-pane-toggle {
   border-color: var(--squisq-border-subtle);
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text-soft);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-pane-toggle:hover:not(:disabled) {
@@ -309,7 +298,6 @@
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-pane-toggle[aria-pressed='true'] {
   border-color: var(--squisq-accent);
   background: var(--squisq-accent-subtle);
-  color: var(--squisq-accent-strong);
 }
 
 .squisq-timeline-scroll {
@@ -502,6 +490,13 @@
   pointer-events: none;
 }
 
+:where(.squisq-editor-shell[data-theme='dark'] .squisq-timeline-block)
+  .squisq-timeline-item-menu-trigger {
+  border-color: var(--squisq-border);
+  background: color-mix(in srgb, var(--squisq-surface-sunken) 92%, transparent);
+  color: var(--squisq-text);
+}
+
 .squisq-timeline-block:hover .squisq-timeline-item-menu-trigger,
 .squisq-timeline-block--active .squisq-timeline-item-menu-trigger,
 .squisq-timeline-clip:hover .squisq-timeline-item-menu-trigger,
@@ -627,7 +622,7 @@
   cursor: grabbing;
   box-shadow:
     0 0 0 2px var(--squisq-outline-accent),
-    0 6px 16px rgba(0, 0, 0, 0.35);
+    0 6px 16px rgb(var(--squisq-shadow-rgb) / 35%);
 }
 
 .squisq-timeline-clip-label {
@@ -686,39 +681,20 @@
   pointer-events: none;
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-timeline {
-  background: var(--squisq-desk-rail);
-  border-top-color: var(--squisq-desk-border);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-block {
   background: var(--squisq-surface-sunken);
-  border-color: var(--squisq-desk-border);
-  color: var(--squisq-text-soft);
 }
 
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-block-label {
   background: rgba(17, 24, 39, 0.82);
 }
 
-.squisq-editor-shell[data-theme='dark'] .squisq-timeline-block .squisq-timeline-item-menu-trigger {
-  border-color: var(--squisq-border);
-  background: rgba(17, 24, 39, 0.92);
-  color: var(--squisq-text);
-}
-
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-zoom-button {
   border-color: var(--squisq-border-subtle);
   background: var(--squisq-surface-sunken);
-  color: var(--squisq-text-soft);
 }
 .squisq-editor-shell[data-theme='dark'] .squisq-timeline-zoom-button:hover:not(:disabled) {
   background: var(--squisq-surface);
-}
-
-.squisq-editor-shell[data-theme='dark'] .squisq-timeline-row--ruler,
-.squisq-editor-shell[data-theme='dark'] .squisq-timeline-tick {
-  border-color: var(--squisq-desk-border);
 }
 
 /* ─── Timeline on touch screens ──────────────────────────
@@ -843,8 +819,8 @@
   border: 1px solid var(--squisq-block-props-divider);
   border-radius: 10px;
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.18),
-    0 3px 8px rgba(0, 0, 0, 0.1);
+    0 12px 32px rgb(var(--squisq-shadow-rgb) / 18%),
+    0 3px 8px rgb(var(--squisq-shadow-rgb) / 10%);
   font-family: var(--squisq-ux-font, system-ui, sans-serif);
   user-select: none;
 }

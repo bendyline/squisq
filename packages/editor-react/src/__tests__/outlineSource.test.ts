@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveHeadingSectionInSource } from '../outlineSource';
+import { bumpHeadingLevelsInSource, moveHeadingSectionInSource } from '../outlineSource';
 
 function lineOf(source: string, heading: string): number {
   const index = source.indexOf(heading);
@@ -213,5 +213,26 @@ describe('moveHeadingSectionInSource', () => {
     expect(moveHeadingSectionInSource(source, parentA, parentB, 'before')).toBeNull();
     expect(moveHeadingSectionInSource(source, parentB, parentA, 'after')).toBeNull();
     expect(moveHeadingSectionInSource(source, 999, parentA, 'before')).toBeNull();
+  });
+});
+
+describe('bumpHeadingLevelsInSource', () => {
+  it.each([
+    ['## Plain {[title]} ##\n\ntext', 1, 1, '### Plain {[title]} ##\n\ntext'],
+    ['  ## Indented', 1, -1, '  # Indented'],
+    ['Title\n=====\n\ntext', 1, 1, 'Title\n-----\n\ntext'],
+    ['# One\r\n\r\nTitle\r\n---\r\ntext', 3, -1, '# One\r\n\r\nTitle\r\n===\r\ntext'],
+    ['Long\ntitle #\n---\n\ntext', 1, 1, '### Long title \\#\n\ntext'],
+    ['Long\\\ntitle\n---', 1, 1, '### Long title'],
+    ['# Top', 1, -1, null],
+    ['```\n# code\n```', 2, 1, null],
+  ])('%j, line %i, by %i', (source, line, delta, expected) => {
+    expect(bumpHeadingLevelsInSource(source, [line], delta)).toBe(expected);
+  });
+
+  it('shifts several headings together, or none', () => {
+    const source = '# A\n\n## B\n\n###### C';
+    expect(bumpHeadingLevelsInSource(source, [1, 3], 1)).toBe('## A\n\n### B\n\n###### C');
+    expect(bumpHeadingLevelsInSource(source, [1, 3, 5], 1)).toBeNull();
   });
 });

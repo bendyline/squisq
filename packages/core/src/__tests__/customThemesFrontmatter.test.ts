@@ -136,11 +136,29 @@ A small editor for big ideas.
       audio: { segments: [] },
       frontmatter: {
         title: 'Doc',
-        [FRONTMATTER_CUSTOM_THEMES_KEY]: 'stale-blob',
+        [FRONTMATTER_CUSTOM_THEMES_KEY]: writeCustomThemesToFrontmatter([brand])!,
       },
     };
     const md = docToMarkdown(doc);
     expect(md.frontmatter).not.toHaveProperty(FRONTMATTER_CUSTOM_THEMES_KEY);
     expect(md.frontmatter!.title).toBe('Doc');
+  });
+
+  it('keeps a theme it cannot read exactly as the author wrote it', () => {
+    for (const payload of [
+      '{"brand":{"schemaVersion":"1","id":"brand","name":"Brand"}}',
+      '{"brand":{"schemaVersion":"1","id":"brand"',
+    ]) {
+      const source = `---\nsquisq-custom-themes: ${payload}\n---\n\n# Welcome\n`;
+      const doc = markdownToDoc(parseMarkdown(source));
+      expect(doc.customThemes).toBeUndefined();
+      expect(docToMarkdown(doc).frontmatter![FRONTMATTER_CUSTOM_THEMES_KEY]).toBe(payload);
+
+      // A theme added beside it does not push it out.
+      const added = docToMarkdown({ ...doc, customThemes: [brand] }).frontmatter!;
+      expect(readCustomThemesFromFrontmatter(added)).toEqual([brand]);
+      const kept = Object.values(JSON.parse(added[FRONTMATTER_CUSTOM_THEMES_KEY] as string));
+      expect(kept).toHaveLength(2);
+    }
   });
 });

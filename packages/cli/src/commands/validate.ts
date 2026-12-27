@@ -5,10 +5,11 @@
  * authors and agents without opening a browser. Reports unknown template
  * names (with did-you-mean), unparsed `{[…]}` annotations, malformed
  * heading attributes, unresolved `connectsTo` targets, duplicate block ids,
- * unparseable data fences, and image references missing from the bundle.
+ * unparseable data fences and data files, references missing from the bundle,
+ * and a saved presentation that no longer fits the text.
  *
  * Exit code: 0 when clean (or warnings only), 1 when errors are present
- * (or any finding with --strict), 2 when the input could not be read.
+ * (or any warning with --strict), 2 when the input could not be read.
  *
  * Usage:
  *   squisq validate <input> [--json] [--strict]
@@ -17,8 +18,9 @@
 import { resolve } from 'node:path';
 import type { Command } from 'commander';
 import type { DocDiagnostic } from '@bendyline/squisq/schemas';
-import { validateMarkdownDoc } from '@bendyline/squisq/doc';
+import { inputDiagnostics } from '../util/inputDiagnostics.js';
 import { DocInputValidationError, readInput } from '../util/readInput.js';
+import { presentationProblem } from '../util/slideshowDoc.js';
 
 interface ValidateOpts {
   json?: boolean;
@@ -50,26 +52,14 @@ export function registerValidateCommand(program: Command): void {
 
 async function runValidate(inputPath: string, opts: ValidateOpts): Promise<number> {
   const resolvedInput = resolve(inputPath);
-  const { container, markdownDoc, doc } = await readInput(resolvedInput);
+  const input = await readInput(resolvedInput);
 
-  if (!markdownDoc) {
-    // Runtime schema validation already ran at the shared input boundary.
-    // Surface any document-authored diagnostics that remain.
-    const diagnostics = doc.diagnostics ?? [];
-    return report(diagnostics, opts, 'doc.json input — canonical schema valid');
-  }
-
-  // Every input form now carries its confined assets in the container,
-  // including bare markdown. Never probe authored paths directly here: doing
-  // so could accidentally bless a `../outside.png` traversal as a valid asset.
-  const entries = await container.listFiles();
-  const containerPaths = new Set(entries.map((e) => e.path));
-  const hasAsset = (path: string): boolean => {
-    return containerPaths.has(path) || containerPaths.has(path.replace(/^\.\//, ''));
-  };
-
-  const result = validateMarkdownDoc(markdownDoc, { assets: hasAsset });
-  return report(result.diagnostics, opts);
+  const diagnostics = await inputDiagnostics(input);
+  const presentation = await presentationProblem(input.doc, input.container);
+  if (presentation) diagnostics.push(presentation);
+  // Runtime schema validation already ran at the shared input boundary.
+  const note = input.markdownDoc ? undefined : 'doc.json input — canonical schema valid';
+  return report(diagnostics, opts, note);
 }
 
 /** Fixed-width, severity-aware line label. */

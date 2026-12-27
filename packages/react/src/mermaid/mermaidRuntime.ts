@@ -13,6 +13,15 @@ const MERMAID_BASE_CONFIG = {
   suppressErrorRendering: true,
   deterministicIds: false,
   logLevel: 'error' as const,
+  // Mermaid 12 changed how it draws by default: the ELK layout, the "neo" look,
+  // nodes at least 120 wide and labels wrapped at 120. These are Mermaid 11's
+  // settings, so a document keeps the drawing it had. Its own `config:` still
+  // decides. A mind map needs its layout named, because `layout` replaces it.
+  layout: 'dagre',
+  look: 'classic' as const,
+  flowchart: { wrappingWidth: 200, minNodeWidth: 0 },
+  state: { wrappingWidth: 200, minNodeWidth: 0 },
+  mindmap: { layout: 'cose-bilkent' },
 };
 
 interface MermaidQueueHost {
@@ -86,7 +95,6 @@ export async function withMermaidLabelWrapping<T>(run: () => Promise<T>): Promis
 export function renderMermaidSvg(
   id: string,
   source: string,
-  container?: Element,
   theme: Theme = DEFAULT_THEME,
 ): Promise<Pick<RenderResult, 'svg' | 'diagramType'>> {
   return enqueue(async () => {
@@ -97,9 +105,7 @@ export function renderMermaidSvg(
       themeVariables: buildMermaidThemeVariables(theme),
       themeCSS: buildMermaidThemeCss(theme),
     });
-    const { svg, diagramType } = await withMermaidLabelWrapping(() =>
-      mermaid.render(id, source, container),
-    );
+    const { svg, diagramType } = await withMermaidLabelWrapping(() => mermaid.render(id, source));
     return { svg, diagramType };
   });
 }

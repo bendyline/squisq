@@ -106,6 +106,14 @@ describe('TreeViewExtension registry', () => {
     expect(after[0].id).toBe(entry.id);
   });
 
+  it.each(['tree', ''])('keeps a tree with several roots after an edit (language "%s")', (lang) => {
+    const art = ['src/', '├── a.ts', '└── b.ts', 'docs/', '├── c.md', '└── d.md'].join('\n');
+    const editor = makeEditor('```' + lang + '\n' + art + '\n```\n');
+    const [entry] = treeEntries(editor);
+    replaceAsciiFenceText(editor, entry.pos, art.replace('a.ts', 'main.ts'), 'tree');
+    expect(treeEntries(editor)).toEqual([entry]);
+  });
+
   it('drops a block whose fence is rewritten into a box diagram', () => {
     const editor = makeEditor('```\n' + TREE + '\n```\n');
     const [entry] = treeEntries(editor);

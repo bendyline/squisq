@@ -114,10 +114,9 @@ default to the theme's text color.
 
 - **Design for one slide shape.** Coordinates are fixed pixels, so a layout made for a
   widescreen slide won't rearrange itself for a portrait or square one.
-- **Paint a background first.** The block draws only your layers, and the slideshow's backdrop
-  behind them is black. Start with a full-slide `rectangle` (`width=1920 height=1080`) or image,
-  and give text an explicit `color`, since the default follows the theme and a dark theme's text
-  is light.
+- **Your own background needs its own text color.** The block paints the theme's background. If you
+  cover it with a full-slide `rectangle` (`width=1920 height=1080`) or image, give text an explicit
+  `color`, since the default follows the theme.
 - **Quote colors with `#`.** Write `fill="#1e3a5f"` with quotes so the color reads as one value.
 - **Arrange it visually.** In the editor, the layout opens as a canvas where you can drag and
   resize layers; the sub-headings are rewritten to match.

@@ -107,14 +107,14 @@ describe('PPTX one-line titles', () => {
       expect(title, `${themeId}: title shape`).toBeDefined();
       const lineHeightPx = title!.fontPx * 1.2;
       // The box holds one line, so the title must fit on one line.
-      if (title!.clips && title!.wraps && title!.heightPx < lineHeightPx * 2) {
-        const em =
-          title!.typeface.toLowerCase().includes('georgia') && title!.bold ? GEORGIA_BOLD_EM : 0.53;
-        expect(
-          title!.text.length * title!.fontPx * em,
-          `${themeId}: ${title!.typeface} ${title!.fontPx}px in a ${Math.round(title!.widthPx)}px box`,
-        ).toBeLessThanOrEqual(title!.widthPx);
-      }
+      expect(title, themeId).toMatchObject({ clips: true, wraps: true });
+      expect(title!.heightPx, themeId).toBeLessThan(lineHeightPx * 2);
+      const em =
+        title!.typeface.toLowerCase().includes('georgia') && title!.bold ? GEORGIA_BOLD_EM : 0.53;
+      expect(
+        title!.text.length * title!.fontPx * em,
+        `${themeId}: ${title!.typeface} ${title!.fontPx}px in a ${Math.round(title!.widthPx)}px box`,
+      ).toBeLessThanOrEqual(title!.widthPx);
     }
   });
 });

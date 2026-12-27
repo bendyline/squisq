@@ -1,7 +1,7 @@
 /**
  * The optional-peer contract for @ironcalc/wasm — now living inside
- * `@bendyline/squisq-calc` behind the `/ironcalc` subpath (Mike's call:
- * one calc package; the contract/backend separation is a MODULE boundary,
+ * `@bendyline/squisq-calc` behind the `/ironcalc` subpath
+ * (one calc package; the contract/backend separation is a MODULE boundary,
  * not an npm boundary — the harper.js-inside-editor-react precedent):
  *
  *  1. no dist JavaScript statically imports `@ironcalc/wasm`;

@@ -34,6 +34,10 @@ describe('sanitizeTreeLabel', () => {
   it('strips connector glyphs and newlines', () => {
     expect(sanitizeTreeLabel('a ├── b │ c\nd')).toBe('a b c d');
   });
+
+  it('strips every box-drawing glyph, since one in a label stops the fence being a tree', () => {
+    expect(sanitizeTreeLabel('a ┌┐┘ b ╔═╗ c')).toBe('a b c');
+  });
 });
 
 describe('treeOps', () => {

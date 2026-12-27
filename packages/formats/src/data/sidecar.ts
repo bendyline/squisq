@@ -60,9 +60,13 @@ export function planDataSidecar(
  * The reference block a fully-sidecarred data file becomes: an annotated
  * heading (`# <title> {[dataTable src=…]}`) plus the graceful-degradation
  * body link. Built as an AST so annotation quoting and link escaping go
- * through the one stringifier that knows the rules.
+ * through the one stringifier that knows the rules. `params` are written
+ * after `src`.
  */
-export function sidecarReferenceDoc(plan: DataSidecarPlan): MarkdownDocument {
+export function sidecarReferenceDoc(
+  plan: DataSidecarPlan,
+  params: Record<string, string> = {},
+): MarkdownDocument {
   const title = plan.fileName.replace(/\.[^.]+$/, '');
   return {
     type: 'document',
@@ -71,7 +75,7 @@ export function sidecarReferenceDoc(plan: DataSidecarPlan): MarkdownDocument {
         type: 'heading',
         depth: 1,
         children: [{ type: 'text', value: title }],
-        templateAnnotation: { template: 'dataTable', params: { src: plan.sidecarPath } },
+        templateAnnotation: { template: 'dataTable', params: { src: plan.sidecarPath, ...params } },
       },
       {
         type: 'paragraph',

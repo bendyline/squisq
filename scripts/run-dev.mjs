@@ -2,12 +2,11 @@
  * Start package watchers before Vite so the site never crawls a half-written
  * workspace `dist/` graph.
  *
- * `npm run dev` performs an ordered package build first. Every tsup watcher
- * then performs its own initial build, however, and the old script launched
- * those rebuilds at the same time as Vite. Because workspace package exports
- * resolve to `dist/`, Vite could observe an entry file and its shared chunk
- * from different build passes. This orchestrator waits for the initial ESM
- * build from every package watcher before it starts the site.
+ * `npm run dev` performs an ordered package build first, but every tsup watcher
+ * then performs its own initial build. Workspace package exports resolve to
+ * `dist/`, so a Vite started meanwhile could observe an entry file and its
+ * shared chunk from different build passes. This orchestrator waits for the
+ * initial ESM build from every package watcher before it starts the site.
  */
 
 import concurrently from 'concurrently';
@@ -18,6 +17,7 @@ import { stripVTControlCharacters } from 'node:util';
 const INITIAL_BUILD_TIMEOUT_MS = 120_000;
 
 export const PACKAGE_WATCHERS = [
+  { name: 'graph', command: 'npm:dev:packages:graph', prefixColor: 'gray' },
   { name: 'core', command: 'npm:dev:packages:core', prefixColor: 'blue' },
   { name: 'calc', command: 'npm:dev:packages:calc', prefixColor: 'gray' },
   { name: 'formats', command: 'npm:dev:packages:formats', prefixColor: 'cyan' },

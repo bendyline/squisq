@@ -18,8 +18,6 @@ export type ImageFileSidecarPreparation =
       kind: 'ready';
       /** Signature of the layers the picture shows, or null when unknown. */
       written: string | null;
-      /** True when stale layers were dropped so the editor re-seeds. */
-      reseeded: boolean;
     }
   /** Animated pictures are not edited: saving would flatten them to one frame. */
   | { kind: 'animated' }
@@ -44,17 +42,17 @@ export async function prepareImageFileSidecar(
 ): Promise<ImageFileSidecarPreparation> {
   if (inspectAnimatedImage(pictureBytes)?.animated) return { kind: 'animated' };
   const doc = await readImageEditDoc(container);
-  if (!doc) return { kind: 'ready', written: null, reseeded: false };
+  if (!doc) return { kind: 'ready', written: null };
   const record = await readWriteBackState(container);
   const pictureDigest = digestBytes(pictureBytes);
   const current = record?.pictureDigest
     ? record.pictureDigest === pictureDigest
     : await seededFromPicture(container, doc, pictureDigest);
-  if (current) return { kind: 'ready', written: record?.signature ?? null, reseeded: false };
+  if (current) return { kind: 'ready', written: record?.signature ?? null };
   if (isCancelled()) return { kind: 'cancelled' };
   await container.removeFile(IMAGE_EDIT_STATE_FILENAME);
   await container.removeFile(IMAGE_EDIT_WRITE_BACK_FILENAME);
-  return { kind: 'ready', written: null, reseeded: true };
+  return { kind: 'ready', written: null };
 }
 
 async function seededFromPicture(

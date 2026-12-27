@@ -6,29 +6,18 @@ import { DEFAULT_THEME, THEMES } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
 import { quoteBlock } from '../quoteBlock.js';
+import {
+  BULLETS_MANY,
+  LONG,
+  LONG_TITLE,
+  PARAGRAPH,
+  SENTENCE,
+  pct,
+  textLayer,
+  textLayers,
+} from './swatchTestUtils.js';
 
 const context = () => createTemplateContext(DEFAULT_THEME, 0, 8, VIEWPORT_PRESETS.landscape);
-
-const SENTENCE =
-  'The waterfront redesign opened to the public in June, and weekend foot traffic doubled within a month.';
-const PARAGRAPH =
-  'The waterfront redesign replaced a four-lane arterial with a shared promenade, a protected cycle track, and a tidal garden that floods twice a day. Early counts show weekend foot traffic more than doubling, while vehicle throughput on the parallel bypass held steady. Merchants along the promenade report longer dwell times, and the harbor authority has already extended ferry hours to match the new evening crowds.';
-const LONG = `When the harbor authority first proposed closing the arterial, the loudest objection was congestion: four lanes of traffic had to go somewhere, and the bypass was already busy at the evening peak. The counts told a different story. Roughly a third of the trips simply disappeared, absorbed by the ferry, the new cycle track, and people choosing to walk the last kilometre. The bypass gained about two hundred vehicles an hour, well inside its capacity, and average speeds there did not change in a measurable way.
-What changed most was how long people stayed. Before the redesign the median visit to the promenade lasted fourteen minutes; afterwards it stretched to thirty-one, and the evening ferry — once nearly empty after nine — now runs full on Fridays and Saturdays. The tidal garden survived its first storm season with minor planting losses, the merchants voted to extend their hours, and the authority is now drafting the same treatment for the fishing quay on the north shore.`;
-const BULLETS_MANY = [
-  'Weekend foot traffic doubled within the first month',
-  'Vehicle throughput on the bypass held steady at 1,900 per hour',
-  'Median dwell time rose from 14 to 31 minutes',
-  'Ferry service extended to 11 pm on Fridays and Saturdays',
-  'The tidal garden survived its first storm season',
-  'Roughly a third of arterial trips disappeared rather than diverting, absorbed by the ferry, the cycle track, and people walking the last kilometre',
-  'Merchants voted to extend evening hours after dwell times more than doubled',
-  'Noise at the promenade edge fell from 71 dB to 58 dB at the evening peak',
-  'Cycle counts on the protected track average 2,400 per weekday and 3,900 on weekends',
-  'The north-shore fishing quay is next: the authority is drafting the same shared-surface treatment for a 2027 start',
-].join('\n');
-const LONG_TITLE =
-  'How the Harbor Waterfront Redesign Doubled Weekend Foot Traffic Without Slowing the Bypass or Cutting Evening Ferry Service';
 
 const base = {
   template: 'quote' as const,
@@ -39,12 +28,6 @@ const base = {
   attribution: 'Harbor Authority design notes',
 };
 
-const pctOf = (value: number | string | undefined): number => {
-  if (typeof value === 'number') return value;
-  if (!value) return 0;
-  return parseFloat(value);
-};
-
 interface Box {
   top: number;
   bottom: number;
@@ -53,12 +36,11 @@ interface Box {
 }
 
 const boxOf = (layers: Layer[], id: string): Box => {
-  const layer = layers.find((l): l is TextLayer => l.type === 'text' && l.id === id);
-  if (!layer) throw new Error(`missing text layer ${id}`);
-  const top = pctOf(layer.position.y);
+  const layer = textLayer(layers, id);
+  const top = pct(layer.position.y);
   return {
     top,
-    bottom: top + pctOf(layer.position.height),
+    bottom: top + pct(layer.position.height),
     fontSize: layer.content.style.fontSize,
     layer,
   };
@@ -66,9 +48,6 @@ const boxOf = (layers: Layer[], id: string): Box => {
 
 const render = (overrides: Partial<QuoteBlockInput>): Layer[] =>
   quoteBlock({ ...base, quote: SENTENCE, ...overrides } as QuoteBlockInput, context());
-
-const textLayers = (layers: Layer[]): TextLayer[] =>
-  layers.filter((l): l is TextLayer => l.type === 'text');
 
 describe('quoteBlock swatch geometry', () => {
   const baseQuoteSize = themedFontSize(48, context(), true);
@@ -138,10 +117,10 @@ describe('quoteBlock swatch geometry', () => {
   });
 
   it('steps a long heading down and keeps it clear of the quote', () => {
-    const layers = render({ title: LONG_TITLE });
+    const layers = render({ title: `${LONG_TITLE} ${LONG_TITLE} ${LONG_TITLE}` });
     const title = boxOf(layers, 'quote-title');
     const quote = boxOf(layers, 'quote');
-    expect(title.fontSize).toBeLessThanOrEqual(themedFontSize(34, context(), true));
+    expect(title.fontSize).toBeLessThan(themedFontSize(34, context(), true));
     expect(title.bottom).toBeLessThan(quote.top);
   });
 
@@ -149,20 +128,13 @@ describe('quoteBlock swatch geometry', () => {
     const roomy = render({});
     const deco = roomy.find((l): l is TextLayer => l.type === 'text' && l.id === 'deco-quote');
     expect(deco).toBeDefined();
-    const decoBottom =
-      pctOf(deco!.position.y) + ((deco!.content.style.fontSize * 0.6) / 1080) * 100;
+    const decoBottom = pct(deco!.position.y) + ((deco!.content.style.fontSize * 0.6) / 1080) * 100;
     expect(decoBottom).toBeLessThanOrEqual(boxOf(roomy, 'quote').top);
-    const decoTop = pctOf(deco!.position.y) - ((deco!.content.style.fontSize * 0.6) / 1080) * 100;
+    const decoTop = pct(deco!.position.y) - ((deco!.content.style.fontSize * 0.6) / 1080) * 100;
     expect(decoTop).toBeGreaterThanOrEqual(boxOf(roomy, 'quote-title').bottom);
 
     const crowded = render({ quote: LONG });
-    const decoOrNone = crowded.find((l) => l.id === 'deco-quote');
-    if (decoOrNone && decoOrNone.type === 'text') {
-      expect(decoOrNone.content.style.fontSize).toBeGreaterThanOrEqual(90);
-      expect(
-        pctOf(decoOrNone.position.y) + ((decoOrNone.content.style.fontSize * 0.6) / 1080) * 100,
-      ).toBeLessThanOrEqual(boxOf(crowded, 'quote').top);
-    }
+    expect(crowded.find((l) => l.id === 'deco-quote')).toBeUndefined();
   });
 
   it('positions nothing past the frame for any content shape', () => {
@@ -189,20 +161,20 @@ describe('quoteBlock swatch geometry', () => {
       const layers = render(input);
       for (const layer of textLayers(layers)) {
         if (layer.id === 'deco-quote') continue;
-        const top = pctOf(layer.position.y);
-        const bottom = top + pctOf(layer.position.height);
+        const top = pct(layer.position.y);
+        const bottom = top + pct(layer.position.height);
         expect(top, layer.id).toBeGreaterThanOrEqual(0);
         expect(bottom, layer.id).toBeLessThanOrEqual(100);
-        const left = pctOf(layer.position.x);
-        expect(left + pctOf(layer.position.width), layer.id).toBeLessThanOrEqual(100.01);
+        const left = pct(layer.position.x);
+        expect(left + pct(layer.position.width), layer.id).toBeLessThanOrEqual(100.01);
       }
       // No two content text layers overlap vertically (they share a column).
       const boxes = textLayers(layers)
         .filter((l) => l.id !== 'deco-quote')
         .map((l) => ({
           id: l.id,
-          top: pctOf(l.position.y),
-          bottom: pctOf(l.position.y) + pctOf(l.position.height),
+          top: pct(l.position.y),
+          bottom: pct(l.position.y) + pct(l.position.height),
         }))
         .sort((a, b) => a.top - b.top);
       for (let i = 1; i < boxes.length; i += 1) {
@@ -238,13 +210,12 @@ describe('quoteBlock swatch geometry', () => {
         { ...base, quote: SENTENCE } as QuoteBlockInput,
         createTemplateContext(theme, 0, 8, VIEWPORT_PRESETS.landscape),
       );
-      const deco = layers.find((l): l is TextLayer => l.type === 'text' && l.id === 'deco-quote');
-      if (!deco) return;
+      const deco = textLayer(layers, 'deco-quote');
       const halfPct = ((deco.content.style.fontSize * 1.55) / 2 / 1080) * 100;
-      expect(pctOf(deco.position.y) - halfPct).toBeGreaterThanOrEqual(
+      expect(pct(deco.position.y) - halfPct).toBeGreaterThanOrEqual(
         boxOf(layers, 'quote-title').bottom,
       );
-      expect(pctOf(deco.position.y) + halfPct).toBeLessThanOrEqual(boxOf(layers, 'quote').top);
+      expect(pct(deco.position.y) + halfPct).toBeLessThanOrEqual(boxOf(layers, 'quote').top);
     });
   }
 });

@@ -7,26 +7,17 @@
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as doc from '@bendyline/squisq/doc';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { AsciiDiagramExtension, ASCII_DIAGRAM_KEY } from '../AsciiDiagramExtension';
 import { applyAsciiDiagramCommand } from '../asciiDiagramCommands';
+import '../../__tests__/resizeObserverStub';
+import { trackEditor } from '../../__tests__/testEditors';
 
 vi.mock('@bendyline/squisq/doc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@bendyline/squisq/doc')>();
   return { ...actual, renderAsciiDiagram: vi.fn(actual.renderAsciiDiagram) };
-});
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
 });
 
 const ART = [
@@ -40,21 +31,18 @@ const ART = [
   '└────────┘',
 ].join('\n');
 
-let editors: Editor[] = [];
-
 function makeEditor(): { editor: Editor; blockId: string } {
-  const editor = new Editor({
-    extensions: [StarterKit, AsciiDiagramExtension],
-    content: markdownToTiptap('```\n' + ART + '\n```\n'),
-  });
-  editors.push(editor);
+  const editor = trackEditor(
+    new Editor({
+      extensions: [StarterKit, AsciiDiagramExtension],
+      content: markdownToTiptap('```\n' + ART + '\n```\n'),
+    }),
+  );
   const blockId = ASCII_DIAGRAM_KEY.getState(editor.state)?.entries[0]?.id as string;
   return { editor, blockId };
 }
 
 afterEach(() => {
-  for (const e of editors) e.destroy();
-  editors = [];
   // Back to the real renderer (`vi.fn(impl)` resets to `impl`).
   vi.mocked(doc.renderAsciiDiagram).mockReset();
 });

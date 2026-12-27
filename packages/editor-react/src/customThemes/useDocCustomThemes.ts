@@ -3,47 +3,42 @@
  * list inlined into the doc's frontmatter under `squisq-custom-themes`).
  *
  * The theme analog of `useDocCustomTemplates`. Both the CustomThemeProvider
- * and any manager surface need the same two things: the current
- * `Doc.customThemes` array and a way to write a new list back into the
- * markdown source. Centralizing the frontmatter encoding here keeps call
- * sites from drifting.
+ * and any manager surface need the same two things: the themes the markdown
+ * source holds now and a way to write a new list back into it. Centralizing
+ * the frontmatter encoding here keeps call sites from drifting.
  */
 
 import { useCallback, useMemo } from 'react';
 import type { Theme } from '@bendyline/squisq/schemas';
-import {
-  FRONTMATTER_CUSTOM_THEMES_KEY,
-  writeCustomThemesToFrontmatter,
-} from '@bendyline/squisq/doc';
-import { setFrontmatterValues } from '@bendyline/squisq/markdown';
+import { readDocCustomThemes, writeDocCustomThemes } from '../customDefinitionsFrontmatter';
 import { useEditorContext } from '../EditorContext';
+import { stripFrontmatter } from '../frontmatter';
 
 export interface DocCustomThemes {
   /** Custom themes inlined in the active doc's frontmatter. */
   docThemes: Theme[];
   /**
    * Persist a new custom-themes list back into the markdown source's
-   * frontmatter so the doc round-trips through save/load. The whole list is
-   * encoded as a single compact JSON string per the flat YAML frontmatter
-   * parser's constraint.
+   * frontmatter so the doc round-trips through save/load. Themes in the
+   * source that cannot be read are not in `docThemes`, and are kept. Does
+   * nothing when the document is read-only.
    */
   onDocThemesChange: (next: Theme[]) => void;
 }
 
 export function useDocCustomThemes(): DocCustomThemes {
-  const { doc, markdownSource, setMarkdownSource } = useEditorContext();
+  const { markdownSource, setMarkdownSource, readOnly } = useEditorContext();
+  const { frontmatter } = stripFrontmatter(markdownSource);
   // Memoized so identity is stable across renders that don't touch
   // frontmatter — keeps the CustomThemeProvider value stable.
-  const docThemes = useMemo<Theme[]>(() => doc?.customThemes ?? [], [doc?.customThemes]);
+  const docThemes = useMemo(() => readDocCustomThemes(frontmatter), [frontmatter]);
   const onDocThemesChange = useCallback(
     (next: Theme[]) => {
-      const payload = writeCustomThemesToFrontmatter(next);
-      const updated = setFrontmatterValues(markdownSource, {
-        [FRONTMATTER_CUSTOM_THEMES_KEY]: payload ?? null,
-      });
+      if (readOnly) return;
+      const updated = writeDocCustomThemes(markdownSource, next);
       if (updated !== markdownSource) setMarkdownSource(updated);
     },
-    [markdownSource, setMarkdownSource],
+    [markdownSource, readOnly, setMarkdownSource],
   );
   return { docThemes, onDocThemesChange };
 }

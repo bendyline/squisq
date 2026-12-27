@@ -196,6 +196,96 @@ describe('DiagramViewer', () => {
     expect(onSelectionChange).toHaveBeenLastCalledWith([]);
   });
 
+  it('follows each node from its first edge, and goes on to the next on coming back', () => {
+    const fan = layoutGraph({
+      nodes: ['a', 'b', 'c', 'd'].map((id) => ({ id, width: 60, height: 28 })),
+      edges: [
+        { id: 'ab', source: 'a', target: 'b' },
+        { id: 'bc', source: 'b', target: 'c' },
+        { id: 'bd', source: 'b', target: 'd' },
+      ],
+    });
+    const { root, onSelectionChange, node } = setup({ layout: fan, nodes: [] });
+    click(node(fan.nodes.findIndex((n) => n.id === 'a')));
+    const press = (...keys: string[]) => {
+      onSelectionChange.mockClear();
+      for (const key of keys) fireEvent.keyDown(root, { key });
+      return onSelectionChange.mock.calls.map(([ids]) => (ids as string[])[0]);
+    };
+    expect(press(']', ']', '[', ']', '[')).toEqual(['b', 'c', 'b', 'd', 'b']);
+    // Moving the selection another way starts over.
+    click(node(fan.nodes.findIndex((n) => n.id === 'a')));
+    expect(press(']', ']')).toEqual(['b', 'c']);
+  });
+
+  it('leaves shortcuts with a modifier to the browser', () => {
+    const { root, onSelectionChange, getByLabelText } = setup({ selectedIds: ['main'] });
+    const level = getByLabelText('Zoom level').textContent;
+    for (const init of [
+      { key: 'f', ctrlKey: true },
+      { key: 'f', metaKey: true },
+      { key: '0', ctrlKey: true },
+      { key: '=', ctrlKey: true },
+      { key: '-', metaKey: true },
+      { key: 'ArrowLeft', altKey: true },
+      { key: '[', metaKey: true },
+    ]) {
+      expect(fireEvent.keyDown(root, init), JSON.stringify(init)).toBe(true);
+    }
+    expect(getByLabelText('Zoom level').textContent).toBe(level);
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    // Keys that some keyboards type with Shift, AltGr or Option still work.
+    for (const init of [
+      { key: '+', shiftKey: true },
+      { key: ']', ctrlKey: true, altKey: true, modifierAltGraph: true },
+      { key: ']', altKey: true },
+    ]) {
+      expect(fireEvent.keyDown(root, init), JSON.stringify(init)).toBe(false);
+    }
+  });
+
+  it('says that a hover ended when a drag starts', () => {
+    const onHoverChange = vi.fn();
+    const { node, root } = setup({ onHoverChange });
+    const svg = root.querySelector('svg')!;
+    fireEvent.pointerOver(node(1));
+    fireEvent.pointerDown(node(1), { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 60, clientY: 40 });
+    fireEvent.pointerUp(svg, { pointerId: 1, clientX: 60, clientY: 40 });
+    fireEvent.pointerLeave(svg);
+    expect(onHoverChange.mock.calls).toEqual([[layout.nodes[1]!.id], [null]]);
+  });
+
+  it('drops a press that the system cancels', () => {
+    const onEdgeClick = vi.fn();
+    const { node, onSelectionChange, container } = setup({ onEdgeClick });
+    for (const el of [node(1), container.querySelector('.gv-edge .gv-hit')!]) {
+      fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+      fireEvent.pointerCancel(el, { pointerId: 1 });
+    }
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(onEdgeClick).not.toHaveBeenCalled();
+  });
+
+  it('asks for the other state of what it draws when expanded is left out', () => {
+    const onContainerToggle = vi.fn();
+    const { container, root } = setup({
+      onContainerToggle,
+      selectedIds: ['src'],
+      nodes: [
+        { id: 'src', label: 'src', expandable: true },
+        { id: 'lib', label: 'lib', expandable: true },
+      ],
+    });
+    click(container.querySelector('.gv-container .gv-toggle rect')!);
+    expect(onContainerToggle).toHaveBeenLastCalledWith('src', false);
+    fireEvent.keyDown(root, { key: ' ' });
+    expect(onContainerToggle).toHaveBeenLastCalledWith('src', false);
+    // A plain node with a toggle is a group that is still closed.
+    click(container.querySelector('.gv-node .gv-toggle rect')!);
+    expect(onContainerToggle).toHaveBeenLastCalledWith('lib', true);
+  });
+
   it('reports edge clicks when asked to', () => {
     const onEdgeClick = vi.fn();
     const { container } = setup({ onEdgeClick });
@@ -269,6 +359,8 @@ describe('DiagramViewer', () => {
 
   it('a reveal of a node already in view does not stop the view following the layout', () => {
     const { handle, rerender, getByLabelText } = setup();
+    const level = () => Number(getByLabelText('Zoom level').textContent!.replace('%', ''));
+    const before = level();
     act(() => handle.current!.reveal('a'));
     const bigger = layoutGraph({
       ...graph,
@@ -281,8 +373,7 @@ describe('DiagramViewer', () => {
       <DiagramViewer layout={bigger} nodes={views} ariaLabel="Dependencies" initialSize={SIZE} />,
     );
     // Still fitted: thirty more boxes make the whole drawing smaller on screen.
-    const level = Number(getByLabelText('Zoom level').textContent!.replace('%', ''));
-    expect(level).toBeLessThan(150);
+    expect(level()).toBeLessThan(before);
   });
 
   it('draws only what is near the screen on a large graph', () => {

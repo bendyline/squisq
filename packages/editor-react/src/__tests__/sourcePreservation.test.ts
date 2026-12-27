@@ -1,6 +1,9 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { extractPlainText, parseMarkdown } from '@bendyline/squisq/markdown';
+import type { MarkdownNode } from '@bendyline/squisq/markdown';
+import { persistFromWrite, ingestForWrite } from '../wrapPolicy';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 import { createSourceBaseline, preserveSource } from '../sourcePreservation';
 
@@ -100,12 +103,10 @@ describe('preserveSource', () => {
   });
 
   it('re-serializes only the block an edit touched', () => {
-    // Deleting a list item rewrites that list in the editor's dialect; the
-    // setext heading, underscores and padded table around it keep theirs.
+    // Deleting a list item leaves the other as it was, and so the setext
+    // heading, underscores and padded table around the list.
     const saved = saveAfter(README, (n) => n.replace('- second star bullet\n', ''));
-    expect(saved).toBe(
-      README.replace('* first star bullet\n* second star bullet', '- first star bullet'),
-    );
+    expect(saved).toBe(README.replace('* second star bullet\n', ''));
   });
 
   it('keeps original text the editor never showed beside an untouched neighbour', () => {
@@ -149,6 +150,130 @@ describe('preserveSource', () => {
         '\r\n',
       ),
     );
+  });
+
+  const spliced = (lines: string[], start: number, remove: number, ...added: string[]) => [
+    ...lines.slice(0, start),
+    ...added,
+    ...lines.slice(start + remove),
+  ];
+
+  it('changes one row of a table and keeps its columns lined up', () => {
+    const table = [
+      '| Name   |  Price | Notes |',
+      '|:-------|-------:|-------|',
+      '| Apples |  10.00 | ripe  |',
+      '| Pears  |   5.50 |       |',
+      '| Figs   | 120.00 | dried |',
+      '',
+      'Prices of today.',
+      '',
+    ];
+    const edit = (from: string | RegExp, to: string) =>
+      saveAfter(table.join('\n'), (md) => md.replace(from, to)).split('\n');
+    expect(edit('5.50', '6')).toEqual(spliced(table, 3, 1, '| Pears  |      6 |       |'));
+    expect(edit('| Figs |', '| Dates |')).toEqual(
+      spliced(table, 4, 1, '| Dates  | 120.00 | dried |'),
+    );
+    // A longer word moves its own row only.
+    expect(edit('ripe', 'very ripe')).toEqual(
+      spliced(table, 2, 1, '| Apples |  10.00 | very ripe |'),
+    );
+    expect(edit(/\| Pears.*\n/, '')).toEqual(spliced(table, 3, 1));
+  });
+
+  it('wraps only the list item that was edited', () => {
+    const list = [
+      '- The first item is long enough for its author to break it by hand',
+      '  at a place of their own.',
+      '- The second one is broken early,',
+      '  because it reads better like that, and it goes on for a while.',
+      '- Short.',
+      '',
+      'A paragraph wrapped by hand at about seventy columns, so that the way',
+      'this document is written is easy to tell, and the editor keeps to it.',
+      '',
+    ];
+    const source = list.join('\n');
+    const { displayBody, state } = ingestForWrite(source);
+    const save = (md: string) => persistFromWrite(normalize(md), state);
+    const baseline = createSourceBaseline(source, save(displayBody));
+    const saved = preserveSource(baseline, save(displayBody.replace('first', 'very first')));
+    expect(saved).toContain('- The very first item');
+    expect(saved.endsWith(list.slice(2).join('\n'))).toBe(true);
+  });
+
+  /** What the parser that slides and exports use makes of `md`: nesting and words. */
+  const outline = (md: string): string => {
+    const read = (node: MarkdownNode): string =>
+      'children' in node &&
+      ['root', 'document', 'list', 'listItem', 'blockquote'].includes(node.type)
+        ? `${node.type}(${(node.children as MarkdownNode[]).map(read).join(' ')})`
+        : `${node.type}:${extractPlainText(node)}`;
+    return parseMarkdown(md).children.map(read).join(' ');
+  };
+
+  it.each([
+    ['stars', '* one\n\n* two\n\n* three\n'],
+    ['stars around a paragraph', '* one\n\n  more\n\n* two\n\n* three\n'],
+    ['wide markers', '*   one\n\n    two\n\n*   three\n'],
+    ['wide numbers', '1.  one\n\n    two\n\n2.  three\n'],
+    ['nesting by four', '- one\n\n  x\n\n    - two\n\n      y\n\n        - three\n'],
+    ['a list under a heading', '# H\n\n* one\n\n* two\n\n# three\n\n* four\n'],
+  ])('keeps a list one list when an item changes: %s', (_name, source) => {
+    for (const word of ['one', 'two', 'three']) {
+      const saved = saveAfter(source, (md) => md.replace(word, 'changed'));
+      expect(outline(saved)).toBe(outline(source).replace(word, 'changed'));
+    }
+  });
+
+  it('gives an edited or added item the bullet of its list', () => {
+    const list = ['* one', '* two', '  + inner', '  + other', '* three', '', 'End.', ''];
+    const save = (from: string, to: string) =>
+      saveAfter(list.join('\n'), (md) => md.replace(from, to)).split('\n');
+    expect(save('- two', '- 2nd')).toEqual(spliced(list, 1, 1, '* 2nd'));
+    expect(save('  - inner', '  - deep')).toEqual(spliced(list, 2, 1, '  + deep'));
+    expect(save('- three', '- three\n- four')).toEqual(spliced(list, 5, 0, '* four'));
+    expect(save('End.', '- four\n\nEnd.')).toEqual(spliced(list, 6, 0, '* four', ''));
+    expect(save('End.', 'End.\n\n- new').slice(-3)).toEqual(['', '- new', '']);
+  });
+
+  it('writes two lists in one style when an edit runs from one into the other', () => {
+    const source = '* a\n* b\n\nText.\n\n+ c\n+ d\n';
+    expect(saveAfter(source, (md) => md.replace('Text.', 'Words.'))).toBe(
+      source.replace('Text.', 'Words.'),
+    );
+    const both = saveAfter(source, (md) =>
+      md.replace('- b\n\nText.\n\n- c', '- B\n\nWords.\n\n- C'),
+    );
+    expect(both).toBe('- a\n- B\n\nWords.\n\n- C\n- d\n');
+  });
+
+  it('writes a list anew when an added item would not be indented like the rest', () => {
+    const source = '- a\n    - b\n    - c\n\nEnd.\n';
+    expect(saveAfter(source, (md) => md.replace('  - c\n', '  - c\n  - d\n'))).toBe(
+      '- a\n  - b\n  - c\n  - d\n\nEnd.\n',
+    );
+    expect(saveAfter(source, (md) => md.replace('End', 'The end'))).toBe(
+      source.replace('End', 'The end'),
+    );
+  });
+
+  it('keeps the rows of a table with Windows line endings', () => {
+    const table = '| A   | B |\r\n|-----|---|\r\n| one | 2 |\r\n| two | 3 |\r\n';
+    expect(saveAfter(table, (md) => md.replace('two', 'x'))).toBe(table.replace('two', 'x  '));
+  });
+
+  it.each([
+    ['a rule under a list', '* one\n---\n\nEnd.\n'],
+    ['a rule under a quote', '>  one\n***\n\nEnd.\n'],
+    ['an empty heading under a list', '* one\n##\n\nEnd.\n'],
+    ['a rule above a heading', 'Words\n***\n#  one\n'],
+    ['an empty heading above a heading', 'Words\n ##\n#  one\n'],
+    ['a rule between two lists', '* one\n***\n+ two\n'],
+  ])('keeps %s when the text beside it changes', (_name, source) => {
+    const saved = saveAfter(source, (md) => md.replace('one', 'changed'));
+    expect(outline(saved)).toBe(outline(source).replace('one', 'changed'));
   });
 
   it('is a pass-through when the source is already normalized', () => {

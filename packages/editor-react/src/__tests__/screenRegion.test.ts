@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cropScreenStream, validateScreenCaptureRegion } from '../recorder/sources/screenRegion';
 import { requestScreenStream } from '../recorder/sources/screenStream';
@@ -103,6 +102,31 @@ describe('screen recording region', () => {
     expect(f.sourceAudio.stop).toHaveBeenCalledTimes(1);
     expect(f.outputVideo.stop).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('takes its frame clock from a worker, which a hidden page does not slow down', async () => {
+    const f = setup();
+    const workers: FakeWorker[] = [];
+    class FakeWorker {
+      onmessage: (() => void) | null = null;
+      terminate = vi.fn();
+      constructor(readonly url: string) {
+        workers.push(this);
+      }
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    URL.createObjectURL = () => 'blob:clock';
+    URL.revokeObjectURL = () => {};
+    const handle = await cropScreenStream(f.source, region);
+    expect(workers).toHaveLength(1);
+    workers[0]!.onmessage?.();
+    // Page timers no longer add frames; each worker tick is one.
+    expect(vi.getTimerCount()).toBe(0);
+    const before = f.drawImage.mock.calls.length;
+    workers[0]!.onmessage?.();
+    expect(f.drawImage.mock.calls.length).toBe(before + 1);
+    handle.dispose();
+    expect(workers[0]!.terminate).toHaveBeenCalledTimes(1);
   });
 
   it('forwards Stop sharing and stops drawing', async () => {

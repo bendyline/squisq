@@ -12,7 +12,7 @@ import { containFenceWidgetEvents, FENCE_WIDGET_CONTAINED_EVENTS } from '../fenc
  * Hardcoded ON PURPOSE. Deriving this from FENCE_WIDGET_CONTAINED_EVENTS would
  * make the test tautological: shrinking the constant would shrink the
  * assertions with it and the suite would pass against the very drift it is
- * meant to catch (verified — an earlier version of this test did exactly that).
+ * meant to catch.
  */
 const MUST_BE_CONTAINED = [
   'pointerdown',

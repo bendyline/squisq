@@ -3,12 +3,10 @@
  *
  * Browser-pure and Node-testable: turns a {@link Doc} into a flat list of
  * absolute-timed {@link AudioTimelineClip}s. This is the single source of
- * truth the browser MP4 export uses to place audio, and it deliberately
- * replicates the exact schedule math the CLI mix path uses so both agree:
+ * truth both the browser MP4 export and the CLI mix use to place audio:
  *
  *  - Narration segments (`doc.audio.segments[]`) are laid **sequentially**,
- *    each starting where the previous one ended — mirroring the CLI, which
- *    concatenates the segment files in order.
+ *    each starting where the previous one ended.
  *  - Timed media clips (`block.media` + `doc.documentMedia`) are placed at
  *    their **absolute** doc-timeline positions via the shared
  *    `resolveMediaSchedule()` helper, honouring each clip's trim window
@@ -104,7 +102,7 @@ export function computeAudioTimeline(
   const includeVideoAudio = options.includeVideoAudio ?? true;
   const clips: AudioTimelineClip[] = [];
 
-  // ── Narration: laid sequentially (matches the CLI's ordered concat). ──
+  // ── Narration: laid sequentially. ──
   // A non-finite duration contributes 0 to the cursor rather than poisoning it:
   // `cursor += NaN` would make EVERY later segment's startSec NaN, which reaches
   // ffmpeg as `adelay=NaN` or the browser as `node.start(NaN)`. One bad segment
@@ -157,7 +155,7 @@ export function computeAudioTimeline(
         persistentLayers: false,
       });
       for (const layer of materialized.layers) {
-        if (layer.type !== 'video' || !layer.content.src) continue;
+        if (layer.type !== 'video' || !layer.content.src || layer.content.muted) continue;
         const startAt = safeSeconds(layer.content.startAt ?? 0);
         const clipStart = safeSeconds(layer.content.clipStart);
         const blockRemainder = Math.max(0, safeSeconds(block.duration) - startAt);
@@ -183,20 +181,22 @@ export function computeAudioTimeline(
               })
             : undefined;
         let played = 0;
-        kept.forEach((range, index) => {
+        const heard = kept.flatMap((range) => {
           const length = range.end - range.start;
           const room = layer.content.spillover ? length : Math.min(length, blockRemainder - played);
           const offset = played;
           played += length;
-          if (!(room > 0)) return;
+          return room > 0 ? [{ start: range.start, room, offset }] : [];
+        });
+        heard.forEach(({ start, room, offset }, index) => {
           // Joins are de-clicked, as a scheduled clip's cut segments are; the
           // recipe's own fades sit at the two ends of the played clip.
           const fadeIn = index > 0 ? CUT_EDGE_FADE_SEC : (edits?.fadeIn ?? 0);
-          const fadeOut = index < kept.length - 1 ? CUT_EDGE_FADE_SEC : (edits?.fadeOut ?? 0);
+          const fadeOut = index < heard.length - 1 ? CUT_EDGE_FADE_SEC : (edits?.fadeOut ?? 0);
           const candidate: AudioTimelineClip = {
             src: processed ?? layer.content.src,
             startSec: safeSeconds(block.startTime) + startAt + offset + preRoll,
-            sourceInSec: range.start,
+            sourceInSec: start,
             durationSec: room,
             // A render is an audio file; only the video itself may be silent.
             ...(processed ? {} : { sourceKind: 'video' as const }),

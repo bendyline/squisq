@@ -16,15 +16,19 @@
  *
  * The iframe `src` is re-derived from `content.url` by core's
  * `parseVideoEmbedUrl` — never taken from the layer — so an authored layer
- * cannot frame an arbitrary page; an unsupported URL renders nothing.
+ * cannot frame an arbitrary page; an unsupported URL renders nothing. A
+ * resource policy that blocks the provider gets the poster instead of the
+ * player, without the remote thumbnail.
  */
 
 import {
+  isResourceUrlAllowed,
   parseVideoEmbedUrl,
   videoEmbedIframeAttributes,
   type VideoEmbed,
 } from '@bendyline/squisq/markdown';
 import type { VideoEmbedLayer as VideoEmbedLayerType } from '@bendyline/squisq/schemas';
+import { useResourcePolicy } from '../hooks/MediaContext';
 import { getAnchorOffset, resolveValue } from '../utils/layerUtils';
 
 export type VideoEmbedMode = 'player' | 'poster' | 'placeholder';
@@ -125,6 +129,7 @@ function Poster({
 }
 
 export function VideoEmbedLayer({ layer, viewport, mode = 'poster' }: VideoEmbedLayerProps) {
+  const policy = useResourcePolicy();
   const embed = parseVideoEmbedUrl(layer.content.url);
   if (!embed) return null;
 
@@ -143,7 +148,9 @@ export function VideoEmbedLayer({ layer, viewport, mode = 'poster' }: VideoEmbed
   );
   const title = layer.content.title?.trim() ?? '';
 
-  if (mode !== 'player') {
+  const attrs = videoEmbedIframeAttributes(embed, title);
+
+  if (mode !== 'player' || !isResourceUrlAllowed(attrs.src, policy)) {
     return (
       <g
         className="block-layer block-layer--video-embed"
@@ -154,12 +161,16 @@ export function VideoEmbedLayer({ layer, viewport, mode = 'poster' }: VideoEmbed
           title ? `${title} (${embed.providerName} video)` : `${embed.providerName} video`
         }
       >
-        <Poster box={box} embed={embed} title={title} showThumbnail={mode === 'poster'} />
+        <Poster
+          box={box}
+          embed={embed}
+          title={title}
+          showThumbnail={mode !== 'placeholder' && isResourceUrlAllowed(embed.thumbnailUrl, policy)}
+        />
       </g>
     );
   }
 
-  const attrs = videoEmbedIframeAttributes(embed, title);
   return (
     <g
       className="block-layer block-layer--video-embed"
@@ -190,5 +201,3 @@ export function VideoEmbedLayer({ layer, viewport, mode = 'poster' }: VideoEmbed
     </g>
   );
 }
-
-export default VideoEmbedLayer;

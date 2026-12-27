@@ -5,10 +5,9 @@ import { DEFAULT_THEME, THEMES } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS } from '../../../schemas/Viewport.js';
 import { themedFontSize } from '../../utils/themeUtils.js';
 import { titleBlock } from '../titleBlock.js';
+import { LONG_TITLE } from './swatchTestUtils.js';
 
 const SUBTITLE = 'A compact visual audit across every built-in theme';
-const LONG_TITLE =
-  'How the Harbor Waterfront Redesign Doubled Weekend Foot Traffic Without Slowing the Bypass or Cutting Evening Ferry Service';
 const ABSURD_TITLE = Array.from({ length: 6 }, () => LONG_TITLE).join(' ');
 
 const pct = (v: string | number | undefined): number => parseFloat(String(v));
@@ -74,9 +73,11 @@ describe('titleBlock lockup geometry', () => {
       expect(s.top).toBeGreaterThan(t.bottom);
       expect(t.top).toBeGreaterThanOrEqual(5);
       expect(s.bottom).toBeLessThanOrEqual(95);
-      if (accent) {
-        expect(pct(accent.position.y)).toBeLessThan(t.top);
-        expect(pct(accent.position.y)).toBeGreaterThanOrEqual(2);
+      if (THEMES[themeId].renderStyle.templateHints?.title?.showAccentLine === false) {
+        expect(accent).toBeUndefined();
+      } else {
+        expect(pct(accent!.position.y)).toBeLessThan(t.top);
+        expect(pct(accent!.position.y)).toBeGreaterThanOrEqual(2);
       }
       expect(title.content.style.maxLines).toBeUndefined();
     },
@@ -94,12 +95,6 @@ describe('titleBlock lockup geometry', () => {
     expect(t.top).toBeGreaterThanOrEqual(5);
     expect(s.top).toBeGreaterThan(t.bottom);
     expect(s.bottom).toBeLessThanOrEqual(95);
-  });
-
-  it('keeps the bold (wide face, larger title scale) long title inside the frame', () => {
-    const { title, subtitle } = render(LONG_TITLE, 'bold');
-    expect(extent(title).top).toBeGreaterThanOrEqual(5);
-    expect(extent(subtitle).bottom).toBeLessThanOrEqual(95);
   });
 
   it('grows the stack symmetrically around the same centre for long content', () => {

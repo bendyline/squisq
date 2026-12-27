@@ -26,12 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import {
-  isSvgImageSource,
-  parseMarkdown,
-  resolveWikiLinks,
-  type WikiLinkSupport,
-} from '@bendyline/squisq/markdown';
+import { isSvgImageSource, parseMarkdown, type WikiLinkSupport } from '@bendyline/squisq/markdown';
 import type { MarkdownDocument, HtmlNode } from '@bendyline/squisq/markdown';
 import {
   isMediaAnnotationName,
@@ -41,12 +36,14 @@ import {
 import type { MediaProvider, Theme } from '@bendyline/squisq/schemas';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import type { DiagramRasterizer } from '@bendyline/squisq-formats/diagrams';
-import type { PlainHtmlIcon } from '@bendyline/squisq-formats/html';
-import type { PlainHtmlIconOutliner } from '@bendyline/squisq-formats/html-prepare';
+import type {
+  PlainHtmlIconOutliner,
+  PreparedPlainHtmlDocument,
+} from '@bendyline/squisq-formats/html-prepare';
 import { sanitizedSvgImageUrl, type CodeBlockCopyHandler } from '@bendyline/squisq-react';
 import { normalizeMalformedAssetUrl } from './utils/normalizeMalformedAssetUrl';
-import { collectInlineFontAwesomeCss } from './utils/collectInlineFontAwesomeCss';
 import { dataTableCacheFor } from './usePreviewProjection';
+import { resolveReadableWikiLinks } from './wikiLinkEditing';
 
 // formats/html is ~50 KB and only needed for the plain-HTML preview pane.
 // Lazy-load on first render so it doesn't sit in the editor's main chunk.
@@ -119,12 +116,6 @@ function loadPreparation(): Promise<Preparation> {
 /** A pause in typing before an edited document is prepared again. */
 const PREPARE_DELAY_MS = 300;
 
-interface PreparedView {
-  markdownDoc: MarkdownDocument;
-  images: Map<string, string>;
-  icons: Map<string, PlainHtmlIcon>;
-}
-
 export interface PlainHtmlPreviewProps {
   /** Raw markdown source. */
   markdown: string;
@@ -153,9 +144,9 @@ export interface PlainHtmlPreviewProps {
    */
   container?: ContentContainer | null;
   /**
-   * Squisq theme to apply. When set, the iframe loads any Google-
-   * hosted fonts the theme uses and the rendered HTML adopts the
-   * theme's colors and typography.
+   * Squisq theme to apply. When set, the rendered HTML adopts the theme's
+   * colors and typography. No remote fonts are loaded; a theme font the
+   * reader lacks shows as its fallback.
    */
   theme?: Theme;
   className?: string;
@@ -223,15 +214,13 @@ export function PlainHtmlPreview({
   useEffect(() => {
     if (!wikiLinks) return;
     let cancelled = false;
-    void resolveWikiLinks(parsedDoc, (target) =>
-      wikiLinks.resolve ? wikiLinks.resolve(target) : wikiLinks.exists(target),
-    ).then(
+    void resolveReadableWikiLinks(parsedDoc, wikiLinks).then(
       (doc) => {
         if (!cancelled && doc !== parsedDoc)
           setWikiProjection({ source: parsedDoc, support: wikiLinks, doc });
       },
       () => {
-        /* Unresolved articles retain their plain-text fallback. */
+        /* Every wiki link remains plain text. */
       },
     );
     return () => {
@@ -286,15 +275,6 @@ export function PlainHtmlPreview({
     return merged;
   }, [resolvedImages, images]);
 
-  // Gather FontAwesome @font-face + utility rules from the host page's
-  // own stylesheets so the iframe doesn't have to depend on a cross-
-  // origin CDN fetch (which sandbox / tracking-prevention can silently
-  // drop, leaving the icons invisible). The host (editor-react) already
-  // bundles FA, so the rules are guaranteed to be present and the font
-  // URLs inside them resolve to same-origin assets the iframe can
-  // fetch under `allow-same-origin`.
-  const iconsCss = useMemo(() => collectInlineFontAwesomeCss(), []);
-
   // Settle what the page cannot draw, as the plain-HTML export does.
   const [preparation, setPreparation] = useState<Preparation | null>(null);
   useEffect(() => {
@@ -327,10 +307,16 @@ export function PlainHtmlPreview({
       }),
     [preparation, renderDiagram, mdDoc, container],
   );
-  const [prepared, setPrepared] = useState<PreparedView | null>(null);
+  const [prepared, setPrepared] = useState<PreparedPlainHtmlDocument | null>(null);
   const preparedOnceRef = useRef(false);
   useEffect(() => {
-    if (!preparation || !renderDiagram || !needsPreparation) return;
+    if (!preparation || !renderDiagram) return;
+    if (!needsPreparation) {
+      // The next preparation starts afresh: this one is older than the page now shown.
+      setPrepared(null);
+      preparedOnceRef.current = false;
+      return;
+    }
     let cancelled = false;
     const prepare = () => {
       preparation
@@ -387,11 +373,10 @@ export function PlainHtmlPreview({
       title,
       images,
       theme,
-      iconsCss,
       icons: view?.icons,
       videoEmbeds: 'poster',
     });
-  }, [renderFn, view, mdDoc, title, mergedImages, theme, iconsCss]);
+  }, [renderFn, view, mdDoc, title, mergedImages, theme]);
 
   const installFrameLinkHandler = useCallback(() => {
     removeFrameLinkHandlerRef.current();
@@ -601,8 +586,7 @@ function isExternal(url: string): boolean {
 
 /**
  * Collect every image URL referenced anywhere in the doc — markdown
- * `image` nodes plus any `<img src>` inside raw HTML blocks/inlines
- * (the WYSIWYG editor emits the HTML form for resized images).
+ * `image` nodes plus any `<img src>` inside raw HTML blocks/inlines.
  */
 function collectImageRefs(doc: MarkdownDocument): Set<string> {
   const refs = new Set<string>();

@@ -1,21 +1,7 @@
 /**
- * Diagram editor styles.
- *
- * `.squisq-diagram-widget-host`: the wrapper ProseMirror inserts after a
- *   `### Foo {[diagram]}` heading. Hosts a React-Flow canvas at a fixed
- *   inline height; flipping the `maximized` state portals the canvas out
- *   to an overlay (`.squisq-diagram-maximized-overlay`) instead.
- *
- * `[data-squisq-diagram-child]`: ProseMirror marks each direct sub-heading
- *   of a diagram parent. CSS hides those headings (and the body content
- *   between them) so the diagram canvas is the only visual representation
- *   of the section in the WYSIWYG view. Authors can still edit them
- *   through the canvas, or via the Raw / Linear views.
+ * Diagram editor styles. Maximizing portals the canvas out of its inline
+ * box to `.squisq-diagram-maximized-overlay`.
  */
-
-.squisq-diagram-widget-host {
-  margin: 0.75rem 0 1.25rem;
-}
 
 .squisq-diagram-inline {
   position: relative;
@@ -24,8 +10,6 @@
   border: 1px solid var(--squisq-border);
   border-radius: 8px;
   overflow: hidden;
-  /* --squisq-surface is optional; --squisq-bg is the editor's canonical
-     light/dark canvas token and must win before the light fallback. */
   background: var(--squisq-surface);
 }
 
@@ -35,10 +19,9 @@
   height: 100%;
 }
 
-/* Drag bar along the bottom edge — pins the canvas to a fixed pixel
- * height (persisted as `height=` on the `{[diagram …]}` heading). Sits
- * above the Scene so the gesture is captured by the handle, not the
- * canvas. Double-click reverts to the default height. */
+/* Drag bar along the bottom edge. Sits above the Scene so the handle takes
+ * the gesture, not the canvas. The height lasts for the session;
+ * double-click reverts to the default. */
 .squisq-diagram-resize-handle {
   position: absolute;
   left: 0;
@@ -62,11 +45,6 @@
 }
 .squisq-diagram-resize-handle:hover::before {
   background: var(--squisq-text-muted);
-}
-
-.squisq-diagram-canvas .react-flow {
-  width: 100%;
-  height: 100%;
 }
 
 .squisq-diagram-empty {
@@ -130,7 +108,7 @@
   font-size: 16px;
   line-height: 1;
   color: var(--squisq-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgb(var(--squisq-shadow-rgb) / 6%);
 }
 .squisq-diagram-maximize-btn:hover {
   background: var(--squisq-surface-hover);
@@ -153,19 +131,7 @@
   background: var(--squisq-surface);
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-}
-
-.squisq-diagram-maximized-content .squisq-diagram-canvas {
-  width: 100%;
-  height: 100%;
-}
-
-/* Child headings owned by a diagram are hidden in the WYSIWYG.
- * They still exist in the doc (and in markdown) — the diagram canvas
- * is the editing surface for them. */
-[data-squisq-diagram-child='true'] {
-  display: none;
+  box-shadow: 0 20px 60px rgb(var(--squisq-shadow-rgb) / 30%);
 }
 
 .squisq-diagram-inline-placeholder {

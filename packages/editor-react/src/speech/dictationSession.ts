@@ -3,8 +3,8 @@
  * host's provider → transcript callbacks.
  *
  * This module (with the engine, the activity gate and the WAV encoder it pulls
- * in) is only ever reached through a dynamic `import()` from the dictation
- * controller, so a shell without a `speechInput` capability loads none of it.
+ * in) is only reached through a dynamic `import()`, from the dictation controller
+ * or `speech/index.ts`, so a shell without a `speechInput` capability loads none.
  */
 
 import { requestMicStream } from '../recorder/sources/micStream.js';

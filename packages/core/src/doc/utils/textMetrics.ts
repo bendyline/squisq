@@ -12,19 +12,12 @@
  * - doc/templates/chart/layout.ts — legend and axis label widths (chart-local constant)
  */
 
-/** Average advance width of Latin text as a fraction of the font size. */
-export const AVERAGE_CHAR_WIDTH_EM = 0.62;
+/** Average advance width of bold Latin text as a fraction of the font size. */
+const BOLD_CHAR_WIDTH_EM = 0.66;
 
-/** Bold weights run a little wider. */
-export const BOLD_CHAR_WIDTH_EM = 0.66;
-
-/** Estimated advance width of `text` at `fontSize` px. */
-export function estimateTextWidth(
-  text: string,
-  fontSize: number,
-  charWidthEm: number = AVERAGE_CHAR_WIDTH_EM,
-): number {
-  return text.length * fontSize * charWidthEm;
+/** Estimated advance width of bold `text` at `fontSize` px. */
+export function estimateTextWidth(text: string, fontSize: number): number {
+  return text.length * fontSize * BOLD_CHAR_WIDTH_EM;
 }
 
 /**

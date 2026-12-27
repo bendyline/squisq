@@ -133,22 +133,26 @@ function setRec(node: unknown, segments: string[], i: number, value: unknown): u
 }
 
 /**
- * Resolve a local `$ref` (e.g. `#/$defs/Foo`) against the root schema.
- * Returns the original schema if no `$ref` is present, or `undefined`
- * if the reference cannot be resolved. Cross-document refs are not
- * supported.
+ * Resolve a local `$ref` (e.g. `#/$defs/Foo`) against the root schema,
+ * following a reference to a reference. Returns the original schema if no
+ * `$ref` is present, or `undefined` if the reference cannot be resolved or
+ * leads back to itself. Cross-document refs are not supported.
  */
 export function resolveRef(
   schema: SquisqAnnotatedSchema,
   root: SquisqAnnotatedSchema,
 ): SquisqAnnotatedSchema | undefined {
-  if (!schema.$ref) return schema;
-  const ref = schema.$ref;
-  if (ref === '#') return root;
-  if (!ref.startsWith('#/')) return undefined;
-  try {
-    return getByPointer(root, ref.slice(1)) as SquisqAnnotatedSchema | undefined;
-  } catch {
-    return undefined;
+  const seen = new Set<string>();
+  let current: SquisqAnnotatedSchema | undefined = schema;
+  while (current?.$ref) {
+    const ref: string = current.$ref;
+    if (seen.has(ref) || !/^#(?:\/|$)/.test(ref)) return undefined;
+    seen.add(ref);
+    try {
+      current = getByPointer(root, ref.slice(1)) as SquisqAnnotatedSchema | undefined;
+    } catch {
+      return undefined;
+    }
   }
+  return current;
 }

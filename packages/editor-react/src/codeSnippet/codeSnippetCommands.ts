@@ -3,7 +3,9 @@
 import type { Editor } from '@tiptap/react';
 import { findCodeSnippetBlockPos, isCodeSnippetNode } from './CodeSnippetExtension';
 
-export function replaceCodeSnippetText(editor: Editor, blockId: string, nextText: string): boolean {
+export function replaceCodeSnippetText(editor: Editor, blockId: string, source: string): boolean {
+  // Text in the document has LF line endings, whatever the code editor uses.
+  const nextText = source.replace(/\r\n?/g, '\n');
   const pos = findCodeSnippetBlockPos(editor, blockId);
   if (pos === null) return false;
   const node = editor.state.doc.nodeAt(pos);

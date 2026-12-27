@@ -29,7 +29,7 @@ export interface JsonViewProps {
 
 export function JsonView(props: JsonViewProps) {
   const { schema, value, theme, surface, density = 'comfortable', className } = props;
-  const { style } = useJsonViewTokens(theme, surface);
+  const style = useJsonViewTokens(theme, surface);
 
   const cls =
     'squisq-json-view' +
@@ -38,14 +38,7 @@ export function JsonView(props: JsonViewProps) {
 
   return (
     <div className={cls} style={style}>
-      <RenderNode
-        value={value}
-        schema={schema}
-        rootSchema={schema}
-        rootData={value}
-        pointer=""
-        density={density}
-      />
+      <RenderNode value={value} schema={schema} rootSchema={schema} rootData={value} />
     </div>
   );
 }

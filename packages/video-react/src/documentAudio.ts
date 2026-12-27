@@ -78,19 +78,22 @@ export function audioTimelineEnd(
 /**
  * Mix a timeline into one stereo `AudioBuffer` spanning at least
  * `minDurationSec`. Null when no scheduled source contributed audio (every
- * one a silent video).
+ * one a silent video). `onUndecodable` leaves out a source that does not
+ * decode, as in `renderAudioTimeline`.
  */
 export function mixAudioTimeline(
   timeline: AudioTimelineClip[],
   buffers: Map<string, ArrayBuffer>,
   minDurationSec: number,
   sampleRate: number = EXPORT_AUDIO_SAMPLE_RATE,
+  onUndecodable?: (src: string) => void,
 ): Promise<AudioBuffer | null> {
   return renderAudioTimeline(
     timeline,
     buffers,
     audioTimelineEnd(timeline, minDurationSec),
     sampleRate,
+    onUndecodable,
   );
 }
 
@@ -108,9 +111,9 @@ export interface RenderDocumentAudioOptions {
    */
   readonly processedAudio?: MediaScheduleOptions['processedAudio'];
   /**
-   * What to do when `readMedia` returns null for a scheduled source.
-   * `'error'` (default) rejects, naming the missing files; `'skip'` mixes
-   * whatever could be read.
+   * What to do when `readMedia` returns null for a scheduled source, or its
+   * file does not decode. `'error'` (default) rejects, naming the files;
+   * `'skip'` mixes the others.
    */
   readonly missingMedia?: 'error' | 'skip';
 }
@@ -141,8 +144,9 @@ export async function renderDocumentAudio(
     (src) => options.readMedia(src),
     signal,
   );
+  const skipFailed = options.missingMedia === 'skip';
   try {
-    if (missing.length > 0 && (options.missingMedia ?? 'error') === 'error') {
+    if (missing.length > 0 && !skipFailed) {
       throw new Error(`Audio files could not be loaded: ${missing.join(', ')}`);
     }
     const playable = timeline.filter((clip) => buffers.has(clip.src));
@@ -152,6 +156,7 @@ export async function renderDocumentAudio(
       buffers,
       doc.duration,
       options.sampleRate ?? EXPORT_AUDIO_SAMPLE_RATE,
+      skipFailed ? () => {} : undefined,
     );
     signal?.throwIfAborted();
     return mixed;

@@ -10,42 +10,15 @@
  * invisibly. The rejection now happens before the document is even read.
  */
 
-import { describe, it, beforeEach, afterEach } from 'mocha';
+import { describe, it } from 'mocha';
 import { expect } from 'chai';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-
-const exec = promisify(execFile);
-
-const CLI_PATH = join(import.meta.dirname, '..', '..', 'dist', 'index.js');
-const FIXTURE_MD = join(import.meta.dirname, 'fixtures', 'test.md');
-
-async function runCliAllowError(
-  ...args: string[]
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  try {
-    const { stdout, stderr } = await exec('node', [CLI_PATH, ...args], { timeout: 60_000 });
-    return { stdout, stderr, exitCode: 0 };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
-    return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode: e.code ?? 1 };
-  }
-}
+import { FIXTURE_MD, runCliAllowError, useTempDir } from './helpers.js';
 
 describe('video dimension validation', () => {
   let tempDir: string;
 
-  beforeEach(async () => {
-    tempDir = join(tmpdir(), `squisq-dims-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    await mkdir(tempDir, { recursive: true });
-  });
-
-  afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  useTempDir('squisq-dims-', (path) => (tempDir = path));
 
   it('rejects an odd --width for MP4', async () => {
     const result = await runCliAllowError(
@@ -59,6 +32,9 @@ describe('video dimension validation', () => {
     expect(result.exitCode).to.equal(1);
     expect(result.stderr).to.contain('Video width must be an even number of pixels');
     expect(result.stderr).to.contain('851');
+    expect(result.stderr).to.contain('Use 850 or 852');
+    // Refused before the document is read: failing after a long capture was the bug.
+    expect(result.stderr).to.not.contain('Reading:');
   });
 
   it('rejects an odd --height for MP4', async () => {
@@ -72,42 +48,6 @@ describe('video dimension validation', () => {
     );
     expect(result.exitCode).to.equal(1);
     expect(result.stderr).to.contain('Video height must be an even number of pixels');
-  });
-
-  /** The core of the bug: failing at the END of a long capture is the problem. */
-  it('rejects BEFORE reading the document or launching a browser', async () => {
-    const result = await runCliAllowError(
-      'video',
-      FIXTURE_MD,
-      '-o',
-      join(tempDir, 'out.mp4'),
-      '--width',
-      '851',
-    );
-    expect(result.stderr).to.not.contain('Reading:');
-    expect(result.stderr).to.not.contain('Rendering');
-    // And definitely not the old post-capture libx264 failure.
-    expect(result.stderr).to.not.contain('ffmpeg failed');
-  });
-
-  it('names the nearest legal values so the fix is obvious', async () => {
-    const result = await runCliAllowError(
-      'video',
-      FIXTURE_MD,
-      '-o',
-      join(tempDir, 'out.mp4'),
-      '--width',
-      '851',
-    );
-    expect(result.stderr).to.contain('Use 850 or 852');
-  });
-
-  it('rejects rather than rounding — no output is produced', async () => {
-    const outPath = join(tempDir, 'out.mp4');
-    const result = await runCliAllowError('video', FIXTURE_MD, '-o', outPath, '--width', '851');
-    expect(result.exitCode).to.equal(1);
-    // Rounding to 850 and succeeding would be the wrong fix.
-    expect(result.stderr).to.not.contain('✓');
   });
 
   it('rejects a non-numeric --width as a positive-integer problem', async () => {

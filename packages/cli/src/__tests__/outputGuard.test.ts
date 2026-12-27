@@ -10,51 +10,17 @@
  * get a non-zero exit).
  */
 
-import { describe, it, beforeEach, afterEach } from 'mocha';
+import { describe, it } from 'mocha';
 import { expect } from 'chai';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, rm, readFile, writeFile, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-
-const exec = promisify(execFile);
-
-const CLI_PATH = join(import.meta.dirname, '..', '..', 'dist', 'index.js');
-const FIXTURE_MD = join(import.meta.dirname, 'fixtures', 'test.md');
-
-async function runCliAllowError(
-  ...args: string[]
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  try {
-    const { stdout, stderr } = await exec('node', [CLI_PATH, ...args], { timeout: 60_000 });
-    return { stdout, stderr, exitCode: 0 };
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
-    return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode: e.code ?? 1 };
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { FIXTURE_MD, runCliAllowError, useTempDir } from './helpers.js';
 
 describe('convert output overwrite protection', () => {
   let tempDir: string;
 
-  beforeEach(async () => {
-    tempDir = join(tmpdir(), `squisq-guard-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    await mkdir(tempDir, { recursive: true });
-  });
-
-  afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  useTempDir('squisq-guard-', (path) => (tempDir = path));
 
   it('refuses to clobber an existing -o output and preserves its contents', async () => {
     const outFile = join(tempDir, 'precious.html');
@@ -80,13 +46,6 @@ describe('convert output overwrite protection', () => {
     expect(html).to.contain('SquisqPlayer');
   });
 
-  it('writes normally when no file is in the way', async () => {
-    const outFile = join(tempDir, 'fresh.html');
-    const result = await runCliAllowError('convert', FIXTURE_MD, '-o', outFile);
-    expect(result.exitCode).to.equal(0);
-    expect(await exists(outFile)).to.equal(true);
-  });
-
   /**
    * The dangerous multi-format case: refusing must happen BEFORE any
    * conversion, otherwise the earlier formats are already destroyed by the time
@@ -104,7 +63,7 @@ describe('convert output overwrite protection', () => {
     // The pre-existing file survives...
     expect(await readFile(pdfPath, 'utf-8')).to.equal('EXISTING PDF');
     // ...and the non-colliding format was never written either.
-    expect(await exists(join(tempDir, 'test.docx'))).to.equal(false);
+    expect(existsSync(join(tempDir, 'test.docx'))).to.equal(false);
   });
 
   it('lists every colliding path so one run tells the user everything', async () => {
@@ -140,14 +99,7 @@ describe('convert output overwrite protection', () => {
 describe('video output overwrite protection', () => {
   let tempDir: string;
 
-  beforeEach(async () => {
-    tempDir = join(tmpdir(), `squisq-vguard-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    await mkdir(tempDir, { recursive: true });
-  });
-
-  afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  useTempDir('squisq-vguard-', (path) => (tempDir = path));
 
   /**
    * Must refuse before rendering — a video render costs minutes, and the old

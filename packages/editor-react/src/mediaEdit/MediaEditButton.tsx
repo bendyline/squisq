@@ -7,6 +7,7 @@
 
 import { useMediaEditStatus } from '@bendyline/squisq-video-react/media-edit';
 import { useEditorContextOptional } from '../EditorContext';
+import { mediaTargetInEditor } from './mediaTargetInEditor';
 import { useFxClip } from './usePlaybackSrc';
 
 export interface MediaEditButtonProps {
@@ -22,7 +23,7 @@ export function MediaEditButton({ src, kind, fx, className }: MediaEditButtonPro
   const manager = editor?.mediaEditRenders;
   const statusOf = useMediaEditStatus(manager);
   const clip = useFxClip(src, kind, fx);
-  if (!editor || !manager || !src) return null;
+  if (!editor || editor.readOnly || !manager || !src) return null;
   // Only an active render: a clip reads "queued" until the render index
   // loads, and a spinner on every processed clip at open would be noise.
   const status = clip ? statusOf(clip) : null;
@@ -40,7 +41,9 @@ export function MediaEditButton({ src, kind, fx, className }: MediaEditButtonPro
           : 'Clean up audio and shorten pauses'
       }
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => editor.openMediaEdit({ src, kind })}
+      onClick={(event) =>
+        editor.openMediaEdit(mediaTargetInEditor(event.currentTarget, editor) ?? { src, kind })
+      }
     >
       {kind === 'video' ? 'Edit clip' : 'Edit audio'}
       {progress && (

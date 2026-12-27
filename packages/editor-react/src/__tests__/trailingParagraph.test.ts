@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * A rich block at the end of a document must leave a place to keep typing
  * below it. Before the trailing paragraph, a diagram, tree, timeline or code
@@ -15,7 +13,7 @@ import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { markdownToTiptap, tiptapToMarkdown } from '../tiptapBridge';
 import { HeadingWithTemplate } from '../TemplateAnnotation';
 import {
@@ -31,33 +29,28 @@ import {
   insertTimelineBlock,
 } from '../toolbar/sceneBlockInserts';
 import { insertTaskList } from '../toolbar/tiptapToolbar';
-
-const editors: Editor[] = [];
-afterEach(() => {
-  while (editors.length) editors.pop()?.destroy();
-});
-
+import { trackEditor } from './testEditors';
 function makeEditor(markdown: string, onUpdate?: () => void): Editor {
-  const editor = new Editor({
-    extensions: [
-      StarterKit.configure({
-        heading: false,
-        codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
-      }),
-      HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
-      Table,
-      TableRow,
-      TableHeader,
-      TableCell,
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      TrailingParagraphExtension,
-    ],
-    content: markdownToTiptap(markdown),
-    ...(onUpdate ? { onUpdate } : {}),
-  });
-  editors.push(editor);
-  return editor;
+  return trackEditor(
+    new Editor({
+      extensions: [
+        StarterKit.configure({
+          heading: false,
+          codeBlock: { HTMLAttributes: { class: 'squisq-code-block' } },
+        }),
+        HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
+        Table,
+        TableRow,
+        TableHeader,
+        TableCell,
+        TaskList,
+        TaskItem.configure({ nested: true }),
+        TrailingParagraphExtension,
+      ],
+      content: markdownToTiptap(markdown),
+      ...(onUpdate ? { onUpdate } : {}),
+    }),
+  );
 }
 
 function topLevel(editor: Editor): string[] {
@@ -102,6 +95,7 @@ describe('needsTrailingParagraph', () => {
     ['a code fence', 'Intro.\n\n```python\nprint(1)\n```\n', true],
     ['a table', '| A | B |\n| --- | --- |\n| 1 | 2 |\n', true],
     ['a drawing heading', 'Intro.\n\n## Sketch {[drawing]}\n', true],
+    ['a layout text box', '## Plan {[layout]}\n\n### Note {[text]}\n\nWords.\n', true],
     ['a paragraph', 'Intro.\n', false],
     ['a plain heading', 'Intro.\n\n## Next\n', false],
     ['a bullet list', '- one\n- two\n', false],

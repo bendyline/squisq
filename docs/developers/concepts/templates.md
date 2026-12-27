@@ -6,8 +6,8 @@ description: How block templates work — pure functions from inputs to layers, 
 # Templates
 
 A template decides how one block looks. Authors pick one with a tag on a heading —
-`## Water quality {[statHighlight]}` — and Squisq ships 38 built-in templates; see the
-[block gallery](../../blocks/index.md). This page covers how templates work underneath, for
+`## Water quality {[statHighlight]}` — and the [block gallery](../../blocks/index.md) shows every
+built-in one. This page covers how templates work underneath, for
 developers who render, inspect, or extend them.
 
 ## Templates are pure functions
@@ -55,7 +55,7 @@ rich media from the block body, and failure handling.
 
 | Export                                       | Use                                                                                        |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `getAvailableTemplates()`                    | The 38 built-in ids                                                                        |
+| `getAvailableTemplates()`                    | The built-in ids                                                                           |
 | `hasTemplate(name)`                          | Whether a name (or a legacy alias) is a built-in                                           |
 | `resolveTemplateName(name)`                  | Map a legacy spelling (`titleBlock`) to its canonical id (`title`)                         |
 | `buildRegistry(customTemplates)`             | A registry with document-scoped custom templates merged in; built-ins win name collisions  |
@@ -109,7 +109,7 @@ const result = materializeBlockLayers(block, {
 
 result.layers; // Layer[], back to front
 result.source; // 'template' | 'authored' | 'rich-content' | 'fallback' | 'empty'
-result.diagnostic; // present when the template was unknown, threw, or returned no array
+result.diagnostic; // present when something went wrong; see below
 ```
 
 It accepts any `DocBlock`: a block from `markdownToDoc` or `buildPreviewDoc`, a typed
@@ -124,11 +124,14 @@ It accepts any `DocBlock`: a block from `markdownToDoc` or `buildPreviewDoc`, a 
 | `customTemplates`           | none                         | Document-scoped templates, usually `doc.customTemplates`                       |
 | `failureMode`               | `'fallback'`                 | A failed template draws a visible fallback card; `'empty'` returns no layers   |
 | `motion`                    | the theme's profile          | Override the motion profile                                                    |
+| `headerFooter`              | none                         | The document's running header and footer, drawn as a band on the slide         |
 | `mediaAspectRatios`         | none                         | Known aspect ratios of images, videos, and diagrams, so their regions fit them |
 
 Failures are data, not console output: an unknown template, a template that throws, or one that
 returns something other than an array comes back as a `diagnostic` with a code
-(`unknown-template`, `template-error`, `invalid-template-result`).
+(`unknown-template`, `template-error`, `invalid-template-result`). Two more codes come with a normal
+result: `template-drew-nothing` (the template had nothing to draw, so the block is drawn as
+`content`) and `unsupported-build` (the template ignores the block's progressive build).
 
 ## Where inputs come from
 

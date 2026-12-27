@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Block, ImageLayer, Layer, ShapeLayer, TextLayer } from '@bendyline/squisq/schemas';
 import { compositeBackdrop, planDeckBackdrops, splitSlideBackdrop } from '../pptx/backdrop';
-import { cssGradientFillXml, parseCssGradient } from '../pptx/cssPaint';
+import { cssGradientFillXml, parseCssColor, parseCssGradient } from '../pptx/cssPaint';
+import { fillXml } from '../pptx/drawingXml';
 import { photoBackgroundXml } from '../pptx/masters';
+import { pngOfSize } from './pngFixture';
 
 const FULL = { x: 0, y: 0, width: '100%', height: '100%' } as const;
 
@@ -26,6 +28,45 @@ function photo(id: string, fit: 'cover' | 'contain' = 'cover'): ImageLayer {
 function block(id: string, template: string | undefined, layers: Layer[]): Block {
   return { id, template, startTime: 0, duration: 5, audioSegment: 0, layers } as Block;
 }
+
+describe('parseCssColor', () => {
+  it.each([
+    ['orange', 'FFA500', 100000],
+    ['Navy', '000080', 100000],
+    ['#f808', 'FF8800', 53333],
+    ['rgb(255 0 0)', 'FF0000', 100000],
+    ['rgb(100% 50% 0% / 25%)', 'FF8000', 25000],
+    ['rgba(1, 2, 3, 0.5)', '010203', 50000],
+    ['hsl(120, 100%, 25%)', '008000', 100000],
+    ['hsla(0.5turn 100% 50% / 0.4)', '00FFFF', 40000],
+    ['hwb(0 20% 40%)', '993333', 100000],
+    ['oklch(62.8% 0.2577 29.23)', 'FF0000', 100000],
+    ['transparent', '000000', 0],
+  ])('reads %s as the browser does', (color, hex, alpha) => {
+    expect(parseCssColor(color, 'ABCDEF')).toEqual({ hex, alpha });
+  });
+
+  it('takes the fallback for what is not a colour', () => {
+    for (const color of [undefined, '', 'constructor', 'rgb(1 2)', 'hsl(red 1% 1%)']) {
+      expect(parseCssColor(color, 'ABCDEF')).toEqual({ hex: 'ABCDEF', alpha: 100000 });
+    }
+  });
+});
+
+describe('fillXml', () => {
+  it('points a gradient down as CSS does, whatever its stops are measured in', () => {
+    const xml = fillXml('linear-gradient(180deg, #112233 0px, #445566 40px)', undefined, undefined);
+    expect(xml).toContain('<a:lin ang="5400000"');
+    expect(xml.match(/srgbClr val="\w+"/g)).toEqual([
+      'srgbClr val="112233"',
+      'srgbClr val="445566"',
+    ]);
+    // No DrawingML shape for a conic gradient: its first colour over its last.
+    expect(fillXml('conic-gradient(#112233, #445566)', undefined, undefined)).toContain(
+      '<a:lin ang="5400000"',
+    );
+  });
+});
 
 describe('parseCssGradient', () => {
   it('reads angles, side keywords and fills in stop positions like CSS', () => {
@@ -276,15 +317,6 @@ describe('planDeckBackdrops', () => {
 });
 
 describe('photoBackgroundXml', () => {
-  /** A PNG header just long enough for `readImageDimensions`. */
-  function pngOfSize(width: number, height: number): Uint8Array {
-    const bytes = new Uint8Array(24);
-    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    new DataView(bytes.buffer).setUint32(16, width);
-    new DataView(bytes.buffer).setUint32(20, height);
-    return bytes;
-  }
-
   it('crops a cover photo to the slide like CSS, centred on the overflowing axis', () => {
     // A square photo on a 16:9 slide trims 1 − 9/16 of its height, half each side.
     const square = photoBackgroundXml('rId2', photo('p'), pngOfSize(1000, 1000));

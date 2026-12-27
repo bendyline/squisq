@@ -19,13 +19,16 @@ describe('svgFilterFromCss', () => {
     ]);
   });
 
-  it('draws every function of every treatment, in order, in sRGB', () => {
-    for (const type of ['mono', 'duotone', 'warm', 'cool'] as const) {
-      const css = cssFilterForTreatment({ type, strength: 0.6 }, 3)!;
-      const filter = renderFilter(css)!;
-      expect(filter.getAttribute('color-interpolation-filters'), type).toBe('sRGB');
-      expect(filter.children, type).toHaveLength(parseCssFilter(css).length);
-    }
+  it.each([
+    ['mono', ['saturate', 'feComponentTransfer']],
+    ['duotone', ['saturate', 'matrix', 'hueRotate', 'saturate']],
+    ['warm', ['matrix', 'saturate']],
+    ['cool', ['saturate', 'hueRotate', 'feComponentTransfer']],
+  ] as const)('draws every function of the %s treatment, in order, in sRGB', (type, expected) => {
+    const filter = renderFilter(cssFilterForTreatment({ type, strength: 0.6 }, 3))!;
+    expect(filter.getAttribute('color-interpolation-filters')).toBe('sRGB');
+    const drawn = [...filter.children].map((el) => el.getAttribute('type') ?? el.tagName);
+    expect(drawn).toEqual(['feGaussianBlur', ...expected]);
   });
 
   it('maps contrast to a linear transfer about mid-grey', () => {

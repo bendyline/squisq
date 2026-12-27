@@ -2,7 +2,8 @@
  * Storage - Abstract persistence interface
  *
  * Defines the contract for persistent storage across different environments.
- * All values are JSON-serialized, so any serializable value can be stored.
+ * The memory and localStorage adapters serialize values as JSON;
+ * `LocalForageAdapter` stores them as they are, binary data included.
  * Keys can be automatically namespaced with a configurable prefix.
  */
 

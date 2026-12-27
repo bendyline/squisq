@@ -108,6 +108,21 @@ describe('renderAsciiDiagram — output shape', () => {
     expect(art).toContain(' auth ');
   });
 
+  it('connects nodes whose ids contain a pipe', () => {
+    const art = renderAsciiDiagram({
+      nodes: [
+        { id: 'a|b', label: 'Alpha', col: 0, row: 0, wCols: 9, hRows: 3 },
+        { id: 'c', label: 'Gamma', col: 0, row: 7, wCols: 9, hRows: 3 },
+      ],
+      edges: [{ source: 'a|b', target: 'c', directed: true }],
+      style: 'unicode',
+      warnings: [],
+    });
+    expect(parseAsciiDiagram(art).edges).toEqual([
+      { source: 'alpha', target: 'gamma', directed: true },
+    ]);
+  });
+
   it('returns empty output for an empty diagram', () => {
     expect(renderAsciiDiagram({ nodes: [], edges: [], style: 'unicode', warnings: [] })).toBe('');
   });
@@ -183,6 +198,78 @@ describe('renderAsciiDiagram — room for routes', () => {
     expect(renderAsciiDiagram(parseAsciiDiagram(art))).toBe(art);
   });
 
+  const run = (source: string, target: string, label?: string) => ({
+    source,
+    target,
+    directed: true,
+    ...(label ? { label } : {}),
+  });
+  it.each(
+    (['unicode', 'ascii'] as const).flatMap((style) =>
+      [
+        [run('group', 'inner')],
+        [run('group', 'inner'), run('inner', 'group')],
+        [run('inner', 'group', 'go')],
+        [run('group', 'inner', 'go'), run('inner', 'group', 'go')],
+      ].map((edges) => [style, edges.length, edges[0]!.label, edges] as const),
+    ),
+  )(
+    'keeps the arrows and label between a container and its child: %s, %i way, label %s',
+    (style, _ways, _label, edges) => {
+      const d: AsciiDiagram = {
+        nodes: [
+          { ...box('group', 0, 0, 40), hRows: 11 },
+          { ...box('inner', 8, 4), containerId: 'group' },
+        ],
+        edges: [...edges],
+        style,
+        warnings: [],
+      };
+      const art = renderAsciiDiagram(d);
+      expect(semanticSnapshot(parseAsciiDiagram(art))).toEqual(semanticSnapshot(d));
+      expect(renderAsciiDiagram(parseAsciiDiagram(art))).toBe(art);
+    },
+  );
+
+  it.each(
+    (['unicode', 'ascii'] as const).flatMap((style) =>
+      [
+        { name: 'from above', edges: [run('up', 'group')] },
+        { name: 'to the box in it', edges: [run('group', 'inner')] },
+        { name: 'both ways', edges: [run('group', 'inner'), run('inner', 'group')] },
+        { name: 'with a wide label', edges: [run('inner', 'group', 'reads from the')] },
+      ].map((arrow) => ({ style, ...arrow })),
+    ),
+  )('keeps the title of a container with an arrow $name, $style', ({ style, edges }) => {
+    const d: AsciiDiagram = {
+      nodes: [
+        box('up', 2, 0),
+        { ...box('group', 0, 8, 13), hRows: 7 },
+        { ...box('inner', 2, 10), containerId: 'group' },
+      ],
+      edges,
+      style,
+      warnings: [],
+    };
+    const art = renderAsciiDiagram(d);
+    expect(semanticSnapshot(parseAsciiDiagram(art))).toEqual(semanticSnapshot(d));
+    expect(renderAsciiDiagram(parseAsciiDiagram(art))).toBe(art);
+  });
+
+  it.each([
+    ['below', [run('up', 'dn')], 0, 4],
+    ['beside, both ways', [run('up', 'dn'), run('dn', 'up')], 7, 0],
+  ])('puts a line behind an ASCII arrowhead to a box one cell %s', (_name, edges, col, row) => {
+    const d: AsciiDiagram = {
+      nodes: [box('up', 0, 0), box('dn', col, row)],
+      edges,
+      style: 'ascii',
+      warnings: [],
+    };
+    const art = renderAsciiDiagram(d);
+    expect(semanticSnapshot(parseAsciiDiagram(art))).toEqual(semanticSnapshot(d));
+  });
+
   it('leaves routes that already fit untouched', () => {
     const art = renderAsciiDiagram(parseAsciiDiagram(POSITIVE_FIXTURES.TWO_BOX_VERTICAL));
     expect(rows(art)).toBe(rows(POSITIVE_FIXTURES.TWO_BOX_VERTICAL));
@@ -198,10 +285,6 @@ describe('renderAsciiDiagram ↔ parseAsciiDiagram fixpoint', () => {
       expect(semanticSnapshot(d2)).toEqual(semanticSnapshot(d1));
       const t2 = renderAsciiDiagram(d2);
       expect(t2).toBe(t1);
-      // Three full cycles stay byte-stable.
-      const d3 = parseAsciiDiagram(t2);
-      const t3 = renderAsciiDiagram(d3);
-      expect(t3).toBe(t1);
     });
   }
 
@@ -211,6 +294,8 @@ describe('renderAsciiDiagram ↔ parseAsciiDiagram fixpoint', () => {
     const d2 = parseAsciiDiagram(t1);
     d2.nodes[1] = { ...d2.nodes[1], col: d2.nodes[1].col + 1 };
     const t2 = renderAsciiDiagram(d2);
+    // Alpha and the start of the edge are where they were.
+    expect(t2.split('\n').slice(0, 5)).toEqual(t1.split('\n').slice(0, 5));
     const d3 = parseAsciiDiagram(t2);
     expect(semanticSnapshot(d3)).toEqual(semanticSnapshot(d1));
     // Byte-stable after the nudge normalizes.

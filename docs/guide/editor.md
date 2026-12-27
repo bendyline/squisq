@@ -59,9 +59,9 @@ The view button opens the **View** menu. It has three columns:
 - **Navigation**, on the left — the app's own navigation panes, such as its file list, when the
   app offers them, then **Outline**. They're listed in the order they sit on screen, left to right.
 - **Views**, in the middle — every view, under **Edit** (Write, Source, Blocks, Timeline,
-  Summaries) and **Use** (Slideshow, Video, Page, Document, Dashboard, Narrate, Flashcards). Each
-  group checks the mode its shortcut returns to, and the view on screen is highlighted. Choosing a
-  view switches to it.
+  Summaries, Study cards) and **Use** (Slideshow, Video, Page, Document, Dashboard, Narrate,
+  Flashcards). Each group checks the mode its shortcut returns to, and the view on screen is
+  highlighted. Choosing a view switches to it.
 - **Panes**, on the right — **Block previews** and **Status bar**; **Show block tags** (No inline
   block tags, Selected/hovered block, or Always show); and **Check spelling & grammar** when the
   app offers proofing.
@@ -75,7 +75,7 @@ theme's look is in [Document settings](#document-settings), under **Editor**.
 Changes in one view appear in the others immediately. Write and Source edit the same Markdown,
 and Write leaves the parts of your file you didn't touch exactly as they were.
 
-### Edit views: Write, Source, Blocks, Timeline, Summaries
+### Edit views: Write, Source, Blocks, Timeline, Summaries, Study cards {#edit-views-write-source-blocks-timeline-summaries}
 
 The **Edit** views in the View menu choose how you edit, and the view button is named after
 your choice. Source always shows the whole file: switching to it from Blocks or Timeline opens it at the block
@@ -91,7 +91,9 @@ you were on, and switching back opens Write on the block holding the Source curs
   Drag a block's right edge to change its duration, drag clips to move them, drag the playhead to
   scrub, and use **Play**, **Zoom in**, and **Zoom out**. Each block's **⋯** menu sets its
   duration, start time, and transition, or turns on **Autotime block**. The toolbar above the
-  track shows or hides the **Video monitor** and **Video composition** panes.
+  track shows or hides the **Video monitor** and **Video composition** panes. A link to a media
+  file can be moved when it is alone in its paragraph; it then becomes a clip tag, with the link's
+  text as its title.
 - **Summaries** — how the slideshow and video summarize your text. Choose a style from the
   **Summary style** dropdown, which says what each one does:
   - **None** — each section is one slide, as you wrote it. The default.
@@ -130,7 +132,8 @@ you were on, and switching back opens Write on the block holding the Source curs
   - **Documentary**, **Magazine**, **Data-Driven**, **Narrative**, **Minimal**, or **Headings and
     features** — the document re-cut into a presentation in that style. Below the choice are the
     slides it makes, each beside the section it came from; slides a style adds around your text,
-    such as a closing title, are set apart.
+    such as a closing title, are set apart. A section's sound and video clips stay when slides
+    replace it: they start with the first of those slides and play on across the others.
 
   Your Markdown and narration are not changed; the choice is saved in the document's
   frontmatter. Formatting buttons are hidden while Summaries is open.
@@ -141,7 +144,8 @@ you were on, and switching back opens Write on the block holding the Source curs
   open a new card, saved once it has a question and an answer (or two choices with the right one
   marked); a card's fields save when you leave them; **Remove card** deletes it. A section whose
   text changed after AI wrote some of its cards says so, with **Keep all** and, in apps that
-  connect an AI, **Regenerate**. Apps that connect an AI add **Generate for this section** and
+  connect an AI, **Regenerate**, which removes a flagged card only when a new one takes its place.
+  Apps that connect an AI add **Generate for this section** and
   **Generate for all sections without cards**, with a **Make** choice of flashcards, quiz
   questions or both; progress and **Stop** take the button's place, and cards are saved a
   section at a time, so stopping keeps what was made. **Study these cards** opens Use ›
@@ -299,18 +303,21 @@ toolbar shows and hides the **Attachments** panel, with a count of the files.
 
 The panel lists each file with a thumbnail or icon, its size, a download button, and an
 **Unused** badge if nothing in the document refers to it. Click a picture to see it full size, or
-a video or audio file to play it. Use **+ Upload** to add files, or **Record** to make a
-recording. Drag a file from the panel into the text to insert it.
+a video or audio file to play it. The **+** button (**Add files**) adds files, and **Record** makes a
+recording. Drag a file from the panel into the text to insert it. A file you add never replaces a
+stored one: if the name is taken, the new file gets a number, such as `photo-1.png`.
 Right-click a file to remove it — which also removes it from the document.
 
 Dropping files onto the editor:
 
 - **Pictures, video, and audio** dropped into the Write view are uploaded and inserted where you
   drop them.
-- Other drops — and any drop in Source — show three targets: **Media** (add to the attachments),
-  **Insert** (insert at the cursor), and **Replace** (replace the whole document).
+- Other drops — and any drop in Source — show the targets that fit the files: **Media** (add to the
+  attachments) for pictures, recordings, and data files, **Insert** (insert at the cursor) and
+  **Replace** (replace the whole document) for text and Word files, and all three when the browser
+  can't tell.
 - **Markdown, text, and Word files** insert their content; **Replace** swaps the document for the
-  first one.
+  first one. The pictures in a Word file are stored with the document.
 - **Spreadsheets and CSV files** are stored beside the document and inserted as a
   [data block](data-and-charts.md#data-files), shown in Write as a live grid you can sort and
   filter (and, for CSV and Excel files, edit).
@@ -365,7 +372,7 @@ In the Source view, the wand icon (**Transform**) rewrites the Markdown source i
 
 The menu also reports how the document is currently wrapped and marks the matching item
 **Current**. A transform that can't prove it would leave the document's meaning unchanged does
-nothing and says so. Each one is a single undo step. Transforms need the **Document** layout.
+nothing and says so. Each one is a single undo step.
 
 ## Recording
 
@@ -404,7 +411,8 @@ The Use view presents the finished document. Pick a display mode under **Use** i
 | **Narrate**    | A voice-paced teleprompter                        |
 | **Flashcards** | Study cards with step-by-step reveals and quizzes |
 
-The toolbar above the preview changes with the mode. Depending on the mode, it offers:
+The toolbar above the preview changes with the mode. Document, Narrate, and Flashcards offer only
+the theme; the others offer some of these:
 
 - **Aspect ratio** — 16:9, 1:1, 9:16, or 4:3.
 - **Block:** (Slideshow) — the block type of the slide on screen. Pick another from the gallery

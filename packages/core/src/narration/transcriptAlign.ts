@@ -79,8 +79,16 @@ const GAP_SCORE = -1;
 const NEAR_SIMILARITY = 0.75;
 /** Words this short count only when a neighboring word matches too. */
 const ISOLATED_MATCH_MAX_LENGTH = 3;
-/** Recognizer annotations such as `[BLANK_AUDIO]` or `(music)` are not speech. */
-const NON_SPEECH = /^\s*[[(].*[\])]\s*$/u;
+/** Recognizer annotations such as `[BLANK_AUDIO]` or `(upbeat music)` are not speech. */
+const ANNOTATION = /[[(][^[\]()]*[\])]/gu;
+
+/** `words` with annotations blanked. One annotation can span several words. */
+function withoutAnnotations(words: readonly string[]): string[] {
+  return words
+    .join('\0')
+    .replace(ANNOTATION, (annotation) => annotation.replace(/[^\0]/gu, ' '))
+    .split('\0');
+}
 
 /** Lowercased letter/digit runs; apostrophes join ("you're" → "youre"). */
 export function transcriptWordKeys(text: string): string[] {
@@ -105,7 +113,6 @@ function heardFromSegments(
   const heard: HeardWord[] = [];
   const units: Unit[] = [];
   const add = (text: string, startSec: number, endSec: number) => {
-    if (NON_SPEECH.test(text)) return;
     const keys = transcriptWordKeys(text);
     if (!keys.length) return;
     for (const key of keys) units.push({ key, index: heard.length });
@@ -116,13 +123,14 @@ function heardFromSegments(
     const start = clampTime(segment.startSec, durationSec);
     const end = Math.max(start, clampTime(segment.endSec, durationSec));
     if (segment.words?.length) {
-      for (const word of segment.words) {
+      const texts = withoutAnnotations(segment.words.map((word) => word.text));
+      segment.words.forEach((word, i) => {
         const wordStart = clampTime(word.startSec, durationSec);
-        add(word.text, wordStart, clampTime(word.endSec, durationSec));
-      }
+        add(texts[i], wordStart, clampTime(word.endSec, durationSec));
+      });
       continue;
     }
-    const pieces = segment.text.split(/\s+/u).filter((piece) => piece && !NON_SPEECH.test(piece));
+    const pieces = withoutAnnotations(segment.text.split(/\s+/u)).filter((piece) => piece.trim());
     const weights = pieces.map((piece) => estimateSyllables(piece));
     const total = weights.reduce((sum, weight) => sum + weight, 0) || 1;
     let before = 0;

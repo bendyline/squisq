@@ -3,9 +3,8 @@
  *
  * A clip is addressed by its authoring line (the `{[audio …]}` annotation or
  * the standalone `<audio>` / `<video>` tag) because that is where the recipe
- * is written. Requests that only know a `src` (a WYSIWYG node view, a
- * right-click on an annotation paragraph) resolve to the first clip with that
- * source.
+ * is written. The Write view knows no lines: it names a clip by its `src` and
+ * by which use of that file it is (see `mediaTargetInEditor`).
  */
 
 import type { Block, Doc, MediaClip, MediaEdits } from '@bendyline/squisq/schemas';
@@ -13,6 +12,12 @@ import { collectDocMediaClips } from '@bendyline/squisq/mediaEdit';
 import { splitKeyValueToken, tokenizeAttrTokens } from '@bendyline/squisq/markdown';
 import { collectEmbeddedMedia } from '../embeddedMedia';
 import type { MediaEditTarget } from '../EditorContext';
+
+/** A target in a document that can use the same file several times. */
+export interface LocatedMediaEditTarget extends MediaEditTarget {
+  /** Which of the clips with this `src` is meant, counted from 0 in source order. */
+  occurrence?: number;
+}
 
 export interface EditableMedia {
   src: string;
@@ -85,14 +90,21 @@ export function listEditableMedia(doc: Doc): EditableMedia[] {
     .filter((item) => (seen.has(item.sourceLine) ? false : (seen.add(item.sourceLine), true)));
 }
 
-/** Resolve a request to a clip: by authoring line when known, else the first clip with that src. */
-export function findEditableMedia(doc: Doc, target: MediaEditTarget): EditableMedia | null {
+/**
+ * Resolve a request to a clip: the one on its authoring line, else the use of
+ * its file nearest that line; without a line, the use it counts, else the first.
+ */
+export function findEditableMedia(doc: Doc, target: LocatedMediaEditTarget): EditableMedia | null {
   const items = listEditableMedia(doc);
-  if (target.sourceLine != null) {
-    const byLine = items.find((item) => item.sourceLine === target.sourceLine);
-    if (byLine) return byLine;
-  }
-  return items.find((item) => item.src === target.src) ?? null;
+  const uses = items.filter((item) => item.src === target.src);
+  const line = target.sourceLine;
+  if (line == null) return uses[target.occurrence ?? 0] ?? null;
+  const distance = (item: EditableMedia) => Math.abs(item.sourceLine - line);
+  return (
+    items.find((item) => item.sourceLine === line) ??
+    uses.sort((a, b) => distance(a) - distance(b))[0] ??
+    null
+  );
 }
 
 /** Other clips sharing this clip's `group` (e.g. the camera bubble of a screen recording). */
@@ -122,7 +134,8 @@ export function mediaTargetFromAnnotationText(text: string): MediaEditTarget | n
 
 /**
  * The media target under a right-clicked element in the rendered editor: a
- * media node view (`data-squisq-media-src`) or an annotation paragraph.
+ * media node view (`data-squisq-media-src`) or an annotation paragraph. Says
+ * nothing about which use of the file it is; `mediaTargetInEditor` does.
  */
 export function mediaTargetFromElement(element: Element): MediaEditTarget | null {
   const node = element.closest<HTMLElement>('[data-squisq-media-src]');

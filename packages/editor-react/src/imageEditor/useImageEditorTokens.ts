@@ -1,8 +1,11 @@
 /**
- * Derive `--squisq-image-editor-*` CSS custom properties from a Theme +
- * SurfaceScheme, mirroring `useJsonViewTokens` in squisq-react. Lets the
- * ImageEditor re-theme consistently with the rest of Squisq (light/dark
- * surface, theme palette, font family overrides).
+ * Derive the image editor's colors from a Theme + SurfaceScheme, mirroring
+ * `useJsonViewTokens` in squisq-react, so it re-themes with the rest of
+ * Squisq (light/dark surface, theme palette, font family overrides).
+ *
+ * They are written as `--squisq-image-editor-theme-*`: an inline value beats
+ * every host rule, so image-editor.css makes them the defaults of the
+ * documented `--squisq-image-editor-*` tokens instead.
  */
 
 import { useMemo, type CSSProperties } from 'react';
@@ -15,17 +18,11 @@ import {
 import { DEFAULT_THEME } from '@bendyline/squisq/doc';
 import { useAutoSurface } from '@bendyline/squisq-react';
 
-export interface ImageEditorTokens {
-  /** Inline style object to spread onto the root `.squisq-image-editor`. */
-  style: CSSProperties;
-  /** The effective theme (after surface application). */
-  theme: Theme;
-}
-
+/** Inline style for the root `.squisq-image-editor`. */
 export function useImageEditorTokens(
   theme: Theme | undefined,
   surface: SurfaceScheme | 'auto' | undefined,
-): ImageEditorTokens {
+): CSSProperties {
   const auto = useAutoSurface(surface === 'auto');
   const effectiveSurface = surface === 'auto' ? auto : (surface ?? undefined);
 
@@ -45,26 +42,22 @@ export function useImageEditorTokens(
     const panelBorder = `color-mix(in srgb, ${bg} 80%, ${text} 20%)`;
     const controlBg = `color-mix(in srgb, ${bg} 86%, ${text} 14%)`;
     const controlBorder = `color-mix(in srgb, ${bg} 72%, ${text} 28%)`;
-    const workspaceBg = `color-mix(in srgb, ${bg} 95%, ${text} 5%)`;
 
     const bodyFont = resolveFontFamily(
       finalTheme.typography.bodyFont,
       'system-ui, -apple-system, sans-serif',
     );
 
-    const style: CSSProperties = {
-      ['--squisq-image-editor-bg' as string]: bg,
-      ['--squisq-image-editor-panel-bg' as string]: panelBg,
-      ['--squisq-image-editor-panel-border' as string]: panelBorder,
-      ['--squisq-image-editor-text' as string]: text,
-      ['--squisq-image-editor-text-muted' as string]: muted,
-      ['--squisq-image-editor-accent' as string]: accent,
-      ['--squisq-image-editor-control-bg' as string]: controlBg,
-      ['--squisq-image-editor-control-border' as string]: controlBorder,
-      ['--squisq-image-editor-workspace-bg' as string]: workspaceBg,
-      ['--squisq-image-editor-body-font' as string]: bodyFont,
+    return {
+      ['--squisq-image-editor-theme-bg' as string]: bg,
+      ['--squisq-image-editor-theme-panel-bg' as string]: panelBg,
+      ['--squisq-image-editor-theme-panel-border' as string]: panelBorder,
+      ['--squisq-image-editor-theme-text' as string]: text,
+      ['--squisq-image-editor-theme-text-muted' as string]: muted,
+      ['--squisq-image-editor-theme-accent' as string]: accent,
+      ['--squisq-image-editor-theme-control-bg' as string]: controlBg,
+      ['--squisq-image-editor-theme-control-border' as string]: controlBorder,
+      ['--squisq-image-editor-theme-body-font' as string]: bodyFont,
     };
-
-    return { style, theme: finalTheme };
   }, [theme, effectiveSurface]);
 }

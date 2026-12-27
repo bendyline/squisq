@@ -429,7 +429,10 @@ export function videoEmbedIframeAttributes(
 }
 
 /** A provider's stock iframe title (`YouTube video player`), not an author's label. */
-const GENERIC_PLAYER_TITLE_RE = /^(?:[\w .-]+[ -])?(?:video[ -])?player$/i;
+const GENERIC_PLAYER_TITLE_RE = new RegExp(
+  `^(?:(?:${Object.values(PROVIDER_NAMES).join('|')})[ -])?(?:video[ -])?player$`,
+  'i',
+);
 
 function attributeOf(element: HtmlElement, name: string): string | undefined {
   for (const [key, value] of Object.entries(element.attributes)) {

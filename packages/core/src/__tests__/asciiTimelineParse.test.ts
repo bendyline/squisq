@@ -251,6 +251,55 @@ describe('parseAsciiTimeline', () => {
     expect(named).toHaveLength(1);
   });
 
+  it('gives wrapped-flow lanes their own ids when only the parentheses differ', () => {
+    const lanes = WRAPPED_CLIENT_KERNEL_TIMELINE.replace(
+      'CLIENT (main thread)',
+      'KERNEL (main thread)',
+    );
+    expect(parseAsciiTimeline(lanes).tracks.map((track) => track.id)).toEqual([
+      'kernel',
+      'kernel-2',
+    ]);
+  });
+
+  it('gives every event its own id when a label looks like a numbered id', () => {
+    const { tracks, links } = parseAsciiTimeline(
+      ['Web: ● Release ───● Release ───● Release 2 ───►', 'branch: release -> release-2'].join(
+        '\n',
+      ),
+    );
+    const [first, second, third] = tracks[0].events.map((event) => event.id);
+    expect(new Set([first, second, third]).size).toBe(3);
+    // A branch names an event by its label: the first one of two that read the same.
+    expect(links).toEqual([{ source: first, target: third }]);
+  });
+
+  it('keeps an authored id when an earlier label reads the same', () => {
+    const { tracks, links } = parseAsciiTimeline(
+      ['Web: ● Release ───● May {#release} ───● June ───►', 'branch: release -> june'].join('\n'),
+    );
+    expect(tracks[0].events.map((event) => event.id)).toEqual(['release-2', 'release', 'june']);
+    expect(links).toEqual([{ source: 'release', target: 'june' }]);
+  });
+
+  it('resolves a branch by labels in any script', () => {
+    const { tracks, links } = parseAsciiTimeline(
+      ['Web: ● Альфа ───● Бета ───● Гамма ───►', 'branch: Альфа -> Бета'].join('\n'),
+    );
+    const [alpha, beta] = tracks[0].events.map((event) => event.id);
+    expect(links).toEqual([{ source: alpha, target: beta }]);
+  });
+
+  // A lone `v` or `^` is a pointer only where a callout can start.
+  it.each([
+    ['inline', ['Cars: ● V 8 engine ─────● Next ────►'], ['V 8 engine', 'Next']],
+    ['after a pointer', ['▲ v 2 release', '●────►'], ['v 2 release']],
+    ['in a label row', ['Plan v 2     Launch', '   ●───────────●────►'], ['Plan v 2', 'Launch']],
+  ])('keeps a `v` that is a word, %s', (_where, art, labels) => {
+    const { events } = parseAsciiTimeline(art.join('\n')).tracks[0];
+    expect(events.map((event) => event.label)).toEqual(labels);
+  });
+
   it('does not turn hyphenated Unicode event labels into phantom ASCII markers', () => {
     const timeline = parseAsciiTimeline('Flow: ● Go-live {#go} ─────● Done {#done} ─────►');
 

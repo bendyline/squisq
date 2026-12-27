@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MemoryContentContainer } from '../storage/ContentContainer.js';
 import { createMediaProviderFromContainer } from '../storage/MediaProviderFromContainer.js';
 const encode = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
-describe('review: media provider lifetime', () => {
+describe('media provider lifetime', () => {
   it('invalidates an old URL populated while an overwrite was still pending', async () => {
     const container = new MemoryContentContainer();
     await container.writeFile('image.png', encode('old'), 'image/png');

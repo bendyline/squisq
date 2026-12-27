@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -45,5 +44,7 @@ describe('useAnchoredPopover with trackContent', () => {
   // Outline is on; its menu ran 99px off the screen.
   it('stays on screen when the trigger is near the left edge', () => {
     expect(menuLeft(128)).toBe(8);
+    // Content that arrives later may widen it up to the window's edge.
+    expect(screen.getByTestId('menu').style.maxWidth).toBe('calc(100vw - 16px)');
   });
 });

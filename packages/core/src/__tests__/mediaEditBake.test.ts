@@ -278,6 +278,13 @@ describe('baked audio', () => {
     expect(stage.process([ones(100)])).toBeNull();
   });
 
+  it('shortens fades that do not both fit, in proportion', () => {
+    const out = bake({ ranges: [[0, 4 * SR]], fadeInSec: 3, fadeOutSec: 3 }, 4 * SR, 500);
+    expect(out[SR]).toBeCloseTo(0.5, 2);
+    expect(out[2 * SR]).toBeCloseTo(1, 2);
+    expect(out[3 * SR]).toBeCloseTo(0.5, 2);
+  });
+
   it('fades each side of a join to silence and leaves the rest alone', () => {
     const edge = MEDIA_CUT_EDGE_FADE_SEC * SR;
     const out = bake(

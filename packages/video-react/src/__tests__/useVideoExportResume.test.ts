@@ -87,21 +87,25 @@ function setVisibility(next: DocumentVisibilityState): void {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 
+beforeEach(() => {
+  visibility = 'visible';
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => visibility,
+  });
+});
+
+afterEach(() => {
+  delete (document as { visibilityState?: unknown }).visibilityState;
+});
+
 function encodedFrames(): number[] {
   return mocks.encodeFrame.mock.calls.map(([, index]) => index);
 }
 
 describe('video export across app switches', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.encodeFrame.mockReset().mockResolvedValue(undefined);
-    mocks.drain.mockReset().mockResolvedValue(undefined);
-    mocks.restartCodec.mockReset().mockReturnValue(0);
-    visibility = 'visible';
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      get: () => visibility,
-    });
+    vi.resetAllMocks();
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   });
@@ -109,7 +113,6 @@ describe('video export across app switches', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    delete (document as { visibilityState?: unknown }).visibilityState;
   });
 
   it('replaces a codec that stalled while the app was in the background and re-encodes only the lost frames', async () => {
@@ -351,17 +354,6 @@ describe('settleWithin resumed deadline', () => {
 });
 
 describe('watchBackgroundInterruptions', () => {
-  beforeEach(() => {
-    visibility = 'visible';
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      get: () => visibility,
-    });
-  });
-  afterEach(() => {
-    delete (document as { visibilityState?: unknown }).visibilityState;
-  });
-
   it('reports each trip to the background once', () => {
     const monitor = watchBackgroundInterruptions(document);
     expect(monitor.takeInterruption()).toBe(false);
@@ -410,15 +402,7 @@ describe('watchBackgroundInterruptions', () => {
 describe('holdScreenWakeLock', () => {
   type FakeSentinel = EventTarget & { release: ReturnType<typeof vi.fn> };
 
-  beforeEach(() => {
-    visibility = 'visible';
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      get: () => visibility,
-    });
-  });
   afterEach(() => {
-    delete (document as { visibilityState?: unknown }).visibilityState;
     delete (navigator as { wakeLock?: unknown }).wakeLock;
   });
 

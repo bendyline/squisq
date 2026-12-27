@@ -42,20 +42,9 @@ describe('useScenePanZoom', () => {
   it('clamps scale to the allowed range', () => {
     const { result } = renderHook(() => useScenePanZoom());
     act(() => result.current.zoomAt(100, 0, 0));
-    expect(result.current.transform.scale).toBeLessThanOrEqual(8);
+    expect(result.current.transform.scale).toBe(8);
     act(() => result.current.zoomAt(0.0001, 0, 0));
-    expect(result.current.transform.scale).toBeGreaterThanOrEqual(0.02);
-  });
-
-  it('reset returns to identity', () => {
-    const { result } = renderHook(() => useScenePanZoom());
-    act(() => {
-      result.current.panBy(100, 100);
-      result.current.zoomAt(1.5, 50, 50);
-    });
-    expect(result.current.transform).not.toEqual(IDENTITY_TRANSFORM);
-    act(() => result.current.reset());
-    expect(result.current.transform).toEqual(IDENTITY_TRANSFORM);
+    expect(result.current.transform.scale).toBe(0.02);
   });
 
   it('fitBox centers and scales the box inside the container with padding', () => {

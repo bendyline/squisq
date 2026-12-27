@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * The runtime half of the presenter-advance path: a document-anchored take's
  * `.timing.json` sidecar must reach the PROJECTION the preview renders, not
  * just the container.

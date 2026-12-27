@@ -24,6 +24,7 @@ import { writeCustomThemesToFrontmatter } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownDocToDocx } from '../docx/export';
 import { markdownDocToPptx } from '../pptx/export';
+import { zipText } from './zipFixtures';
 
 const MARKDOWN = `# Heading One
 
@@ -31,16 +32,6 @@ Body text with \`code\` in it.
 
 > A quote.
 `;
-
-/** Concatenated text of every XML part in a package. */
-async function allXmlText(buf: ArrayBuffer): Promise<string> {
-  const zip = await JSZip.loadAsync(buf);
-  let all = '';
-  for (const name of Object.keys(zip.files)) {
-    if (/\.xml$/i.test(name)) all += await zip.files[name]!.async('string');
-  }
-  return all;
-}
 
 /** Every hex color attribute value emitted anywhere in a ZIP's XML parts. */
 async function colorAttrValues(buf: ArrayBuffer): Promise<string[]> {
@@ -143,7 +134,7 @@ describe('OOXML color normalization — hostile color strings (regression)', () 
     // Scan EVERY part, not just document.xml: the theme colors land in
     // styles.xml, and the injected markup is itself well-formed — so it
     // parses cleanly and only an explicit content check catches it.
-    const all = await allXmlText(buf);
+    const all = await zipText(buf, /\.xml$/i);
     expect(all).not.toContain('w:evil');
     expect(all).not.toContain('onload');
   });
@@ -154,7 +145,7 @@ describe('OOXML color normalization — hostile color strings (regression)', () 
     expect(values.length).toBeGreaterThan(0);
     for (const value of values) expect(value).toMatch(/^[0-9A-Fa-f]{6}$/);
 
-    const all = await allXmlText(buf);
+    const all = await zipText(buf, /\.xml$/i);
     expect(all).not.toContain('w:evil');
     expect(all).not.toContain('onload');
     expect(all).not.toContain('rgb(1,2,3)');

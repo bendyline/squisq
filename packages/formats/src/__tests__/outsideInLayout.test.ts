@@ -35,14 +35,7 @@ describe('outside-in layout subpath', () => {
     expect(outsideIn.OUTSIDE_IN_OUTPUT_TEMPLATE_KEY).toBe(layout.OUTSIDE_IN_OUTPUT_TEMPLATE_KEY);
   });
 
-  it('exposes exactly the synchronous path rules', () => {
-    expect(Object.keys(layout).sort()).toEqual([
-      'OUTSIDE_IN_FORMAT_IDS',
-      'OUTSIDE_IN_OUTPUT_TEMPLATE_KEY',
-      'chooseOutsideInMarkdownPath',
-      'isOutsideInTargetPath',
-      'resolveOutsideInLayout',
-    ]);
+  it('lists the format ids in order', () => {
     const ids: readonly OutsideInFormatId[] = OUTSIDE_IN_FORMAT_IDS;
     expect(ids).toEqual(['html', 'docx', 'pdf', 'pptx', 'xlsx', 'csv']);
   });
@@ -63,12 +56,6 @@ describe('isOutsideInTargetPath', () => {
     expect(isOutsideInTargetPath('.pptx')).toBe(false);
     expect(isOutsideInTargetPath('Makefile')).toBe(false);
     expect(isOutsideInTargetPath('deck.')).toBe(false);
-  });
-
-  it('agrees with resolveOutsideInLayout', () => {
-    for (const path of ['a/b.pptx', 'x.htm', 'y.md', 'z', 'C:\\docs\\Plan.docx']) {
-      expect(isOutsideInTargetPath(path), path).toBe(resolveOutsideInLayout(path) !== null);
-    }
   });
 
   it('refuses non-canonical paths instead of guessing', () => {

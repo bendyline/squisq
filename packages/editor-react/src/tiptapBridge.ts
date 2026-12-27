@@ -7,13 +7,10 @@
  * Tiptap's HTML output back to markdown.
  *
  * This bridge preserves markdown semantics much better than going through
- * Tiptap's native markdown extension, since we control the conversion
- * using squisq's own parser.
+ * Tiptap's native markdown extension, since we control the conversion.
  */
 
-import { resolveIcon } from '@bendyline/squisq/icons';
 import {
-  parseWikiLink,
   matchTrailingTemplateAnnotation,
   matchTrailingPandocAttr,
   tokenizeAttrTokens,
@@ -23,16 +20,17 @@ import {
 } from '@bendyline/squisq/markdown';
 import { mediaEditHtmlAttribute } from '@bendyline/squisq/mediaEdit';
 import { mediaEditKeysFor } from './tiptap/mediaEditAttributes';
-import { needsAngleDestination, unwrapLinkDestination } from './markdownDestination';
-import { escapeHtml, unescapeHtml } from './htmlEntities';
+import { MEDIA_INNER_ATTR, nestedSourceOf } from './tiptap/mediaSourceAttributes';
 import {
-  escapeLinkTitleAttr,
-  isEscapedMarkdownCharacter,
-  replaceMarkdownLinks,
-  restoreAutolinkSource,
-  splitLinkDestination,
-  stageAutolinks,
-} from './markdownLinks';
+  BACKTICK,
+  htmlToInline,
+  IMAGE_ROW,
+  imageLineToHtml,
+  inlineToHtml,
+  leavesCodeSpanOpen,
+} from './tiptap/inlineMarkdown';
+import { escapeHtml, unescapeHtml } from './htmlEntities';
+import { isEscapedMarkdownCharacter } from './markdownLinks';
 import {
   fenceContentLine,
   fencedCodeToHtml,
@@ -50,170 +48,25 @@ import {
   quoteBodyToMarkdown,
   quoteLineContent,
   readQuoteAlert,
+  THEMATIC_BREAK,
   type QuoteConverters,
 } from './markdownQuote';
 
-/** Marks a backslash-escaped character; see `MarkdownEscape.ts`. */
-export const MARKDOWN_ESCAPE_ATTR = 'data-md-escape';
+/** On an `<ol>` whose numbers have a `)` after them; `tiptap/listDelimiter.ts` keeps it. */
+export const LIST_DELIMITER_ATTR = 'data-squisq-delimiter';
 
-// Hoisted regex patterns for inline markdown ↔ HTML conversion
-//
-// Emphasis carries CommonMark-ish flanking guards. Two rules matter:
-//
-//  1. A delimiter run may not open when followed by whitespace, nor close
-//     when preceded by whitespace. Without this, prose arithmetic such as
-//     `2 * 3 * 4` silently became `2 <em> 3 </em> 4`.
-//  2. `_` additionally may not open when preceded by, nor close when
-//     followed by, an alphanumeric — CommonMark forbids intraword `_`
-//     emphasis. Without this, `snake_case_name` and `my_file_v2.txt`
-//     became `snake<em>case</em>name` in the editor and were rewritten to
-//     `snake*case*name` on the way out: permanent byte corruption of any
-//     document mentioning an identifier or a filename. `*` IS allowed
-//     intraword in CommonMark, so the star rules stay boundary-free.
-//
-// The `[\s*]` / `[\s_]` guards also stop a single-delimiter rule from
-// pairing ACROSS a double-delimiter run (`** bold **` must stay literal
-// rather than becoming `<em>* bold *</em>`).
-//
-// Backslash-escaped delimiters never reach these patterns: `inlineToHtml`
-// swaps them for opaque sentinels first (see ESCAPABLE_MD_CHARS).
-const RE_BOLD_STAR = /\*\*(?![\s*])(.+?)(?<![\s*])\*\*/g;
-const RE_BOLD_UNDER = /(?<![\p{L}\p{N}_])__(?![\s_])(.+?)(?<![\s_])__(?![\p{L}\p{N}_])/gu;
-const RE_ITALIC_STAR = /\*(?![\s*])(.+?)(?<![\s*])\*/g;
-const RE_ITALIC_UNDER = /(?<![\p{L}\p{N}_])_(?![\s_])(.+?)(?<![\s_])_(?![\p{L}\p{N}_])/gu;
-const RE_STRIKETHROUGH = /~~(.+?)~~/g;
-
-// Compatibility for Markdown emitted by older versions of htmlToInline,
-// which left a selected trailing space inside the mark delimiters. Keep this
-// narrower than the CommonMark-ish rules above: the opener must be valid and
-// the invalid closer must be followed by real text or the end of the line.
-// This recovers `**Implication: **Next` as `**Implication:** Next` without
-// interpreting intentionally literal whitespace-flanked forms such as
-// `** bold **` or `2 * 3 * 4` as emphasis.
-//
-// The captured content may not itself contain a delimiter run. Without that
-// restriction the lazy `.+?` happily skips PAST a well-formed pair to reach
-// the next opener that happens to sit after a space, so ordinary prose with
-// two emphasized phrases -- `is **bold** and this is **also bold** today` --
-// matched from the first `**` to the third and fused them into one mark,
-// leaving the interior delimiters as visible text.
-const RE_LEGACY_BOLD_STAR = /\*\*(?![\s*])((?:(?!\*\*).)+?)(?<![\s*])([ \t]+)\*\*(?=$|[^\s*])/g;
-const RE_LEGACY_ITALIC_STAR = /(?<!\*)\*(?![\s*])([^*]+?)(?<![\s*])([ \t]+)\*(?=$|[^\s*])/g;
-
-const RE_BOLD_DELIMITER = /\*\*/g;
-const RE_ITALIC_DELIMITER = /\*/g;
-
-/**
- * Delimiter runs before `end` that can open or close emphasis. A run with
- * whitespace (or the line's edge) on both sides can do neither — it is the
- * literal `*` of `2 * 3` — so it must not tip the pairing count.
- */
-function countEmphasisDelimiters(text: string, end: number, delimiter: RegExp): number {
-  let count = 0;
-  delimiter.lastIndex = 0;
-  for (let match = delimiter.exec(text); match && match.index < end; match = delimiter.exec(text)) {
-    const before = text[match.index - 1];
-    const after = text[match.index + match[0].length];
-    if ((before === undefined || /\s/.test(before)) && (after === undefined || /\s/.test(after))) {
-      continue;
-    }
-    count++;
-  }
-  return count;
-}
-
-/**
- * Apply a legacy-recovery pattern only where its delimiter really OPENS.
- *
- * The legacy shape — an opener, text ending in a space, then a delimiter
- * before a word — also describes the gap BETWEEN two ordinary spans when
- * punctuation follows the first: in `**content**; the tag chooses the
- * **template**`, the span `**; the tag chooses the **` matches. Recovering
- * it nested the marks, Tiptap fused them, and simply opening the document
- * in Write rewrote it as `**content; the tag chooses the** template`. An
- * odd number of delimiters before a match means its first delimiter closes
- * an earlier span, so the scan steps past that delimiter and carries on.
- */
-function recoverLegacyEmphasis(
-  text: string,
-  pattern: RegExp,
-  delimiter: RegExp,
-  delimiterLength: number,
-  tag: 'strong' | 'em',
-): string {
-  let output = '';
-  let copied = 0;
-  pattern.lastIndex = 0;
-  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    if (countEmphasisDelimiters(text, match.index, delimiter) % 2 === 1) {
-      pattern.lastIndex = match.index + delimiterLength;
-      continue;
-    }
-    output += `${text.slice(copied, match.index)}<${tag}>${match[1]}</${tag}>${match[2]}`;
-    copied = match.index + match[0].length;
-  }
-  return output + text.slice(copied);
-}
-
-// The delimiters whose backslash escapes this pass understands. `\\` is
-// included so an even backslash run collapses correctly instead of
-// leaking a literal backslash in front of live emphasis.
-const ESCAPABLE_MD_CHARS: readonly string[] = ['*', '_', '~', '\\'];
-const RE_MD_ESCAPE = /\\([*_~\\])/g;
-
-/** Every backslash pair in order, so `\\$` reads as `\\` then a bare `$`. */
-const RE_BACKSLASH_PAIR = /\\([\s\S])/g;
-/**
- * ASCII punctuation a backslash escapes in CommonMark, less the four above:
- * these become a `MarkdownEscape` mark rather than being dropped, because
- * nothing downstream can tell when their backslash was load-bearing.
- */
-const RE_MARK_ESCAPABLE = /[!"#$%&'()+,\-./:;<=>?@[\]^`{|}]/;
-/** Any ASCII punctuation: a literal backslash in front of one must be doubled. */
-const RE_ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
-const RE_ESCAPE_SPAN = new RegExp(
-  `<span\\b[^>]*\\b${MARKDOWN_ESCAPE_ATTR}\\b[^>]*>([\\s\\S]*?)<\\/span>`,
-  'gi',
-);
-
-const RE_INLINE_CODE = /`(.+?)`/g;
-const BACKTICK = '`';
-// `*?` on the alt — an empty alt (`![](foo.png)`) is valid markdown and
-// the most common shape for pasted/uploaded images that don't yet have
-// a human-picked caption. Previously required at least one alt char,
-// which dropped those images on the floor during markdown→HTML.
-const RE_IMAGE = /!\[(.*?)\]\((.+?)\)/g;
-// Mentions: `@[Display](scheme:id)` — scheme-part must start with a letter
-// so plain `$100` or price-style parentheticals don't accidentally match.
-// remark-stringify may round-trip the colon as `\:` — tolerate either.
-const RE_MENTION = /@\[([^\]]+?)\]\(([a-z][a-z0-9+.-]*)\\?:([^)\s]+)\)/gi;
-const RE_MENTION_TAG = /<span\b[^>]*?\bdata-mention\b[^>]*?>(?:<[^>]+>)*([^<]*)<\/span>/gi;
-
-// Inline FontAwesome icon. Markdown form: `{[github]}` (bare) or
-// `{[fa-solid:user]}` (qualified). HTML form (produced by the
-// `InlineIcon` Tiptap node and consumed back by `htmlToInline`):
-// `<i data-icon="github" data-family="brands" data-name="github"
-//     class="fa-brands fa-github" contenteditable="false"></i>`.
-const RE_ICON_MD = /\{\[([a-zA-Z0-9_:-]+)\]\}/g;
-const RE_ICON_TAG = /<i\b[^>]*?\bdata-icon="([^"]*)"[^>]*?><\/i>/gi;
-const RE_MARK_TAG = /<(strong|b|em|i|s|del|sup|sub)>(.*?)<\/\1>/gs;
-const RE_CODE_TAG = /<code>(.*?)<\/code>/g;
-/** A bare `<sup>…</sup>` / `<sub>…</sub>` pair with no nested sup/sub inside. */
-const RE_VERT_ALIGN_TAG = /<(sup|sub)>((?:(?!<\/?(?:sup|sub)>)[\s\S])*)<\/\1>/gi;
-// Attribute-order agnostic: Tiptap's Link extension renders
-// `<a target rel href>` while `markdownToTiptap` emits `<a href title>`.
-// The attrs are parsed out of the capture rather than positionally so a
-// `title` on either side of `href` is still found.
-const RE_A_TAG = /<a\b([^>]*)>(.*?)<\/a>/g;
-// Matches any `<img>` tag and captures its `src` + `alt` regardless of
-// attribute order. TipTap's Image extension renders `<img src="..."
-// alt="...">` (src first), while some other producers — including our
-// own `markdownToTiptap` conversion — emit alt-first. The previous
-// regex required alt-before-src and silently dropped every src-first
-// image; `RE_STRIP_TAGS` below would then delete the unmatched tag,
-// so the outgoing markdown had no image reference at all.
-const RE_IMG_TAG = /<img\b([^>]*)>/g;
-const RE_STRIP_TAGS = /<[^>]+>/g;
+const RE_IMAGE_ROW = new RegExp(`^${IMAGE_ROW}`);
+/** A tag's attributes, where a quoted value may hold `>`. */
+const TAG_ATTRIBUTES = `(?:[^"'<>]|"[^"]*"|'[^']*')*`;
+const RE_OPENING_TAG = new RegExp(`<[a-z][a-z0-9]*\\b${TAG_ATTRIBUTES}>`, 'gi');
+const RE_IMAGE_TAG_LINE = new RegExp(`^<img\\b${TAG_ATTRIBUTES}>$`, 'i');
+/** A whole player: its opening tag without the `>`, its name, and the markup inside. */
+const MEDIA_ELEMENT = `(<(video|audio)\\b${TAG_ATTRIBUTES})>((?:(?!</?(?:video|audio)\\b)[\\s\\S])*)</\\2\\s*>`;
+const RE_MEDIA_ELEMENT = new RegExp(MEDIA_ELEMENT, 'gi');
+/** One or more whole players and nothing else. */
+const RE_MEDIA_ELEMENTS = new RegExp(`^(?:${MEDIA_ELEMENT}\\s*)+$`, 'i');
+/** A player's opening tag alone, naming its file. */
+const RE_MEDIA_OPEN_TAG = new RegExp(`^<(video|audio)\\b(?=[^>]*\\ssrc=)${TAG_ATTRIBUTES}>$`, 'i');
 
 /**
  * Join the physical lines a single inline code span straddles.
@@ -221,18 +74,14 @@ const RE_STRIP_TAGS = /<[^>]+>/g;
  * A code span may cross a soft line break — `` `{shape: "circle",\n  isStatic?}` ``
  * is ONE span whose break CommonMark renders as a space, and a hard-wrapped
  * document produces them constantly. This converter, though, turns one source
- * LINE into one block, so each half reached `inlineToHtml` separately with an
- * unbalanced backtick: the delimiters printed literally, the code text was
- * re-parsed as prose (emphasis rules and all), and the orphaned opener paired
- * with the NEXT span’s backtick, styling whole sentences as code. Because the
- * Write view serializes the document it renders, that mangling was then written
- * BACK to the file.
+ * LINE into one block, so an unjoined span would print its backticks and read
+ * its code as prose, and the Write view would save that.
  *
  * Wrap-policy unwrapping cannot help here: the span is an immovable region, so
  * `unwrapMarkdownSource` correctly refuses to touch the break inside it.
  *
  * Joining stops at anything that ends the paragraph — end of input, a blank
- * line, or a fence — and an opener that never closes is a literal backtick, so
+ * line, a fence, a quote or a table row — and an opener that never closes is a literal backtick, so
  * both cases roll the join back and leave the lines exactly as written.
  */
 function joinWrappedCodeSpans(lines: string[]): string[] {
@@ -241,24 +90,29 @@ function joinWrappedCodeSpans(lines: string[]): string[] {
 
   const joined: string[] = [];
   let fence: CodeFence | null = null;
+  // Inside a list a fence sits at its item's indent, or on the marker's line.
+  let inList = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     // Mirrors the fence test in the block loop below, or this pass could
     // rewrite lines that loop treats as verbatim code. It may see MORE fences
-    // than the loop (an indented fence inside a list item): that only skips
-    // a join, never joins code.
+    // than the loop: that only skips a join, never joins code.
     if (fence) {
-      if (isFenceClose(line, fence)) fence = null;
+      if (isFenceClose(inList ? line.trimStart() : line, fence)) fence = null;
       joined.push(line);
       continue;
     }
-    const opener = matchFenceOpen(line);
-    if (opener) {
-      fence = opener;
-      joined.push(line);
-      continue;
-    }
-    if (!leavesCodeSpanOpen(line)) {
+    const marker = RE_LIST_MARKER.exec(line);
+    if (marker) inList = true;
+    else if (/^\S/.test(line)) inList = false;
+    const text = inList ? line.slice(marker?.[0].length).trimStart() : line;
+    fence = matchFenceOpen(text);
+    // A quote's own lines are joined once its markers are off. A fence shown
+    // in indented code is code, not a span left open. A table row ends with
+    // its line, and so does the code in it.
+    const literal =
+      fence || isQuoteLine(text) || isTableRow(text) || matchFenceOpen(text.trimStart());
+    if (literal || !leavesCodeSpanOpen(line)) {
       joined.push(line);
       continue;
     }
@@ -268,9 +122,16 @@ function joinWrappedCodeSpans(lines: string[]): string[] {
     let closed = false;
     while (next < lines.length) {
       const candidate = lines[next];
-      // A blank line or a fence ends the paragraph, so the span cannot reach
-      // past it; the backtick was literal after all.
-      if (candidate.trim() === '' || matchFenceOpen(candidate)) break;
+      // Any of these ends the paragraph, so the span cannot reach past it;
+      // the backtick was literal after all.
+      if (
+        candidate.trim() === '' ||
+        matchFenceOpen(candidate) ||
+        isQuoteLine(candidate) ||
+        isTableRow(candidate)
+      ) {
+        break;
+      }
       // The break becomes the space CommonMark says it is, and the
       // continuation’s indent goes with it — that is what a lazy
       // continuation line means.
@@ -292,21 +153,12 @@ function joinWrappedCodeSpans(lines: string[]): string[] {
   return joined;
 }
 
-/**
- * Whether `text` ends with an unterminated inline code span. Deliberately
- * modelled on `RE_INLINE_CODE` rather than on CommonMark’s backtick-run rule,
- * so this pass and `inlineToHtml` always agree about what is a span.
- */
-function leavesCodeSpanOpen(text: string): boolean {
-  return text.replace(RE_INLINE_CODE, '').includes(BACKTICK);
-}
-
 /** Quote bodies convert their nested blocks back through the bridge. */
 const QUOTE_CONVERTERS: QuoteConverters = {
   markdownToHtml: (markdown) => markdownToTiptap(markdown),
   inlineToHtml: (text) => inlineToHtml(text),
   htmlToMarkdown: (html) => tiptapToMarkdown(html),
-  htmlToInline: (html) => htmlToInline(html),
+  htmlToInline: (html) => escapeBlockStarts(htmlToInline(html)),
   matchBalancedTag: (html, start, tag) => matchBalancedTag(html, start, tag),
 };
 
@@ -326,11 +178,10 @@ export function markdownToTiptap(markdown: string): string {
   // line cannot represent it (see `joinWrappedCodeSpans`).
   const lines = joinWrappedCodeSpans(html.split('\n'));
   // Line index of a leading YAML frontmatter block's CLOSING `---`, or -1.
-  // The bridge has never understood frontmatter (it renders the fences as
-  // <hr> and the keys as paragraphs), but the setext-heading rule below must
-  // still not reach across it: `squisq-theme: fresh` sitting above the
-  // closing `---` looks exactly like a setext h2, and claiming it would eat
-  // the fence and destroy the whole frontmatter block.
+  // The bridge has no frontmatter handling (its fences render as <hr>, its
+  // keys as paragraphs), but the setext-heading rule below must not reach
+  // across it: `squisq-theme: fresh` above the closing `---` looks exactly
+  // like a setext h2, and claiming it would destroy the frontmatter block.
   const frontmatterEnd = findFrontmatterEnd(lines);
   const outputBlocks: string[] = [];
   let codeFence: CodeFence | null = null;
@@ -339,8 +190,7 @@ export function markdownToTiptap(markdown: string): string {
   // but Tiptap nests by markup (the child `<ul>` is a child of the parent
   // `<li>`, a sibling of that item's `<p>`). The stack bridges the two: an
   // item stays "open" until we know whether a deeper list follows it, so
-  // the sublist can be appended inside it. A flat accumulator could not
-  // express this and dropped indented items out of the list entirely.
+  // the sublist can be appended inside it.
   interface ListLevel {
     indent: number;
     /**
@@ -350,17 +200,19 @@ export function markdownToTiptap(markdown: string): string {
      * than escaping to the parent list) — matching core's CommonMark parser.
      */
     minIndent: number;
-    type: 'ul' | 'ol' | 'task';
+    /** `1.` and `1)` are two kinds, because they make two lists. */
+    type: 'ul' | 'task' | 'ol.' | 'ol)';
     /**
      * First ordinal of an `ol` (the number the author actually wrote). Only
      * the FIRST item's number counts — CommonMark ignores the rest and so
-     * does `<ol start>`. Dropping this renumbered any list that continues
-     * after an interruption (`5.` came back as `1.`).
+     * does `<ol start>`.
      */
     start: number | null;
     items: string[];
     openAttrs: string | null;
     openContent: string;
+    /** Column where the open item's own text starts; blocks indented to it are inside. */
+    content: number;
   }
   const listStack: ListLevel[] = [];
   let inTable = false;
@@ -374,6 +226,12 @@ export function markdownToTiptap(markdown: string): string {
    * continuation (core reads `- a\n\n    - b` as a nested list), not code.
    */
   let lastBlockWasList = false;
+  /** The line above is paragraph text, which an empty bullet may not interrupt. */
+  let afterParagraph = false;
+  /** Blank lines were skipped inside the open list item. */
+  let blankInItem = false;
+  /** The line being read. A block that spans several lines moves it on. */
+  let i = 0;
 
   const flushPendingBlankParagraphs = () => {
     if (pendingBlankLines === 0) return;
@@ -389,6 +247,7 @@ export function markdownToTiptap(markdown: string): string {
     flushPendingBlankParagraphs();
     outputBlocks.push(block);
     lastBlockWasList = false;
+    afterParagraph = false;
   };
 
   const sealOpenItem = (level: ListLevel) => {
@@ -404,11 +263,12 @@ export function markdownToTiptap(markdown: string): string {
     if (!level) return;
     sealOpenItem(level);
     if (level.items.length === 0) return;
-    const tag = level.type === 'ol' ? 'ol' : 'ul';
+    const tag = level.start === null ? 'ul' : 'ol';
     let attr = level.type === 'task' ? ' data-type="taskList"' : '';
+    if (level.type === 'ol)') attr += ` ${LIST_DELIMITER_ATTR}=")"`;
     // `start` is the ProseMirror OrderedList attribute; Tiptap round-trips it
     // and only renders it when it differs from the default of 1.
-    if (level.type === 'ol' && level.start != null && level.start !== 1) {
+    if (level.start !== null && level.start !== 1) {
       attr += ` start="${level.start}"`;
     }
     const html = `<${tag}${attr}>${level.items.join('')}</${tag}>`;
@@ -431,11 +291,13 @@ export function markdownToTiptap(markdown: string): string {
     while (listStack.length > 0) popListLevel();
   };
 
+  /** Open an item; `fillItem` then gives it its text. */
   const addListItem = (
     indent: number,
-    type: 'ul' | 'ol' | 'task',
+    type: ListLevel['type'],
     attrs: string,
-    content: string,
+    /** Column where the item's text starts. */
+    content: number,
     /** Ordinal the author wrote, for `ol` only. Used when OPENING a level. */
     start: number | null = null,
   ) => {
@@ -451,7 +313,8 @@ export function markdownToTiptap(markdown: string): string {
         start,
         items: [],
         openAttrs: attrs,
-        openContent: content,
+        openContent: '',
+        content,
       });
       return;
     }
@@ -466,7 +329,8 @@ export function markdownToTiptap(markdown: string): string {
         start,
         items: [],
         openAttrs: attrs,
-        openContent: content,
+        openContent: '',
+        content,
       });
       return;
     }
@@ -483,29 +347,131 @@ export function markdownToTiptap(markdown: string): string {
         start,
         items: [],
         openAttrs: attrs,
-        openContent: content,
+        openContent: '',
+        content,
       });
       return;
     }
     sealOpenItem(top);
     top.openAttrs = attrs;
-    top.openContent = content;
+    top.openContent = '';
+    top.content = content;
   };
+
+  /** Whether `line` is indented to the text of an open list item. */
+  const isInsideItem = (line: string | undefined): boolean =>
+    line !== undefined && listStack.length > 0 && lineIndent(line) >= listStack[0].content;
 
   /**
    * Whether the line at `index` opens a table inside the open list item: a
    * header row indented to the item's text, over a separator row. Anything
    * else ends the list, as a table at the left margin does.
    */
-  const startsItemTable = (index: number): boolean => {
-    const line = lines[index];
-    return (
-      listStack.length > 0 &&
-      line !== undefined &&
-      isTableRow(line) &&
-      isTableSeparator(lines[index + 1]) &&
-      indentWidth(/^[ \t]*/.exec(line)![0]) >= itemContentIndent(listStack[0])
-    );
+  const startsItemTable = (index: number): boolean =>
+    isInsideItem(lines[index]) && isTableRow(lines[index]) && isTableSeparator(lines[index + 1]);
+
+  /**
+   * Whether a numbered line opens an item. A number with no text ("1984.") is
+   * one only beside other numbered items, or as the `1.` of a nested list;
+   * anywhere else it is words that end a sentence. So is a number other than 1
+   * straight under a paragraph.
+   */
+  const isNumberedItem = ([, lead, ordinal, delimiter, , text]: RegExpExecArray): boolean => {
+    if (text) return listStack.length > 0 || !afterParagraph || Number(ordinal) === 1;
+    const indent = indentWidth(lead);
+    const level = [...listStack].reverse().find(({ minIndent }) => indent >= minIndent);
+    if (!level) return false;
+    return indent > level.indent ? ordinal === '1' : level.type === `ol${delimiter}`;
+  };
+
+  /** Whether a line inside an open list opens another item of it. */
+  const isItemMarker = (line: string): boolean => {
+    if (RE_THEMATIC_BREAK.test(line.trim())) return false;
+    const numbered = RE_NUMBERED_ITEM.exec(line);
+    return numbered ? isNumberedItem(numbered) : RE_BULLET_ITEM.test(line);
+  };
+
+  /** Whether an indented line only wraps the list item text above it. */
+  const wrapsItemText = (line: string | undefined): boolean =>
+    line !== undefined &&
+    /^[ \t]+\S/.test(line) &&
+    !isItemMarker(line) &&
+    (/^\s*\d+[.)]\s*$/.test(line) ||
+      !(RE_BLOCK_START.test(line.trimStart()) || RE_KEEPS_ITS_LINE.test(line)));
+
+  /** Inline HTML for text in a list item: `first`, and the lines it wraps onto. */
+  const readItemText = (first: string): string => {
+    const rows = [first];
+    for (let next = lines[i + 1]; wrapsItemText(next); next = lines[i + 1]) {
+      i++;
+      const above = rows.pop()!;
+      const broken = stripHardBreak(above);
+      if (broken !== null) rows.push(broken, next.trimStart());
+      else rows.push(`${above.trimEnd()} ${next.trimStart()}`.trimStart());
+    }
+    return rows.map((row) => inlineToHtml(row, { sizedImages: true })).join('<br>');
+  };
+
+  /**
+   * Give the item just opened its text. When its line goes straight on to a
+   * block (`- > quote`, `- - a`), that block is read again as a line of its
+   * own, indented to the item.
+   */
+  const fillItem = (text: string) => {
+    const level = listStack[listStack.length - 1];
+    lines[i] = ' '.repeat(level.content) + text;
+    if (opensBlock(text) || startsItemTable(i) || mediaElementEnd(lines, i) >= 0) {
+      level.openContent = '<p></p>';
+      i--;
+    } else {
+      level.openContent = `<p>${readItemText(text)}</p>`;
+    }
+  };
+
+  /** Read the block that starts on line `i` into the list item it is indented to. */
+  const readItemBlock = () => {
+    while (lineIndent(lines[i]) < listStack[listStack.length - 1].content) popListLevel();
+    const level = listStack[listStack.length - 1];
+    const first = dedentLine(lines[i], level.content);
+    const block = [first];
+    /** Take the item's next lines into the block for as long as `more` holds. */
+    const take = (more: (line: string) => boolean) => {
+      for (let line = lines[i + 1]; line !== undefined; line = lines[i + 1]) {
+        if (line.trim() !== '' && lineIndent(line) < level.content) return;
+        const inner = dedentLine(line, level.content);
+        if (!more(inner)) return;
+        block.push(inner);
+        i++;
+      }
+    };
+
+    const fence = matchFenceOpen(first);
+    if (fence) {
+      let closed = false;
+      take((line) => {
+        if (closed) return false;
+        closed = isFenceClose(line, fence);
+        return true;
+      });
+    } else if (isQuoteLine(first)) {
+      take(isQuoteLine);
+    } else if (blankInItem && isIndentedCodeLine(first)) {
+      take((line) => line.trim() === '' || isIndentedCodeLine(line));
+      while (block[block.length - 1].trim() === '') {
+        block.pop();
+        i--;
+      }
+    } else if (mediaElementEnd(lines, i) >= i) {
+      const end = mediaElementEnd(lines, i);
+      take(() => i < end);
+    } else if (opensBlock(first.trim()) || imageLineToHtml(first)) {
+      block[0] = first.trim();
+    } else {
+      const text = first.trim();
+      level.openContent += `<p>${RE_KEEPS_ITS_LINE.test(text) ? inlineToHtml(text, { sizedImages: true }) : readItemText(text)}</p>`;
+      return;
+    }
+    level.openContent += markdownToTiptap(block.join('\n'));
   };
 
   const flushTable = () => {
@@ -520,6 +486,7 @@ export function markdownToTiptap(markdown: string): string {
       for (const tl of tableLines) {
         pushBlock(`<p>${inlineToHtml(tl)}</p>`);
       }
+      afterParagraph = true;
       inTable = false;
       tableLines = [];
       return;
@@ -562,7 +529,7 @@ export function markdownToTiptap(markdown: string): string {
     tableLines = [];
   };
 
-  for (let i = 0; i < lines.length; i++) {
+  for (; i < lines.length; i++) {
     const line = lines[i];
 
     // Code fence handling: ``` or ~~~ (three or more), closed by the same
@@ -578,20 +545,13 @@ export function markdownToTiptap(markdown: string): string {
       continue;
     }
     const fenceOpen = matchFenceOpen(line);
-    // An indented fence inside an open list belongs to the list item, which
-    // the list handling below owns; at the left margin it ends the list.
-    if (fenceOpen && (fenceOpen.indent === 0 || listStack.length === 0)) {
-      // A fence is the ONE block start reached before the generic
-      // "line is not a table row → flushTable()" guard below (that guard
-      // runs after the in-code-block early-continue, which a fence must
-      // precede). Without this call the buffered table rows stayed queued
-      // and were flushed by the fence's own `pushBlock`, emitting the
-      // <pre> BEFORE the <table>: a table immediately followed by a fence
-      // came back with its blocks in the opposite ORDER. The table goes before
-      // the list, because it may belong to the list's open item.
+    // A fence indented to an open item's text belongs to that item; any other
+    // ends the list.
+    if (fenceOpen && !isInsideItem(line)) {
+      // This branch skips the "not a table row" guard below, so it flushes the
+      // table itself: before the list, whose open item may hold the table.
       flushTable();
       flushList();
-      flushPendingBlankParagraphs();
       codeFence = fenceOpen;
       codeBlockLines = [];
       continue;
@@ -602,20 +562,34 @@ export function markdownToTiptap(markdown: string): string {
       flushTable();
     }
 
-    // Blank line flushes list, unless the item goes on with a table
+    // Blank line flushes list, unless the item goes on after it
     if (line.trim() === '') {
       let next = i + 1;
       while (next < lines.length && lines[next].trim() === '') next++;
-      if (startsItemTable(next)) {
+      if (isInsideItem(lines[next])) {
         i = next - 1;
+        blankInItem = true;
         continue;
       }
       flushList();
       pendingBlankLines++;
+      afterParagraph = false;
       continue;
     }
 
-    // Must be sampled BEFORE flushPendingBlankParagraphs() zeroes the count.
+    // Anything indented to an open item's text is inside that item. Further
+    // items and tables have their own branches below.
+    if (isInsideItem(line) && !inTable && !startsItemTable(i)) {
+      const indent = lineIndent(line);
+      const host = [...listStack].reverse().find(({ content }) => indent >= content)!;
+      if (!isItemMarker(line) || (blankInItem && indent >= host.content + 4)) {
+        readItemBlock();
+        blankInItem = false;
+        continue;
+      }
+    }
+    blankInItem = false;
+
     // An indented code block may not interrupt a paragraph, so it needs to
     // know whether a blank line (or the document start) precedes it.
     const precededByBlank = pendingBlankLines > 0 || outputBlocks.length === 0;
@@ -623,10 +597,7 @@ export function markdownToTiptap(markdown: string): string {
     // Indented (4-space / tab) code block. Checked before every other block
     // start because in CommonMark an indent of 4+ columns disqualifies ATX
     // headings, thematic breaks and list markers alike: `    - item` after a
-    // blank line is code that READS "- item", not a bullet. Previously these
-    // lines fell through to the paragraph branch, where `preserveLeadingSpaces`
-    // turned the indent into nbsp and — far worse — the inline-emphasis
-    // regexes ran over the code text, rewriting `*ptr` and `y_z` as emphasis.
+    // blank line is code that READS "- item", not a bullet.
     //
     // The guards keep this away from list content, which is the OTHER meaning
     // of a 4-space indent: an open list level means we are inside item content,
@@ -668,28 +639,24 @@ export function markdownToTiptap(markdown: string): string {
       continue;
     }
 
-    flushPendingBlankParagraphs();
-
     // Headings (ATX — `# Title`)
-    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+    const headingMatch = /^ {0,3}(#{1,6})(?:\s+(.*))?$/.exec(line);
     if (headingMatch) {
       flushList();
-      pushBlock(headingToHtml(headingMatch[1].length, headingMatch[2]));
+      pushBlock(headingToHtml(headingMatch[1].length, headingMatch[2] ?? ''));
       continue;
     }
 
     // Thematic break
-    if (/^(---|\*\*\*|___)(\s*)$/.test(line.trim())) {
+    if (RE_THEMATIC_BREAK.test(line.trim())) {
       flushList();
       pushBlock('<hr>');
       continue;
     }
 
     // Blockquote. A bare `>` line separates the paragraphs of ONE quote
-    // (`> a\n>\n> b`, the form remark and most models write). It is kept as an
-    // empty paragraph inside the quote; stopping the quote there instead
-    // leaked every separator out as a literal `>` paragraph between two
-    // quotes, and the Write view saved that shape back over the file.
+    // (`> a\n>\n> b`, the form remark and most models write), so it is kept as
+    // an empty paragraph inside the quote.
     if (isQuoteLine(line)) {
       flushList();
       const quoteLines = [quoteLineContent(line)];
@@ -701,7 +668,8 @@ export function markdownToTiptap(markdown: string): string {
       const attrs = Object.entries(alert ? alertAttributes(alert.kind, alert.title) : {})
         .map(([name, value]) => ` ${name}="${value}"`)
         .join('');
-      const body = quoteBodyToHtml(alert?.body ?? quoteLines, QUOTE_CONVERTERS) || '<p></p>';
+      const bodyLines = joinWrappedCodeSpans(alert?.body ?? quoteLines);
+      const body = quoteBodyToHtml(bodyLines, QUOTE_CONVERTERS, alert?.underMarker) || '<p></p>';
       pushBlock(`<blockquote${attrs}>${body}</blockquote>`);
       continue;
     }
@@ -710,38 +678,43 @@ export function markdownToTiptap(markdown: string): string {
     // survive a round-trip. The checkbox itself is drawn by TaskItem's node
     // view from the data-checked attribute, so we only emit the text content
     // (in a paragraph, matching Tiptap's own node structure).
-    const taskMatch = line.match(/^([ \t]*)[-*+]\s+\[([xX ])\]\s*(.*)$/);
+    const taskMatch = /^([ \t]*)[-*+](\s+)\[([xX ])\]\s*(.*)$/.exec(line);
     if (taskMatch) {
-      const checkedAttr = taskMatch[2].toLowerCase() === 'x' ? ' data-checked="true"' : '';
+      const [, lead, gap, state, text] = taskMatch;
+      const checkedAttr = state.toLowerCase() === 'x' ? ' data-checked="true"' : '';
       addListItem(
-        indentWidth(taskMatch[1]),
+        indentWidth(lead),
         'task',
         ` data-type="taskItem"${checkedAttr}`,
-        `<p>${inlineToHtml(taskMatch[3])}</p>`,
+        itemTextColumn(lead, 1, gap),
       );
+      listStack[listStack.length - 1].openContent = `<p>${readItemText(text)}</p>`;
       continue;
     }
 
     // Unordered list item. An item with no text yet is still an item, so a
-    // bullet the author left empty does not come back as a "-" paragraph. It
-    // may not interrupt a paragraph, and a lone number ("1984.") only counts
-    // inside a list that is already open.
-    const ulMatch = line.match(/^([ \t]*)[-*+](?:\s+(.*))?$/);
-    if (ulMatch && (ulMatch[2] || listStack.length > 0 || precededByBlank)) {
-      addListItem(indentWidth(ulMatch[1]), 'ul', '', `<p>${inlineToHtml(ulMatch[2] ?? '')}</p>`);
+    // bullet the author left empty does not come back as a "-" paragraph,
+    // but it may not interrupt a paragraph.
+    const ulMatch = RE_BULLET_ITEM.exec(line);
+    if (ulMatch && (ulMatch[3] || listStack.length > 0 || !afterParagraph)) {
+      const [, lead, gap, text] = ulMatch;
+      addListItem(indentWidth(lead), 'ul', '', itemTextColumn(lead, 1, text && gap));
+      fillItem(text ?? '');
       continue;
     }
 
     // Ordered list item
-    const olMatch = line.match(/^([ \t]*)(\d+)\.(?:\s+(.*))?$/);
-    if (olMatch && (olMatch[3] || listStack.length > 0)) {
+    const olMatch = RE_NUMBERED_ITEM.exec(line);
+    if (olMatch && isNumberedItem(olMatch)) {
+      const [, lead, ordinal, delimiter, gap, text] = olMatch;
       addListItem(
-        indentWidth(olMatch[1]),
-        'ol',
+        indentWidth(lead),
+        delimiter === ')' ? 'ol)' : 'ol.',
         '',
-        `<p>${inlineToHtml(olMatch[3] ?? '')}</p>`,
-        parseInt(olMatch[2], 10),
+        itemTextColumn(lead, ordinal.length + 1, text && gap),
+        parseInt(ordinal, 10),
       );
+      fillItem(text ?? '');
       continue;
     }
 
@@ -751,8 +724,7 @@ export function markdownToTiptap(markdown: string): string {
         tableInItem = startsItemTable(i);
         if (tableInItem) {
           // Close the deeper lists the table is not indented far enough for.
-          const indent = indentWidth(/^[ \t]*/.exec(line)![0]);
-          while (indent < itemContentIndent(listStack[listStack.length - 1])) popListLevel();
+          while (lineIndent(line) < listStack[listStack.length - 1].content) popListLevel();
         } else {
           flushList();
         }
@@ -763,31 +735,17 @@ export function markdownToTiptap(markdown: string): string {
       continue;
     }
 
-    // Standalone image — emit as a top-level block `<img>` instead of
-    // wrapping in `<p>`. The Tiptap Image extension is configured with
-    // `inline: false`, so `<p><img></p>` parses to an empty paragraph
-    // (the block image can't live inside the paragraph). That bug
-    // manifested as a broken-image glyph after a markdown → WYSIWYG
-    // round-trip for any dropped/pasted image.
-    // A standalone LINKED image (`[![alt](src)](url)`, a README badge) is the
-    // same block image carrying its link target: a link mark cannot wrap a
-    // block node, so `<a><img></a>` would lose the link on parse.
-    const linkedImageMatch = line.trim().match(/^\[!\[([^\]]*)\]\(([^()\s]+)\)\]\(([^()\s]+)\)$/);
-    if (linkedImageMatch) {
+    // A line of images and nothing else — emit each as a top-level block
+    // `<img>` instead of wrapping in `<p>`. The Tiptap Image extension is
+    // configured with `inline: false`, so `<p><img></p>` parses to an empty
+    // paragraph (the block image can't live inside the paragraph).
+    // A LINKED image (`[![alt](src)](url)`, a README badge) is the same block
+    // image carrying its link target: a link mark cannot wrap a block node,
+    // so `<a><img></a>` would lose the link on parse.
+    const images = imageLineToHtml(line);
+    if (images) {
       flushList();
-      const alt = escapeHtml(linkedImageMatch[1] ?? '');
-      const src = escapeHtml(unwrapLinkDestination(linkedImageMatch[2] ?? ''));
-      const href = escapeHtml(unwrapLinkDestination(linkedImageMatch[3] ?? ''));
-      pushBlock(`<img alt="${alt}" src="${src}" data-squisq-image-href="${href}">`);
-      continue;
-    }
-
-    const standaloneImageMatch = line.trim().match(/^!\[(.*?)\]\((.+?)\)$/);
-    if (standaloneImageMatch) {
-      flushList();
-      const alt = escapeHtml(standaloneImageMatch[1] ?? '');
-      const src = escapeHtml(unwrapLinkDestination(standaloneImageMatch[2] ?? ''));
-      pushBlock(`<img alt="${alt}" src="${src}">`);
+      for (const image of images) pushBlock(image);
       continue;
     }
 
@@ -797,20 +755,29 @@ export function markdownToTiptap(markdown: string): string {
     // dimensions survive round-trip). Pass the tag through unchanged
     // so Tiptap's Image extension parses width/height attributes.
     const trimmed = line.trim();
-    if (/^<img\b[^>]*>$/i.test(trimmed)) {
+    if (RE_IMAGE_TAG_LINE.test(trimmed)) {
       flushList();
       pushBlock(trimmed);
       continue;
     }
 
-    // Standalone `<video>` / `<audio>` line — emitted by the recorder
-    // (RecorderEntry) when it saves a clip, and by `tiptapToMarkdown`
-    // when the WYSIWYG editor's TiptapVideo/TiptapAudio nodes serialize
-    // back to markdown. Pass through unchanged so the editor's parseHTML
-    // picks up the tag attributes (`src`, `controls`, …).
-    if (/^<(?:video|audio)\b[^>]*>(?:[\s\S]*?<\/(?:video|audio)>)?$/i.test(trimmed)) {
+    // Standalone `<video>` / `<audio>` element, on one line or several —
+    // emitted by the recorder (RecorderEntry) when it saves a clip, and by
+    // `tiptapToMarkdown` when the WYSIWYG editor's TiptapVideo/TiptapAudio
+    // nodes serialize back to markdown. Pass through unchanged so the
+    // editor's parseHTML picks up the tag attributes (`src`, `controls`, …)
+    // and the markup inside. It must be closed: the editor's HTML parser
+    // would take everything after an open tag into the player.
+    const mediaEnd = mediaElementEnd(lines, i);
+    if (mediaEnd >= 0) {
       flushList();
-      pushBlock(trimmed);
+      const element = lines
+        .slice(i, mediaEnd + 1)
+        .join('\n')
+        .trim();
+      const unclosed = RE_MEDIA_OPEN_TAG.exec(element);
+      pushBlock(unclosed ? `${element}</${unclosed[1]}>` : carryMediaMarkup(element));
+      i = mediaEnd;
       continue;
     }
 
@@ -819,11 +786,6 @@ export function markdownToTiptap(markdown: string): string {
     // must be one that no other block start claimed. That ordering is what
     // keeps `- foo\n---` a list plus a thematic break and `# H\n---` an ATX
     // heading plus a thematic break, matching core.
-    //
-    // Without this the underline was reached on its own and the heading was
-    // silently destroyed: `My Title\n---` became a paragraph plus an <hr>
-    // (`===` fared worse — two plain paragraphs), so any setext-authored
-    // document lost its headings on the first WYSIWYG keystroke.
     const setextLevel =
       i + 1 < lines.length && i + 1 > frontmatterEnd ? matchSetextUnderline(lines[i + 1]) : null;
     if (setextLevel !== null) {
@@ -835,9 +797,7 @@ export function markdownToTiptap(markdown: string): string {
 
     // Regular paragraph. A line ending in a hard break (two trailing spaces,
     // or a backslash) runs on into the next line of the SAME paragraph, and
-    // `tiptapToMarkdown` writes `<br>` back as exactly that. One paragraph per
-    // line split `**Date:** …  \n**Event:** …` into two paragraphs the moment
-    // the document was opened, which the Write view then saved.
+    // `tiptapToMarkdown` writes `<br>` back as exactly that.
     flushList();
     const paragraphLines = [line];
     while (
@@ -858,6 +818,7 @@ export function markdownToTiptap(markdown: string): string {
       )
       .join('<br>');
     pushBlock(`<p>${paragraphHtml}</p>`);
+    afterParagraph = true;
   }
 
   // Close any remaining open blocks
@@ -882,7 +843,7 @@ export function tiptapToMarkdown(html: string): string {
 
   // Simple regex-based HTML to markdown conversion
   // This works because Tiptap produces clean, predictable HTML
-  let remaining = html;
+  let remaining = escapeTagAttributes(html);
 
   while (remaining.length > 0) {
     // Headings
@@ -922,7 +883,8 @@ export function tiptapToMarkdown(html: string): string {
         text += ' {[]}';
       }
 
-      lines.push('#'.repeat(level) + ' ' + text);
+      // A tag alone has a space before it already.
+      lines.push('#'.repeat(level) + (text && ' ' + text.replace(/^ +/, '')));
       lines.push('');
       remaining = remaining.slice(headingMatch[0].length);
       continue;
@@ -951,12 +913,13 @@ export function tiptapToMarkdown(html: string): string {
       lines.push(...(alert ? alertLines(alert.kind, alert.title, quoteLines) : quoteLines));
       const next = remaining.slice(bqMatch.end);
       // Older bridge output and direct Tiptap edits can still leave adjacent
-      // blockquote nodes. Keep those nodes adjacent when serializing;
-      // inserting the normal block separator here turns one quote into two
-      // paragraphs every time the document passes through WYSIWYG mode. An
-      // alert always ends with the separator: a quote right under it would
-      // become part of it, and so would the next alert's marker line.
-      if (alert || !/^\s*<blockquote>/.test(next)) lines.push('');
+      // blockquote nodes, one for each line of a quote. Keep those adjacent
+      // when serializing; inserting the normal block separator here turns one
+      // quote into two paragraphs every time the document passes through
+      // WYSIWYG mode. An alert always ends with the separator: a quote right
+      // under it would become part of it, and so would the next alert's marker
+      // line.
+      if (alert || !/^\s*<blockquote><p>/.test(next)) lines.push('');
       remaining = next;
       continue;
     }
@@ -974,11 +937,8 @@ export function tiptapToMarkdown(html: string): string {
       continue;
     }
 
-    // Table (with optional Tiptap tableWrapper div; table tag may have style attrs)
-    const tableMatch =
-      remaining.match(
-        /^<div[^>]*class="[^"]*tableWrapper[^"]*"[^>]*><table[^>]*>(.*?)<\/table>\s*<\/div>/s,
-      ) || remaining.match(/^<table[^>]*>(.*?)<\/table>/s);
+    // Table (the tag may have style attrs)
+    const tableMatch = remaining.match(/^<table[^>]*>(.*?)<\/table>/s);
     if (tableMatch) {
       const tableLines = tableToMarkdown(tableMatch[1]);
       if (tableLines.length > 0) lines.push(...tableLines, '');
@@ -988,33 +948,23 @@ export function tiptapToMarkdown(html: string): string {
     }
 
     // Lists — unordered, ordered and task lists all funnel through one
-    // balanced-tag walk. The previous lazy `/^<ul>(.*?)<\/ul>/s` anchors
-    // stopped at the first `</ul>`, so any nested list (the shape Tiptap
-    // emits for every indented bullet, and what pasting from Google Docs
-    // or Word produces) truncated the outer list mid-item: the child's
-    // text fused into the parent bullet and every following sibling lost
-    // its marker. `matchBalancedTag` counts depth instead.
+    // balanced-tag walk, because lists nest (see `matchBalancedTag`).
     const listOpenMatch = remaining.match(/^<(ul|ol)\b([^>]*)>/i);
     if (listOpenMatch) {
       const tag = listOpenMatch[1].toLowerCase();
       const matched = matchBalancedTag(remaining, 0, tag);
       if (matched) {
-        const isTask = /data-type="taskList"/i.test(listOpenMatch[2] ?? '');
-        lines.push(
-          ...renderList(matched.inner, tag === 'ol', isTask, '', readListStart(listOpenMatch[2])),
-        );
+        lines.push(...renderList(readList(tag, listOpenMatch[2] ?? '', matched.inner)));
         lines.push('');
         remaining = remaining.slice(matched.end);
         continue;
       }
     }
 
-    // Paragraph. A line of it that starts like an ATX heading is literal
-    // text here (the editor would have made it a heading node otherwise), so
-    // escape the marker or the next parse promotes it.
+    // Paragraph
     const pMatch = remaining.match(/^<p>(.*?)<\/p>/s);
     if (pMatch) {
-      const text = htmlToInline(pMatch[1]).replace(/^(#{1,6})(?=\s|$)/gm, '\\$1');
+      const text = escapeBlockStarts(htmlToInline(pMatch[1]));
       if (text.trim()) {
         lines.push(text);
         lines.push('');
@@ -1025,28 +975,14 @@ export function tiptapToMarkdown(html: string): string {
       continue;
     }
 
-    // Block-level image. TipTap's Image extension with `inline: false`
-    // emits `<img src alt>` as a bare top-level element (no wrapping
-    // `<p>`). Without this handler the skip-unknown-tags catch-all
-    // below silently drops the image from the outgoing markdown —
-    // the bug that made the chat composer ship image-less messages
-    // even though the editor showed the picture. Handled here,
-    // before the inline walker ever sees it.
-    const imgMatch = remaining.match(/^<img\b([^>]*)>/);
-    if (imgMatch) {
-      const attrs = imgMatch[1] ?? '';
-      const src = /(?:^|\s)(?:data-squisq-image-)?src="([^"]*)"/i.exec(attrs)?.[1];
-      if (src) {
-        const alt = /\balt="([^"]*)"/i.exec(attrs)?.[1] ?? '';
-        const serialized = serializeImage(src, alt, attrs);
-        // The attribute values are still entity-encoded. The markdown
-        // shorthand wants them decoded (as the inline path's final
-        // `unescapeHtml` does); a sized raw `<img>` (linked or not) must
-        // stay encoded.
-        lines.push(serialized.includes('<img') ? serialized : unescapeHtml(serialized));
-        lines.push('');
-      }
-      remaining = remaining.slice(imgMatch[0].length);
+    // Block-level images: one, or a row that shares a line. TipTap's Image
+    // extension with `inline: false` emits `<img>` as a bare top-level element,
+    // which the skip-unknown-tags catch-all below would drop.
+    const images = RE_IMAGE_ROW.exec(remaining)?.[0];
+    if (images) {
+      const text = htmlToInline(images).trim();
+      if (text) lines.push(text, '');
+      remaining = remaining.slice(images.length);
       continue;
     }
 
@@ -1055,10 +991,10 @@ export function tiptapToMarkdown(html: string): string {
     // (opening + closing) back to markdown unchanged; CommonMark allows
     // inline HTML, and our renderer plus the InlinePreviewGutter both
     // know how to parse the htmlElement back out.
-    const mediaMatch = remaining.match(/^<(video|audio)\b([^>]*)>(?:[\s\S]*?<\/\1>)?/);
+    const mediaMatch = remaining.match(/^<(video|audio)\b([^>]*)>(?:([\s\S]*?)<\/\1>)?/);
     if (mediaMatch) {
       const tag = mediaMatch[1] === 'video' ? 'video' : 'audio';
-      lines.push(serializeMediaTag(tag, mediaMatch[2] ?? ''));
+      lines.push(serializeMediaTag(tag, mediaMatch[2] ?? '', mediaMatch[3]));
       lines.push('');
       remaining = remaining.slice(mediaMatch[0].length);
       continue;
@@ -1098,14 +1034,59 @@ function isTableSeparator(line: string | undefined): boolean {
   return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
-/** Column where a list item's own text starts, just past its marker. */
-function itemContentIndent(level: { indent: number; type: string; start: number | null }): number {
-  return level.indent + (level.type === 'ol' ? String(level.start ?? 1).length + 2 : 2);
+/**
+ * Column where a list item's text starts: past its marker and the space after
+ * it. More than four columns of space, or no text at all, counts as one space.
+ */
+function itemTextColumn(lead: string, markerWidth: number, gap: string | undefined): number {
+  const marker = indentWidth(lead) + markerWidth;
+  let column = marker;
+  for (const ch of gap ?? '') column += ch === '\t' ? 4 - (column % 4) : 1;
+  return column > marker && column <= marker + 4 ? column : marker + 1;
+}
+
+/** Move the markup inside each player to the attribute its node keeps it in, unaltered. */
+function carryMediaMarkup(elements: string): string {
+  return elements.replace(RE_MEDIA_ELEMENT, (element, open: string, tag: string, inner: string) =>
+    inner.trim() ? `${open} ${MEDIA_INNER_ATTR}="${escapeHtml(inner)}"></${tag}>` : element,
+  );
+}
+
+/** Whether text in a list item is a block of its own rather than a paragraph. */
+function opensBlock(text: string): boolean {
+  return (
+    matchFenceOpen(text) !== null ||
+    isQuoteLine(text) ||
+    /^#{1,6}(?:\s|$)/.test(text) ||
+    RE_THEMATIC_BREAK.test(text) ||
+    Boolean(RE_BULLET_ITEM.exec(text)?.[3] || RE_NUMBERED_ITEM.exec(text)?.[5]) ||
+    RE_IMAGE_TAG_LINE.test(text)
+  );
+}
+
+/**
+ * Index of the line that ends the player opening on line `start`, or -1 when
+ * there is no whole one there. A lone opening tag that names its file counts
+ * as whole; its closing tag is added.
+ */
+function mediaElementEnd(lines: string[], start: number): number {
+  if (!/^\s*<(?:video|audio)\b/i.test(lines[start] ?? '')) return -1;
+  for (let end = start; end < lines.length && lines[end].trim() !== ''; end++) {
+    if (
+      RE_MEDIA_ELEMENTS.test(
+        lines
+          .slice(start, end + 1)
+          .join('\n')
+          .trim(),
+      )
+    )
+      return end;
+  }
+  return RE_MEDIA_OPEN_TAG.test(lines[start].trim()) ? start : -1;
 }
 
 /** Render a `<table>`'s inner HTML as GFM table lines, or none when it has no rows. */
 function tableToMarkdown(tableContent: string): string[] {
-  // Extract all rows with their cells
   const rows: { content: string; align: string | null }[][] = [];
   const rowRegex = /<tr[^>]*>(.*?)<\/tr>/gs;
   let rowExec;
@@ -1152,9 +1133,7 @@ function tableToMarkdown(tableContent: string): string[] {
  * just past its matching close tag, counting nested opens of the same tag.
  *
  * A lazy `/^<ul>(.*?)<\/ul>/s` cannot do this: it stops at the FIRST
- * `</ul>`, which for any nested list is the INNER list's close tag. That
- * truncation is what fused a child bullet's text into its parent and
- * dropped the following siblings' markers entirely.
+ * `</ul>`, which for any nested list is the INNER list's close tag.
  */
 function matchBalancedTag(
   html: string,
@@ -1209,29 +1188,38 @@ function splitTopLevelListItems(inner: string): { attrs: string; inner: string }
   return items;
 }
 
-interface NestedList {
+interface ListMarkup {
   ordered: boolean;
   task: boolean;
   inner: string;
+  /** First ordinal of an ordered list, and what its author wrote after each one. */
   start: number;
+  delimiter: '.' | ')';
 }
 
-/** Read an `<ol start="N">` attribute, defaulting to ProseMirror's start of 1. */
-function readListStart(attrs: string | undefined): number {
-  const parsed = parseInt(/\bstart="(\d+)"/i.exec(attrs ?? '')?.[1] ?? '', 10);
-  return Number.isFinite(parsed) ? parsed : 1;
+/** A `<ul>` or `<ol>` from its tag's name and attributes, and the markup inside. */
+function readList(tag: string, attrs: string, inner: string): ListMarkup {
+  return {
+    ordered: tag === 'ol',
+    task: /data-type="taskList"/i.test(attrs),
+    inner,
+    // ProseMirror leaves out a start of 1.
+    start: Number(/\bstart="(\d+)"/i.exec(attrs)?.[1] ?? 1),
+    delimiter: attrs.includes(`${LIST_DELIMITER_ATTR}=")"`) ? ')' : '.',
+  };
 }
 
-/** One stretch of a list item: its own text, a list inside it, or a table. */
+/** One stretch of a list item: its own text, or a block nested inside it. */
 type ItemPart =
   | { kind: 'content'; html: string }
-  | { kind: 'list'; list: NestedList }
-  | { kind: 'table'; inner: string };
+  | { kind: 'list'; list: ListMarkup }
+  | { kind: 'table'; inner: string }
+  | { kind: 'code' | 'media' | 'block'; html: string };
 
 /**
- * Split an `<li>` into its own content and the lists and tables nested in it,
- * in the order the author sees them. Tiptap nests both as CHILDREN of the
- * `<li>`, siblings of the item's `<p>`, so they must be lifted out before the
+ * Split an `<li>` into its own content and the blocks nested in it, in the
+ * order the author sees them. Tiptap nests every block as a CHILD of the
+ * `<li>`, a sibling of the item's `<p>`, so they must be lifted out before the
  * item's text is rendered, or they would be flattened into that text.
  */
 function splitItemContent(itemHtml: string): ItemPart[] {
@@ -1241,25 +1229,23 @@ function splitItemContent(itemHtml: string): ItemPart[] {
     const html = itemHtml.slice(cursor, end);
     if (html.trim()) parts.push({ kind: 'content', html });
   };
-  const re = /<(ul|ol|table)\b([^>]*)>|<div\b[^>]*\btableWrapper\b[^>]*>/gi;
+  const re = /<(ul|ol|table|blockquote|pre|h[1-6]|video|audio|hr)\b([^>]*)>/gi;
   let match: RegExpExecArray | null;
   while ((match = re.exec(itemHtml)) !== null) {
-    const tag = match[1]?.toLowerCase() ?? 'div';
-    const matched = matchBalancedTag(itemHtml, match.index, tag);
+    const tag = match[1].toLowerCase();
+    const matched =
+      tag === 'hr'
+        ? { inner: '', end: match.index + match[0].length }
+        : matchBalancedTag(itemHtml, match.index, tag);
     if (!matched) break;
     pushContent(match.index);
     if (tag === 'ul' || tag === 'ol') {
-      parts.push({
-        kind: 'list',
-        list: {
-          ordered: tag === 'ol',
-          task: /data-type="taskList"/i.test(match[2] ?? ''),
-          inner: matched.inner,
-          start: readListStart(match[2]),
-        },
-      });
-    } else {
+      parts.push({ kind: 'list', list: readList(tag, match[2] ?? '', matched.inner) });
+    } else if (tag === 'table') {
       parts.push({ kind: 'table', inner: matched.inner });
+    } else {
+      const kind = tag === 'pre' ? 'code' : tag === 'video' || tag === 'audio' ? 'media' : 'block';
+      parts.push({ kind, html: itemHtml.slice(match.index, matched.end) });
     }
     cursor = matched.end;
     // Skip past the whole nested block so only TOP-level ones are collected.
@@ -1280,141 +1266,90 @@ function taskItemBody(itemHtml: string): string {
 
 /**
  * Render a `<ul>`/`<ol>` (including task lists) as markdown lines, recursing
- * into nested lists at any depth. Sub-items are indented to the parent
- * marker's content column, which is what makes them re-parse as children.
+ * into nested lists at any depth. An item's further lines are indented to its
+ * marker's content column, which is what makes them re-parse as its content.
  *
- * `start` is the first ordinal of an ordered list. Hard-coding it to 1 reset
- * every list that continues after an interruption, so `5. five` came back as
- * `1. five`. Marker WIDTH follows from the real ordinal, so the child indent
- * below stays correct for two-digit markers too.
+ * Marker WIDTH follows from the real ordinal, so the indent below is correct
+ * for two-digit markers too.
  */
-function renderList(
-  inner: string,
-  ordered: boolean,
-  task: boolean,
-  indent: string,
-  start = 1,
-): string[] {
+function renderList({ inner, ordered, task, start, delimiter }: ListMarkup): string[] {
   const lines: string[] = [];
-  const items = splitTopLevelListItems(inner);
-
-  items.forEach((item, idx) => {
-    const parts = splitItemContent(task ? taskItemBody(item.inner) : item.inner);
+  splitTopLevelListItems(inner).forEach((item, idx) => {
+    const marker = ordered ? `${start + idx}${delimiter} ` : '- ';
+    const indent = ' '.repeat(marker.length);
     // Read checked state from the attribute value only — a bare
     // includes('checked') matches the substring in data-checked="false".
     const checkbox = /data-checked="true"/.test(item.attrs) ? '[x] ' : '[ ] ';
-    const marker = ordered ? `${start + idx}. ` : '- ';
-    const childIndent = indent + ' '.repeat(marker.length);
-
-    const lead = parts[0]?.kind === 'content' ? parts.shift() : undefined;
-    const leadLines = renderListItem(
-      task ? marker + checkbox : marker,
-      lead?.kind === 'content' ? lead.html : '',
-      indent,
-      marker.length,
+    const [first = '', ...rest] = renderListItem(
+      task ? taskItemBody(item.inner) : item.inner,
+      task,
     );
+    const opening = marker + (task ? checkbox : '') + first;
     // A task with no text yet is written without a trailing space.
-    if (task && leadLines.length === 1) leadLines[0] = leadLines[0].trimEnd();
-    lines.push(...leadLines);
-
-    let previous: ItemPart['kind'] = 'content';
-    for (const part of parts) {
-      if (part.kind === 'list') {
-        const { inner: listInner, ordered: isOrdered, task: isTask, start: listStart } = part.list;
-        lines.push(...renderList(listInner, isOrdered, isTask, childIndent, listStart));
-      } else if (part.kind === 'table') {
-        const tableLines = tableToMarkdown(part.inner);
-        if (tableLines.length === 0) continue;
-        // Directly under a nested list the first row would join that list's
-        // last item, and directly under a table it would join the table.
-        if (previous !== 'content') lines.push('');
-        lines.push(...tableLines.map((line) => childIndent + line));
-      } else {
-        const textLines = renderListItem('', part.html, childIndent);
-        if (!textLines.some((line) => line.trim())) continue;
-        lines.push('', ...textLines);
-      }
-      previous = part.kind;
-    }
+    lines.push(task && !first ? opening.trimEnd() : opening);
+    lines.push(...rest.map((line) => (line ? indent + line : line)));
   });
-
   return lines;
 }
 
 /**
- * Render a list item's HTML content as one or more markdown lines.
- * Handles `<p>` paragraph breaks (blank line) and `<br>` hard breaks
- * (two trailing spaces). Continuation lines are indented to keep them
- * inside the list item.
+ * A list item's content as markdown lines, not yet indented. The first line
+ * goes beside the marker; it is empty when the item opens with a block, which
+ * then starts on the line below.
  */
-function renderListItem(
-  prefix: string,
-  html: string,
-  outerIndent = '',
-  /** How far continuation lines go in. A task's checkbox is text, not marker. */
-  contentWidth = prefix.length,
-): string[] {
-  const indent = outerIndent + ' '.repeat(contentWidth);
-
-  // Pull out any block-level media nested in the item (e.g. a recording
-  // dropped onto a list bullet, or a clip dragged into one). The inline
-  // paragraph walk below ignores `<video>` / `<audio>` tags, so without
-  // this they'd be silently dropped on serialize and lost from the
-  // markdown source. We collect them and re-emit each as an indented
-  // continuation line so they stay inside the list item and round-trip
-  // through the markdown parser's block-media handler.
-  const media: string[] = [];
-  const htmlWithoutMedia = html.replace(
-    /<(video|audio)\b([^>]*)>(?:[\s\S]*?<\/\1>)?/gi,
-    (_full, tag: string, attrs: string) => {
-      media.push(serializeMediaTag(tag.toLowerCase() === 'video' ? 'video' : 'audio', attrs ?? ''));
-      return '';
-    },
-  );
-
-  // Split on </p><p> to detect paragraph breaks within the item
-  const paragraphs = htmlWithoutMedia
-    .split(/<\/p>\s*<p[^>]*>/i)
-    .map((p) => p.replace(/^<p[^>]*>/i, '').replace(/<\/p>\s*$/i, ''));
-
-  const textLines: string[] = [];
-  paragraphs.forEach((paragraph, pIdx) => {
-    const inline = htmlToInline(paragraph).trim();
-    if (!inline) return;
-
-    // Each <br> already became "  \n" in htmlToInline; split on it now.
-    const subLines = inline.split('\n');
-    subLines.forEach((sub, sIdx) => {
-      if (pIdx === 0 && sIdx === 0) {
-        textLines.push(outerIndent + prefix + sub);
-      } else {
-        // Blank line separator between paragraphs (sIdx === 0 means new paragraph)
-        if (sIdx === 0) textLines.push('');
-        textLines.push(indent + sub);
-      }
-    });
-  });
-
-  if (textLines.length === 0 && media.length === 0) return [outerIndent + prefix];
-
-  // Text first (its first line carries the bullet marker), then each media
-  // tag as its own indented continuation block. If the item is media-only,
-  // the first tag takes the bullet so the item isn't emitted empty.
-  const result: string[] = [];
-  if (textLines.length > 0) {
-    result.push(...textLines);
-    for (const tag of media) {
-      result.push('');
-      result.push(indent + tag);
+function renderListItem(html: string, task: boolean): string[] {
+  const lines: string[] = [];
+  let previous: ItemPart['kind'] | null = null;
+  for (const part of splitItemContent(html)) {
+    let block: string[];
+    if (part.kind === 'content') {
+      // Text beside a checkbox is always text; nothing there needs escaping.
+      block = renderItemText(part.html, task && previous === null);
+    } else if (part.kind === 'list') {
+      block = renderList(part.list);
+    } else if (part.kind === 'table') {
+      block = tableToMarkdown(part.inner);
+    } else {
+      block = tiptapToMarkdown(part.html).trimEnd().split('\n');
     }
-  } else {
-    result.push(outerIndent + prefix + media[0]);
-    for (const tag of media.slice(1)) {
-      result.push('');
-      result.push(indent + tag);
+    if (block.length === 0) continue;
+
+    if (previous === null) {
+      if (part.kind !== 'content' && part.kind !== 'media') lines.push('');
+    } else {
+      // A list, or a table or code straight under text, needs nothing between.
+      // Elsewhere the block would join the one above it.
+      const joins =
+        part.kind === 'list' ||
+        (previous === 'content' && (part.kind === 'table' || part.kind === 'code'));
+      if (!joins) lines.push('');
     }
+    lines.push(...block);
+    previous = part.kind;
   }
-  return result;
+  return lines;
+}
+
+/**
+ * A list item's own text as markdown lines: a blank line between paragraphs,
+ * and two trailing spaces for a `<br>` hard break.
+ */
+function renderItemText(html: string, besideCheckbox: boolean): string[] {
+  const lines: string[] = [];
+  const paragraphs = html
+    // The editor lifts an image out of its line of text; put them back apart.
+    .replace(/(<\/p>|<img\b[^>]*>)\s*(?=<img\b(?![^>]*\bdata-squisq-image-row=))/gi, '$1 ')
+    .split(/<\/p>\s*<p\b[^>]*>/i)
+    .map((p) => p.replace(/^\s*<p\b[^>]*>/i, '').replace(/<\/p>\s*$/i, ''));
+  for (const paragraph of paragraphs) {
+    const inline = htmlToInline(paragraph).trim();
+    if (!inline) continue;
+    const rows = inline.split('\n');
+    const plain = besideCheckbox && lines.length === 0 ? rows.splice(0, 1) : [];
+    if (lines.length > 0) lines.push('');
+    lines.push(...plain, ...rows.map((row) => escapeBlockStarts(row)));
+  }
+  return lines;
 }
 
 /**
@@ -1453,14 +1388,6 @@ function stripCodeIndent(line: string): string {
 }
 
 /**
- * Render a heading line's text as Tiptap heading HTML, peeling off any
- * trailing brace-blocks into data attributes.
- *
- * Shared by the ATX (`# Title`) and setext (`Title` / `---`) branches: the two
- * markdown spellings produce the SAME heading node, so annotation handling
- * must not depend on which one the author used.
- */
-/**
  * The line without its trailing hard-break marker (two or more spaces, or an
  * unescaped backslash), or null when it ends in neither. `\\` at the end is
  * an escaped backslash, not a break.
@@ -1474,13 +1401,33 @@ function stripHardBreak(line: string): string | null {
 }
 
 /** Lines that open a block of their own rather than continuing a paragraph. */
-const RE_BLOCK_START =
-  /^ {0,3}(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|```|~~~|\||<(?:img|video|audio)\b|(?:-{3,}|\*{3,}|_{3,}|={3,})\s*$)/;
+const RE_BLOCK_START = new RegExp(
+  '^ {0,3}(?:#{1,6}(?:\\s|$)|>|[-*+]\\s|\\d+[.)]\\s|```|~~~|\\||<(?:img|video|audio)\\b|={3,}\\s*$|' +
+    THEMATIC_BREAK +
+    ')',
+);
+const RE_THEMATIC_BREAK = new RegExp('^' + THEMATIC_BREAK);
+
+/** A bullet or numbered line: its indent, (number, delimiter,) the space after them, its text. */
+const RE_BULLET_ITEM = /^([ \t]*)[-*+](?:(\s+)(.*))?$/;
+const RE_NUMBERED_ITEM = /^([ \t]*)(\d{1,9})([.)])(?:(\s+)(.*))?$/;
+const RE_LIST_MARKER = /^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]+|$)/;
+
+/** Lines the bridge shows one by one because joining them could undo a block it has no node for. */
+const RE_KEEPS_ITS_LINE = /^\s*(?:<[a-z/!?]|\$\$|:::|\||\{\[)/i;
 
 function continuesParagraph(line: string): boolean {
   return line.trim() !== '' && !RE_BLOCK_START.test(line);
 }
 
+/**
+ * Render a heading line's text as Tiptap heading HTML, peeling off any
+ * trailing brace-blocks into data attributes.
+ *
+ * Shared by the ATX (`# Title`) and setext (`Title` / `---`) branches: the two
+ * markdown spellings produce the SAME heading node, so annotation handling
+ * must not depend on which one the author used.
+ */
 function headingToHtml(level: number, rawText: string): string {
   let text = rawText;
   let attrs = '';
@@ -1547,7 +1494,15 @@ function indentWidth(raw: string): number {
   return width;
 }
 
-// ─── Table helpers ───────────────────────────────────────
+function lineIndent(line: string): number {
+  return indentWidth(/^[ \t]*/.exec(line)![0]);
+}
+
+/** `line` without `columns` of its indent. */
+function dedentLine(line: string, columns: number): string {
+  const lead = /^[ \t]*/.exec(line)![0];
+  return ' '.repeat(Math.max(0, indentWidth(lead) - columns)) + line.slice(lead.length);
+}
 
 /** Split a GFM table row into trimmed cell strings (strips outer pipes). */
 function parseTableCells(line: string): string[] {
@@ -1582,26 +1537,59 @@ function parseAlignments(separatorLine: string): (string | null)[] {
   });
 }
 
-// ─── Helpers ─────────────────────────────────────────────
+/**
+ * Encode `<` and `>` inside quoted attribute values. A DOM may write them as
+ * they are, and the patterns below take the first `>` for the end of a tag.
+ */
+function escapeTagAttributes(html: string): string {
+  return html.replace(RE_OPENING_TAG, (tag) =>
+    tag.replace(/"[^"]*"|'[^']*'/g, (value) => value.replace(/</g, '&lt;').replace(/>/g, '&gt;')),
+  );
+}
 
 /**
- * Serialize a parsed `<img>` tag back to markdown. When the tag carries
- * an explicit `width` and/or `height` we emit a raw HTML `<img>` (the
- * markdown shorthand `![alt](src)` has no syntax for dimensions);
- * otherwise the friendlier shorthand is used. Markdown allows inline
- * HTML, so the HTML form parses and renders identically in any
- * CommonMark/GFM viewer.
+ * Escape whatever would make a line of literal text open a block when it is
+ * read back: the editor would hold that block, not a paragraph, if it were
+ * one. Table rows are left alone, because the bridge shows some real ones as
+ * plain lines, and an escape would undo them.
  */
+function escapeBlockStarts(text: string): string {
+  return text
+    .split('\n')
+    .map((line, index) => {
+      const lead = /^[ \t]*/.exec(line)![0];
+      const body = line.slice(lead.length);
+      const fence = matchFenceOpen(body);
+      if (fence) {
+        const marker = [...fence.marker].map((ch) => `\\${ch}`).join('');
+        return lead + marker + body.slice(fence.marker.length);
+      }
+      if (/^\d+[.)]\s+\S/.test(body)) return lead + body.replace(/[.)]/, '\\$&');
+      const opens =
+        /^(?:#{1,6}(?:\s|$)|[-+*](?:\s|$)|>)/.test(body) ||
+        RE_THEMATIC_BREAK.test(body) ||
+        // Under another line, a run of either is a heading's underline.
+        (index > 0 && matchSetextUnderline(body) !== null);
+      return opens ? `${lead}\\${body}` : line;
+    })
+    .join('\n');
+}
+
 /**
  * Serialize a `<video>` or `<audio>` tag (from the Tiptap atom node's
  * `renderHTML`) back to markdown. We re-emit only the attributes the
  * recorder + the renderer care about, in a stable order, so the
  * round-tripped markdown stays deterministic regardless of how Tiptap
- * decided to order them on its output.
+ * decided to order them on its output. The author's markup inside the element
+ * goes back as written, and names the file when a `<source>` in it did.
  */
-function serializeMediaTag(tag: 'video' | 'audio', attrs: string): string {
-  const src = /\bsrc="([^"]*)"/i.exec(attrs)?.[1] ?? '';
-  const controls = /\bcontrols\b/i.test(attrs);
+function serializeMediaTag(tag: 'video' | 'audio', attrs: string, children = ''): string {
+  const carried = new RegExp(`\\b${MEDIA_INNER_ATTR}="([^"]*)"`).exec(attrs)?.[1];
+  const inner = carried === undefined ? children : unescapeHtml(carried);
+  const src = /(?:^|\s)src="([^"]*)"/i.exec(attrs)?.[1];
+  const nested = nestedSourceOf(inner);
+  const named = nested !== null && (src === undefined || unescapeHtml(src) === nested);
+  const controls = /\bcontrols\b/i.test(attrs.replace(/"[^"]*"/g, ''));
   const width = /\bwidth="([^"]*)"/i.exec(attrs)?.[1];
   const height = /\bheight="([^"]*)"/i.exec(attrs)?.[1];
   const poster = tag === 'video' ? /\bposter="([^"]*)"/i.exec(attrs)?.[1] : undefined;
@@ -1619,7 +1607,7 @@ function serializeMediaTag(tag: 'video' | 'audio', attrs: string): string {
   const startAt = new RegExp(`\\b${timingPrefix}-start-at="([^"]*)"`, 'i').exec(attrs)?.[1];
   const clipStart = new RegExp(`\\b${timingPrefix}-clip-start="([^"]*)"`, 'i').exec(attrs)?.[1];
   const clipEnd = new RegExp(`\\b${timingPrefix}-clip-end="([^"]*)"`, 'i').exec(attrs)?.[1];
-  const parts = [`<${tag} src="${src}"`];
+  const parts = [named ? `<${tag}` : `<${tag} src="${src ?? ''}"`];
   if (controls) parts.push(' controls');
   if (width) parts.push(` width="${width}"`);
   if (height) parts.push(` height="${height}"`);
@@ -1651,492 +1639,10 @@ function serializeMediaTag(tag: 'video' | 'audio', attrs: string): string {
     const value = new RegExp(`\\b${name}="([^"]*)"`, 'i').exec(attrs)?.[1];
     if (value != null && value !== '') parts.push(` ${name}="${value}"`);
   }
-  parts.push(`></${tag}>`);
+  parts.push(`>${inner.trim() ? inner : ''}</${tag}>`);
   return parts.join('');
 }
 
-function serializeImage(src: string, alt: string, attrs: string): string {
-  const width = /\bwidth="([^"]*)"/i.exec(attrs)?.[1];
-  const height = /\bheight="([^"]*)"/i.exec(attrs)?.[1];
-  const title = /\btitle="([^"]*)"/i.exec(attrs)?.[1];
-  // A linked image (`[![alt](src)](url)`, a README badge): the editor's image
-  // is a block node a link mark cannot wrap, so its target rides along.
-  const href = /\bdata-squisq-image-href="([^"]*)"/i.exec(attrs)?.[1];
-  const linked = (image: string): string =>
-    href ? `[${image}](${escapedDestination(href)})` : image;
-  // Upload placeholders are editor state, never durable image references.
-  if (title?.startsWith('squisq-upload:')) return '';
-  if (!width && !height) {
-    return linked(`![${alt}](${escapedDestination(src)})`);
-  }
-  const parts = [`<img alt="${alt}" src="${src}"`];
-  if (width) parts.push(` width="${width}"`);
-  if (height) parts.push(` height="${height}"`);
-  if (title) parts.push(` title="${title}"`);
-  parts.push('>');
-  return linked(parts.join(''));
-}
-
-/**
- * A link / image destination for markdown output, from a still HTML-ESCAPED
- * attribute value. A path with a space (`Q3 Report.zip`) is only one
- * destination in the angle-bracket form; the brackets go out as entities so
- * the tag-strip pass leaves them alone and the final `unescapeHtml` restores
- * them.
- */
-function escapedDestination(attrValue: string): string {
-  return needsAngleDestination(attrValue) ? `&lt;${attrValue}&gt;` : attrValue;
-}
-
-/** Convert inline markdown to HTML for Tiptap consumption */
-function inlineToHtml(text: string, options: { autolinks?: boolean } = {}): string {
-  // Extract code/images/mentions/links to opaque placeholders BEFORE running
-  // any other inline-formatting regexes. Otherwise `_` characters inside a URL
-  // (e.g. `mikehome_files/IMG_6829.JPEG`) get turned into `<em>` tags by
-  // the underscore-italic rule, mangling the src so the image renders
-  // broken after a markdown ↔ WYSIWYG round-trip. Code comes first because
-  // every markdown-looking character inside a code span must stay literal.
-  const placeholders: string[] = [];
-  const stash = (html: string): string => {
-    const token = `\u0000PH${placeholders.length}\u0000`;
-    placeholders.push(html);
-    return token;
-  };
-
-  // We run extraction on the RAW text (before escapeHtml) so the
-  // captured groups are the literal markdown contents; then we
-  // selectively escape the parts of each placeholder that need it.
-  // Whichever opens first owns its contents: code stays code, and wiki
-  // labels keep backticks, <br>, and emphasis markers as literal words.
-  let staged = text.replace(
-    /`(.+?)`|\[\[([^\u005b\]\n]+)\]\]/g,
-    (full, code: string | undefined, value: string | undefined, offset: number) => {
-      if (code !== undefined) return stash(`<code>${escapeHtml(code)}</code>`);
-      const wiki = parseWikiLink((value ?? '').replace(/\\\|/g, '|'));
-      if (isEscapedMarkdownCharacter(text, offset) || !wiki) return full;
-      const labelAttr =
-        wiki.label !== undefined ? ` data-wiki-label="${escapeHtml(wiki.label)}"` : '';
-      return stash(
-        `<span data-wiki-link="${escapeHtml(wiki.target)}"${labelAttr}>${escapeHtml(wiki.label ?? wiki.target)}</span>`,
-      );
-    },
-  );
-
-  // Vertical alignment: `<sup>…</sup>` / `<sub>…</sub>`. Stashed (rather than
-  // escaped into visible `&lt;sup&gt;` text) so the Superscript / Subscript
-  // marks pick the tags up, and recursed so formatting inside them still works.
-  staged = staged.replace(RE_VERT_ALIGN_TAG, (_m, tag: string, inner: string) => {
-    const name = tag.toLowerCase();
-    return stash(`<${name}>${inlineToHtml(inner)}</${name}>`);
-  });
-
-  // A literal `<br>` is the only portable way to keep a hard break inside a
-  // one-line GFM table cell. The table serializer emits this form rather than
-  // a physical newline, so restore it as a real hard-break node on re-entry.
-  staged = staged.replace(/<br\s*\/?>/gi, () => stash('<br>'));
-
-  // Images first: ![alt](src) — must be before links so the `!` prefix is consumed
-  staged = staged.replace(RE_IMAGE, (_m, alt, src: string) =>
-    stash(`<img alt="${escapeHtml(alt)}" src="${escapeHtml(unwrapLinkDestination(src))}">`),
-  );
-
-  // Mentions: @[Display](scheme:id) — must run before links so the
-  // bracket+paren isn't consumed as a regular link.
-  staged = staged.replace(RE_MENTION, (_m, label, kind, id) =>
-    stash(
-      `<span data-mention="true" data-kind="${escapeHtml(kind)}" data-id="${escapeHtml(id)}" data-label="${escapeHtml(label)}" class="mention">@${escapeHtml(label)}</span>`,
-    ),
-  );
-
-  // FontAwesome inline icons: {[github]} / {[fa-solid:user]} — resolve
-  // against the FA catalog so unknown / ambiguous tokens stay as
-  // literal text (preserved through escapeHtml later). Stashing here
-  // alongside images/mentions keeps the `_` and other punctuation in
-  // the class attribute from being mangled by the underscore-italic
-  // regex below.
-  staged = staged.replace(RE_ICON_MD, (full, token) => {
-    const icon = resolveIcon(token);
-    if (!icon) return full; // leave literal text — author may have meant it
-    return stash(
-      `<i class="fa-${icon.family} fa-${icon.name}" data-icon="${escapeHtml(token)}" data-family="${icon.family}" data-name="${icon.name}" contenteditable="false"></i>`,
-    );
-  });
-
-  // Links: [text](url) / [text](url "title") — stash but keep the link text
-  // available to inline formatting by recursing. The destination must be
-  // SPLIT from the optional title first: folding the whole thing into the
-  // href produced `href="http://x.com &quot;T&quot;"`, a link that is broken
-  // for as long as the document is open in the editor.
-  staged = replaceMarkdownLinks(staged, (linkText, destination) => {
-    const { url, title } = splitLinkDestination(destination);
-    const titleAttr = title === null ? '' : ` title="${escapeHtml(title)}"`;
-    const label = inlineToHtml(linkText, { autolinks: false });
-    return stash(`<a href="${escapeHtml(url)}"${titleAttr}>${label}</a>`);
-  });
-
-  // Autolinks: `<https://…>` and GFM's literal `https://…` / `www.…`. A
-  // link's own text cannot hold another link, so not there. Before the
-  // escape pass: a backslash inside an autolink is part of the address.
-  if (options.autolinks !== false) staged = stageAutolinks(staged, stash);
-
-  // Escaped punctuation the emphasis pass below does not own (`\$`, `\#`,
-  // `\[` …) becomes a `MarkdownEscape` mark: the Write view shows the bare
-  // character and `tiptapToMarkdown` writes the backslash back. Runs after
-  // code, links and images are stashed — an escape inside a code span is
-  // literal text, and one in a link destination belongs to the URL.
-  const escapes: string[] = [];
-  staged = staged.replace(RE_BACKSLASH_PAIR, (pair: string, ch: string) => {
-    if (!RE_MARK_ESCAPABLE.test(ch)) return pair;
-    escapes.push(`<span ${MARKDOWN_ESCAPE_ATTR}="">${escapeHtml(ch)}</span>`);
-    return `\u0000ME${escapes.length - 1}\u0000`;
-  });
-
-  let result = escapeHtml(staged);
-
-  // Neutralize backslash-escaped emphasis delimiters BEFORE the emphasis
-  // regexes run. `\*not italic\*` previously matched RE_ITALIC_STAR from
-  // the inner `*`, rendering real emphasis with stray visible backslashes
-  // (`\<em>not italic\</em>`). Reusing the stash idiom keeps the escape
-  // invisible to every pattern below, and the restore step swaps in the
-  // BARE character, so no backslash survives into the editor either.
-  // `\\*x*` still emphasizes: the even backslash run is consumed as one
-  // escaped backslash before the delimiter is ever considered.
-  result = result.replace(
-    RE_MD_ESCAPE,
-    (_m, ch: string) => `\u0000ESC${ESCAPABLE_MD_CHARS.indexOf(ch)}\u0000`,
-  );
-
-  // Recover the invalid delimiter placement emitted by older versions of
-  // this bridge before applying the normal CommonMark-ish emphasis rules.
-  result = recoverLegacyEmphasis(result, RE_LEGACY_BOLD_STAR, RE_BOLD_DELIMITER, 2, 'strong');
-
-  // Bold: **text** or __text__
-  result = result.replace(RE_BOLD_STAR, '<strong>$1</strong>');
-  result = result.replace(RE_BOLD_UNDER, '<strong>$1</strong>');
-
-  // Italic: *text* or _text_
-  // Bold is already tags here, so every remaining `*` is a single delimiter.
-  result = recoverLegacyEmphasis(result, RE_LEGACY_ITALIC_STAR, RE_ITALIC_DELIMITER, 1, 'em');
-  result = result.replace(RE_ITALIC_STAR, '<em>$1</em>');
-  result = result.replace(RE_ITALIC_UNDER, '<em>$1</em>');
-
-  // Strikethrough: ~~text~~
-  result = result.replace(RE_STRIKETHROUGH, '<s>$1</s>');
-
-  // Restore escaped delimiters as their literal character. split/join
-  // rather than a regex: the sentinel is a control character, which a
-  // RegExp literal cannot carry cleanly (and the placeholder restore
-  // below already uses this same idiom).
-  for (let index = 0; index < ESCAPABLE_MD_CHARS.length; index++) {
-    result = result.split(`\u0000ESC${index}\u0000`).join(ESCAPABLE_MD_CHARS[index]);
-  }
-
-  // Restore newest placeholders first. A link placeholder can contain an
-  // older code/icon placeholder from its label, so a single regex replacement
-  // would leave that nested token unresolved.
-  for (let index = placeholders.length - 1; index >= 0; index--) {
-    result = result.split(`\u0000PH${index}\u0000`).join(placeholders[index] ?? '');
-  }
-  for (let index = escapes.length - 1; index >= 0; index--) {
-    result = result.split(`\u0000ME${index}\u0000`).join(escapes[index] ?? '');
-  }
-
-  return preserveLeadingSpaces(result);
-}
-
-function isMarkdownWordChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
-}
-
-/** Start/end of a text run counts as whitespace, matching CommonMark flanking. */
-function isMarkdownSpace(ch: string | undefined): boolean {
-  return ch === undefined || /\s/.test(ch);
-}
-
-/**
- * Bare URLs that GFM will autolink on re-parse. Their delimiters must NOT be
- * escaped: a backslash inside an autolink destination is not an escape, it is
- * a literal character of the URL (`.../_next/` would come back as
- * `.../\_next/`, a different — broken — link). Inside the autolink's extent
- * the delimiters are inert anyway, because the autolink consumes them before
- * emphasis pairing runs.
- *
- * Markdown-syntax links (`[x](url)`) don't need this: they're already stashed
- * out of the text before escaping.
- */
-const RE_BARE_URL = /(?:https?:\/\/|ftp:\/\/|www\.)(?:\([^\s<>()]*\)|[^\s<>[\]()])+/gi;
-
-/**
- * Escape the markdown delimiters in a run of literal TEXT so it survives a
- * re-parse as text rather than turning into emphasis.
- *
- * A delimiter reaching this function came from a text node, so by definition
- * it was NOT emphasis in the editor — escaping it can never lose meaning,
- * only add bytes. The escape is therefore deliberately MINIMAL rather than
- * blanket: a char is escaped only where the inbound rules above would
- * actually re-read it as a delimiter. That is what keeps `snake_case_name`,
- * `my_file_v2.txt`, `2 * 3 * 4` and `~/home` byte-identical through a
- * round-trip while still neutering `*not italic*`.
- *
- * Bare URLs are passed through verbatim (see {@link RE_BARE_URL}).
- *
- * NOTE on why `*` is escaped conservatively (whenever it could flank) rather
- * than only when a partner exists in the same text node: emphasis pairs
- * ACROSS text nodes. `a*b <em>x</em> c*d` serializes to `a*b *x* c*d`, whose
- * four delimiters re-pair into nested emphasis. Per-node pair counting is
- * therefore unsound, and the extra backslash is the price of correctness.
- */
-function escapeMarkdownText(text: string): string {
-  let out = '';
-  let cursor = 0;
-  RE_BARE_URL.lastIndex = 0;
-  let url: RegExpExecArray | null;
-  while ((url = RE_BARE_URL.exec(text)) !== null) {
-    out += escapeMarkdownRun(text.slice(cursor, url.index));
-    out += url[0];
-    cursor = url.index + url[0].length;
-  }
-  return out + escapeMarkdownRun(text.slice(cursor));
-}
-
-/** Escape delimiters in a run of text known to contain no bare URL. */
-function escapeMarkdownRun(text: string): string {
-  let out = '';
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    const prev = text[i - 1];
-    const next = text[i + 1];
-
-    if (ch === '\\') {
-      // A backslash before any ASCII punctuation is an escape, so a literal
-      // one there is doubled — as is one at the end of the run or before a
-      // vaulted token, where the character that follows is not known here.
-      // `\\` always reads back as one backslash; `C:\path` stays as written.
-      out +=
-        next === undefined || next === '\u0000' || RE_ASCII_PUNCTUATION.test(next) ? '\\\\' : '\\';
-      continue;
-    }
-    if (ch === '~') {
-      // Only `~~` opens strikethrough; a lone `~` (e.g. `~/home`) is literal.
-      out += prev === '~' || next === '~' ? '\\~' : '~';
-      continue;
-    }
-    if (ch === '*') {
-      out += !isMarkdownSpace(next) || !isMarkdownSpace(prev) ? '\\*' : '*';
-      continue;
-    }
-    if (ch === '_') {
-      const canOpen = !isMarkdownWordChar(prev) && !isMarkdownSpace(next);
-      const canClose = !isMarkdownWordChar(next) && !isMarkdownSpace(prev);
-      out += canOpen || canClose ? '\\_' : '_';
-      continue;
-    }
-    out += ch;
-  }
-  return out;
-}
-
-/**
- * Apply `escapeMarkdownText` to the text nodes of an HTML fragment, leaving
- * tags (and the literal contents of `<code>` spans) untouched. Must run
- * BEFORE the tag→markdown conversions below, otherwise it would escape the
- * `*` / `~~` delimiters those conversions legitimately emit.
- */
-function escapeMarkdownTextNodes(html: string): string {
-  let out = '';
-  let cursor = 0;
-  const re = /<code\b[^>]*>[\s\S]*?<\/code>|<[^>]+>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(html)) !== null) {
-    out += escapeMarkdownText(html.slice(cursor, match.index));
-    out += match[0];
-    cursor = match.index + match[0].length;
-  }
-  return out + escapeMarkdownText(html.slice(cursor));
-}
-
-/**
- * Convert Tiptap's inline mark tags to Markdown delimiters while keeping
- * boundary whitespace outside the delimiters.
- *
- * ProseMirror can legitimately emit `<strong>Implication: </strong>Next`
- * when the selected bold range includes its trailing space. Emitting that
- * verbatim as `**Implication: **Next` is not valid emphasis: a delimiter run
- * preceded by whitespace cannot close. On the next Markdown -> Tiptap pass
- * the asterisks therefore become visible text. Moving the space produces the
- * equivalent, stable `**Implication:** Next` form. Recursing over the inner
- * HTML keeps the same rule valid for nested marks.
- */
-function markdownFromMarkTags(html: string): string {
-  return html.replace(RE_MARK_TAG, (_match, tag: string, inner: string) => {
-    const convertedInner = markdownFromMarkTags(inner);
-    const leading = convertedInner.match(/^\s*/)?.[0] ?? '';
-    const trailing = convertedInner.match(/\s*$/)?.[0] ?? '';
-    const content = convertedInner.slice(leading.length, convertedInner.length - trailing.length);
-    if (!content) return convertedInner;
-
-    // Markdown has no delimiter pair for vertical alignment, so sup/sub keep
-    // their HTML form — core's parser folds `<sup>…</sup>` back into a real
-    // inline node on the next parse. The raw-HTML vault in `htmlToInline` is
-    // what stops the trailing tag-stripper from eating these again.
-    if (tag === 'sup' || tag === 'sub') {
-      return `${leading}<${tag}>${content}</${tag}>${trailing}`;
-    }
-
-    const delimiter =
-      tag === 'strong' || tag === 'b' ? '**' : tag === 'em' || tag === 'i' ? '*' : '~~';
-    return `${leading}${delimiter}${content}${delimiter}${trailing}`;
-  });
-}
-
-/**
- * Raw HTML that must reach the markdown output intact.
- *
- * `htmlToInline` finishes by stripping every remaining tag, which is right for
- * the editor chrome ProseMirror adds but wrong for the handful of tags that ARE
- * the markdown: `<sup>`/`<sub>`, and the `<img width=…>` form used when an
- * image carries dimensions markdown cannot express. Both are swapped for an
- * opaque sentinel before the strip and restored after it — the same idiom the
- * markdown → HTML direction uses for code spans and links.
- */
-class RawHtmlVault {
-  private readonly parts: string[] = [];
-
-  /** Replace a raw HTML string with a sentinel the tag-stripper won't match. */
-  protect(html: string): string {
-    this.parts.push(html);
-    return `\u0000RAW${this.parts.length - 1}\u0000`;
-  }
-
-  /** Swap every sentinel back for its raw HTML. */
-  restore(text: string): string {
-    let out = text;
-    for (let i = this.parts.length - 1; i >= 0; i--) {
-      out = out.split(`\u0000RAW${i}\u0000`).join(this.parts[i]!);
-    }
-    return out;
-  }
-}
-
-/** Convert inline HTML back to markdown */
-function htmlToInline(html: string): string {
-  let result = html;
-  const vault = new RawHtmlVault();
-  // Wiki atoms serialize their label as escaped text, never child elements.
-  // Match only those leaf spans so a heading's outer content span cannot
-  // consume its first wiki link before the data-wiki-link check runs.
-  result = result.replace(
-    /<span\b((?:[^>"']|"[^"]*"|'[^']*')*)>[^<]*<\/span>/gi,
-    (full, attrs: string) => {
-      const values = new Map(
-        [...attrs.matchAll(/([-\w]+)="([^"]*)"/g)].map((match) => [match[1], match[2]]),
-      );
-      const target = values.get('data-wiki-link');
-      if (target === undefined) return full;
-      const label = values.get('data-wiki-label');
-      const value = target + (label !== undefined ? `|${label}` : '');
-      return parseWikiLink(unescapeHtml(value)) ? vault.protect(`[[${value}]]`) : full;
-    },
-  );
-
-  // Characters the source escaped (see `MarkdownEscape`) get their backslash
-  // back. Vaulted so no later pass escapes or strips it again, and kept
-  // HTML-escaped because the closing `unescapeHtml` decodes the string once.
-  // Only punctuation is re-escaped: text typed inside the mark stays plain.
-  result = result.replace(RE_ESCAPE_SPAN, (_span, inner: string) =>
-    inner.replace(/(<[^>]+>)|([^<]+)/g, (_segment, tag?: string, text?: string) =>
-      tag !== undefined
-        ? tag
-        : [...unescapeHtml(text ?? '')]
-            .map((ch) =>
-              RE_ASCII_PUNCTUATION.test(ch) ? vault.protect(escapeHtml(`\\${ch}`)) : escapeHtml(ch),
-            )
-            .join(''),
-    ),
-  );
-
-  // Soft line breaks — convert <br> to GFM hard-break syntax (two trailing
-  // spaces + newline) before stripping tags so the newline survives.
-  result = result.replace(/<br\s*\/?>/gi, '  \n');
-
-  // Autolinks go back out in the form they came in, vaulted before the
-  // escaping below: a backslash inside one is part of the address.
-  result = restoreAutolinkSource(result, (raw) => vault.protect(raw));
-
-  // Escape literal markdown delimiters in the text BEFORE any tag becomes
-  // markdown. Without this, prose the user typed as `\*not italic\*` came
-  // back as a live `*not italic*` and rendered italic on the next parse.
-  result = escapeMarkdownTextNodes(result);
-
-  // FontAwesome inline icons — emit the original token. Must run before
-  // generic mark converter (which treats a bare `<i>` as emphasis and would
-  // otherwise eat icon tags too). The token captured via data-icon carries the
-  // qualified form when needed, so source round-trips exactly.
-  result = result.replace(RE_ICON_TAG, (_m, token) => `{[${token}]}`);
-
-  // Strong / emphasis / strikethrough. Boundary spaces must sit outside
-  // delimiters or the next Markdown parse will expose those delimiters as
-  // literal text. Convert marks recursively so nested marks remain valid.
-  result = markdownFromMarkTags(result);
-
-  // Vertical alignment stays as HTML (see `markdownFromMarkTags`), so vault the
-  // tags now — the strip pass below removes every tag it can still see.
-  result = result.replace(/<\/?(?:sup|sub)>/gi, (tag) => vault.protect(tag));
-
-  // Code
-  result = result.replace(RE_CODE_TAG, '`$1`');
-
-  // Mentions — match before the link handler so the span isn't stripped
-  // out as an unknown tag. Pull kind + id out of the data attributes.
-  result = result.replace(RE_MENTION_TAG, (match, _inner) => {
-    const kind = /data-kind="([^"]*)"/i.exec(match)?.[1] ?? '';
-    const id = /data-id="([^"]*)"/i.exec(match)?.[1] ?? '';
-    const label = /data-label="([^"]*)"/i.exec(match)?.[1] ?? '';
-    if (!kind || !id || !label) return match;
-    return `@[${label}](${kind}:${id})`;
-  });
-
-  // Links — re-emit the title as `[text](url "title")` when the anchor
-  // carries one. Attributes are read by name so Tiptap's own
-  // `<a target rel href>` ordering works as well as our `<a href title>`.
-  result = result.replace(RE_A_TAG, (match, attrs: string, text: string) => {
-    const href = /\bhref="([^"]*)"/i.exec(attrs)?.[1];
-    if (href === undefined) return match;
-    const title = /\btitle="([^"]*)"/i.exec(attrs)?.[1];
-    const titlePart = title ? ` "${escapeLinkTitleAttr(title)}"` : '';
-    return `[${text}](${escapedDestination(href)}${titlePart})`;
-  });
-
-  // Images — order-agnostic attribute parsing (tiptap emits src-first,
-  // our markdown-to-html emits alt-first; either must serialize back).
-  // When a width/height is present we serialize as raw HTML `<img>` so
-  // the dimensions survive the round-trip; otherwise the markdown
-  // shorthand `![alt](src)` is used.
-  result = result.replace(RE_IMG_TAG, (match, attrs: string) => {
-    const src = /(?:^|\s)(?:data-squisq-image-)?src="([^"]*)"/i.exec(attrs)?.[1];
-    if (!src) return match;
-    const alt = /\balt="([^"]*)"/i.exec(attrs)?.[1] ?? '';
-    const serialized = serializeImage(src, alt, attrs);
-    // A sized image serializes to a raw `<img>` tag, which the strip pass
-    // below would otherwise delete outright — losing the image entirely.
-    return serialized.startsWith('<') ? vault.protect(serialized) : serialized;
-  });
-
-  // Strip remaining tags
-  result = result.replace(RE_STRIP_TAGS, '');
-  result = vault.restore(result);
-
-  return restoreLeadingSpaces(unescapeHtml(result));
-}
-
-/**
- * Convert a table cell without allowing an inline hard break to terminate the
- * physical GFM table row. A normal paragraph can represent `<br>` as two
- * trailing spaces plus a newline, but GFM has no multiline table-cell syntax:
- * that newline makes every remaining cell part of a separate paragraph on the
- * next parse. Inline HTML is portable GFM here and Tiptap understands it on
- * re-entry, so keep the complete row on one line with a literal `<br>`.
- */
 const RICH_TABLE_CELL = /^<div data-squisq-table-cell="">([\s\S]*)<\/div>$/;
 
 /** GFM permits HTML in cells. Only our explicit rich-cell envelope enters
@@ -2147,11 +1653,19 @@ function tableCellToHtml(cell: string): string {
   const rich = RICH_TABLE_CELL.exec(cell);
   return rich
     ? stringifyHtmlNodes(sanitizeHtmlNodes(parseHtmlToNodes(rich[1])))
-    : inlineToHtml(cell);
+    : inlineToHtml(cell, { sizedImages: true });
 }
 
+/**
+ * Convert a table cell without allowing an inline hard break to terminate the
+ * physical GFM table row. A normal paragraph can represent `<br>` as two
+ * trailing spaces plus a newline, but GFM has no multiline table-cell syntax:
+ * that newline makes every remaining cell part of a separate paragraph on the
+ * next parse. Inline HTML is portable GFM here and Tiptap understands it on
+ * re-entry, so keep the complete row on one line with a literal `<br>`.
+ */
 function htmlToTableCell(html: string): string {
-  if (/<(?:ul|ol|blockquote|h[1-6]|pre|div)\b/i.test(html)) {
+  if (/<(?:ul|ol|blockquote|h[1-6]|pre|div|video|audio)\b/i.test(html)) {
     // Tiptap regenerates checkbox chrome from taskItem attributes. Keeping
     // its label/input markup would duplicate it on each Write/Source toggle.
     const content = html.replace(/<label\b[^>]*>[\s\S]*?<\/label>/gi, '');
@@ -2174,14 +1688,4 @@ function htmlToTableCell(html: string): string {
   return htmlToInline(withParagraphBreaks)
     .replace(/ {2}\n/g, '<br>')
     .replace(/\\*\|/g, (match) => ((match.length - 1) % 2 ? match : `${match.slice(0, -1)}\\|`));
-}
-
-function preserveLeadingSpaces(html: string): string {
-  return html.replace(/^ +/, (spaces) => '&nbsp;'.repeat(spaces.length));
-}
-
-function restoreLeadingSpaces(text: string): string {
-  return text.replace(/(^|\n)(\u00a0+)/g, (_match, prefix: string, spaces: string) => {
-    return prefix + ' '.repeat(spaces.length);
-  });
 }

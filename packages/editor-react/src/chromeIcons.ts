@@ -38,7 +38,6 @@ import {
   ChevronUp,
   Circle,
   CirclePlay,
-  Clock,
   Code,
   Copy,
   CopyPlus,
@@ -108,7 +107,6 @@ import {
   RotateCcw,
   RotateCcwClock,
   Search,
-  Settings2,
   Shapes,
   Share2,
   SlidersHorizontal,
@@ -215,7 +213,6 @@ export const CHROME_ICONS: Readonly<Record<string, LucideIcon>> = {
   compress: Minimize2,
   'closed-captioning': Captions,
   'clock-rotate-left': RotateCcwClock,
-  clock: Clock,
 
   // Editing actions
   'arrow-rotate-left': Undo2,
@@ -260,7 +257,6 @@ export const CHROME_ICONS: Readonly<Record<string, LucideIcon>> = {
   'layout-template': LayoutTemplate,
   'file-cog': FileCog,
   'panel-top-bottom-dashed': PanelTopBottomDashed,
-  'settings-2': Settings2,
   'flip-horizontal': FlipHorizontal2,
   'picture-in-picture': PictureInPicture2,
 };

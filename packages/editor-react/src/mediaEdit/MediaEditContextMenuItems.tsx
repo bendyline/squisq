@@ -1,26 +1,28 @@
 /**
- * Registers "Edit audio…" in the editor's right-click menu when the click
+ * Registers "Edit clip…" in the editor's right-click menu when the click
  * lands on a media clip: a media node view or `{[audio …]}` annotation in the
  * Write view, or a media line in the Source view.
  */
 
 import { useMemo } from 'react';
-import { useEditorContext, type MediaEditTarget } from '../EditorContext';
+import { useEditorContext } from '../EditorContext';
 import {
   useEditorContextMenuItems,
   type EditorContextMenuContext,
   type EditorContextMenuItem,
 } from '../EditorContextMenu';
-import { findEditableMedia, mediaTargetFromElement } from './mediaEditTargets';
+import { findEditableMedia, type LocatedMediaEditTarget } from './mediaEditTargets';
+import { mediaTargetInEditor } from './mediaTargetInEditor';
 
 export function MediaEditContextMenuItems(): null {
-  const { doc, monacoEditor, mediaEditRenders, openMediaEdit } = useEditorContext();
+  const { doc, monacoEditor, tiptapEditor, activeBlockStartLine, mediaEditRenders, openMediaEdit } =
+    useEditorContext();
 
   const items = useMemo<EditorContextMenuItem[]>(() => {
     if (!mediaEditRenders) return [];
-    const resolve = (context: EditorContextMenuContext): MediaEditTarget | null => {
+    const resolve = (context: EditorContextMenuContext): LocatedMediaEditTarget | null => {
       if (!doc) return null;
-      let target: MediaEditTarget | null = null;
+      let target: LocatedMediaEditTarget | null = null;
       if (context.view === 'raw') {
         const line = monacoEditor?.getTargetAtClientPoint(context.clientX, context.clientY)
           ?.position?.lineNumber;
@@ -30,7 +32,7 @@ export function MediaEditContextMenuItems(): null {
             item?.sourceLine === line ? { src: item.src, kind: item.kind, sourceLine: line } : null;
         }
       } else if (context.view === 'wysiwyg') {
-        target = mediaTargetFromElement(context.target);
+        target = mediaTargetInEditor(context.target, { doc, tiptapEditor, activeBlockStartLine });
       }
       if (!target) return null;
       // Only offer the action for media the document actually schedules.
@@ -48,7 +50,7 @@ export function MediaEditContextMenuItems(): null {
         },
       },
     ];
-  }, [doc, monacoEditor, mediaEditRenders, openMediaEdit]);
+  }, [doc, monacoEditor, tiptapEditor, activeBlockStartLine, mediaEditRenders, openMediaEdit]);
 
   useEditorContextMenuItems(items);
   return null;

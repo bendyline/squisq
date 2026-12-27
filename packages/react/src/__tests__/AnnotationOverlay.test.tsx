@@ -5,7 +5,7 @@
  * and, while playing, the CSS animation the player's seek handler repositions.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import { BlockRenderer } from '../BlockRenderer';
 import type { Block } from '@bendyline/squisq/schemas';
@@ -85,6 +85,55 @@ describe('AnnotationOverlay', () => {
     expect(overlay.querySelector('style')!.textContent).toContain(
       `@keyframes ${style.split(' ')[0]}{`,
     );
+  });
+
+  describe('when playing resumes partway through a block', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    // jsdom runs no CSS animations: give each element that declares one a
+    // stand-in, listed the way Element.getAnimations lists the real ones.
+    it.each([{ from: 3 }, {}])('puts an arrow (%o) at the block’s time', (timing) => {
+      const clocks = new Map<Element, { currentTime: number }>();
+      const own = (element: Element) => {
+        if (!(element as SVGElement).style?.animation) return [];
+        if (!clocks.has(element)) clocks.set(element, { currentTime: 0 });
+        return [clocks.get(element)!];
+      };
+      Object.defineProperty(Element.prototype, 'getAnimations', {
+        configurable: true,
+        value(this: Element, options?: { subtree?: boolean }) {
+          const within = options?.subtree ? [...this.querySelectorAll('*')] : [];
+          return [this, ...within].flatMap(own);
+        },
+      });
+      try {
+        const arrow: Block = {
+          ...block,
+          annotations: [
+            { type: 'arrow', tail: { x: 0.2, y: 0.2 }, head: { x: 0.6, y: 0.6 }, ...timing },
+          ],
+        };
+        const slide = (isPlaying: boolean) => (
+          <BlockRenderer
+            block={arrow}
+            blockTime={6}
+            basePath=""
+            viewport={viewport}
+            isPlaying={isPlaying}
+          />
+        );
+        const { container, rerender } = render(slide(false));
+        rerender(slide(true));
+
+        const animated = [
+          ...container.querySelectorAll<SVGElement>('[data-annotation-type="arrow"] *'),
+        ].filter((element) => element.style.animation);
+        expect(animated).toHaveLength(3);
+        for (const element of animated) expect(clocks.get(element)?.currentTime).toBe(6000);
+      } finally {
+        Reflect.deleteProperty(Element.prototype, 'getAnimations');
+      }
+    });
   });
 
   it('draws nothing for a block without annotations', () => {

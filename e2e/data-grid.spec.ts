@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { waitForAppReady } from './appReady';
-import { selectWriteMode, switchView } from './view-tabs';
+import { selectWriteMode, switchView, toggleViewPane } from './view-tabs';
 
 /**
- * E2E for the data-sidecar grid (Phase 2): uploading a CSV lands it as a
+ * E2E for the data-sidecar grid: uploading a CSV lands it as a
  * `{[dataTable src=…]}` sidecar whose Write-view card is the real
  * virtualized grid — sortable, filterable, editable, and saved in place.
  *
@@ -141,11 +141,13 @@ test.describe('data grid', () => {
 
     const grid = page.locator('.squisq-data-card-grid [role="grid"]');
     await expect(grid).toBeVisible({ timeout: 20_000 });
-    // The sample ships `sort=Revenue:desc` on the heading — the first data
-    // row must carry the highest revenue in view.
+    // The sample ships `sort=Revenue:desc` on the heading.
     const revenueHeader = page.locator('[role="columnheader"]', { hasText: 'Revenue' });
     await expect(revenueHeader).toHaveAttribute('aria-sort', 'descending');
     await expect(page.locator('.squisq-grid-status')).toContainText('90 rows');
+    const cells = page.locator('.squisq-grid-body [role="row"] [role="gridcell"]:last-child');
+    const revenues = (await cells.allTextContents()).map(Number);
+    expect(revenues).toEqual([...revenues].sort((a, b) => b - a));
 
     // Switch Region's operator to "Starts with" and type: only the North
     // rows remain (18 = 3 months × 6 products).
@@ -155,7 +157,14 @@ test.describe('data grid', () => {
     await regionFilter.click();
     await regionFilter.pressSequentially('No');
     await expect(page.locator('.squisq-grid-status')).toContainText('18 rows (of 90)');
-    // The op + value persisted onto the heading annotation (visible in Source).
+
+    // The operator and value are saved on the heading, and the chart reads the same file.
+    await switchView(page, 'Markdown');
+    await expect(page.locator('.monaco-editor .view-lines').first()).toContainText('Region^~No');
+    await toggleViewPane(page, 'Block previews');
+    await expect(
+      page.locator('.squisq-inline-preview-card[data-template="barChart"]'),
+    ).toContainText('Central');
   });
 
   test('the XLSX formulas sample boots the calc engine and recalculates live', async ({ page }) => {
@@ -216,8 +225,7 @@ test.describe('data grid', () => {
     const editor = page.locator('.squisq-grid-editor');
 
     // In-house tier (the default): LET is honest about being unsupported.
-    // (SUMIFS used to be the contrast function — then the in-house tier
-    // grew the -IFS family and this test failed by computing correctly.)
+    // If the in-house tier gains LET, contrast another function it lacks.
     await widgetRow.locator('[role="gridcell"]').nth(3).dblclick();
     await editor.fill('=LET(v,C2,v*2)');
     await editor.press('Enter');
@@ -243,10 +251,5 @@ test.describe('data grid', () => {
     await editor.fill('=LET(v,C2,v*2)');
     await editor.press('Enter');
     await expect(freshRow).toContainText('260', { timeout: 20_000 });
-
-    // Leave the harness back on the default for the other tests.
-    await page.getByTestId('advanced-options-button').click();
-    await page.getByRole('radio', { name: /In-house/ }).check();
-    await page.getByTestId('advanced-options-overlay').click({ position: { x: 5, y: 5 } });
   });
 });

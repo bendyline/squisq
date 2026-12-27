@@ -38,12 +38,7 @@ describe('imageEdit/persistence', () => {
 
   it('rejects unsupported schema version', async () => {
     const sidecar = scopeContainer(new MemoryContentContainer(), 'sc');
-    await sidecar.writeFile(
-      'state.json',
-      new TextEncoder().encode(
-        JSON.stringify({ version: 2, canvas: { width: 1, height: 1 }, layers: [] }),
-      ),
-    );
+    await writeRaw(sidecar, { version: 2, canvas: { width: 1, height: 1 }, layers: [] });
     await expect(readImageEditDoc(sidecar)).rejects.toThrow(/unsupported schema version/);
   });
 
@@ -75,7 +70,10 @@ describe('imageEdit/persistence', () => {
       layers: [{ id: 'x', type: 'video', position: { x: 0, y: 0 }, content: {} }],
     });
     await expect(readImageEditDoc(sidecar)).rejects.toThrow(
-      /type must be one of image\|text\|shape/,
+      'readImageEditDoc: state.json layers[0] type must be one of image|text|shape|path, got video',
+    );
+    await expect(readImageEditVersion(sidecar, 'state.json')).rejects.toThrow(
+      'readImageEditVersion: state.json layers[0] type must be one of',
     );
   });
 
@@ -325,5 +323,20 @@ describe('ImageEditVersionManager', () => {
     const r = await mgr.saveVersion({ now: new Date('2026-04-01T00:00:00Z') });
     expect(r.saved).toBe(true);
     expect((await mgr.listVersions())[0]!.path).toBe(r.version!.path);
+  });
+
+  it('files the pre-revert snapshot under its own basename', async () => {
+    const sidecar = scopeContainer(new MemoryContentContainer(), 'image_files');
+    const mgr = new ImageEditVersionManager(sidecar, { basename: 'hero' });
+    const doc = createEmptyImageEditDoc(100, 100);
+    await writeImageEditDoc(sidecar, doc);
+    const { version } = await mgr.saveVersion({ now: new Date('2026-04-01T00:00:00Z') });
+    await writeImageEditDoc(sidecar, addLayer(doc, text('a')));
+
+    const { snapshotted } = await mgr.revertToVersion(version!);
+    expect((await mgr.listVersions()).map((v) => v.path)).toEqual([
+      snapshotted!.path,
+      version!.path,
+    ]);
   });
 });

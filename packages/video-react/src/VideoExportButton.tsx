@@ -19,11 +19,7 @@ import type { VideoExportConfig } from './hooks/useVideoExport.js';
 export interface VideoExportButtonProps {
   /** The document to export */
   doc: Doc;
-  /**
-   * Player IIFE bundle source. Unused by the browser export path (frames
-   * are captured from a live in-page DocPlayer); only forwarded for
-   * CLI/Playwright-style pipelines that render standalone HTML.
-   */
+  /** @deprecated Has no effect: frames are captured from a live in-page DocPlayer. */
   playerScript?: string;
   /** Optional media provider for resolving images/audio */
   mediaProvider?: MediaProvider;
@@ -57,7 +53,6 @@ export interface VideoExportButtonProps {
 
 export function VideoExportButton({
   doc,
-  playerScript,
   mediaProvider,
   images,
   audio,
@@ -80,7 +75,7 @@ export function VideoExportButton({
 
   return (
     <>
-      <button onClick={handleOpen} disabled={disabled} style={style}>
+      <button type="button" onClick={handleOpen} disabled={disabled} style={style}>
         {resolvedLabel}
       </button>
 
@@ -88,7 +83,6 @@ export function VideoExportButton({
         createPortal(
           <VideoExportModal
             doc={doc}
-            playerScript={playerScript}
             mediaProvider={mediaProvider}
             images={images}
             audio={audio}

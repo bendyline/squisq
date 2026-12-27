@@ -56,21 +56,11 @@ function ImageComponent({ node, selected, editor, updateAttributes }: NodeViewPr
   // "use the persisted width attr". Committed to node attrs on pointerup.
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const isThumbnail = imageDisplayMode === 'thumbnail';
-  const isEditable = editor?.isEditable ?? true;
+  const isEditable = editor.isEditable;
 
-  // MS "Save Page As Web Page" / pandoc-style imports sometimes leave
-  // image srcs in the shape `http://<doc>_files/<asset>` — the asset
-  // folder got URL-parsed as a hostname because no scheme separator was
-  // ever there. Detect that shape (bare hostname, no dots/ports, ending
-  // in `_files`) and recover the original relative path so the media
-  // provider can resolve it from the workspace.
+  // Imported pages can carry `http://<doc>_files/<asset>` for a relative path.
   const normalizedRelativePath = normalizeMalformedAssetUrl(src);
-  const isRelative =
-    src &&
-    !src.startsWith('blob:') &&
-    !src.startsWith('http') &&
-    !src.startsWith('data:') &&
-    !src.startsWith('/');
+  const isRelative = !!src && !/^(?:blob:|https?:|data:|\/)/i.test(src);
   const resolveAs = normalizedRelativePath ?? (isRelative ? src : null);
 
   const needsResolution = !!mediaProvider && !!resolveAs;
@@ -141,7 +131,7 @@ function ImageComponent({ node, selected, editor, updateAttributes }: NodeViewPr
   // Effective render width: live preview while dragging, otherwise the
   // persisted attr. Height is always derived from the natural aspect
   // ratio of the image element so authors can't accidentally squash it.
-  const effectiveWidth = previewWidth ?? width ?? null;
+  const effectiveWidth = previewWidth ?? width;
 
   // Pointer Events, not mouse events: a finger dragging the grip never
   // produces mousedown/mousemove (phones synthesize those only for a tap),
@@ -220,16 +210,14 @@ function ImageComponent({ node, selected, editor, updateAttributes }: NodeViewPr
         width: 'auto',
         height: 'auto',
         objectFit: 'contain',
-        display: 'block',
       }
     : effectiveWidth
       ? {
           width: `${effectiveWidth}px`,
           maxWidth: '100%',
           height: 'auto',
-          display: 'block',
         }
-      : { maxWidth: '100%', height: 'auto', display: 'block' };
+      : { maxWidth: '100%', height: 'auto' };
 
   return (
     <NodeViewWrapper
@@ -356,9 +344,9 @@ function ImageComponent({ node, selected, editor, updateAttributes }: NodeViewPr
             aria-label="Resize image"
             role="separator"
           />
-          {(previewWidth != null || width != null) && (
+          {effectiveWidth != null && (
             <span className="squisq-image-resize-readout" aria-hidden="true">
-              {Math.round(effectiveWidth ?? 0)}px
+              {Math.round(effectiveWidth)}px
             </span>
           )}
         </>
@@ -378,12 +366,7 @@ function ImageComponent({ node, selected, editor, updateAttributes }: NodeViewPr
  * markdown ↔ WYSIWYG round-trip.
  */
 export const ImageWithMediaProvider = Image.extend({
-  // Mark the node draggable so ProseMirror handles drag-to-reposition
-  // as an internal node move (preserves `width`/`height` attrs and
-  // removes the source node automatically). Combined with the
-  // `data-drag-handle` on the NodeViewWrapper, this is what makes the
-  // `moved` flag true in `handleDrop` so the editor's file-upload path
-  // doesn't fire on a drag-reorder.
+  // A drag is an internal move: see the NodeViewWrapper above and `handleDrop`.
   draggable: true,
   addAttributes() {
     const parent: Attributes = this.parent?.() ?? {};
@@ -429,6 +412,22 @@ export const ImageWithMediaProvider = Image.extend({
         renderHTML: (attrs: { href?: string | null }) =>
           attrs.href ? { 'data-squisq-image-href': attrs.href } : {},
       },
+      // An image that shares its line with the one before it: the space between.
+      row: {
+        default: null,
+        parseHTML: (element) => element.getAttribute('data-squisq-image-row'),
+        renderHTML: (attrs: { row?: string | null }) =>
+          typeof attrs.row === 'string' ? { 'data-squisq-image-row': attrs.row } : {},
+      },
+      linkTitle: {
+        default: null,
+        parseHTML: (element) =>
+          element.getAttribute('data-squisq-image-link-title') ??
+          element.closest('a[href]')?.getAttribute('title') ??
+          null,
+        renderHTML: (attrs: { linkTitle?: string | null }) =>
+          attrs.linkTitle ? { 'data-squisq-image-link-title': attrs.linkTitle } : {},
+      },
     };
   },
   parseHTML() {
@@ -460,7 +459,7 @@ export const ImageWithMediaProvider = Image.extend({
             {
               ...serializer.nodes,
               image: (node) => {
-                const { src, alt, title, width, height } = node.attrs;
+                const { src, alt, title, width, height, href, linkTitle } = node.attrs;
                 return [
                   'img',
                   mergeAttributes(this.options.HTMLAttributes, {
@@ -469,6 +468,8 @@ export const ImageWithMediaProvider = Image.extend({
                     title,
                     ...(width ? { width } : {}),
                     ...(height ? { height } : {}),
+                    ...(href ? { 'data-squisq-image-href': href } : {}),
+                    ...(linkTitle ? { 'data-squisq-image-link-title': linkTitle } : {}),
                   }),
                 ];
               },

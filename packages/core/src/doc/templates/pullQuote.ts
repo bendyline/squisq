@@ -16,8 +16,6 @@
  * centred on the block — so a one-line quote still sits where it always
  * did, while a 180-word body stays inside the frame instead of running
  * off the bottom.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer, TextLayer } from '../../schemas/Doc.js';
@@ -26,6 +24,7 @@ import {
   getThemeFont,
   shouldUseShadow,
   motionEntrance,
+  textMarginPct,
   themedFontSize,
   themedImageTreatment,
   themedSurfaceGradient,
@@ -35,8 +34,7 @@ import { createBackgroundLayer, estimateWrappedLineCount, fitProse } from './cap
 import { mapAmbientMotion } from './accentImage.js';
 
 /** Column the lockup occupies, as a percent of viewport width. */
-const COLUMN_LEFT_PCT = 14;
-const COLUMN_WIDTH_PCT = 72;
+const COLUMN_MARGIN_PCT = 14;
 /** Vertical band the stack may occupy, as a percent of viewport height. */
 const FRAME_TOP_PCT = 10;
 const FRAME_BOTTOM_PCT = 90;
@@ -81,7 +79,9 @@ export function pullQuoteLockup(
   const decoBaseSize = themedFontSize(200, context, true);
   const decoMinSize = themedFontSize(72, context, true);
 
-  const columnWidthPx = (COLUMN_WIDTH_PCT / 100) * viewport.width;
+  const columnLeftPct = textMarginPct(context, COLUMN_MARGIN_PCT);
+  const columnWidthPct = 100 - columnLeftPct * 2;
+  const columnWidthPx = (columnWidthPct / 100) * viewport.width;
   const frameTopPx = (FRAME_TOP_PCT / 100) * viewport.height;
   const frameHeightPx = ((FRAME_BOTTOM_PCT - FRAME_TOP_PCT) / 100) * viewport.height;
 
@@ -151,10 +151,10 @@ export function pullQuoteLockup(
     // Top-left anchored so wrapped lines grow from a known top edge;
     // horizontal centring comes from textAlign inside the column.
     position: {
-      x: `${COLUMN_LEFT_PCT}%`,
+      x: `${columnLeftPct}%`,
       y: `${quoteTopPct.toFixed(2)}%`,
       anchor: 'top-left',
-      width: `${COLUMN_WIDTH_PCT}%`,
+      width: `${columnWidthPct}%`,
     },
     animation: motionEntrance(context, { type: 'fadeIn', duration: 2 }),
   };
@@ -203,10 +203,10 @@ export function pullQuoteLockup(
         },
       },
       position: {
-        x: `${COLUMN_LEFT_PCT}%`,
+        x: `${columnLeftPct}%`,
         y: `${attrTopPct.toFixed(2)}%`,
         anchor: 'top-left',
-        width: `${COLUMN_WIDTH_PCT}%`,
+        width: `${columnWidthPct}%`,
       },
       animation: motionEntrance(context, { type: 'fadeIn', duration: 1, delay: 1.5 }),
     });
@@ -241,9 +241,8 @@ export function pullQuote(input: PullQuoteInput, context: TemplateContext): Laye
           ...(treatment ? { treatment } : {}),
         },
         position: { x: 0, y: 0, width: '100%', height: '100%' },
-        // Same authored `ambientMotion` vocabulary as every other image
-        // template — map it to a real Ken Burns animation rather than passing
-        // the token straight through as an animation type.
+        // As raw AnimationTypes the authored tokens are entrances or short
+        // pans, so map them to the slow Ken Burns move.
         animation: mapAmbientMotion(ambientMotion, 15),
       },
       // Dark overlay for text readability

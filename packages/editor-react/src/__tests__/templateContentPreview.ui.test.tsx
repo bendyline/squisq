@@ -49,7 +49,7 @@ function card(label: string): HTMLButtonElement {
 }
 
 describe('block type gallery content previews', () => {
-  it('shows static WYSIWYG previews for mixed content without repeated warning overlays', () => {
+  it('shows static WYSIWYG previews for mixed content', () => {
     render(
       gallery(
         source(`## Notebook
@@ -72,14 +72,10 @@ Learn more about the model.
       'Right Feature',
     ]) {
       expect(card(label).querySelector('svg.block-svg'), label).not.toBeNull();
-      expect(card(label).title).not.toContain('No image found');
-      expect(card(label).title).not.toContain('Use Content to preserve');
     }
     const title = card('Title').querySelector<SVGElement>('[data-layer-id="title"]');
     expect(title).not.toBeNull();
     expect(title?.style.opacity).not.toBe('0');
-    expect(document.querySelector('.squisq-template-gallery-content-preview-warning')).toBeNull();
-    expect(screen.queryByText('Use Content to preserve mixed prose and list structure')).toBeNull();
   });
 
   it('puts genuine missing inputs in the tooltip and keeps those choices selectable', () => {

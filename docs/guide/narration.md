@@ -14,7 +14,7 @@ block starts.
 
 |                             | Narrate view                                  | Insert → Document narration                                                 |
 | --------------------------- | --------------------------------------------- | --------------------------------------------------------------------------- |
-| Where you find it           | **Use** tab → **Narrate**                     | **Insert** menu → **Document narration**                                    |
+| Where you find it           | **View** menu → **Narrate**                   | **Insert** menu → **Document narration**                                    |
 | What you read from          | A voice-paced teleprompter                    | The teleprompter, your slides, both, or nothing                             |
 | What it captures            | Your microphone, plus your camera if you like | Microphone and camera; screen on desktops, system audio in desktop Chromium |
 | How blocks get their timing | Your voice is aligned to the script           | Your slide advances, in slides mode                                         |
@@ -78,7 +78,7 @@ prompter, and double-clicking a word jumps to it.
 
 ## Record in the Narrate view
 
-1. Open the **Use** tab and choose **Narrate**.
+1. Open the **View** menu and choose **Narrate**.
 2. Check **camera** if you also want a video of yourself. It's saved as a separate file.
 3. Press **⏺ Record**. The countdown runs, then the prompter rolls as you read.
 4. Press **⏹ Stop** when you finish. Squiggly Square spends a moment aligning the take.
@@ -145,14 +145,15 @@ step you revealed, to your clicks. Uncheck it to save only the recording.
 
 > [!NOTE]
 > A slide you never showed gets no time and is skipped during playback. The review step warns you,
-> for example "2 of 14 slides were never shown".
+> for example "2 of 14 slides were never shown in order". Slides play in document order, so a slide you first
+> showed by going back from a later one is counted here too: start on the first slide.
 
 **Insert → Record media** offers slides mode too, as a presenter aid, but only a document
 narration saves the slide timings.
 
 ## How timing works
 
-Once a narration has timing, the blocks play to it. In the **Use** tab's **Video** mode the
+Once a narration has timing, the blocks play to it. In the **Video** view the
 narration starts at the beginning and each block appears when your voice gets there. Exports and
 the timeline follow the same timing.
 
@@ -181,8 +182,9 @@ document as a ZIP or `.dbk` container, the recording and its timing travel toget
 ### When you edit after recording
 
 You can keep editing. Squiggly Square matches each timed range to a block by the block's identity,
-then by its wording, then by its order. A block you add later has no range: it keeps its own
-length and starts where the block before it ends. If you trim the narration or cut pauses out of it
+then by its wording, then by its order. A block you add later has no range: it is shown where the
+block before it ends and takes at most half the time of the next narrated block, so everything after
+it stays with the voice. If you trim the narration or cut pauses out of it
 ([media edits](media.md#audio-and-video-clips)), the block times and captions shift to match.
 
 ### Pin a block's timing

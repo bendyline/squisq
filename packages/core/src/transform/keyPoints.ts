@@ -206,10 +206,11 @@ function overlap(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
  * they are spoken. A sentence counts for the words it shares with the rest of
  * its section and with its heading, for opening the passage or a paragraph,
  * for saying it is the point, and for stating a figure; it counts less when it
- * only introduces a list, illustrates the sentence before it, asks a question,
- * leans on "this" or "they", or runs long. Sentences that say the same thing
- * are not both chosen, and a paragraph with nothing chosen is preferred to a
- * second sentence from one that has.
+ * holds a "for example", leans on "this" or "they", or is very short or long.
+ * One that only introduces a list, opens as an example or asks a question is
+ * left out, unless there is nothing else, so fewer than `count` may come back.
+ * Sentences that say the same thing are not both chosen, and a paragraph with
+ * nothing chosen is preferred to a second sentence from one that has.
  */
 export function keySentences<T extends KeySentence>(
   candidates: readonly T[],
@@ -290,9 +291,13 @@ export function keySentences<T extends KeySentence>(
   return chosen.sort((a, b) => a.index - b.index).map((item) => item.sentence);
 }
 
-/** A word that joins a sentence to the one before it, which a point does not need. */
+/**
+ * A word that joins a sentence to the one before it, which a point does not need. With
+ * a comma after it, it joins; without one it may open a phrase ("Instead of", "So that",
+ * "Still water"), so only words that then still join count.
+ */
 const CONNECTIVE =
-  /^(?:however|but|and|so|yet|still|also|thus|hence|therefore|moreover|furthermore|additionally|nevertheless|nonetheless|indeed|instead|meanwhile|basically|essentially|ultimately|importantly|notably|of course|in fact|in short|in other words|in addition|as a result|as such|that said|to be clear|put simply|after all|even so|at the same time|on the other hand)(?:,\s*|\s+(?=[\p{L}\p{N}"“‘']))/iu;
+  /^(?:(?:however|but|and|so|yet|still|also|thus|hence|therefore|moreover|furthermore|additionally|nevertheless|nonetheless|indeed|instead|meanwhile|basically|essentially|ultimately|importantly|notably|of course|in fact|in short|in other words|in addition|as a result|as such|that said|to be clear|put simply|after all|even so|at the same time|on the other hand),\s*|(?:but|and|yet|also|hence|therefore|moreover|furthermore|additionally|nevertheless|nonetheless|indeed|instead(?! of\b)|meanwhile|basically|essentially|ultimately|of course|in fact|in other words|in addition(?! to\b)|as a result(?! of\b)|on the other hand|so(?= (?:the|an?|we|they|he|she|it|you|i|this|these|those|our|their|its|his|her|my|your)\b))\s+(?=[\p{L}\p{N}"“‘']))/iu;
 
 const capitalized = (text: string) => (text ? `${text[0]!.toUpperCase()}${text.slice(1)}` : text);
 

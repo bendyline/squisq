@@ -133,23 +133,22 @@ export function PrintModeProvider({ rootRef, children }: PrintModeProviderProps)
   useEffect(() => {
     if (!active) return;
     const ownerWindow = rootRef.current?.ownerDocument.defaultView;
-    const ownerDocument = rootRef.current?.ownerDocument;
-    if (!ownerWindow || !ownerDocument) return;
+    if (!ownerWindow) return;
 
     const handleBeforePrint = () => markPrinting();
     const handleAfterPrint = () => unmarkPrinting();
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       close();
     };
     ownerWindow.addEventListener('beforeprint', handleBeforePrint);
     ownerWindow.addEventListener('afterprint', handleAfterPrint);
-    ownerDocument.addEventListener('keydown', handleKeyDown);
+    ownerWindow.addEventListener('keydown', handleKeyDown);
     return () => {
       ownerWindow.removeEventListener('beforeprint', handleBeforePrint);
       ownerWindow.removeEventListener('afterprint', handleAfterPrint);
-      ownerDocument.removeEventListener('keydown', handleKeyDown);
+      ownerWindow.removeEventListener('keydown', handleKeyDown);
       handleAfterPrint();
     };
   }, [active, close, markPrinting, rootRef, unmarkPrinting]);

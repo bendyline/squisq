@@ -1,11 +1,10 @@
 /**
- * Frame clock — the one place that turns a frame index into a timeline time.
+ * Frame clock — turns a frame index into a timeline time for the CLI export.
  *
- * Every offline capture path (CLI pipe/memory transports, browser export)
- * must agree on which instant a frame shows, otherwise a resumed or
- * deduplicated render drifts from a fresh one. `i / fps` in floating point is
- * not exactly reproducible across code paths, so the time is rounded to a
- * microsecond: `frameTimeSeconds(370, 30)` equals `frameTimeSeconds(37, 3)`.
+ * Its capture paths (pipe and memory transports) must agree on which instant
+ * a frame shows, otherwise a resumed or deduplicated render drifts from a
+ * fresh one. Times are rounded to a microsecond. The browser export computes
+ * its own frame times (squisq-video-react `useVideoExport.ts`).
  *
  * Contract: a frame's pixels are a function of its time only. Consumers seek
  * the player to this time and pause every animation before capturing.

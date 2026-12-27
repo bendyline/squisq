@@ -88,7 +88,7 @@
 .squisq-wysiwyg-editor .squisq-accessory-block-node {
   margin-left: 0;
   padding-left: 14px;
-  color: var(--squisq-text-soft);
+  color: var(--squisq-theme-text-muted, var(--squisq-text-soft));
   border-left: 2px solid var(--squisq-border-subtle);
 }
 
@@ -101,7 +101,7 @@
   margin-top: 0.4em;
   margin-bottom: 0.2em;
   font-size: 1rem;
-  color: var(--squisq-text);
+  color: var(--squisq-theme-text, var(--squisq-text));
 }
 
 .squisq-wysiwyg-editor .squisq-accessory-block-node + .squisq-accessory-block-node {

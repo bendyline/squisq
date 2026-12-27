@@ -27,11 +27,12 @@
  *    didn't provide them explicitly.
  *
  * YAML support is a documented subset (this package has no YAML
- * dependency): top-level `key: scalar`, `key: [inline, array]`, `key:`
- * followed by an indented `- item` block sequence (scalars or inline
- * arrays), and `key:` followed by *one level* of indented `subkey: scalar`
- * lines (a nested map, e.g. `center:` + indented `lat:` / `lng:`). Deeper
- * nesting, and mixing list items with mapping keys under one key, are
+ * dependency): top-level `key: value`, `key:` followed by an indented
+ * `- value` block sequence, and `key:` followed by *one level* of indented
+ * `subkey: value` lines (a nested map, e.g. `center:` + indented `lat:` /
+ * `lng:`). A value is a scalar, an inline array `[a, b]` or an inline map
+ * `{a: 1, b: 2}`; the inline forms nest. Deeper indentation, mixing list items
+ * with mapping keys under one key, and an inline form that is never closed are
  * rejected with a clear error — use a `json data` fence for those.
  */
 
@@ -94,9 +95,10 @@ export function parseDataFence(node: MarkdownCodeBlock): DataFenceParseResult {
 
 /**
  * Return a new contents array with the first data fence's code content
- * replaced by `data` (pretty-printed JSON). The fence node keeps its
- * language and `data` marker; only `value` changes. When no data fence
- * exists, a new ` ```json data ` fence is appended instead.
+ * replaced by `data` (pretty-printed JSON). The fence keeps its `data`
+ * marker and becomes a `json` one, since the YAML subset cannot read JSON
+ * back. When no data fence exists, a new ` ```json data ` fence is appended
+ * instead.
  *
  * Pure: neither `contents` nor its nodes are mutated. This is the write
  * half of the data-fence channel — editors update `block.templateData`
@@ -113,7 +115,7 @@ export function replaceDataFence(
     return [...contents, fence];
   }
   const next = [...contents];
-  next[index] = { ...(contents[index] as MarkdownCodeBlock), value };
+  next[index] = { ...(contents[index] as MarkdownCodeBlock), lang: 'json', value };
   return next;
 }
 
@@ -137,39 +139,67 @@ function parseScalar(raw: string): unknown {
   return trimmed;
 }
 
+/** `{key: …`, `{"key":…` or `{}` opens an inline map. Other braces (`{[star]}`) are text. */
+const INLINE_MAP_RE = /^\{\s*(?:\}|(?:"[^"]*"|'[^']*')\s*:|[^\s"'[\]{},:]+\s*:\s)/;
+const INLINE_ENTRY_RE = /^\s*(?:"([^"]*)"|'([^']*)'|([^\s"'[\]{},:]+))\s*:([^]*)$/;
+
 /**
- * Split an inline-array interior on top-level commas, respecting quotes.
+ * Split an inline array or map (`text` starts with its bracket) on its own
+ * commas, respecting quotes and nested brackets. Returns its items and what
+ * follows the closing bracket, or null when it is never closed.
  */
-function splitInlineArray(interior: string): string[] {
+function splitInline(text: string): { items: string[]; rest: string } | null {
   const items: string[] = [];
   let current = '';
   let quote: string | null = null;
-  for (const ch of interior) {
+  let depth = 1;
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
     if (quote) {
-      current += ch;
       if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
+    } else if ((ch === '"' || ch === "'") && /(?:^|[[{,:])\s*$/.test(current)) {
+      // Only at the start of a value: an apostrophe in a word opens nothing.
       quote = ch;
-      current += ch;
-    } else if (ch === ',') {
+    } else if (ch === '[' || ch === '{') {
+      depth++;
+    } else if ((ch === ']' || ch === '}') && --depth === 0) {
+      items.push(current);
+      // A trailing comma (or empty interior) leaves an empty final item — drop it.
+      return { items: items.filter((item) => item.trim() !== ''), rest: text.slice(i + 1) };
+    } else if (ch === ',' && depth === 1) {
       items.push(current);
       current = '';
-    } else {
-      current += ch;
+      continue;
     }
+    current += ch;
   }
-  items.push(current);
-  // A trailing comma (or empty interior) leaves an empty final item — drop it.
-  return items.map((s) => s.trim()).filter((s) => s !== '');
+  return null;
 }
 
-/** Parse a value that may be an inline array `[a, b]` or a scalar. */
+/** Parse a value: an inline array `[a, b]`, an inline map `{a: 1}` or a scalar. */
 function parseInlineValue(raw: string): unknown {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-    return splitInlineArray(trimmed.slice(1, -1)).map(parseScalar);
+  const text = raw.trim();
+  const isMap = INLINE_MAP_RE.test(text);
+  if (isMap || text.startsWith('[')) {
+    const inline = splitInline(text);
+    if (!inline) throw new Error(`"${text[0]}" is never closed`);
+    // Words after the bracket make it ordinary text (`[Draft] Plan`).
+    if (!/^(?:\s+#(?:\s.*)?)?$/.test(inline.rest)) return text;
+    if (!isMap) return inline.items.map(parseInlineValue);
+    return Object.fromEntries(
+      inline.items.map((item) => {
+        const entry = INLINE_ENTRY_RE.exec(item);
+        if (!entry) throw new Error(`expected "key: value" in ${text}`);
+        return [entry[1] ?? entry[2] ?? entry[3], parseInlineValue(entry[4])];
+      }),
+    );
   }
-  return parseScalar(trimmed);
+  // A comment after a quoted string, a number or a literal is left out. After
+  // plain words it could be part of them, so it stays.
+  const quoted = /^("[^"]*"|'[^']*')\s+#(?:\s|$)/.exec(text);
+  if (quoted) return parseScalar(quoted[1]);
+  const value = parseScalar(text.replace(/\s+#(?:\s.*)?$/, ''));
+  return typeof value === 'string' ? parseScalar(text) : value;
 }
 
 /**
@@ -187,6 +217,14 @@ export function parseYamlSubset(src: string): Record<string, unknown> {
   let pendingKey: string | null = null;
   let pendingKind: 'list' | 'map' | null = null;
   let childIndent = -1;
+
+  const parseValue = (raw: string, index: number): unknown => {
+    try {
+      return parseInlineValue(raw);
+    } catch (err: unknown) {
+      throw new Error(`line ${index + 1}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -213,7 +251,7 @@ export function parseYamlSubset(src: string): Record<string, unknown> {
           );
         }
         pendingKind = 'list';
-        (result[pendingKey] as unknown[]).push(parseInlineValue(trimmed.slice(2)));
+        (result[pendingKey] as unknown[]).push(parseValue(trimmed.slice(2), i));
         continue;
       }
 
@@ -239,7 +277,7 @@ export function parseYamlSubset(src: string): Record<string, unknown> {
         result[pendingKey] = {};
       }
       (result[pendingKey] as Record<string, unknown>)[trimmed.slice(0, subColon).trim()] =
-        parseInlineValue(subValue);
+        parseValue(subValue, i);
       continue;
     }
 
@@ -260,7 +298,7 @@ export function parseYamlSubset(src: string): Record<string, unknown> {
       result[key] = [];
       pendingKey = key;
     } else {
-      result[key] = parseInlineValue(rawValue);
+      result[key] = parseValue(rawValue, i);
     }
   }
 

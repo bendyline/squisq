@@ -8,7 +8,6 @@ export default defineConfig([
       index: 'src/index.ts',
     },
     format: ['esm'],
-    dts: true,
     sourcemap: false,
     clean: true,
     esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'binary')],
@@ -16,13 +15,6 @@ export default defineConfig([
     banner: {
       js: '#!/usr/bin/env node',
     },
-    external: [
-      '@bendyline/squisq',
-      '@bendyline/squisq-formats',
-      '@bendyline/squisq-video',
-      'commander',
-      'playwright-core',
-    ],
   },
   // Programmatic API entry point (no CLI banner)
   {
@@ -34,11 +26,5 @@ export default defineConfig([
     sourcemap: false,
     esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'api')],
     target: 'node22',
-    external: [
-      '@bendyline/squisq',
-      '@bendyline/squisq-formats',
-      '@bendyline/squisq-video',
-      'playwright-core',
-    ],
   },
 ]);

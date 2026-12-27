@@ -47,9 +47,9 @@ fernway-deck/
     "embed-theme": "tsx scripts/embed-theme.ts"
   },
   "dependencies": {
-    "@bendyline/squisq": "2.13.6",
-    "@bendyline/squisq-formats": "2.8.7",
-    "@bendyline/squisq-react": "2.12.18",
+    "@bendyline/squisq": "2.15.2",
+    "@bendyline/squisq-formats": "2.9.2",
+    "@bendyline/squisq-react": "2.13.2",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
@@ -381,7 +381,7 @@ npx tsx scripts/export-pptx.ts
 ```
 
 ```text
-Wrote fernway-q4-review.pptx (37.7 KB)
+Wrote fernway-q4-review.pptx (43.6 KB)
 ```
 
 PowerPoint shows the deck in DM Serif Display and DM Sans when those fonts are installed, and substitutes others when they aren't. The colors need nothing installed.
@@ -451,7 +451,7 @@ squisq-theme: fernway
 `squisq-custom-themes` is the theme as compact JSON keyed by id (`writeCustomThemesToFrontmatter` writes it, and malformed entries are dropped when it is read back), and `squisq-theme` selects it. A document carrying its theme renders on brand anywhere, with no registry: in the Squisq editor, where the theme also appears in the theme picker; in `DocPlayer` without a `theme` prop; in `convert()` without options; and in the [CLI](../../guide/cli.md), which writes `deck.fernway.pptx` beside the source:
 
 ```bash
-npm install --save-dev @bendyline/squisq-cli@2.9.21
+npm install --save-dev @bendyline/squisq-cli@2.9.51
 npx squisq convert deck.fernway.md -f pptx
 ```
 
@@ -459,7 +459,7 @@ Embed the theme when the document travels without your code; use a registry when
 
 ### The cover slide
 
-A document with a title gets an automatic cover slide in the slideshow and in PowerPoint. Without a cover image, the built-in `standard` theme draws it with a quiet tint, but every other theme, this one included, paints a radial glow from the primary color out to the background. With a dark primary on a light background, that puts dark title text on dark green. The deck sets `squisq-cover-slide: false`, which both the player and the PowerPoint exporter honor, and opens with its own first section instead. A brand theme with a light primary on a dark background can keep the cover.
+A document with a title gets an automatic cover slide in the slideshow and in PowerPoint. Without a cover image, a dark theme paints a radial glow of its primary color behind the title, and a light theme, this one included, a pale tint toward the edges. The deck sets `squisq-cover-slide: false`, which both the player and the PowerPoint exporter honor, and opens with its own first section instead.
 
 ## Ideas for extending it
 

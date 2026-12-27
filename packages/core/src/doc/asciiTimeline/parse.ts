@@ -9,6 +9,7 @@ import type {
   AsciiTimelineStyle,
   AsciiTimelineTrack,
 } from './types.js';
+import { uniqueId } from '../uniqueId.js';
 import { parseWrappedFlowTimeline } from './wrappedFlow.js';
 
 const STRONG_MARKERS = new Set(['●', '○', '◉', '◆', '◇', '•']);
@@ -36,15 +37,7 @@ interface AxisAnalysis {
   endColumn: number;
   markerColumns: number[];
   markerGlyphs: string[];
-  inline: Array<{
-    label?: string;
-    description?: string;
-    id?: string;
-    column?: number;
-    side?: AsciiTimelineSide;
-    descriptionSide?: AsciiTimelineSide;
-    callout?: boolean;
-  }>;
+  inline: Array<ReturnType<typeof parseInlineEvent>>;
   label?: string;
   endLabel?: string;
   horizontalChars: number;
@@ -178,10 +171,7 @@ export function parseAsciiTimelineWithStats(text: string): {
   for (let row = 0; row < lines.length; row++) {
     if (axes.some((axis) => axis.row === row)) continue;
     const chars = Array.from(lines[row]);
-    const pointerColumns = chars
-      .map((char, column) => ({ char, column }))
-      .filter(({ column }) => isPointerAt(chars, column))
-      .map(({ column }) => column);
+    const pointerColumns = findPointers(chars);
     for (let pointerIndex = 0; pointerIndex < pointerColumns.length; pointerIndex++) {
       const column = pointerColumns[pointerIndex];
       // Canonical pointer callouts carry semantic `column=` metadata while
@@ -277,37 +267,53 @@ export function parseAsciiTimelineWithStats(text: string): {
   labelFromNearbyRows(lines, tracks, claimedRows);
 
   const warnings: string[] = [];
-  const usedTrackIds = new Map<string, number>();
-  for (const track of tracks) track.id = dedupe(track.id, usedTrackIds);
+  // Authored ids are taken first, so a generated one never displaces them.
+  const usedTrackIds = new Set<string>();
+  axes.forEach(({ id }, index) => {
+    if (id) tracks[index].id = uniqueId(id, usedTrackIds);
+  });
+  tracks.forEach((track, index) => {
+    if (!axes[index].id) track.id = uniqueId(track.id, usedTrackIds);
+  });
 
   // Finalize ids only after labels/callouts have been associated.
-  const usedEventIds = new Map<string, number>();
+  const usedEventIds = new Set<string>();
   for (const track of tracks) {
     track.events.sort((a, b) => a.column - b.column);
+    for (const event of track.events) if (event.id) event.id = uniqueId(event.id, usedEventIds);
+  }
+  const authoredIds = new Set(usedEventIds);
+  for (const track of tracks) {
     for (let i = 0; i < track.events.length; i++) {
       const event = track.events[i];
       if (!event.label) {
         event.label = `Event ${i + 1}`;
         warnings.push(`unlabeled-event(${track.id}:${event.column})`);
       }
-      event.id = dedupe(event.id || slug(event.label), usedEventIds);
+      event.id ||= uniqueId(slug(event.label), usedEventIds);
       event.side ??= i % 2 === 0 ? 'above' : 'below';
     }
   }
 
-  const eventIds = new Set(tracks.flatMap((track) => track.events.map((event) => event.id)));
   const labelToId = new Map<string, string>();
   for (const track of tracks) {
     for (const event of track.events) {
-      labelToId.set(slug(event.label), event.id);
-      labelToId.set(event.id, event.id);
+      const key = labelKey(event.label);
+      // Of two events that read the same, the first is the one a branch means.
+      if (!labelToId.has(key)) labelToId.set(key, event.id);
     }
   }
+  // An id the author wrote wins over a label, which wins over a generated id.
+  const resolveEndpoint = (endpoint: string): string | undefined => {
+    if (authoredIds.has(endpoint)) return endpoint;
+    const key = labelKey(endpoint);
+    return labelToId.get(key) ?? [endpoint, key].find((id) => usedEventIds.has(id));
+  };
   const links: AsciiTimelineLink[] = [];
   for (const branch of pendingBranches) {
-    const source = labelToId.get(slug(branch.source)) ?? branch.source;
-    const target = labelToId.get(slug(branch.target)) ?? branch.target;
-    if (!eventIds.has(source) || !eventIds.has(target)) {
+    const source = resolveEndpoint(branch.source);
+    const target = resolveEndpoint(branch.target);
+    if (!source || !target) {
       warnings.push(`unresolved-link(${branch.source}->${branch.target})`);
       continue;
     }
@@ -364,7 +370,8 @@ function wordRow(
     const chars = Array.from(lines[row]);
     // Elbows, pointers and branches say for themselves what they belong to.
     const structural =
-      chars.some((char, column) => CONNECTOR_ANCHORS.has(char) || isPointerAt(chars, column)) ||
+      chars.some((char) => CONNECTOR_ANCHORS.has(char)) ||
+      findPointers(chars).length > 0 ||
       parseBranchDeclaration(lines[row]) !== null;
     return structural ? undefined : row;
   }
@@ -600,13 +607,6 @@ function parseInlineEvent(raw: string): {
     }
     if (recognized) text = text.slice(0, attrs.index).trim();
   }
-  if (text.startsWith('^ ')) {
-    side = 'above';
-    text = text.slice(2).trim();
-  } else if (/^[vV]\s+/.test(text)) {
-    side = 'below';
-    text = text.slice(2).trim();
-  }
   const separator = text.indexOf('::');
   const label = (separator >= 0 ? text.slice(0, separator) : text).trim();
   const description = separator >= 0 ? text.slice(separator + 2).trim() : undefined;
@@ -626,7 +626,6 @@ function parseTrackPrefix(text: string): {
   id?: string;
   startColumn?: number;
   endColumn?: number;
-  hasMetadata: boolean;
 } {
   let label = text.trim();
   let id: string | undefined;
@@ -654,7 +653,6 @@ function parseTrackPrefix(text: string): {
     ...(id ? { id } : {}),
     ...(startColumn !== undefined ? { startColumn } : {}),
     ...(endColumn !== undefined ? { endColumn } : {}),
-    hasMetadata: recognized,
   };
 }
 
@@ -814,6 +812,26 @@ function isPointerAt(chars: readonly string[], column: number): boolean {
   );
 }
 
+/**
+ * The columns of a row's pointers. A label can hold a pointer glyph too, above
+ * all the letter `v` (`▲ v 2 release`, `Plan v 2`). A pointer opens its
+ * callout: it stands first in the row, after a gap, or after the braces of the
+ * callout before it. Only the first may also follow words (`now ▲ t=3`).
+ */
+function findPointers(chars: readonly string[]): number[] {
+  const all = chars.map((_, column) => column).filter((column) => isPointerAt(chars, column));
+  const row = chars.join('');
+  const unicode = all.filter((column) => chars[column] !== '^' && chars[column] !== 'v');
+  if (unicode.length > 0 && !/\{[^{}]*#/u.test(row)) return unicode;
+  if (/^[\s^v]*$/u.test(row)) return all;
+  return all.filter((column, index) => {
+    const before = chars.slice(0, column).join('');
+    if (!before.trim() || /(?:\s{2}|\}\s)$/u.test(before)) return true;
+    const isWord = chars[column] === 'v' && /^\s\S/u.test(chars.slice(column + 1).join(''));
+    return index === 0 && !isWord;
+  });
+}
+
 function nearestUnclaimedMarkerTrack(
   tracks: readonly AsciiTimelineTrack[],
   row: number,
@@ -919,10 +937,13 @@ function slug(text: string): string {
   );
 }
 
-function dedupe(base: string, used: Map<string, number>): string {
-  const count = used.get(base) ?? 0;
-  used.set(base, count + 1);
-  return count === 0 ? base : `${base}-${count + 1}`;
+/** What a branch endpoint and a label have in common, in any script. */
+function labelKey(text: string): string {
+  const key = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '');
+  return key || text;
 }
 
 function detectStyle(lines: readonly string[]): AsciiTimelineStyle {

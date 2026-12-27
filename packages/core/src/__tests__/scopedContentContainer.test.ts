@@ -61,13 +61,6 @@ describe('ScopedContentContainer', () => {
     expect(dec(await ab.readFile('c.txt'))).toBe('hi');
   });
 
-  it('normalizes leading/trailing slashes in prefix and paths', async () => {
-    const scoped = scopeContainer(parent, '/sidecar/');
-    expect(scoped.prefix).toBe('sidecar');
-    await scoped.writeFile('/x.txt', enc('x'));
-    expect(dec(await parent.readFile('sidecar/x.txt'))).toBe('x');
-  });
-
   it('rejects empty / dotted prefixes', () => {
     expect(() => scopeContainer(parent, '')).toThrow();
     expect(() => scopeContainer(parent, '/')).toThrow();

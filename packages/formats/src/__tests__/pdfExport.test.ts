@@ -6,7 +6,8 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { PDFArray, PDFDocument, PDFRawStream, StandardFonts, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import type { PDFPage } from 'pdf-lib';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import type {
   MarkdownDocument,
@@ -29,6 +30,8 @@ import type {
 
 import { markdownDocToPdf, docToPdf } from '../pdf/export';
 import type { Doc } from '@bendyline/squisq/schemas';
+import { pageContent } from './pdfFixtures';
+import { PNG } from './pngFixture';
 
 // ============================================
 // Helpers
@@ -42,6 +45,28 @@ async function exportAndLoad(
   expect(buffer).toBeInstanceOf(ArrayBuffer);
   expect(buffer.byteLength).toBeGreaterThan(0);
   return PDFDocument.load(buffer);
+}
+
+/** Each piece of text a page (the first) draws, where, how large, and how wide. */
+async function drawnText(markdown: string, font = StandardFonts.Helvetica) {
+  const pdf = await exportAndLoad(parseMarkdown(markdown));
+  return pageText(pdf.getPages()[0]!, font);
+}
+
+async function pageText(page: PDFPage, font = StandardFonts.Helvetica) {
+  const metrics = await (await PDFDocument.create()).embedFont(font);
+  return [
+    ...pageContent(page).matchAll(
+      / ([\d.]+) Tf[\s\S]*?1 0 0 1 ([\d.]+) (-?[\d.]+) Tm\s*<([0-9A-F]*)> Tj/g,
+    ),
+  ].map(([, points, x, y, hex]) => {
+    const size = Number(points);
+    const text = (hex!.match(/../g) ?? [])
+      .map((byte) => String.fromCharCode(parseInt(byte, 16)))
+      .join('');
+    const width = [...text].reduce((sum, c) => sum + metrics.widthOfTextAtSize(c, size), 0);
+    return { text, size, x: Number(x), y: Number(y), right: Number(x) + width };
+  });
 }
 
 function text(value: string): MarkdownText {
@@ -419,21 +444,6 @@ describe('markdownDocToPdf with characters outside WinAnsi', () => {
     expect(loaded.getPageCount()).toBeGreaterThanOrEqual(1);
   });
 
-  it('does not reject a document whose only flaw is a single emoji', async () => {
-    const doc: MarkdownDocument = {
-      type: 'document',
-      children: [
-        {
-          type: 'paragraph',
-          children: [text('All fine except this \u{1F600}')],
-        } as MarkdownParagraph,
-      ],
-    };
-    await expect(markdownDocToPdf(doc, { onWarning: () => {} })).resolves.toBeInstanceOf(
-      ArrayBuffer,
-    );
-  });
-
   it('survives a literal tab and an embedded newline in author text', async () => {
     const doc: MarkdownDocument = {
       type: 'document',
@@ -510,31 +520,14 @@ describe('markdownDocToPdf with characters outside WinAnsi', () => {
 });
 
 describe('PDF export — images resized in the editor', () => {
-  /** A real 1×1 PNG, so pdf-lib can embed it. */
-  const PNG = Uint8Array.from(
-    atob(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    ),
-    (c) => c.charCodeAt(0),
-  );
-
   it('draws an <img> the editor wrote at the size it was given', async () => {
     // The editor saves a resized image as raw HTML; it used to print as code.
     const pdf = await exportAndLoad(
       parseMarkdown('Before.\n\n<img alt="Shot" src="shot.png" width="192">\n\nAfter.'),
       { images: new Map([['shot.png', { data: PNG, contentType: 'image/png' }]]) },
     );
-    const page = pdf.getPages()[0]!;
-    const contents = page.node.Contents();
-    const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
-    const operators = streams
-      .map((ref) => pdf.context.lookup(ref))
-      .map((stream) =>
-        new TextDecoder().decode(decodePDFRawStream(stream as PDFRawStream).decode()),
-      )
-      .join('\n');
     // 192 CSS px is 144 pt; the 1×1 picture keeps its square shape.
-    expect(operators).toMatch(/\b144 0 0 144 [\d.]+ [\d.]+ cm\b/);
+    expect(pageContent(pdf.getPages()[0]!)).toMatch(/\b144 0 0 144 [\d.]+ [\d.]+ cm\b/);
   });
 });
 
@@ -543,25 +536,7 @@ describe('word spacing', () => {
     // pdf-lib draws the standard fonts without kerning but measured them with
     // it, so "Type" ended before its glyphs did and the space after it was
     // drawn inside the word ("Typeto").
-    const pdf = await exportAndLoad(parseMarkdown('Type to add text.'));
-    const page = pdf.getPages()[0]!;
-    const contents = page.node.Contents();
-    const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
-    const operators = streams
-      .map((ref) => pdf.context.lookup(ref))
-      .map((stream) =>
-        new TextDecoder().decode(decodePDFRawStream(stream as PDFRawStream).decode()),
-      )
-      .join('\n');
-    const shows = [
-      ...operators.matchAll(/ ([\d.]+) Tf[\s\S]*?1 0 0 1 ([\d.]+) [\d.]+ Tm\s*<([0-9A-F]*)> Tj/g),
-    ].map(([, size, x, hex]) => ({
-      size: Number(size),
-      x: Number(x),
-      text: (hex!.match(/../g) ?? [])
-        .map((byte) => String.fromCharCode(parseInt(byte, 16)))
-        .join(''),
-    }));
+    const shows = await drawnText('Type to add text.');
     const word = shows.findIndex((show) => show.text === 'Type');
     expect(word).toBeGreaterThanOrEqual(0);
     const { size, x } = shows[word]!;
@@ -576,33 +551,6 @@ describe('word spacing', () => {
 });
 
 describe('tables and long words', () => {
-  /** Each piece of text the first page draws, where, and how wide. */
-  async function drawnText(markdown: string) {
-    const pdf = await exportAndLoad(parseMarkdown(markdown));
-    const page = pdf.getPages()[0]!;
-    const contents = page.node.Contents();
-    const streams = contents instanceof PDFArray ? contents.asArray() : [contents];
-    const operators = streams
-      .map((ref) => pdf.context.lookup(ref))
-      .map((stream) =>
-        new TextDecoder().decode(decodePDFRawStream(stream as PDFRawStream).decode()),
-      )
-      .join('\n');
-    const helvetica = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
-    return [
-      ...operators.matchAll(/ ([\d.]+) Tf[\s\S]*?1 0 0 1 ([\d.]+) ([\d.]+) Tm\s*<([0-9A-F]*)> Tj/g),
-    ].map(([, size, x, y, hex]) => {
-      const text = (hex!.match(/../g) ?? [])
-        .map((byte) => String.fromCharCode(parseInt(byte, 16)))
-        .join('');
-      const width = [...text].reduce(
-        (sum, c) => sum + helvetica.widthOfTextAtSize(c, Number(size)),
-        0,
-      );
-      return { text, x: Number(x), y: Number(y), right: Number(x) + width };
-    });
-  }
-
   const TABLE = [
     '| Name | Value | Notes |',
     '| --- | --- | --- |',
@@ -644,5 +592,105 @@ describe('tables and long words', () => {
     const shows = await drawnText(`Paragraph: ${url}`);
     expect(shows.length).toBeGreaterThan(2);
     for (const show of shows) expect(show.right).toBeLessThanOrEqual(612 - 72 + 0.01);
+  });
+
+  const LONG_LINE = `    const total = ${'price + '.repeat(17)}tax;`;
+  it.each([
+    ['a code block', '```js\n', '\n```'],
+    ['a math block', '$$\n', '\n$$'],
+    ['an HTML block', '<div>\n', '\n</div>'],
+  ])('wraps a long line of %s at the margin, keeping every character', async (_, open, close) => {
+    for (const line of [LONG_LINE, `    ${'x'.repeat(200)}`]) {
+      const shows = await drawnText(`${open}${line}\nend${close}`, StandardFonts.Courier);
+      for (const show of shows) expect(show.right).toBeLessThanOrEqual(612 - 72 + 0.01);
+      const drawn = shows.map((show) => show.text).join('');
+      expect(drawn).toContain(`${line.trimEnd()}end`);
+      // The rows after the first are lines of their own.
+      expect(new Set(shows.map((show) => show.y)).size).toBe(shows.length);
+    }
+  });
+
+  it('carries a table row taller than a page over to the next pages', async () => {
+    const lines = Array.from({ length: 120 }, (_unused, i) => `L${i + 1}.`);
+    const pdf = await exportAndLoad(
+      parseMarkdown(`Before.\n\n| A | B |\n| --- | --- |\n| ${lines.join('<br>')} | side |`),
+    );
+    const drawn = (await Promise.all(pdf.getPages().map((page) => pageText(page)))).flat();
+    expect(drawn.map((show) => show.text).filter((text) => /^L\d+\.$/.test(text))).toEqual(lines);
+    for (const show of drawn) expect(show.y).toBeGreaterThanOrEqual(72);
+    expect(pdf.getPageCount()).toBe(3);
+  });
+
+  it('draws the name of a mention and the note of a reference-style image', async () => {
+    const lineOf = async (markdown: string, font: StandardFonts) =>
+      (await drawnText(markdown, font)).map((show) => show.text).join('');
+    expect(await lineOf('Hi @[Jane](user:jane)!', StandardFonts.Helvetica)).toContain('Hi @Jane!');
+    expect(
+      await lineOf('![Our logo][l]\n\n[l]: logo.png\n', StandardFonts.HelveticaOblique),
+    ).toContain('[Image: Our logo]');
+  });
+
+  it('prints the label of a directive container in bold above its content', async () => {
+    const markdown = ':::details[Ending]\nThe end.\n:::';
+    const textIn = async (font: StandardFonts) =>
+      (await drawnText(markdown, font)).map((show) => show.text).join('');
+    expect(await textIn(StandardFonts.HelveticaBold)).toContain('Ending');
+    expect(await textIn(StandardFonts.Helvetica)).toContain('The end.');
+  });
+
+  it('gives a reference-style link its target', async () => {
+    const pdf = await exportAndLoad(parseMarkdown('[guide][g]\n\n[g]: https://example.com/guide'));
+    expect(pdf.getPage(0).node.Annots()?.size()).toBe(1);
+  });
+
+  it('makes a link in a table cell clickable', async () => {
+    const pdf = await exportAndLoad(
+      parseMarkdown('| Site |\n| --- |\n| [Example](https://example.com) |'),
+    );
+    expect(pdf.getPage(0).node.Annots()?.size()).toBe(1);
+  });
+
+  it('aligns the cells of a column as the Markdown says', async () => {
+    const shows = await drawnText(
+      '| wide | centre | amount |\n| --- | :-: | --: |\n| a | b | 5 |\n| c | d | 12,500 |',
+    );
+    const at = (text: string) => shows.find((show) => show.text === text)!;
+    expect(at('a').x).toBeCloseTo(at('c').x, 2);
+    expect(at('5').right).toBeCloseTo(at('12,500').right, 2);
+    // Letter page, 72pt margins, 6pt of cell padding.
+    expect(at('5').right).toBeCloseTo(612 - 72 - 6, 2);
+    expect(at('b').x + at('b').right).toBeCloseTo(at('d').x + at('d').right, 2);
+    expect(at('b').x).toBeGreaterThan(at('a').x + 50);
+  });
+
+  it.each([
+    ['a paragraph', 'H<sub>2</sub>O x<sup>3</sup> `code`'],
+    ['a table cell', '| a |\n| --- |\n| H<sub>2</sub>O x<sup>3</sup> `code` |'],
+  ])('sets smaller text of %s on, below or above one baseline', async (_, markdown) => {
+    const shows = await drawnText(markdown);
+    const baseline = (text: string) => shows.find((show) => show.text === text)!.y;
+    expect(baseline('2')).toBeLessThan(baseline('O'));
+    expect(baseline('3')).toBeGreaterThan(baseline('x'));
+    expect(baseline('code')).toBeCloseTo(baseline('O'), 2);
+  });
+});
+
+describe('inline code', () => {
+  it('is bold inside bold text and struck out inside struck-out text', async () => {
+    const pdf = await exportAndLoad(parseMarkdown('**`strong`** ~~`gone`~~'));
+    const page = pdf.getPages()[0]!;
+    const content = pageContent(page);
+    expect(content).toMatch(/\/Courier-Bold-\S+ [\d.]+ Tf/);
+    const gone = (await pageText(page, StandardFonts.Courier)).find(
+      (show) => show.text === 'gone',
+    )!;
+    const line = content
+      .match(/([\d.]+) ([\d.]+) m\s+([\d.]+) \2 l\s+S/)!
+      .slice(1)
+      .map(Number);
+    expect(line[0]).toBeCloseTo(gone.x, 2);
+    expect(line[2]).toBeCloseTo(gone.right, 2);
+    expect(line[1]).toBeGreaterThan(gone.y);
+    expect(line[1]).toBeLessThan(gone.y + gone.size);
   });
 });

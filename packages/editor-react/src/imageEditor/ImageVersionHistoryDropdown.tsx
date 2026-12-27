@@ -15,7 +15,7 @@
  * Loads happen in the background after the popover opens.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   exportImageEditDoc,
   type ImageEditDoc,
@@ -24,16 +24,23 @@ import {
 } from '@bendyline/squisq/imageEdit';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import type { Version } from '@bendyline/squisq/versions';
+import { useEscapeDismissal } from '../useEscapeDismissal';
+import { imageEditSignature } from './writeBack';
 
 interface Props {
   versioning: ImageEditVersionManager;
+  /** The state in the editor: the newest version that matches it is current. */
+  currentDoc: ImageEditDoc;
   /**
    * Sidecar container backing the snapshots — same one passed to the
    * `<ImageEditor>`. Required for thumbnail rendering since
    * `exportImageEditDoc` reads asset bytes from the container.
    */
   container: ContentContainer;
-  /** Called when the user picks a snapshot to load into the editor. */
+  /**
+   * Called when the user picks a snapshot to load into the editor. A
+   * rejection is shown in the popover, which then stays open.
+   */
   onRevert: (version: Version) => void | Promise<void>;
   /**
    * Persistence revision counter. When the host saves a new snapshot
@@ -44,7 +51,8 @@ interface Props {
 }
 
 interface VersionMeta {
-  doc: ImageEditDoc;
+  /** Null when the version cannot be read. */
+  doc: ImageEditDoc | null;
   thumbUrl: string | null;
 }
 
@@ -52,6 +60,7 @@ const THUMB_MAX_DIM = 96;
 
 export function ImageVersionHistoryDropdown({
   versioning,
+  currentDoc,
   container,
   onRevert,
   refreshKey,
@@ -59,9 +68,12 @@ export function ImageVersionHistoryDropdown({
   const [open, setOpen] = useState(false);
   const [versions, setVersions] = useState<Version[]>([]);
   const [loading, setLoading] = useState(false);
-  const [busyTimestamp, setBusyTimestamp] = useState<number | null>(null);
+  const [busyPath, setBusyPath] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   // Per-version metadata (doc + thumbnail). Keyed by version.path.
   const [meta, setMeta] = useState<Record<string, VersionMeta>>({});
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   // Track object URLs so we can revoke them on unmount / cache reset.
@@ -72,6 +84,7 @@ export function ImageVersionHistoryDropdown({
     if (!open) return;
     let cancelled = false;
     setLoading(true);
+    setProblem(null);
     versioning
       .listVersions()
       .then((list) => {
@@ -80,9 +93,12 @@ export function ImageVersionHistoryDropdown({
         const sorted = [...list].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
         setVersions(sorted);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (cancelled) return;
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn('[squisq-editor] image-edit versions could not be listed:', message);
         setVersions([]);
+        setProblem(`Couldn’t list the versions: ${message}`);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -101,38 +117,30 @@ export function ImageVersionHistoryDropdown({
     (async () => {
       for (const v of versions) {
         if (cancelled) return;
-        if (meta[v.path]) continue;
+        if (metaRef.current[v.path]) continue;
+        let doc: ImageEditDoc | null = null;
+        let thumbUrl: string | null = null;
         try {
-          const doc = await versioning.readVersion(v);
+          doc = await versioning.readVersion(v);
           if (cancelled) return;
-          if (!doc) {
-            setMeta((m) => ({ ...m, [v.path]: { doc: emptyDoc(), thumbUrl: null } }));
-            continue;
-          }
-          let thumbUrl: string | null = null;
-          try {
+          if (doc) {
             const scale = computeThumbScale(doc.canvas.width, doc.canvas.height);
-            const blob = await exportImageEditDoc(doc, container, {
-              format: 'png',
-              scale,
-            });
+            const blob = await exportImageEditDoc(doc, container, { format: 'png', scale });
             if (cancelled) return;
             thumbUrl = URL.createObjectURL(blob);
             urlsRef.current.add(thumbUrl);
-          } catch {
-            // Best-effort thumbnail — fall back to a placeholder.
-            thumbUrl = null;
           }
-          setMeta((m) => ({ ...m, [v.path]: { doc, thumbUrl } }));
         } catch {
-          // Skip on read error; the row will render without a thumb.
+          // The row says that it cannot be read, or goes without a thumbnail.
         }
+        if (cancelled) return;
+        setMeta((m) => ({ ...m, [v.path]: { doc, thumbUrl } }));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, versions, versioning, container, meta]);
+  }, [open, versions, versioning, container]);
 
   // Revoke object URLs on unmount.
   useEffect(() => {
@@ -151,7 +159,9 @@ export function ImageVersionHistoryDropdown({
     setMeta({});
   }, [refreshKey]);
 
-  // Close on outside click / Escape.
+  useEscapeDismissal(open, () => setOpen(false), triggerRef);
+
+  // Close on outside click.
   useEffect(() => {
     if (!open) return;
     function onDocClick(e: MouseEvent) {
@@ -161,41 +171,46 @@ export function ImageVersionHistoryDropdown({
       if (triggerRef.current?.contains(t)) return;
       setOpen(false);
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
     document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('mousedown', onDocClick);
   }, [open]);
 
   const handleRevert = useCallback(
     async (v: Version) => {
-      setBusyTimestamp(v.timestamp.getTime());
+      setBusyPath(v.path);
+      setProblem(null);
       try {
         await onRevert(v);
         setOpen(false);
       } catch (err: unknown) {
-        console.warn(
-          '[squisq-editor] image-edit revert failed:',
-          err instanceof Error ? err.message : err,
-        );
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn('[squisq-editor] image-edit revert failed:', message);
+        setProblem(`Couldn’t revert: ${message}`);
       } finally {
-        setBusyTimestamp(null);
+        setBusyPath(null);
       }
     },
     [onRevert],
   );
+
+  // A revert restores an older state without adding a version for it, and
+  // unsaved edits match none, so "current" cannot be read off the order.
+  const currentPath = useMemo(() => {
+    if (!open) return null;
+    const signature = imageEditSignature(currentDoc);
+    const match = versions.find((v) => {
+      const doc = meta[v.path]?.doc;
+      return doc != null && imageEditSignature(doc) === signature;
+    });
+    return match?.path ?? null;
+  }, [open, currentDoc, versions, meta]);
 
   return (
     <div className="squisq-image-editor-version-dropdown">
       <button
         ref={triggerRef}
         type="button"
-        className="squisq-image-editor-tool-button squisq-image-editor-tool-button--with-label"
+        className="squisq-image-editor-tool-button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
@@ -215,29 +230,24 @@ export function ImageVersionHistoryDropdown({
           data-testid="image-editor-history-popover"
         >
           <div className="squisq-image-editor-version-popover__title">Version history</div>
+          {problem && (
+            <div className="squisq-image-editor-version-popover__error" role="alert">
+              {problem}
+            </div>
+          )}
           {loading && <div className="squisq-image-editor-version-popover__empty">Loading…</div>}
-          {!loading && versions.length === 0 && (
+          {!loading && !problem && versions.length === 0 && (
             <div className="squisq-image-editor-version-popover__empty">No snapshots yet</div>
           )}
           {!loading && versions.length > 0 && (
             <ul className="squisq-image-editor-version-popover__list">
               {versions.map((v, i) => {
-                const ts = v.timestamp.getTime();
                 const m = meta[v.path];
-                const isCurrent = i === 0;
-                const isOriginal = i + 1 >= versions.length;
-                // Diff is computed against the *next* (older) version in
-                // the newest-first list. The oldest snapshot has no
-                // older neighbor, so we label it "Original".
-                const olderMeta = i + 1 < versions.length ? meta[versions[i + 1]!.path] : undefined;
-                const summary = isOriginal
-                  ? 'Original'
-                  : m && olderMeta
-                    ? summarizeDiff(olderMeta.doc, m.doc)
-                    : '';
+                const isCurrent = v.path === currentPath;
+                const summary = m ? describeVersion(versions, meta, i) : 'Loading…';
                 return (
                   <li
-                    key={ts}
+                    key={v.path}
                     className={
                       'squisq-image-editor-version-popover__row' +
                       (isCurrent ? ' squisq-image-editor-version-popover__row--current' : '')
@@ -267,17 +277,17 @@ export function ImageVersionHistoryDropdown({
                         {formatTimestamp(v.timestamp)}
                       </div>
                       <div className="squisq-image-editor-version-popover__summary" title={summary}>
-                        {summary || (m ? '' : 'Loading…')}
+                        {summary}
                       </div>
                     </div>
                     <button
                       type="button"
                       className="squisq-image-editor-tool-button"
                       onClick={() => handleRevert(v)}
-                      disabled={isCurrent || busyTimestamp === ts}
+                      disabled={isCurrent || busyPath !== null}
                       title={isCurrent ? 'This is the current version' : 'Revert to this version'}
                     >
-                      {busyTimestamp === ts ? 'Loading…' : 'Revert'}
+                      {busyPath === v.path ? 'Loading…' : 'Revert'}
                     </button>
                   </li>
                 );
@@ -288,6 +298,26 @@ export function ImageVersionHistoryDropdown({
       )}
     </div>
   );
+}
+
+/**
+ * What version `index` of the newest-first list changed from the next older
+ * one that can be read; empty while that one is loading.
+ */
+function describeVersion(
+  versions: readonly Version[],
+  meta: Readonly<Record<string, VersionMeta>>,
+  index: number,
+): string {
+  const doc = meta[versions[index]!.path]?.doc;
+  if (!doc) return 'This version can’t be read';
+  if (index === versions.length - 1) return 'Original';
+  for (const { path } of versions.slice(index + 1)) {
+    const older = meta[path];
+    if (!older) return '';
+    if (older.doc) return summarizeDiff(older.doc, doc);
+  }
+  return '';
 }
 
 /**
@@ -321,8 +351,8 @@ function formatTimestamp(stamp: Date): string {
  *
  *   1. Canvas size change      — "Resized 4800×920 → 1200×920"
  *   2. Layer additions/removals — "Added text", "Removed Background"
- *   3. Per-layer position/size  — "Moved Text", "Resized Image"
- *   4. Per-layer content/style  — "Edited Text"
+ *   3. The first change of each kept layer — "Hid Text", "Resized Image"
+ *   4. Layer order             — "Reordered layers"
  *
  * Returns "No changes" if the two docs are byte-equivalent in the
  * fields we compare.
@@ -347,13 +377,18 @@ function summarizeDiff(prev: ImageEditDoc, next: ImageEditDoc): string {
   for (const l of added) parts.push(`Added ${describeLayer(l)}`);
   for (const l of removed) parts.push(`Removed ${describeLayer(l)}`);
 
-  // 3 & 4. Per-layer changes for layers present in both.
+  // 3. Per-layer changes for layers present in both.
   for (const n of next.layers) {
     const p = prev.layers.find((l) => l.id === n.id);
     if (!p) continue;
     const change = describeLayerChange(p, n);
     if (change) parts.push(change);
   }
+
+  // 4. Stacking order of the layers present in both.
+  const order = (layers: ImageEditLayer[], kept: Set<string>) =>
+    layers.flatMap((l) => (kept.has(l.id) ? [l.id] : [])).join(' ');
+  if (order(prev.layers, nextIds) !== order(next.layers, prevIds)) parts.push('Reordered layers');
 
   if (parts.length === 0) return 'No changes';
   // Cap to a sane length — the popover row is one line.
@@ -374,23 +409,22 @@ function describeLayerChange(p: ImageEditLayer, n: ImageEditLayer): string | nul
     p.position.height !== n.position.height;
   const sizeChanged =
     p.position.width !== n.position.width || p.position.height !== n.position.height;
-  // Treat content + style as a single "edited" bucket.
-  const contentChanged = JSON.stringify(p.content) !== JSON.stringify(n.content);
+  const isHidden = n.visible === false;
 
-  if (sizeChanged && !contentChanged) return `Resized ${label}`;
-  if (posChanged && !contentChanged) return `Moved ${label}`;
-  if (contentChanged) return `Edited ${label}`;
+  if ((p.visible === false) !== isHidden) return `${isHidden ? 'Hid' : 'Showed'} ${label}`;
+  // Treat content + style as a single "edited" bucket.
+  if (JSON.stringify(drawnContent(p)) !== JSON.stringify(drawnContent(n))) return `Edited ${label}`;
+  if (sizeChanged) return `Resized ${label}`;
+  if (posChanged) return `Moved ${label}`;
+  if ((p.opacity ?? 1) !== (n.opacity ?? 1)) return `Changed the opacity of ${label}`;
+  if (p.blendMode !== n.blendMode) return `Changed the blending of ${label}`;
+  if (describeLayer(p) !== label) return `Renamed ${describeLayer(p)} to ${label}`;
+  if (!p.locked !== !n.locked) return `${n.locked ? 'Locked' : 'Unlocked'} ${label}`;
   return null;
 }
 
-/**
- * Fallback used when a snapshot fails to load — keeps render code
- * branch-free without polluting the diff summary with errors.
- */
-function emptyDoc(): ImageEditDoc {
-  return {
-    version: 1,
-    canvas: { width: 0, height: 0, background: 'transparent' },
-    layers: [],
-  };
+/** A layer's content without where it is: a plain path keeps that in `d` too. */
+function drawnContent(layer: ImageEditLayer): unknown {
+  if (layer.type !== 'path' || layer.content.shapeKind) return layer.content;
+  return { ...layer.content, d: '' };
 }

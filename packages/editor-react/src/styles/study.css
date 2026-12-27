@@ -1,8 +1,8 @@
 /*
- * Write › Study cards — the sections of the document beside the selected
+ * Edit › Study cards — the sections of the document beside the selected
  * section's flashcards and quiz questions. The view fills the editing area
- * and scrolls as a whole; in a narrow or short panel the section list becomes
- * a picker above the cards.
+ * and scrolls as a whole; in a narrow panel the section list becomes a picker
+ * above the cards.
  */
 
 .squisq-study {
@@ -55,7 +55,7 @@
   margin: 0;
   padding: 8px 12px;
   border-radius: 6px;
-  background: var(--squisq-danger-soft, var(--squisq-surface-subtle));
+  background: var(--squisq-danger-soft);
   color: var(--squisq-text);
   font-size: 13px;
 }
@@ -146,9 +146,9 @@
   font-weight: 600;
 }
 
-.squisq-study-tag--warn,
+.squisq-study-section-tags small.squisq-study-tag--warn,
 .squisq-study-card-tag--warn {
-  color: var(--squisq-warning-strong, var(--squisq-text));
+  color: var(--squisq-warning-strong);
 }
 
 /* Stands in for the list when the panel is too narrow for two columns. */
@@ -190,7 +190,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-inline-start: 3px solid var(--squisq-warning, var(--squisq-accent-strong));
+  border-inline-start: 3px solid var(--squisq-warning);
   background: var(--squisq-surface-subtle);
   font-size: 13px;
 }
@@ -211,7 +211,7 @@
 }
 
 .squisq-study-card--stale {
-  border-color: var(--squisq-warning, var(--squisq-border-strong));
+  border-color: var(--squisq-warning);
 }
 
 .squisq-study-card--invalid {
@@ -253,6 +253,15 @@
   background: var(--squisq-bg);
   color: var(--squisq-text);
   font: 400 13px/1.4 var(--squisq-ux-font, system-ui, -apple-system, sans-serif);
+}
+
+/* Below 16px, iOS zooms the page when a field takes focus. */
+@media (pointer: coarse) {
+  .squisq-study input:not([type='radio']),
+  .squisq-study textarea,
+  .squisq-study select {
+    font-size: 16px;
+  }
 }
 
 .squisq-study-choices {

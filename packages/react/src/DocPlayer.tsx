@@ -25,7 +25,6 @@ import { useBuildNavigation } from './hooks/useBuildNavigation';
 
 import {
   Fragment,
-  useId,
   useRef,
   useState,
   useEffect,
@@ -65,6 +64,7 @@ import { useDocPlayback } from './hooks/useDocPlayback';
 import { useViewportOrientation } from './hooks/useViewportOrientation';
 import { useSlideSwipe } from './hooks/useSlideSwipe';
 import {
+  buildPreviewDoc,
   expandCoverBlock,
   createTemplateContext,
   markdownToDoc,
@@ -156,18 +156,30 @@ function waitForVisualUpdate(): Promise<void> {
 }
 
 /**
+ * The Doc a rendition plays for a Markdown source. Slideshow and video take the
+ * shared slide projection, so the words under an untagged heading reach their
+ * slide; the other renditions read the nested block tree.
+ */
+function docFromMarkdown(markdown: string, displayMode: DocPlayerProps['displayMode']): Doc {
+  const doc = markdownToDoc(parseMarkdown(markdown));
+  if (displayMode && displayMode !== 'video' && displayMode !== 'slideshow') return doc;
+  // The projection's source-less clock segment would load as missing audio.
+  return { ...buildPreviewDoc(doc), audio: doc.audio };
+}
+
+/**
  * Front-door component: resolves the `doc` / `markdown` props into a Doc
- * and renders a themed empty state when neither is provided. The playback
+ * and renders an empty state when neither is provided. The playback
  * machinery lives in `DocPlayerContent` so its hook order never changes
  * when a doc appears or disappears.
  */
 export function DocPlayer(props: DocPlayerProps) {
-  const { doc, markdown } = props;
+  const { doc, markdown, displayMode } = props;
 
   // Parse markdown into a Doc only when no explicit doc is supplied.
   const markdownDoc = useMemo(
-    () => (!doc && markdown !== undefined ? markdownToDoc(parseMarkdown(markdown)) : undefined),
-    [doc, markdown],
+    () => (!doc && markdown !== undefined ? docFromMarkdown(markdown, displayMode) : undefined),
+    [doc, markdown, displayMode],
   );
 
   const resolvedDoc = doc ?? markdownDoc;
@@ -263,7 +275,6 @@ function DocPlayerContent({
   const isDashboardMode = displayMode === 'dashboard';
   const audioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const playerId = `squisq-player-${useId().replace(/:/g, '')}`;
 
   // Tap-to-toggle play/pause feedback animation
   const [tapFeedback, setTapFeedback] = useState<'play' | 'pause' | null>(null);
@@ -276,7 +287,6 @@ function DocPlayerContent({
   const activeViewport = forceViewport || (renderMode ? VIEWPORT_PRESETS.landscape : viewport);
   const activeOrientation = activeViewport.height > activeViewport.width ? 'portrait' : 'landscape';
 
-  // Check for debug mode via URL parameter
   const isDebugMode = useMemo(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -288,8 +298,11 @@ function DocPlayerContent({
   // own timeline is the length. Intrinsic clip durations aren't resolved this
   // early in the render; scheduled media that outruns the block timeline
   // extends `mediaSchedule`, not the clock — the same bound render mode uses.
+  // A track with segments has its own length, so the document's is left out:
+  // `doc.audio` and this value change exactly when the clock starts over.
   const syntheticDuration = useMemo(
-    () => (audioMode === 'synthetic' ? getDocPlaybackDuration(doc) : 0),
+    () =>
+      audioMode === 'synthetic' && !doc.audio?.segments?.length ? getDocPlaybackDuration(doc) : 0,
     [audioMode, doc],
   );
   const internalAudio = useAudioSync(
@@ -301,7 +314,6 @@ function DocPlayerContent({
     syntheticDuration,
   );
 
-  // Use external controller if provided, otherwise fall back to internal
   const audio = externalAudioController || internalAudio;
 
   // Dev-only sentinel: warn once when the package stylesheet isn't loaded.
@@ -320,7 +332,6 @@ function DocPlayerContent({
     }
   }, []);
 
-  // Destructure for convenience
   const {
     currentTime: audioCurrentTime,
     isPlaying,
@@ -335,7 +346,6 @@ function DocPlayerContent({
     pause,
     toggle,
     seekTo,
-    skipToSegment: _skipToSegment,
     restart,
   } = audio;
 
@@ -374,8 +384,7 @@ function DocPlayerContent({
    * Start audible timeline media while the browser still associates the call
    * with the user's Play gesture. Waiting for the `isPlaying` render and then
    * calling `play()` from VideoLayer/MediaClipLayer effects loses Chromium's
-   * transient user activation. The resulting NotAllowedError used to leave a
-   * recorded camera clip on its first frame and its scheduled narration mute.
+   * transient user activation, and the clip stays on its first frame, unheard.
    *
    * The normal follower effects still own seeking, drift correction, and
    * pause/end behavior; this is only the gesture-time playback unlock.
@@ -404,8 +413,8 @@ function DocPlayerContent({
     return toggle();
   }, [isPlaying, startActiveTimelineMedia, toggle]);
 
-  // Refs for frequently-changing values used in the keyboard handler,
-  // so the handler callback doesn't need to be recreated every frame.
+  // Refs for frequently-changing values used in the keyboard handler: with a
+  // host `audioController` of stable functions it is not recreated every frame.
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
   const committedRenderTimeRef = useRef(currentTime);
@@ -551,15 +560,15 @@ function DocPlayerContent({
   // A first slide that only repeats the cover's words is drawn as the cover.
   const { coverIsFirstSlide, playbackDoc } = useCoverPlaybackDoc(doc, coverLayers);
 
-  // Doc playback hook - pass viewport for responsive template expansion
-  // Narrated docs carry blocks anchored to their audio segments; an unnarrated
-  // preview's template slides do not, and must keep their loss-averse stacking.
-  const hasAnchoredBlocks = useMemo(
+  // Narrated docs have recorded segments, or blocks anchored to segments; an
+  // unnarrated preview has neither, and must keep its loss-averse stacking.
+  const isNarrated = useMemo(
     () =>
+      !!doc.audio?.segments?.some((segment) => segment.src) ||
       doc.blocks.some(
         (block) => typeof (block as { sourceStartTime?: unknown }).sourceStartTime === 'number',
       ),
-    [doc.blocks],
+    [doc.audio, doc.blocks],
   );
 
   const {
@@ -569,10 +578,7 @@ function DocPlayerContent({
     isEntering,
     isExiting,
     blockTime,
-    blockProgress: _blockProgress,
     docProgress,
-    nextBlock: _nextBlock,
-    prevBlock: _prevBlock,
     blocks: expandedBlocks,
     suppressOutgoingForNextBlock,
   } = useDocPlayback(playbackDoc, currentTime, {
@@ -584,16 +590,14 @@ function DocPlayerContent({
     // Offline capture may visit frames out of order; derive the crossfade
     // partner from block order rather than from what was rendered last.
     deterministicTransitions: renderMode,
-    // A synthetic track is only the timer used by an unnarrated preview.
-    // Narration pacing may compact short visual beats, but it must never
-    // remove authored slides from the default loss-averse projection.
-    // Offline capture also runs on the synthetic clock, yet a narrated doc
-    // (blocks anchored to its segments by `sourceStartTime`) still takes its
-    // timeline from those segments there — the exporter muxes the audio
-    // afterwards. Without them, block durations would simply stack and every
-    // gap between anchored blocks would pull the rest earlier, so the render
-    // would no longer match live playback.
-    useAudioSegmentTiming: audioMode !== 'synthetic' || (renderMode && hasAnchoredBlocks),
+    // A track without a recording is only the timer of an unnarrated preview,
+    // whichever clock runs it. Narration pacing may compact short visual beats,
+    // but it must never remove authored slides from the default loss-averse
+    // projection. Offline capture also runs on the synthetic clock, yet a
+    // narrated doc still takes its timeline from its segments there — the
+    // exporter muxes the audio afterwards. Without them, block durations would
+    // simply stack, and the render would no longer match live playback.
+    useAudioSegmentTiming: isNarrated && (audioMode !== 'synthetic' || renderMode),
     // A cover drawn as the first slide is not numbered, as a separate one is not.
     headerFooter: coverIsFirstSlide ? { uncountedSlides: 1 } : undefined,
   });
@@ -690,9 +694,6 @@ function DocPlayerContent({
   // player would call setTapFeedback on an unmounted component.
   useEffect(() => () => clearTimeout(tapFeedbackTimer.current), []);
 
-  // Determine if we should show the cover block
-  // Show cover when: has cover block, not playing, at time 0, not in render mode
-  // OR during the grace period after first play, OR when coverForced (render mode)
   // A forced cover (render API `showCover`, used for the video pre-roll and the
   // poster frame) wins in every player-backed mode; the slideshow-mode check
   // below only governs the live, at-rest cover.
@@ -732,12 +733,12 @@ function DocPlayerContent({
     ? expandedBlocks.length + 1
     : expandedBlocks.length;
 
-  // Auto-play if enabled (wait for audio to be ready)
-  // Use a ref to track if we've already auto-played to avoid repeating on every render
+  // Autoplay once per track. A refreshed `doc` around the same track keeps
+  // playing, so autoplay must stay used up or it would undo the first pause.
   const hasAutoPlayed = useRef(false);
   useEffect(() => {
     hasAutoPlayed.current = false;
-  }, [doc]);
+  }, [doc.audio, syntheticDuration]);
   useEffect(() => {
     if (isAudioReady && autoPlay && !hasAutoPlayed.current) {
       hasAutoPlayed.current = true;
@@ -745,20 +746,22 @@ function DocPlayerContent({
     }
   }, [isAudioReady, autoPlay, playWithTimelineMedia]);
 
-  // Callback for time updates
   useEffect(() => {
     onTimeUpdate?.(currentTime);
   }, [currentTime, onTimeUpdate]);
 
-  // Callback for ended
+  // Once per ending: a host often passes a new callback on every render.
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
   useEffect(() => {
-    if (isEnded) {
-      onEnded?.();
-      if (loop && !isSlideshowMode && !isLinearMode && !isDashboardMode) {
-        void restart();
-      }
+    if (isEnded) onEndedRef.current?.();
+  }, [isEnded]);
+
+  useEffect(() => {
+    if (isEnded && loop && !isSlideshowMode && !isLinearMode && !isDashboardMode) {
+      void restart();
     }
-  }, [isEnded, isDashboardMode, isLinearMode, isSlideshowMode, loop, onEnded, restart]);
+  }, [isEnded, isDashboardMode, isLinearMode, isSlideshowMode, loop, restart]);
 
   // Consumers keep this API object for the lifetime of the mounted player
   // (the standalone handle promise and Playwright both do). The implementation
@@ -1048,7 +1051,6 @@ function DocPlayerContent({
     setCaptionMode(defaultMode);
   }, [defaultMode]);
 
-  // Derive captionsEnabled and active style from the mode
   const captionsEnabled = captionMode !== 'off';
   // Captions follow a running clock: playback, a paused video mid-way, or
   // frame capture. A slideshow is stepped by hand -- its clock sits at each
@@ -1069,13 +1071,11 @@ function DocPlayerContent({
   );
 
   const cycleCaptionMode = useCallback(() => {
-    setCaptionMode((prev) => {
-      const next: CaptionMode =
-        prev === 'off' ? 'standard' : prev === 'standard' ? 'social' : 'off';
-      onCaptionsToggle?.(next !== 'off');
-      return next;
-    });
-  }, [onCaptionsToggle]);
+    const next: CaptionMode =
+      captionMode === 'off' ? 'standard' : captionMode === 'standard' ? 'social' : 'off';
+    setCaptionMode(next);
+    onCaptionsToggle?.(next !== 'off');
+  }, [captionMode, onCaptionsToggle]);
 
   const hasCaptions = doc.captions && doc.captions.phrases.length > 0;
 
@@ -1108,7 +1108,6 @@ function DocPlayerContent({
   } = buildNav;
   const isBuilding = buildNav.cursor.progress < 1;
 
-  // Build shared playback state for extracted controls
   const playbackState: PlaybackState = useMemo(
     () => ({
       buildStep: buildNav.cursor.revealed,
@@ -1167,7 +1166,6 @@ function DocPlayerContent({
     ],
   );
 
-  // Build shared playback actions for extracted controls
   const playbackActions: PlaybackActions = useMemo(
     () => ({
       toggle: toggleWithTimelineMedia,
@@ -1281,6 +1279,10 @@ function DocPlayerContent({
     [slideNavActions, nextBuild, previousBuild, showAllBuilds],
   );
 
+  // The clock of a slideshow stands still, unless it was started to play: a slide's
+  // numbers then count by themselves once it shows, and a slide on its way out has finished.
+  const steppedByHand = isSlideshowMode && !renderMode && !isPlaying;
+
   // Drag-to-swipe navigation for slideshow mode. Inert unless in slideshow mode,
   // interactive (not headless), and not overridden off via `enableSwipe`.
   const swipeEnabled = isSlideshowMode && !isLinearMode && !renderMode && enableSwipe;
@@ -1314,7 +1316,6 @@ function DocPlayerContent({
     onPrev: handleSwipePrev,
   });
 
-  // Callback for playback state changes (for external controls)
   useEffect(() => {
     onPlaybackStateChange?.(playbackState);
   }, [playbackState, onPlaybackStateChange]);
@@ -1407,19 +1408,20 @@ function DocPlayerContent({
     });
   }, [expandedBlocks, totalDuration, getBlockTitle]);
 
-  // Notify parent when block markers are computed
+  // No call for the empty list before the timing is known, but one when a
+  // document without markers replaces one that had some.
+  const reportedMarkersRef = useRef(false);
   useEffect(() => {
-    if (blockMarkers.length > 0) {
-      onBlockMarkers?.(blockMarkers);
-    }
+    if (blockMarkers.length === 0 && !reportedMarkersRef.current) return;
+    reportedMarkersRef.current = blockMarkers.length > 0;
+    onBlockMarkers?.(blockMarkers);
   }, [blockMarkers, onBlockMarkers]);
 
   // Keep expandedBlocks length in a ref so keyboard handler stays stable
   expandedBlocksLenRef.current = isSlideshowMode ? slideshowTotalSlides : expandedBlocks.length;
 
-  // Handle keyboard controls — uses refs for frequently-changing values
-  // (currentTime, totalDuration, expandedBlocks.length) to avoid
-  // re-registering the event listener on every animation frame.
+  // Reads currentTime, totalDuration and the slide count from refs, so those
+  // changes alone do not re-register the global key listener.
   const handleKeyboardShortcut = useCallback(
     (e: KeyboardEvent | React.KeyboardEvent<HTMLDivElement>, global: boolean) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -1428,6 +1430,13 @@ function DocPlayerContent({
       const isEditableTarget = !!target?.closest(
         'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"], .monaco-editor',
       );
+      // Space presses the focused button; taking the key would play or step the
+      // document instead.
+      const isButtonPress =
+        e.key === ' ' &&
+        !!target?.closest(
+          'button, summary, [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"]',
+        );
       const isOpenInteractionTarget = !!target?.closest(
         '[role="menu"], [role="dialog"], [aria-modal="true"]',
       );
@@ -1437,6 +1446,7 @@ function DocPlayerContent({
         !target.closest('[role="menu"]');
       if (
         isEditableTarget ||
+        isButtonPress ||
         (global && isOpenInteractionTarget) ||
         (!global &&
           !!target?.closest(
@@ -1538,7 +1548,6 @@ function DocPlayerContent({
     return (
       <div
         ref={containerRef}
-        data-player-id={playerId}
         className="doc-player doc-player--linear"
         style={{
           position: 'relative',
@@ -1567,7 +1576,6 @@ function DocPlayerContent({
     return (
       <div
         ref={containerRef}
-        data-player-id={playerId}
         className="doc-player doc-player--dashboard"
         style={{
           position: 'relative',
@@ -1599,7 +1607,6 @@ function DocPlayerContent({
     <ProcessedAudioContext.Provider value={processedAudio}>
       <div
         ref={containerRef}
-        data-player-id={playerId}
         data-orientation={activeOrientation}
         data-playback-state={isPlaying ? 'playing' : 'paused'}
         data-swipe-phase={swipe.phase}
@@ -1625,7 +1632,6 @@ function DocPlayerContent({
           touchAction: swipeEnabled ? 'pan-y' : undefined,
         }}
       >
-        {/* Hidden audio element */}
         <audio ref={audioRef} preload="auto" muted={muted} />
 
         {/* Timed media clips (per-block + document-spanning audio/video). */}
@@ -1644,7 +1650,6 @@ function DocPlayerContent({
           pipFrameStyle={pipFrameStyle}
         />
 
-        {/* Block viewport */}
         <div className="doc-player__viewport">
           {/* Cover block (shown at rest before playback) */}
           {showCoverBlock && coverBlock && (
@@ -1652,6 +1657,7 @@ function DocPlayerContent({
               <BlockRenderer
                 block={coverBlock}
                 blockTime={0}
+                countUps="final"
                 basePath={basePath}
                 isEntering={false}
                 viewport={activeViewport}
@@ -1684,6 +1690,7 @@ function DocPlayerContent({
                 // keyframes must hold their final state through the crossfade
                 // instead of restarting on the incoming block's time.
                 blockTime={Math.max(0, currentTime - previousBlock.startTime)}
+                countUps={steppedByHand ? 'final' : 'timed'}
                 basePath={basePath}
                 isExiting={true}
                 transition={currentBlock?.transition}
@@ -1706,9 +1713,7 @@ function DocPlayerContent({
 
             Keep it mounted underneath the managed cover. Embedded videos need
             to exist when the user presses Play so Chromium can authorize their
-            audible playback in that gesture. Previously the whole block was
-            mounted only after the three-second cover grace period, leaving
-            layout/supplemental videos stuck on their first frame. */}
+            audible playback in that gesture. */}
           {currentBlock && (
             <div
               key={currentBlock.id}
@@ -1753,6 +1758,7 @@ function DocPlayerContent({
                 // A slideshow's clock is stepped by hand and never runs, so a
                 // clip on the current slide is the presenter's to play.
                 videoClips={isSlideshowMode && !renderMode ? 'player' : 'timed'}
+                countUps={!steppedByHand ? 'timed' : showCoverBlock ? 'final' : 'live'}
                 staticMedia={renderMode}
                 captionInsets={captionInsets}
               />
@@ -1882,7 +1888,6 @@ function DocPlayerContent({
           )}
         </div>
 
-        {/* Audio unavailable overlay */}
         {!renderMode && !isAvailable && unavailableMessage && (
           <div
             className="doc-player__unavailable"
@@ -1976,5 +1981,3 @@ function DocPlayerContent({
     </ProcessedAudioContext.Provider>
   );
 }
-
-export default DocPlayer;

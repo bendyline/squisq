@@ -25,7 +25,12 @@ import {
   markdownBlockSeparatorLines,
   renderMarkdownBlocksHtml,
 } from '../templateInputs.js';
-import { getThemeFont, shouldUseShadow, themedFontSize } from '../utils/themeUtils.js';
+import {
+  getThemeFont,
+  shouldUseShadow,
+  textMarginPct,
+  themedFontSize,
+} from '../utils/themeUtils.js';
 import {
   createBackgroundLayer,
   estimateProseLineCount,
@@ -192,8 +197,10 @@ const HEADLINE_LINE_HEIGHT = 1.15;
 /** The gap between the accent rule and the headline, in ems of the headline. */
 const RULE_GAP_EM = 0.55;
 /** Where the lockup stands, in percent of the slide: its side margin and the headline's top. */
-const lockupAt = ({ width, height }: { width: number; height: number }) =>
-  height > width ? { margin: 8, top: 8 } : { margin: 7, top: 11 };
+const lockupAt = (context: TemplateContext) => {
+  const portrait = context.viewport.height > context.viewport.width;
+  return { margin: textMarginPct(context, portrait ? 8 : 7), top: portrait ? 8 : 11 };
+};
 /** A headline longer than three lines steps down toward this size first. */
 const HEADLINE_MIN_PX = 44;
 const HEADLINE_MAX_LINES = 3;
@@ -220,7 +227,7 @@ interface HeadlineFit {
  * paints wider than the estimate — is scaled into its box by the renderer.
  */
 function fitHeadline(title: string, context: TemplateContext): HeadlineFit {
-  const columnPx = (context.viewport.width * (100 - lockupAt(context.viewport).margin * 2)) / 100;
+  const columnPx = (context.viewport.width * (100 - lockupAt(context).margin * 2)) / 100;
   const font = getThemeFont(context, 'title');
   const base = themedFontSize(HEADLINE_PX, context, true);
   // In proportion: a portrait title scale maps both sizes to nearly one.
@@ -282,7 +289,7 @@ export function contentBlock(input: ContentBlockInput, context: TemplateContext)
   const bodyHtml = renderMarkdownBlocksHtml(markdown, builds);
   const layers: Layer[] = [createBackgroundLayer('bg', theme.colors.background)];
   const { width: W, height: H } = context.viewport;
-  const { margin, top: headlineTopPct } = lockupAt(context.viewport);
+  const { margin, top: headlineTopPct } = lockupAt(context);
   const columnPct = 100 - margin * 2;
   const headline = title ? fitHeadline(title, context) : undefined;
   const headlineHeightPct = headline

@@ -8,7 +8,7 @@ import type {
 import type { ImageLayer, Layer } from '../../../schemas/Doc.js';
 import { DEFAULT_THEME } from '../../../schemas/themeLibrary.js';
 import { VIEWPORT_PRESETS, type ViewportConfig } from '../../../schemas/Viewport.js';
-import { accentForViewport } from '../accentImage.js';
+import { accentForViewport, createAccentLayers } from '../accentImage.js';
 import { dateEvent } from '../dateEvent.js';
 import { definitionCard } from '../definitionCard.js';
 import { factCard } from '../factCard.js';
@@ -41,6 +41,18 @@ describe('accentForViewport', () => {
 
   it('passes a missing accent through', () => {
     expect(accentForViewport(undefined, VIEWPORT_PRESETS.portrait)).toBeUndefined();
+  });
+});
+
+describe('createAccentLayers', () => {
+  it('draws the picture alone, with nothing over it', () => {
+    for (const position of POSITIONS) {
+      const layers = createAccentLayers(accent(position), 'b');
+      expect(
+        layers.map((layer) => layer.type),
+        position,
+      ).toEqual(['image']);
+    }
   });
 });
 

@@ -2,19 +2,22 @@
  * timelineSource
  *
  * Line-level markdown rewrites for the timeline editor: set a block's
- * `duration` on its heading's Pandoc attribute block, and patch a media
+ * `duration` in its heading's `{[…]}` annotation, and patch a media
  * clip's timing on either a `{[audio …]}` / `{[video …]}` annotation or the
- * equivalent standalone HTML element. Rewrites preserve unrelated source.
+ * equivalent HTML element. Rewrites preserve unrelated source.
  */
 
 import {
   matchTrailingPandocAttr,
   matchTrailingTemplateAnnotation,
+  parseHtmlToNodes,
+  parseMarkdown,
   parsePandocAttrTokens,
   serializePandocAttributes,
   tokenizeAttrTokens,
   splitKeyValueToken,
   quoteAttrValue,
+  type MarkdownBlockNode,
 } from '@bendyline/squisq/markdown';
 import type {
   MediaEdits,
@@ -28,6 +31,8 @@ import {
   mediaEditHtmlAttribute,
   serializeMediaEdits,
 } from '@bendyline/squisq/mediaEdit';
+import { mediaElementSrc, standaloneMediaLink } from './embeddedMedia';
+import { editSourceHeading, splitHeadingLine } from './headingTemplateLine';
 import { setHeadingLineTransition, type TransitionFields } from './headingTransition';
 
 /** Format a seconds value compactly: integers bare, else up to 2 decimals. */
@@ -38,13 +43,47 @@ export function formatSeconds(seconds: number): string {
 }
 
 /**
+ * Rewrite the text of 1-based `line`, leaving every other character — line
+ * endings included — as it was. Null when there is no such line or `edit`
+ * returns null.
+ */
+function editLine(
+  source: string,
+  line: number,
+  edit: (text: string) => string | null,
+): string | null {
+  // Odd entries are the line terminators, so joining restores them verbatim.
+  const parts = source.split(/(\r\n|\r|\n)/);
+  const index = (line - 1) * 2;
+  if (index < 0 || index >= parts.length) return null;
+  const next = edit(parts[index]);
+  if (next === null) return null;
+  parts[index] = next;
+  return parts.join('');
+}
+
+/**
+ * Set (or with null, remove) one `key=value` among an annotation's tokens.
+ * Every other token stays as written.
+ */
+function setParamToken(tokens: readonly string[], key: string, value: string | null): string[] {
+  const hasKey = (token: string) => splitKeyValueToken(token)?.key === key;
+  const at = tokens.findIndex(hasKey);
+  const next = tokens.filter((token) => !hasKey(token));
+  if (value !== null) {
+    next.splice(at < 0 ? next.length : at, 0, `${key}=${quoteAttrValue(value)}`);
+  }
+  return next;
+}
+
+/**
  * Set/insert a `duration` on the heading at 1-based `line`, written in the
  * squisq-native squiggly form — `{[duration=<seconds>]}` on its own, or
  * folded into an existing `{[template …]}` annotation. Preserves any `{#id}`,
  * classes, and other Pandoc params, and migrates a legacy Pandoc
  * `{duration=…}` to the squiggly form (dropping the stale Pandoc key so the
- * two can't disagree). Returns the new full source, or null when the line
- * isn't an ATX heading.
+ * two can't disagree). Returns the new full source, or null when no heading
+ * starts on that line.
  */
 export function setBlockDurationInSource(
   source: string,
@@ -69,47 +108,48 @@ function setBlockTimeInSource(
   key: 'duration' | 'startTime',
   seconds: number | null,
 ): string | null {
-  const lines = source.split('\n');
-  const idx = line - 1;
-  if (idx < 0 || idx >= lines.length) return null;
-  const original = lines[idx];
-  if (!/^#{1,6}\s/.test(original)) return null;
-
   const value = seconds == null ? null : formatSeconds(seconds);
+  return editSourceHeading(source, line, (heading) => setHeadingLineParam(heading, key, value));
+}
 
-  // Peel the trailing `{[…]}` annotation (if any) off the line; we'll fold
-  // `duration` into it. Canonical heading order is `{#pandoc} {[squiggly]}`,
-  // so the squiggly annotation is the last `{…}` on the line.
-  let rest = original;
-  let annotationInner: string | null = null;
-  const tpl = matchTrailingTemplateAnnotation(rest);
-  if (tpl) {
-    annotationInner = tpl.inner.trim();
-    rest = rest.slice(0, tpl.index).replace(/\s+$/, '');
+const EMPTY_HEADING_RE = /^ {0,3}#{1,6}[ \t]*$/;
+
+/**
+ * Set (or with null, remove) one block parameter in a heading line's `{[…]}`
+ * tag, adding the tag when there is none. Null when `line` is not an ATX heading.
+ */
+export function setHeadingLineParam(
+  line: string,
+  key: string,
+  value: string | null,
+): string | null {
+  if (EMPTY_HEADING_RE.test(line)) {
+    return value === null ? line : `${line.trimEnd()} {[${key}=${quoteAttrValue(value)}]}`;
   }
+  const parts = splitHeadingLine(line);
+  if (!parts) return null;
 
-  // Then peel a trailing Pandoc `{…}` block; drop its `duration` so a legacy
-  // value can't shadow the squiggly one we're writing. Keep the rest (id,
-  // classes, other params).
-  let pandocSerialized: string | null = null;
-  const pa = matchTrailingPandocAttr(rest);
-  if (pa) {
-    const attrs = parsePandocAttrTokens(pa.inner.trim());
-    if (attrs.params) {
-      delete attrs.params[key];
-      if (Object.keys(attrs.params).length === 0) delete attrs.params;
-    }
+  // A value in the Pandoc `{…}` block would win over the one in the `{[…]}`
+  // tag, so it is always taken out.
+  let pandoc = parts.pandoc.trim();
+  const attrs = parts.pandocInner === null ? null : parsePandocAttrTokens(parts.pandocInner);
+  const hadPandocValue = attrs?.params?.[key] !== undefined;
+  if (attrs?.params && hadPandocValue) {
+    delete attrs.params[key];
     const serialized = serializePandocAttributes(attrs);
-    pandocSerialized = serialized && serialized !== '{}' ? serialized : null;
-    rest = rest.slice(0, pa.index).replace(/\s+$/, '');
+    pandoc = serialized && serialized !== '{}' ? serialized : '';
   }
 
-  const annotation = setTemplateParam(annotationInner, key, value);
-  const parts = [rest];
-  if (pandocSerialized) parts.push(pandocSerialized);
-  if (annotation) parts.push(annotation);
-  lines[idx] = parts.join(' ');
-  return lines.join('\n');
+  const params = setParamToken(parts.params, key, value);
+  if (value === null && !hadPandocValue && params.length === parts.params.length) return line;
+  const tokens = parts.template ? [parts.template, ...params] : params;
+  const tag = tokens.length > 0 ? `{[${tokens.join(' ')}]}` : '';
+
+  // The two blocks can come in either order, and keep the one they have.
+  const hadTag = parts.template !== '' || parts.params.length > 0;
+  const tagFirst = hadTag && matchTrailingPandocAttr(line) !== null;
+  const blocks = tagFirst ? [tag, pandoc] : [pandoc, tag];
+  return `${parts.prefix}${[parts.text, ...blocks].filter(Boolean).join(' ')}`;
 }
 
 /** Rewrite a block transition on its source heading. */
@@ -118,44 +158,9 @@ export function setBlockTransitionInSource(
   line: number,
   transition: TransitionFields,
 ): string | null {
-  const lines = source.split('\n');
-  const idx = line - 1;
-  if (idx < 0 || idx >= lines.length || !/^#{1,6}\s/.test(lines[idx])) return null;
-  lines[idx] = setHeadingLineTransition(lines[idx], transition);
-  return lines.join('\n');
-}
-
-/**
- * Build a `{[…]}` annotation from an existing inner string (or null for a
- * fresh one), setting `key=value` and preserving the template name plus any
- * other params in their original order.
- */
-function setTemplateParam(inner: string | null, key: string, value: string | null): string | null {
-  const tokens = inner ? tokenizeAttrTokens(inner) : [];
-  const firstIsParam = tokens.length > 0 && tokens[0].indexOf('=') > 0;
-  const template = firstIsParam || tokens.length === 0 ? undefined : tokens[0];
-
-  const params: Record<string, string> = {};
-  const order: string[] = [];
-  for (let i = template ? 1 : 0; i < tokens.length; i++) {
-    const kv = splitKeyValueToken(tokens[i]);
-    if (kv) {
-      if (!(kv.key in params)) order.push(kv.key);
-      params[kv.key] = kv.value;
-    }
-  }
-  if (value === null) {
-    delete params[key];
-    const index = order.indexOf(key);
-    if (index >= 0) order.splice(index, 1);
-  } else {
-    if (!(key in params)) order.push(key);
-    params[key] = value;
-  }
-
-  const parts = template ? [template] : [];
-  for (const k of order) parts.push(`${k}=${quoteAttrValue(params[k])}`);
-  return parts.length > 0 ? `{[${parts.join(' ')}]}` : null;
+  return editSourceHeading(source, line, (heading) =>
+    splitHeadingLine(heading) ? setHeadingLineTransition(heading, transition) : null,
+  );
 }
 
 /** A patch to a media clip; numeric values are seconds, `null` removes the key. */
@@ -187,14 +192,21 @@ function setHtmlAttribute(openingTag: string, name: string, value: string | null
   return openingTag.replace(/\s*\/?>(?=$)/, (end) => ` ${name}="${escaped}"${end.trimStart()}`);
 }
 
+/** An HTML audio/video opening tag. A quoted attribute value may hold a `>`. */
+const MEDIA_OPENING_TAG = `<(video|audio)\\b(?:"[^"]*"|'[^']*'|[^"'>])*>`;
+const LEADING_MEDIA_TAG_RE = new RegExp(`^(\\s*)(${MEDIA_OPENING_TAG})`, 'i');
+
 /** Patch timeline timing data on a standalone HTML audio/video element. */
 function setHtmlMediaClipInLine(original: string, patch: MediaClipPatch): string | null {
-  const tagMatch = /^\s*<(video|audio)\b/i.exec(original);
-  if (!tagMatch) return null;
-  const tag = tagMatch[1].toLowerCase() as 'video' | 'audio';
-  const opening = new RegExp(`<${tag}\\b[^>]*>`, 'i').exec(original);
-  if (!opening) return null;
-  let next = opening[0];
+  const match = LEADING_MEDIA_TAG_RE.exec(original);
+  if (!match) return null;
+  const [whole, indent, opening, tag] = match;
+  const next = patchOpeningTag(opening, tag.toLowerCase() as 'video' | 'audio', patch);
+  return `${indent}${next}${original.slice(whole.length)}`;
+}
+
+function patchOpeningTag(opening: string, tag: 'video' | 'audio', patch: MediaClipPatch): string {
+  let next = opening;
   const timingPrefix = `data-squisq-${tag}`;
   if (patch.src !== undefined) next = setHtmlAttribute(next, 'src', patch.src);
   if (patch.startAt !== undefined) {
@@ -247,7 +259,7 @@ function setHtmlMediaClipInLine(original: string, patch: MediaClipPatch): string
       next = setHtmlAttribute(next, mediaEditHtmlAttribute(tag, key), values[key]);
     }
   }
-  return `${original.slice(0, opening.index)}${next}${original.slice(opening.index + opening[0].length)}`;
+  return next;
 }
 
 /**
@@ -279,46 +291,31 @@ export function setMediaClipInSource(
   line: number,
   patch: MediaClipPatch,
 ): string | null {
-  const lines = source.split('\n');
-  const idx = line - 1;
-  if (idx < 0 || idx >= lines.length) return null;
-  const original = lines[idx];
-  const htmlMedia = setHtmlMediaClipInLine(original, patch);
-  if (htmlMedia != null) {
-    lines[idx] = htmlMedia;
-    return lines.join('\n');
-  }
+  return editLine(
+    source,
+    line,
+    (text) => setHtmlMediaClipInLine(text, patch) ?? setAnnotationClipInLine(text, patch),
+  );
+}
+
+/** Patch the settings of a `{[audio …]}` / `{[video …]}` annotation. */
+function setAnnotationClipInLine(original: string, patch: MediaClipPatch): string | null {
   const m = matchTrailingTemplateAnnotation(original);
   if (!m) return null;
 
-  const tokens = tokenizeAttrTokens(m.inner.trim());
-  const firstIsParam = tokens.length > 0 && tokens[0].indexOf('=') > 0;
-  const template = firstIsParam || tokens.length === 0 ? undefined : tokens[0];
+  const [template, ...params] = tokenizeAttrTokens(m.inner.trim());
   if (!template || !['audio', 'video', 'media'].includes(template)) return null;
 
-  const params: Record<string, string> = {};
-  const order: string[] = [];
-  for (let i = 1; i < tokens.length; i++) {
-    const kv = splitKeyValueToken(tokens[i]);
-    if (kv) {
-      if (!(kv.key in params)) order.push(kv.key);
-      params[kv.key] = kv.value;
-    }
-  }
-
+  let tokens = params;
   const apply = (key: string, value: string | null) => {
-    if (value === null) {
-      delete params[key];
-      const i = order.indexOf(key);
-      if (i >= 0) order.splice(i, 1);
-    } else {
-      if (!(key in params)) order.push(key);
-      params[key] = value;
-    }
+    tokens = setParamToken(tokens, key, value);
   };
   if (patch.src !== undefined) apply('src', patch.src);
-  if (patch.startAt !== undefined)
+  if (patch.startAt !== undefined) {
     apply('startAt', patch.startAt == null ? null : formatSeconds(patch.startAt));
+    // `startTime` is an alias of `startAt`, and would apply once that is gone.
+    apply('startTime', null);
+  }
   if (patch.clipStart !== undefined)
     apply('clipStart', patch.clipStart == null ? null : formatSeconds(patch.clipStart));
   if (patch.clipEnd !== undefined)
@@ -343,11 +340,9 @@ export function setMediaClipInSource(
     for (const { key } of MEDIA_EDIT_PARAMS) apply(key, values[key]);
   }
 
-  const parts = [template, ...order.map((k) => `${k}=${quoteAttrValue(params[k])}`)];
-  const annotation = `{[${parts.join(' ')}]}`;
+  const annotation = `{[${[template, ...tokens].join(' ')}]}`;
   const prefix = original.slice(0, m.index).replace(/\s+$/, '');
-  lines[idx] = prefix ? `${prefix} ${annotation}` : annotation;
-  return lines.join('\n');
+  return prefix ? `${prefix} ${annotation}` : annotation;
 }
 
 /** A timed media clip's identity for (re)writing its annotation. */
@@ -388,75 +383,140 @@ export function buildClipAnnotation(spec: ClipSpec, startAt: number): string {
   return `{[${parts.join(' ')}]}`;
 }
 
-/** Index of the heading line at/above `idx` (−1 for the preamble). */
-function headingIndexAbove(lines: string[], idx: number): number {
-  for (let i = Math.min(idx, lines.length - 1); i >= 0; i--) {
-    if (/^#{1,6}\s/.test(lines[i])) return i;
+/** Where a clip is written in the source, and what to write for it instead. */
+interface LocatedClip {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/**
+ * Find the clip on the line at offset `lineStart` of `source`. `node` is the
+ * top-level node on that line, ending at `nodeEnd`; `sectionEnd` is where the
+ * block's own body ends. Null when the clip is not there, or is a link among
+ * other text: a link can only become a tag when it is all its paragraph holds.
+ */
+function locateClip(
+  source: string,
+  node: MarkdownBlockNode,
+  { lineStart, nodeEnd, sectionEnd }: { lineStart: number; nodeEnd: number; sectionEnd: number },
+  spec: ClipSpec,
+  startAt: number,
+): LocatedClip | null {
+  const timing: MediaClipPatch = {
+    startAt: startAt > 0 ? startAt : null,
+    ...(spec.clipStart !== undefined ? { clipStart: spec.clipStart } : {}),
+    ...(spec.clipEnd !== undefined ? { clipEnd: spec.clipEnd } : {}),
+  };
+  const written = source.slice(lineStart, nodeEnd);
+
+  if (matchTrailingTemplateAnnotation(written)?.index === 0) {
+    const text = setAnnotationClipInLine(written, timing);
+    return text === null ? null : { start: lineStart, end: nodeEnd, text };
   }
-  return -1;
+
+  const link = standaloneMediaLink(node);
+  if (link?.url === spec.src) {
+    const annotation = buildClipAnnotation(spec, startAt);
+    // The tag shows no text, so keep the author's beside it.
+    const label = link.text && !spec.src.includes(link.text) ? link.text : null;
+    const text = label ? `${annotation.slice(0, -2)} title=${quoteAttrValue(label)}]}` : annotation;
+    return { start: lineStart, end: nodeEnd, text };
+  }
+
+  for (const match of written.matchAll(new RegExp(MEDIA_OPENING_TAG, 'gi'))) {
+    const tag = match[1].toLowerCase() as 'video' | 'audio';
+    if (tag !== spec.kind) continue;
+    const start = lineStart + match.index;
+    const bodyStart = start + match[0].length;
+    const nextTag = /<\/?(?:video|audio)\b[^>]*>/i.exec(source.slice(bodyStart, sectionEnd));
+    const end = nextTag?.[0].toLowerCase().startsWith(`</${tag}`)
+      ? bodyStart + nextTag.index + nextTag[0].length
+      : bodyStart;
+    const [element] = parseHtmlToNodes(source.slice(start, end));
+    if (element?.type !== 'htmlElement' || mediaElementSrc(element) !== spec.src) continue;
+    return {
+      start,
+      end,
+      text: patchOpeningTag(match[0], tag, timing) + source.slice(bodyStart, end),
+    };
+  }
+  return null;
 }
 
 /**
  * Place a timed clip into the block whose heading is at 1-based
- * `targetHeadingLine`. Inline HTML audio/video keeps its element and receives
- * timing data attributes; annotations and other embeds use `{[media …]}`.
- * The current authoring line is moved between block bodies or rewritten in
- * place when the target remains the same block.
+ * `targetHeadingLine`; null leaves it in the block it is in. An HTML
+ * audio/video element keeps its representation and receives timing data
+ * attributes, an annotation keeps its other settings, and a link that is all
+ * its paragraph holds becomes a `{[audio …]}` or `{[video …]}` annotation. The
+ * clip is moved between block bodies, or rewritten in place when the target is
+ * its own block. Text around the clip stays where it is.
  *
  * This is what lets a clip be dragged from one block into another on the
  * timeline: its representation relocates to the target block's body.
+ *
+ * Returns null when no clip that can be timed is on that line.
  */
 export function placeClipInBlock(
   source: string,
   fromLine: number,
-  targetHeadingLine: number,
+  targetHeadingLine: number | null,
   spec: ClipSpec,
   startAt: number,
 ): string | null {
-  const lines = source.split('\n');
-  const fromIdx = fromLine - 1;
-  if (fromIdx < 0 || fromIdx >= lines.length) return null;
-  const targetIdx0 = targetHeadingLine - 1;
-  if (targetIdx0 < 0 || targetIdx0 >= lines.length) return null;
-
-  const normalizedStartAt = Math.max(0, startAt);
-  const sameBlock = headingIndexAbove(lines, fromIdx) === targetIdx0;
-
-  // Keep a body-authored inline audio/video element as playable HTML. Timeline
-  // values live in data attributes, preserving controls and other authored
-  // attributes while the whole line moves between blocks.
-  if (/^\s*<(?:video|audio)\b/i.test(lines[fromIdx])) {
-    const html = setHtmlMediaClipInLine(lines[fromIdx], {
-      startAt: normalizedStartAt > 0 ? normalizedStartAt : null,
-      ...(spec.clipStart !== undefined ? { clipStart: spec.clipStart } : {}),
-      ...(spec.clipEnd !== undefined ? { clipEnd: spec.clipEnd } : {}),
-    });
-    if (html == null) return null;
-    if (sameBlock) {
-      lines[fromIdx] = html;
-      return lines.join('\n');
-    }
-
-    lines.splice(fromIdx, 1);
-    let targetIdx = targetIdx0;
-    if (fromIdx < targetIdx) targetIdx -= 1;
-    lines.splice(targetIdx + 1, 0, '', html);
-    return lines.join('\n');
+  // Offset of the start of each line.
+  const lineStarts = [0];
+  for (const match of source.matchAll(/\r\n|\r|\n/g)) {
+    lineStarts.push(match.index + match[0].length);
   }
+  const startOf = (line: number) => lineStarts[line - 1] ?? source.length;
+  const nodes = parseMarkdown(source).children.flatMap((node) =>
+    node.position
+      ? [{ node, line: node.position.start.line, endLine: node.position.end.line }]
+      : [],
+  );
+  const headings = nodes.filter(({ node }) => node.type === 'heading');
+  const from = nodes.find(({ line, endLine }) => line <= fromLine && fromLine <= endLine);
+  if (!from) return null;
 
-  const annotation = buildClipAnnotation(spec, normalizedStartAt);
+  const lineStart = startOf(fromLine);
+  const next = headings.find(({ line }) => line > fromLine);
+  const clip = locateClip(
+    source,
+    from.node,
+    {
+      lineStart,
+      nodeEnd:
+        startOf(from.endLine) + /^[^\r\n]*/.exec(source.slice(startOf(from.endLine)))![0].length,
+      sectionEnd: next ? startOf(next.line) : source.length,
+    },
+    spec,
+    Math.max(0, startAt),
+  );
+  if (!clip) return null;
 
-  // Same block → rewrite the line in place (preserves position).
-  if (sameBlock) {
-    lines[fromIdx] = annotation;
-    return lines.join('\n');
+  const owner = [...headings].reverse().find(({ line }) => line <= fromLine);
+  if (targetHeadingLine === null || owner?.line === targetHeadingLine) {
+    return source.slice(0, clip.start) + clip.text + source.slice(clip.end);
   }
+  const target = headings.find(({ line }) => line === targetHeadingLine);
+  if (!target) return null;
 
-  // Cross-block → remove the source line and insert into the target block,
-  // right after its heading on its own paragraph.
-  lines.splice(fromIdx, 1);
-  let targetIdx = targetIdx0;
-  if (fromIdx < targetIdx) targetIdx -= 1;
-  lines.splice(targetIdx + 1, 0, '', annotation);
-  return lines.join('\n');
+  // Take the clip out, and its lines with it when nothing else is on them.
+  const lineRest = /^([^\r\n]*)(?:\r\n|\r|\n|$)/.exec(source.slice(clip.end))!;
+  const alone = (source.slice(lineStart, clip.start) + lineRest[1]).trim() === '';
+  const cutStart = alone ? lineStart : clip.start;
+  const cutEnd = alone ? clip.end + lineRest[0].length : clip.end;
+
+  // Under the target heading it needs blank lines around it: glued to the text
+  // there, a tag is read as text, and text after an element as raw HTML.
+  const eol = /\r\n|\r|\n/.exec(source)?.[0] ?? '\n';
+  const at = startOf(target.endLine + 1);
+  const above = /[\r\n]$/.test(source.slice(0, at)) ? eol : eol + eol;
+  const below = /^[^\r\n]*\S/.test(source.slice(at)) ? eol + eol : eol;
+  const inserted = above + clip.text + below;
+  return at <= cutStart
+    ? source.slice(0, at) + inserted + source.slice(at, cutStart) + source.slice(cutEnd)
+    : source.slice(0, cutStart) + source.slice(cutEnd, at) + inserted + source.slice(at);
 }

@@ -1,12 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { LinearDocView } from '../LinearDocView';
 import type { Doc, Block } from '@bendyline/squisq/schemas';
 import { THEMES } from '@bendyline/squisq/schemas';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { markdownToDoc } from '@bendyline/squisq/doc';
-
-// ── Helpers ────────────────────────────────────────────────────────
 
 function mkBlock(overrides: Partial<Block> = {}): Block {
   return {
@@ -31,8 +29,6 @@ function mkDoc(blocks: Block[], extra: Partial<Doc> = {}): Doc {
 function tmpl(template: string, id: string, extra: Record<string, unknown> = {}): Block {
   return mkBlock({ id, template, ...extra } as Partial<Block>);
 }
-
-// ── Tests ──────────────────────────────────────────────────────────
 
 describe('page section rendering', () => {
   it('stamps page-style token data attributes from the theme', () => {
@@ -224,6 +220,160 @@ describe('page section rendering', () => {
     expect(section.querySelector('.squisq-page-quote-backdrop img')).toBeTruthy();
     expect(section.textContent).toContain('To the stars');
     expect(section.textContent).toContain('A. Author');
+  });
+
+  it.each([
+    ['statHighlight', { stat: '42%', description: 'up' }],
+    ['quote', { quote: 'Hello', attribution: 'A. Author' }],
+    ['list', { title: 'Steps', items: ['One', 'Two'] }],
+    ['dateEvent', { date: '1969', description: 'Moon landing' }],
+    ['factCard', { fact: 'Water', explanation: 'Wet' }],
+  ])('draws the accent image and its credit in a %s section', (template, input) => {
+    const accentImage = {
+      src: 'a.jpg',
+      alt: 'Harbor',
+      position: 'left-strip',
+      credit: 'P. Photo',
+      license: 'CC BY',
+    };
+    const doc = mkDoc([tmpl(template, 'b1', { ...input, accentImage })]);
+    const { container } = render(<LinearDocView doc={doc} />);
+    const img = container.querySelector('img');
+    expect(img?.getAttribute('src')).toBe('/a.jpg');
+    expect(img?.alt).toBe('Harbor');
+    expect(container.textContent).toContain('P. Photo · CC BY');
+    for (const words of Object.values(input).flat()) expect(container.textContent).toContain(words);
+  });
+
+  it.each(['standard', 'magazine'] as const)('credits a cover picture under %s', (theme) => {
+    const doc = mkDoc([], {
+      startBlock: { title: 'T', heroSrc: 'h.jpg', heroCredit: 'P. Photo', heroLicense: 'CC BY' },
+    });
+    const { container } = render(<LinearDocView doc={doc} theme={THEMES[theme]} />);
+    expect(container.querySelector('img')).toBeTruthy();
+    expect(container.textContent).toContain('P. Photo · CC BY');
+  });
+
+  it.each([
+    ['photoGrid', { images: [{ src: 'h.jpg', alt: '', credit: 'P. Photo' }] }],
+    ['pullQuote', { text: 'Q', backgroundImage: { src: 'h.jpg', alt: '', credit: 'P. Photo' } }],
+  ])('credits the pictures of a %s section', (template, input) => {
+    const doc = mkDoc([tmpl(template, 'b1', input)]);
+    const { container } = render(<LinearDocView doc={doc} />);
+    expect(container.querySelector('.squisq-page-media-credit')?.textContent).toBe('P. Photo');
+  });
+
+  it('draws comparison bars in proportion, however small the values', () => {
+    const widths = (leftValue: number, rightValue: number) => {
+      const doc = mkDoc([tmpl('comparisonBar', 'cmp', { leftValue, rightValue })]);
+      const { container } = render(<LinearDocView doc={doc} />);
+      return [...container.querySelectorAll<HTMLElement>('.squisq-page-stat-bar')].map((bar) =>
+        Math.round(parseFloat(bar.style.width)),
+      );
+    };
+    expect(widths(0.03, 0.01)).toEqual([100, 33]);
+    expect(widths(0, 0)).toEqual([0, 0]);
+    expect(widths(-5, 10)).toEqual([0, 100]);
+  });
+
+  describe('a trimmed video', () => {
+    /** @param reach - How far into the file the browser can move. */
+    const play = (block: Block, reach = 600) => {
+      const { container } = render(<LinearDocView doc={mkDoc([block])} />);
+      const video = container.querySelector('video')!;
+      let paused = false;
+      Object.defineProperties(video, {
+        currentTime: { value: 0, writable: true },
+        paused: { get: () => paused },
+        pause: { value: () => (paused = true) },
+        seekable: { value: { length: 1, start: () => 0, end: () => reach } },
+      });
+      return {
+        video,
+        at(type: 'loadedMetadata' | 'play' | 'timeUpdate', time = video.currentTime) {
+          video.currentTime = time;
+          fireEvent[type](video);
+          return [video.currentTime, paused];
+        },
+      };
+    };
+
+    it('plays from its in-point to its out-point, with its name', () => {
+      const { video, at } = play(
+        tmpl('videoWithCaption', 'v1', {
+          videoSrc: 'v.mp4',
+          clipStart: 10,
+          clipEnd: 20,
+          videoAlt: 'Demo',
+        }),
+      );
+      expect(video.getAttribute('aria-label')).toBe('Demo');
+      expect(at('loadedMetadata')).toEqual([10, false]);
+      expect(at('timeUpdate', 15)).toEqual([15, false]);
+      expect(at('timeUpdate', 20.1)).toEqual([20.1, true]);
+      expect(at('play')).toEqual([10, true]);
+    });
+
+    it('loops inside its clip behind a quote', () => {
+      const { at } = play(
+        tmpl('videoPullQuote', 'v2', {
+          text: 'Q',
+          backgroundVideo: { src: 'v.mp4', alt: '', clipStart: 42, clipEnd: 51 },
+        }),
+      );
+      expect(at('loadedMetadata')).toEqual([42, false]);
+      expect(at('timeUpdate', 51.2)).toEqual([42, false]);
+    });
+
+    it.each([
+      ['past the end of the file', 8],
+      ['in a stream that cannot seek', 0],
+    ])('plays from the start when its in-point is %s', (_, reach) => {
+      const clip = { src: 'v.mp4', alt: '', clipStart: 10, clipEnd: 20 };
+      const { at } = play(
+        tmpl('videoPullQuote', 'v4', { text: 'Q', backgroundVideo: clip }),
+        reach,
+      );
+      expect(at('loadedMetadata')).toEqual([0, false]);
+      expect(at('timeUpdate', 3)).toEqual([3, false]);
+      expect(at('timeUpdate', 20.1)).toEqual([0, false]);
+    });
+
+    it('plays whole when it has no clip range', () => {
+      const { at } = play(tmpl('videoWithCaption', 'v3', { videoSrc: 'v.mp4', videoAlt: '' }));
+      expect(at('timeUpdate', 500)).toEqual([500, false]);
+    });
+  });
+
+  it('resolves media in the body, header and footer against basePath', () => {
+    const doc = markdownToDoc(
+      parseMarkdown(
+        '---\nsquisq-header: "![](head.png)"\n---\n\n# T\n\nLead.\n\n## Part\n\nText ![](body.png) text\n\n<div><img src="raw.png" class="x"></div>\n\n<video src="clip.mp4" controls></video>\n\n## List\n\nIntro.\n\n- a ![](item.png)\n- b\n- c\n',
+      ),
+    );
+    const sources = (basePath?: string) => {
+      const { container } = render(
+        <LinearDocView doc={doc} basePath={basePath} showCover={false} />,
+      );
+      return [...container.querySelectorAll('img, video')].map((el) => el.getAttribute('src'));
+    };
+    const files = ['head.png', 'body.png', 'raw.png', 'clip.mp4', 'item.png'];
+    expect(sources('/media/')).toEqual(files.map((file) => `/media/${file}`));
+    // A host that sets none keeps them beside the page.
+    expect(sources()).toEqual(files.map((file) => `./${file}`));
+  });
+
+  it('gives a section the id its heading sets, on the heading or on the section', () => {
+    const doc = markdownToDoc(
+      parseMarkdown(
+        '# T\n\nIntro.\n\n## Notes {#notes}\n\nText here.\n\n## 42% {#growth} {[statHighlight stat="42%" description="up"]}\n',
+      ),
+    );
+    const { container } = render(<LinearDocView doc={doc} />);
+    expect(container.querySelectorAll('[id="notes"]')).toHaveLength(1);
+    expect(container.querySelector('#notes')?.textContent).toBe('Notes');
+    expect(container.querySelectorAll('[id="growth"]')).toHaveLength(1);
+    expect(container.querySelector('#growth')?.getAttribute('data-section-kind')).toBe('stat-band');
   });
 });
 

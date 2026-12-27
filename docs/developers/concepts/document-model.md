@@ -47,7 +47,7 @@ for (const block of flattenRenderableBlocks(doc.blocks)) {
 }
 // harbor-survey-2026 sectionHeader false 0 3
 // water-quality      statHighlight false 3 3
-// next               list          true  6 6
+// next               process       true  6 6
 ```
 
 Three things to notice:
@@ -56,7 +56,7 @@ Three things to notice:
   walks the tree in document order (and skips the children of container templates such as
   `diagram`, which draw their children themselves).
 - **Every heading block has a template.** An unannotated heading gets `sectionHeader`, or a
-  template chosen from its content — here, `list`, with `autoTemplate: true` marking it as chosen
+  template chosen from its content — here, `process`, with `autoTemplate: true` marking it as chosen
   rather than authored.
 - **Timing is estimated.** `startTime` and `duration` come from reading time — or a video the
   block plays, when that runs longer — unless a heading attribute such as `duration=6` sets them.

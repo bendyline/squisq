@@ -41,30 +41,9 @@ describe('inline icon parsing', () => {
     });
   });
 
-  it('round-trips bare icons byte-stable through stringify', () => {
-    // Bare names contain no colon, so the serializer can re-emit them
-    // verbatim. (Qualified tokens like `fa-solid:user` get the colon
-    // escaped as `\:` for safety against remark-directive — that form
-    // re-parses to the same token, just isn't byte-stable.)
-    const src = 'Built with {[github]} and {[face-smile]}.';
+  it('round-trips icons byte-stable through stringify', () => {
+    const src = 'Built with {[github]}, {[fa-solid:user]} and {[face-smile]}.';
     expect(stringifyMarkdown(parseMarkdown(src)).trim()).toBe(src);
-  });
-
-  it('round-trips qualified icons semantically through stringify', () => {
-    // `{[fa-solid:user]}` may serialize as `{[fa-solid\:user]}` — both
-    // forms parse back to the same inlineIcon node, so we verify
-    // semantic equivalence rather than byte equality.
-    const src = 'Q: {[fa-solid:user]} end';
-    const round1 = stringifyMarkdown(parseMarkdown(src));
-    const reparsed = parseMarkdown(round1);
-    const para = reparsed.children[0] as unknown as { children: Array<Record<string, unknown>> };
-    const icon = para.children.find((c) => c.type === 'inlineIcon');
-    expect(icon).toMatchObject({
-      type: 'inlineIcon',
-      token: 'fa-solid:user',
-      family: 'solid',
-      name: 'user',
-    });
   });
 });
 
@@ -88,19 +67,11 @@ describe('inline icons inside headings', () => {
     expect(stringifyMarkdown(parseMarkdown(src))).toBe(src);
   });
 
-  it('round-trips a heading where the whole trailing annotation is an icon (not a template)', () => {
-    // `# Foo {[github]}` — `github` is a valid icon (not a known template),
-    // so the bare token should NOT be treated as a template annotation
-    // unless it also happens to be in the template registry. The parser
-    // is liberal here — `extractTemplateAnnotation` runs first and would
-    // capture `{[github]}` as a template annotation; we accept that as
-    // the documented precedence.
+  it('reads the tag at the end of a heading as a template, even when it names an icon', () => {
     const src = '# Foo {[github]}\n';
-    const out = stringifyMarkdown(parseMarkdown(src));
-    // The annotation extraction happens first, so the round-trip is
-    // either `# Foo {[github]}` (when serialized back via template
-    // suffix) — verify the output still matches the source.
-    expect(out).toBe(src);
+    const doc = parseMarkdown(src);
+    expect(doc.children[0]).toMatchObject({ templateAnnotation: { template: 'github' } });
+    expect(stringifyMarkdown(doc)).toBe(src);
   });
 });
 

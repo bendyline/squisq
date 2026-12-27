@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { ImageEditDoc } from '@bendyline/squisq/schemas';
+import { useEscapeDismissal } from '../useEscapeDismissal.js';
 import type { ImageEditorAction } from './state.js';
 import {
   ChevronDownIcon,
@@ -43,6 +44,8 @@ const ADD_LAYER_OPTIONS: ReadonlyArray<{
 export function LayersPanel({ doc, selectedLayerId, dispatch, onAddLayer }: LayersPanelProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLSpanElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEscapeDismissal(addMenuOpen, () => setAddMenuOpen(false), addButtonRef);
 
   useEffect(() => {
     if (!addMenuOpen) return;
@@ -50,16 +53,8 @@ export function LayersPanel({ doc, selectedLayerId, dispatch, onAddLayer }: Laye
     const closeOnOutsideClick = (event: MouseEvent) => {
       if (!addMenuRef.current?.contains(event.target as Node)) setAddMenuOpen(false);
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAddMenuOpen(false);
-    };
-
     document.addEventListener('mousedown', closeOnOutsideClick);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('mousedown', closeOnOutsideClick);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
   }, [addMenuOpen]);
 
   // Visual order: top of stack first.
@@ -71,6 +66,7 @@ export function LayersPanel({ doc, selectedLayerId, dispatch, onAddLayer }: Laye
         <span>Layers</span>
         <span ref={addMenuRef} className="squisq-image-editor-layer-add">
           <button
+            ref={addButtonRef}
             type="button"
             className="squisq-image-editor-layer-add-button"
             onClick={() => setAddMenuOpen((open) => !open)}
@@ -111,7 +107,7 @@ export function LayersPanel({ doc, selectedLayerId, dispatch, onAddLayer }: Laye
           const canMoveUp = stackIndex < doc.layers.length - 1;
           const canMoveDown = stackIndex > 0;
           const isSelected = selectedLayerId === layer.id;
-          const layerName = layer.name ?? defaultLayerName(layer);
+          const layerName = layer.name?.trim() || defaultLayerName(layer);
 
           return (
             <li

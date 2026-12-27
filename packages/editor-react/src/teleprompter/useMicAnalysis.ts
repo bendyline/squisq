@@ -40,8 +40,6 @@ export interface MicAnalysisHandle {
 }
 
 interface LiveGraph {
-  stream: MediaStream;
-  ownsStream: boolean;
   context: AudioContext;
   source: MediaStreamAudioSourceNode;
   node: AudioWorkletNode | ScriptProcessorNode;
@@ -61,6 +59,8 @@ export function useMicAnalysis(
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [sampleRate, setSampleRate] = useState<number | null>(null);
   const graphRef = useRef<LiveGraph | null>(null);
+  /** The microphone this hook opened, from the moment it was granted. */
+  const microphoneRef = useRef<MediaStream | null>(null);
   const constraintsRef = useRef<MediaTrackConstraints | undefined>(constraints);
   constraintsRef.current = constraints;
   const constraintKey = JSON.stringify(constraints ?? {});
@@ -86,6 +86,8 @@ export function useMicAnalysis(
   }, [refreshDevices]);
 
   const teardown = useCallback(() => {
+    for (const track of microphoneRef.current?.getTracks() ?? []) track.stop();
+    microphoneRef.current = null;
     const graph = graphRef.current;
     graphRef.current = null;
     if (!graph) return;
@@ -101,7 +103,6 @@ export function useMicAnalysis(
     } catch {
       // Best-effort teardown; the context close below is what matters.
     }
-    if (graph.ownsStream) for (const track of graph.stream.getTracks()) track.stop();
     void graph.context.close().catch(() => undefined);
   }, []);
 
@@ -122,7 +123,6 @@ export function useMicAnalysis(
       setStatus('starting');
       setError(null);
       const ownsStream = externalStreamRef.current === undefined;
-      let acquiredStream: MediaStream | null = null;
       let acquiredContext: AudioContext | null = null;
       try {
         if (!ownsStream && !externalStreamRef.current?.getAudioTracks().length) {
@@ -136,11 +136,11 @@ export function useMicAnalysis(
             ...(baseConstraints ?? {}),
             ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
           }));
-        acquiredStream = micStream;
         if (generation !== generationRef.current) {
           if (ownsStream) for (const track of micStream.getTracks()) track.stop();
           return null;
         }
+        if (ownsStream) microphoneRef.current = micStream;
         const context = new AudioContext();
         acquiredContext = context;
         // Autoplay policy can start contexts suspended when creation lands
@@ -198,21 +198,21 @@ export function useMicAnalysis(
           node = processor;
         }
 
+        // Whatever superseded this start has already ended the microphone.
         if (generation !== generationRef.current) {
-          if (ownsStream) for (const track of micStream.getTracks()) track.stop();
           void context.close().catch(() => undefined);
           return null;
         }
-        graphRef.current = { stream: micStream, ownsStream, context, source, node, sink };
+        graphRef.current = { context, source, node, sink };
         setStream(micStream);
         setSampleRate(context.sampleRate);
         setStatus('live');
         void refreshDevices();
         return micStream;
       } catch (err: unknown) {
-        if (ownsStream) for (const track of acquiredStream?.getTracks() ?? []) track.stop();
         if (acquiredContext) void acquiredContext.close().catch(() => undefined);
         if (generation !== generationRef.current) return null;
+        teardown();
         setError(err instanceof Error ? err : new Error(String(err)));
         setStatus('error');
         return null;

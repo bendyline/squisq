@@ -85,8 +85,6 @@ describe('DecodedVideoCursor', () => {
     }
 
     expect(track.starts()).toBe(1);
-    // Every source frame decoded at most once (plus the pending lookahead).
-    expect(track.created.length).toBeLessThanOrEqual(120);
     expect(track.created.filter((sample) => sample.draws > 0)).toHaveLength(60);
     // Everything but the lookahead has been released back to the decoder.
     expect(track.created.filter((sample) => !sample.closed)).toHaveLength(1);

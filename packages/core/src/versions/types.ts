@@ -52,7 +52,10 @@ export interface SaveVersionResult {
  * Options for {@link saveVersion}.
  */
 export interface SaveVersionOptions {
-  /** Override the document content; otherwise the container's primary doc is read. */
+  /**
+   * Override the document content; otherwise the container's document named by
+   * `basename` is read, or its primary doc when none has that name.
+   */
   content?: string;
   /** Override the timestamp; defaults to `new Date()`. Useful for tests. */
   now?: Date;
@@ -91,9 +94,8 @@ export interface RevertOptions {
    */
   content?: string;
   /**
-   * Override the document basename used to file the pre-revert snapshot.
-   * Defaults to the container's resolved primary document. Ignored when
-   * `snapshotCurrent` is `false`.
+   * The document to revert, by basename; the pre-revert snapshot is filed
+   * under it too. Defaults to the container's resolved primary document.
    */
   basename?: string;
 }
@@ -111,10 +113,16 @@ export type RevertFailureReason = 'missing-snapshot' | 'snapshot-failed';
  * Result of a {@link revertToVersion} call.
  */
 export interface RevertResult {
-  /** True when the document was replaced with the snapshot's content. */
+  /** True when the revert went through. */
   reverted: boolean;
   /** The pre-revert snapshot, when one was written. */
   snapshotted: Version | null;
+  /**
+   * The container document that was replaced with the snapshot's content.
+   * Absent on a revert of a document the container does not hold: nothing was
+   * written, and the caller applies the snapshot's text to its own copy.
+   */
+  documentPath?: string;
   /** Present only when `reverted` is false. */
   reason?: RevertFailureReason;
 }

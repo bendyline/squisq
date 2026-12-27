@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import { CodeContextSectionView } from '../codeContext/CodeContextSectionView';
@@ -57,6 +54,14 @@ describe('<CodeContextSectionView>', () => {
       section: { ...baseSection, markdown: undefined },
     });
     expect(container.querySelector('.squisq-ccx-body--loading')?.textContent).toBe('Loading…');
+  });
+
+  it('expanded with an empty body is loaded, not loading', () => {
+    const { container } = renderView({
+      expanded: true,
+      section: { ...baseSection, markdown: '' },
+    });
+    expect(container.querySelector('.squisq-ccx-body')?.textContent).toBe('');
   });
 
   it('link clicks are intercepted: handled by default, defaulted on false', () => {

@@ -14,11 +14,16 @@ import type {
   MermaidFlowchartDirection,
   MermaidFlowchartModel,
 } from './mermaidModel';
+import { encodeMermaidLabel, escapeMermaidCodes } from './mermaidEntities';
+import {
+  flowchartStatementEdges,
+  readFlowchartStatements,
+  type FlowchartStatement,
+} from './mermaidFlowchartStatements';
 import type { MermaidFlowchartShapeId } from './mermaidShapes';
 
 const NODE_MARKER = '%% squisq:node ';
 const EDGE_MARKER = '%% squisq:edge ';
-const EDGE_TOKEN = /(?:<[-=.]+[ox>]?|[ox<]?[-=.]+[ox>]|~~~)/;
 
 export interface MermaidSourceEditResult {
   ok: boolean;
@@ -30,20 +35,8 @@ export function isEditableMermaidNodeId(id: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id);
 }
 
-function encodedId(id: string): string {
-  return encodeURIComponent(id);
-}
-
-function splitLines(source: string): string[] {
-  return source.split(/\r?\n/);
-}
-
-function joinLines(lines: readonly string[]): string {
-  return lines.join('\n');
-}
-
 function withoutManagedBlock(source: string, marker: string): string {
-  const lines = splitLines(source);
+  const lines = source.split('\n');
   const next: string[] = [];
   for (let index = 0; index < lines.length; index += 1) {
     if (lines[index].trim() !== marker) {
@@ -52,31 +45,33 @@ function withoutManagedBlock(source: string, marker: string): string {
     }
     // Squisq-managed blocks are exactly marker + one Mermaid statement.
     index += 1;
-    if (next.length > 0 && next[next.length - 1] === '' && lines[index + 1] === '') {
+    if (next.length > 0 && !next[next.length - 1].trim() && lines[index + 1]?.trim() === '') {
       next.pop();
     }
   }
-  return joinLines(next);
+  return next.join('\n');
 }
 
 function appendManagedBlock(source: string, marker: string, statement: string): string {
-  const without = withoutManagedBlock(source, marker).replace(/[ \t]+$/gm, '');
+  const without = withoutManagedBlock(source, marker).replace(/[ \t]+$/, '');
   const separator = without.endsWith('\n\n') ? '' : without.endsWith('\n') ? '\n' : '\n\n';
   return `${without}${separator}  ${marker}\n  ${statement}`;
 }
 
-function formatNode(node: Pick<MermaidEditableNode, 'id' | 'label' | 'shape' | 'classes'>): string {
-  const classes = node.classes
-    .filter((className) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(className))
-    .map((className) => `:::${className}`)
-    .join('');
-  return `${node.id}@{ shape: ${node.shape}, label: ${JSON.stringify(node.label)} }${classes}`;
+type NodeDeclaration = Pick<MermaidEditableNode, 'id' | 'label' | 'shape' | 'classes' | 'origin'>;
+
+function formatNode(node: NodeDeclaration): string {
+  // Mermaid takes one class here, before the shape data. It adds `clickable` itself.
+  const className = node.classes.find(
+    (name) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(name) && name !== 'clickable',
+  );
+  const shape = node.origin?.authoredShape ?? node.shape;
+  // Shape data has no escape for a quote, only a character code.
+  const label = JSON.stringify(escapeMermaidCodes(node.label).replace(/"/g, '#quot;'));
+  return `${node.id}${className ? `:::${className}` : ''}@{ shape: ${shape}, label: ${label} }`;
 }
 
-export function upsertMermaidNode(
-  source: string,
-  node: Pick<MermaidEditableNode, 'id' | 'label' | 'shape' | 'classes'>,
-): MermaidSourceEditResult {
+export function upsertMermaidNode(source: string, node: NodeDeclaration): MermaidSourceEditResult {
   if (!isEditableMermaidNodeId(node.id)) {
     return {
       ok: false,
@@ -84,8 +79,21 @@ export function upsertMermaidNode(
       reason: `Node id “${node.id}” is not safe for structured source editing.`,
     };
   }
-  const marker = `${NODE_MARKER}${encodedId(node.id)}`;
+  const marker = `${NODE_MARKER}${encodeURIComponent(node.id)}`;
   return { ok: true, source: appendManagedBlock(source, marker, formatNode(node)) };
+}
+
+/** Declare an authored node again. It keeps its classes, so only a managed one is repeated. */
+function redeclareMermaidNode(source: string, node: NodeDeclaration): MermaidSourceEditResult {
+  if (isSubgraph(readFlowchartStatements(source), node.id)) {
+    return failure(source, 'This node is a subgraph; edit it in Source.');
+  }
+  const lines = source.split('\n');
+  const marker = lines.findIndex(
+    (line) => line.trim() === `${NODE_MARKER}${encodeURIComponent(node.id)}`,
+  );
+  const managed = marker < 0 ? null : /^\s*[\w-]+:::([\w-]+)@\{/.exec(lines[marker + 1] ?? '');
+  return upsertMermaidNode(source, { ...node, classes: managed ? [managed[1]] : [] });
 }
 
 export function renameMermaidNode(
@@ -96,7 +104,7 @@ export function renameMermaidNode(
   const nextLabel = label.trim();
   if (!nextLabel) return { ok: false, source, reason: 'A node label cannot be empty.' };
   if (nextLabel === node.label) return { ok: false, source, reason: 'The label is unchanged.' };
-  return upsertMermaidNode(source, { ...node, label: nextLabel });
+  return redeclareMermaidNode(source, { ...node, label: nextLabel });
 }
 
 export function changeMermaidNodeShape(
@@ -104,8 +112,10 @@ export function changeMermaidNodeShape(
   node: MermaidEditableNode,
   shape: MermaidFlowchartShapeId,
 ): MermaidSourceEditResult {
-  if (shape === node.shape) return { ok: false, source, reason: 'The shape is unchanged.' };
-  return upsertMermaidNode(source, { ...node, shape });
+  if (shape === node.shape && !node.origin?.authoredShape) {
+    return { ok: false, source, reason: 'The shape is unchanged.' };
+  }
+  return redeclareMermaidNode(source, { ...node, shape, origin: undefined });
 }
 
 export function nextMermaidNodeId(model: MermaidFlowchartModel, base = 'node'): string {
@@ -136,6 +146,9 @@ export function duplicateMermaidNode(
   model: MermaidFlowchartModel,
   node: MermaidEditableNode,
 ): MermaidSourceEditResult & { nodeId?: string } {
+  if (isSubgraph(readFlowchartStatements(source), node.id)) {
+    return failure(source, 'This node is a subgraph; edit it in Source.');
+  }
   const id = nextMermaidNodeId(model, `${node.id}_copy`);
   const result = upsertMermaidNode(source, {
     ...node,
@@ -160,100 +173,109 @@ export function connectMermaidNodes(
   if (model.edges.some((edge) => edge.source === sourceId && edge.target === targetId)) {
     return { ok: false, source, reason: 'Those nodes are already connected.' };
   }
-  const marker = `${EDGE_MARKER}${encodedId(sourceId)} ${encodedId(targetId)}`;
+  const marker = `${EDGE_MARKER}${encodeURIComponent(sourceId)} ${encodeURIComponent(targetId)}`;
   return {
     ok: true,
     source: appendManagedBlock(source, marker, `${sourceId} --> ${targetId}`),
   };
 }
 
-function withoutQuotedText(line: string): string {
-  let quote = '';
-  let escaped = false;
-  let result = '';
-  for (const char of line) {
-    if (escaped) {
-      result += quote ? ' ' : char;
-      escaped = false;
-      continue;
-    }
-    if (char === '\\') {
-      escaped = true;
-      result += quote ? ' ' : char;
-      continue;
-    }
-    if (quote) {
-      if (char === quote) quote = '';
-      result += ' ';
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      result += ' ';
-      continue;
-    }
-    result += char;
-  }
-  return result;
-}
-
-function idRegex(id: string): RegExp {
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?=$|[^A-Za-z0-9_-])`);
-}
-
-function lineReferencesNode(line: string, id: string): boolean {
-  return idRegex(id).test(withoutQuotedText(line));
-}
-
-function referencedNodeIds(line: string, model: MermaidFlowchartModel): string[] {
-  return model.nodes.filter((node) => lineReferencesNode(line, node.id)).map((node) => node.id);
-}
-
-function isEdgeLine(line: string): boolean {
-  const stripped = withoutQuotedText(line).trim();
-  return !stripped.startsWith('%%') && EDGE_TOKEN.test(stripped);
-}
-
-function formatEdgeLabel(label: string): string {
-  // A literal pipe terminates Mermaid's pipe-delimited edge label. Preserve it
-  // as an HTML entity so the authored label still round-trips through Mermaid.
-  return `|${JSON.stringify(label.replace(/\|/g, '&#124;'))}|`;
-}
-
-function rewriteSimpleEdgeLabel(
-  line: string,
-  edge: MermaidEditableEdge,
-  label: string,
-): string | null {
-  const stripped = withoutQuotedText(line);
-  const operator = EDGE_TOKEN.exec(stripped);
-  if (!operator) return null;
-
-  const suffixStart = operator.index + operator[0].length;
-  const suffix = line.slice(suffixStart);
-  const existingPipeLabel = /^(\s*)\|([^|\r\n]*)\|/.exec(suffix);
-
-  // Mermaid also accepts labels written between two link fragments, such as
-  // `A -- label --> B`. Rewriting that form without a full statement parser
-  // risks damaging its link style, so keep it source-only.
-  if (edge.label && !existingPipeLabel) return null;
-
-  const afterLabel = existingPipeLabel ? suffix.slice(existingPipeLabel[0].length) : suffix;
-  const nextLabel = label ? formatEdgeLabel(label) : '';
-  return `${line.slice(0, suffixStart)}${nextLabel}${afterLabel}`;
-}
-
-function lineIndent(line: string): string {
-  return /^\s*/.exec(line)?.[0] ?? '';
-}
-
-function declarationFor(node: MermaidEditableNode, indent: string): string {
-  return `${indent}${formatNode(node)}`;
+function failure(source: string, reason: string): MermaidSourceEditResult {
+  return { ok: false, source, reason };
 }
 
 /**
- * Remove a node when each affected edge line contains no edge between two
+ * Whether the statements were read the way Mermaid read them. An edit that
+ * removes source is only made when they agree.
+ */
+function matchesModel(
+  statements: readonly FlowchartStatement[],
+  model: MermaidFlowchartModel,
+): boolean {
+  const edges = statements.flatMap(flowchartStatementEdges);
+  return (
+    edges.length === model.edges.length &&
+    edges.every(
+      (edge, index) =>
+        edge.source === model.edges[index].source && edge.target === model.edges[index].target,
+    )
+  );
+}
+
+function isSubgraph(statements: readonly FlowchartStatement[], id: string): boolean {
+  return statements.some((item) => item.keyword === 'subgraph' && item.groups[0]?.[0].id === id);
+}
+
+function statementText(source: string, statement: FlowchartStatement): string {
+  return source.slice(statement.start, statement.end);
+}
+
+/** Replace one statement. Its neighbors on the same line stay as they are. */
+function replaceStatement(
+  source: string,
+  statement: FlowchartStatement,
+  replacements: readonly string[],
+): string {
+  const lineStart = source.lastIndexOf('\n', statement.start - 1) + 1;
+  const indent = source.slice(lineStart, statement.start);
+  const rest = /^[ \t]*;?[ \t]*\r?(?=\n|$)/.exec(source.slice(statement.end));
+  const ownLine = !indent.trim() && rest !== null;
+  if (replacements.length > 0) {
+    const text = replacements.join(ownLine ? `\n${indent}` : '; ');
+    return source.slice(0, statement.start) + text + source.slice(statement.end);
+  }
+  if (ownLine) {
+    const lineEnd = statement.end + rest[0].length;
+    return lineEnd < source.length
+      ? source.slice(0, lineStart) + source.slice(lineEnd + 1)
+      : source.slice(0, Math.max(0, lineStart - 1));
+  }
+  const after = source.slice(statement.end).replace(/^[ \t]*;[ \t]*/, '');
+  return after.length < source.length - statement.end
+    ? source.slice(0, statement.start) + after
+    : source.slice(0, statement.start).replace(/;?[ \t]*$/, '') + after;
+}
+
+/** The author's own text for the nodes that stay, without a bare repeat of a declared one. */
+function survivingNodeTexts(
+  source: string,
+  statement: FlowchartStatement,
+  removed: ReadonlySet<string> = new Set(),
+): string[] {
+  const nodes = statement.groups
+    .flat()
+    .filter((node) => !removed.has(node.id))
+    .map((node) => ({ id: node.id, text: source.slice(node.start, node.end) }));
+  const texts = nodes
+    .filter(
+      ({ id, text }) =>
+        text !== id || !nodes.some((other) => other.id === id && other.text !== other.id),
+    )
+    .map(({ text }) => text);
+  return [...new Set(texts)];
+}
+
+/** `linkStyle` names connections by position, so it follows the ones that were removed. */
+function renumberLinkStyles(source: string, removed: ReadonlySet<number>): string {
+  let next = source;
+  for (const statement of readFlowchartStatements(source).reverse()) {
+    if (statement.keyword !== 'linkStyle' || removed.size === 0) continue;
+    const text = statementText(source, statement);
+    const match = /^(linkStyle\s+)(\d+(?:\s*,\s*\d+)*)(?=\s)/.exec(text);
+    if (!match) continue;
+    const kept = match[2]
+      .split(',')
+      .map(Number)
+      .filter((position) => !removed.has(position))
+      .map((position) => position - [...removed].filter((index) => index < position).length);
+    const styled = `${match[1]}${kept.join(',')}${text.slice(match[0].length)}`;
+    next = replaceStatement(next, statement, kept.length > 0 ? [styled] : []);
+  }
+  return next;
+}
+
+/**
+ * Remove a node when each affected statement contains no edge between two
  * surviving nodes. This covers ordinary one-edge-per-line Mermaid (including
  * declarations on the edge) while refusing dense `A & B --> C & D` rewrites.
  */
@@ -263,79 +285,91 @@ export function deleteMermaidNode(
   nodeId: string,
 ): MermaidSourceEditResult {
   const selected = model.nodes.find((node) => node.id === nodeId);
-  if (!selected) return { ok: false, source, reason: 'The selected node no longer exists.' };
+  if (!selected) return failure(source, 'The selected node no longer exists.');
   if (!isEditableMermaidNodeId(nodeId)) {
-    return { ok: false, source, reason: 'This node id can only be edited in Source.' };
+    return failure(source, 'This node id can only be edited in Source.');
+  }
+  const authored = readFlowchartStatements(source);
+  if (!matchesModel(authored, model)) {
+    return failure(source, 'This flowchart uses syntax that can only be edited in Source.');
+  }
+  if (isSubgraph(authored, nodeId)) {
+    return failure(source, 'This node is a subgraph; edit it in Source.');
   }
 
-  let working = withoutManagedBlock(source, `${NODE_MARKER}${encodedId(nodeId)}`);
-  const lines = splitLines(working);
-  const next: string[] = [];
-  let removed = false;
+  let working = withoutManagedBlock(source, `${NODE_MARKER}${encodeURIComponent(nodeId)}`);
+  for (const statement of authored) {
+    const text = statementText(source, statement).trim();
+    if (!text.startsWith(EDGE_MARKER)) continue;
+    const ids = text.slice(EDGE_MARKER.length).split(/\s+/).map(decodeURIComponent);
+    if (ids.includes(nodeId)) working = withoutManagedBlock(working, text);
+  }
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    const trimmed = line.trim();
-
-    if (trimmed.startsWith(EDGE_MARKER)) {
-      const markerIds = trimmed.slice(EDGE_MARKER.length).split(/\s+/).map(decodeURIComponent);
-      if (markerIds.includes(nodeId)) {
-        removed = true;
-        index += 1;
-        continue;
-      }
-    }
-
-    if (!lineReferencesNode(line, nodeId)) {
-      next.push(line);
-      continue;
-    }
-
-    if (isEdgeLine(line)) {
-      const ids = referencedNodeIds(line, model);
-      const survivingIds = ids.filter((id) => id !== nodeId);
-      const losesSurvivingEdge = model.edges.some(
-        (edge) =>
-          edge.source !== nodeId &&
-          edge.target !== nodeId &&
-          survivingIds.includes(edge.source) &&
-          survivingIds.includes(edge.target),
+  const statements = readFlowchartStatements(working);
+  const names = (statement: FlowchartStatement, id: string) =>
+    statement.keyword !== 'subgraph' &&
+    statement.groups.some((group) => group.some((node) => node.id === id));
+  // An edge id has its own statements, such as `e1@{ animate: true }`. Without
+  // the edge Mermaid would read those as a new node.
+  const removed = new Set([
+    nodeId,
+    ...statements
+      .filter((statement) => names(statement, nodeId))
+      .flatMap((statement) => statement.links.flatMap((link) => link.id ?? [])),
+  ]);
+  for (const statement of statements.reverse()) {
+    if (![...removed].some((id) => names(statement, id))) continue;
+    if (
+      flowchartStatementEdges(statement).some(
+        (edge) => !removed.has(edge.source) && !removed.has(edge.target),
+      )
+    ) {
+      return failure(
+        source,
+        'This compact edge statement also contains unrelated connections; edit it in Source.',
       );
-      if (losesSurvivingEdge) {
-        return {
-          ok: false,
-          source,
-          reason:
-            'This compact edge statement also contains unrelated connections; edit it in Source.',
-        };
-      }
-      const indent = lineIndent(line);
-      for (const id of survivingIds) {
-        const survivor = model.nodes.find((node) => node.id === id);
-        if (survivor) next.push(declarationFor(survivor, indent));
-      }
-      removed = true;
+    }
+    if (!statement.keyword) {
+      working = replaceStatement(
+        working,
+        statement,
+        survivingNodeTexts(working, statement, removed),
+      );
       continue;
     }
-
-    // Preserve other nodes in a multi-node class assignment.
-    const classMatch = /^(\s*class\s+)([^\s]+)(\s+.+)$/.exec(line);
-    if (classMatch) {
-      const ids = classMatch[2].split(',').filter((id) => id !== nodeId);
-      if (ids.length > 0) next.push(`${classMatch[1]}${ids.join(',')}${classMatch[3]}`);
-      removed = true;
-      continue;
-    }
-
-    // Standalone declarations, style/click directives, and Squisq overrides
-    // for the selected id can be dropped without touching another node.
-    removed = true;
+    const ids = statement.groups[0];
+    const kept = ids.filter((node) => !removed.has(node.id)).map((node) => node.id);
+    const text =
+      working.slice(statement.start, ids[0].start) +
+      kept.join(',') +
+      working.slice(ids[ids.length - 1].end, statement.end);
+    working = replaceStatement(working, statement, kept.length > 0 ? [text] : []);
   }
 
-  working = joinLines(next);
-  return removed
-    ? { ok: true, source: working.replace(/\n{3,}/g, '\n\n') }
-    : { ok: false, source, reason: 'No safe source declaration was found for this node.' };
+  const removedEdges = model.edges.flatMap((edge, index) =>
+    edge.source === nodeId || edge.target === nodeId ? [index] : [],
+  );
+  working = renumberLinkStyles(working, new Set(removedEdges));
+  return working === source
+    ? failure(source, 'No safe source declaration was found for this node.')
+    : { ok: true, source: working };
+}
+
+/** The statement that draws only `edge`, or null when it shares one with other edges. */
+function findEdgeStatement(
+  source: string,
+  model: MermaidFlowchartModel,
+  edge: MermaidEditableEdge,
+): FlowchartStatement | null {
+  const connects = (item: { source: string; target: string }) =>
+    item.source === edge.source && item.target === edge.target;
+  const statements = readFlowchartStatements(source).filter((statement) => {
+    const edges = flowchartStatementEdges(statement);
+    return edges.length === 1 && connects(edges[0]);
+  });
+  const parallel = model.edges.filter(connects);
+  if (statements.length !== parallel.length) return null;
+  return statements[parallel.findIndex((item) => item.id === edge.id)] ?? null;
 }
 
 export function disconnectMermaidEdge(
@@ -343,33 +377,23 @@ export function disconnectMermaidEdge(
   model: MermaidFlowchartModel,
   edge: MermaidEditableEdge,
 ): MermaidSourceEditResult {
-  const managedMarker = `${EDGE_MARKER}${encodedId(edge.source)} ${encodedId(edge.target)}`;
+  const position = model.edges.findIndex((item) => item.id === edge.id);
+  const removed = new Set(position < 0 ? [] : [position]);
+  const managedMarker = `${EDGE_MARKER}${encodeURIComponent(edge.source)} ${encodeURIComponent(edge.target)}`;
   const withoutManaged = withoutManagedBlock(source, managedMarker);
-  if (withoutManaged !== source) return { ok: true, source: withoutManaged };
-
-  const sourceNode = model.nodes.find((node) => node.id === edge.source);
-  const targetNode = model.nodes.find((node) => node.id === edge.target);
-  if (!sourceNode || !targetNode) {
-    return { ok: false, source, reason: 'The connection endpoints no longer exist.' };
+  if (withoutManaged !== source) {
+    return { ok: true, source: renumberLinkStyles(withoutManaged, removed) };
   }
 
-  const lines = splitLines(source);
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (!isEdgeLine(line)) continue;
-    if (!lineReferencesNode(line, edge.source) || !lineReferencesNode(line, edge.target)) continue;
-    const ids = referencedNodeIds(line, model);
-    if (ids.some((id) => id !== edge.source && id !== edge.target)) continue;
-    const indent = lineIndent(line);
-    lines.splice(index, 1, declarationFor(sourceNode, indent), declarationFor(targetNode, indent));
-    return { ok: true, source: joinLines(lines) };
+  const statement = findEdgeStatement(source, model, edge);
+  if (!statement) {
+    return failure(
+      source,
+      'This connection is part of a compact Mermaid statement; edit it in Source.',
+    );
   }
-
-  return {
-    ok: false,
-    source,
-    reason: 'This connection is part of a compact Mermaid statement; edit it in Source.',
-  };
+  const working = replaceStatement(source, statement, survivingNodeTexts(source, statement));
+  return { ok: true, source: renumberLinkStyles(working, removed) };
 }
 
 /**
@@ -385,70 +409,51 @@ export function setMermaidEdgeLabel(
 ): MermaidSourceEditResult {
   const nextLabel = label.trim();
   if (nextLabel === edge.label.trim()) {
-    return { ok: false, source, reason: 'The connection label is unchanged.' };
+    return failure(source, 'The connection label is unchanged.');
   }
   if (!isEditableMermaidNodeId(edge.source) || !isEditableMermaidNodeId(edge.target)) {
-    return { ok: false, source, reason: 'This connection can only be labeled in Source.' };
+    return failure(source, 'This connection can only be labeled in Source.');
   }
 
-  const lines = splitLines(source);
-  const managedMarker = `${EDGE_MARKER}${encodedId(edge.source)} ${encodedId(edge.target)}`;
-  const markerIndex = lines.findIndex((line) => line.trim() === managedMarker);
-  if (markerIndex >= 0) {
-    const statementIndex = markerIndex + 1;
-    const statement = lines[statementIndex];
-    const rewritten = statement ? rewriteSimpleEdgeLabel(statement, edge, nextLabel) : null;
-    if (!rewritten) {
-      return { ok: false, source, reason: 'This connection label can only be changed in Source.' };
-    }
-    lines[statementIndex] = rewritten;
-    return { ok: true, source: joinLines(lines) };
-  }
-
-  const candidates = lines
-    .map((line, index) => ({ line, index }))
-    .filter(({ line }) => {
-      if (!isEdgeLine(line)) return false;
-      if (!lineReferencesNode(line, edge.source) || !lineReferencesNode(line, edge.target)) {
-        return false;
-      }
-      const ids = referencedNodeIds(line, model);
-      return !ids.some((id) => id !== edge.source && id !== edge.target);
-    });
-
-  if (candidates.length !== 1) {
-    return {
-      ok: false,
+  const managedMarker = `${EDGE_MARKER}${encodeURIComponent(edge.source)} ${encodeURIComponent(edge.target)}`;
+  const statements = readFlowchartStatements(source);
+  const markerIndex = statements.findIndex(
+    (statement) => statementText(source, statement).trim() === managedMarker,
+  );
+  const statement =
+    markerIndex >= 0 ? statements[markerIndex + 1] : findEdgeStatement(source, model, edge);
+  if (!statement) {
+    return failure(
       source,
-      reason: 'This connection is part of an ambiguous Mermaid statement; edit it in Source.',
-    };
+      'This connection is part of an ambiguous Mermaid statement; edit it in Source.',
+    );
   }
 
-  const candidate = candidates[0];
-  const rewritten = rewriteSimpleEdgeLabel(candidate.line, edge, nextLabel);
-  if (!rewritten) {
-    return {
-      ok: false,
-      source,
-      reason: 'This connection uses a label form that can only be changed in Source.',
-    };
+  // Mermaid also accepts labels written between two link fragments, such as
+  // `A -- label --> B`. Rewriting that form risks damaging its link style, and
+  // a pipe label cannot be followed by a line break, so keep both source-only.
+  const link = statement.links[0];
+  const rest = link && source.slice(link.pipeEnd ?? link.operatorEnd);
+  if (!link || link.inlineLabel || /^\s*\n/.test(rest)) {
+    return failure(source, 'This connection uses a label form that can only be changed in Source.');
   }
-  lines[candidate.index] = rewritten;
-  return { ok: true, source: joinLines(lines) };
+  // Mermaid's pipe labels have no backslash escapes, only character codes.
+  const formatted = nextLabel ? `|"${encodeMermaidLabel(nextLabel)}"|` : '';
+  return { ok: true, source: `${source.slice(0, link.operatorEnd)}${formatted}${rest}` };
 }
 
 export function setMermaidFlowchartDirection(
   source: string,
   direction: MermaidFlowchartDirection,
 ): MermaidSourceEditResult {
-  const header = /^(\s*)(flowchart|graph)\b[^\r\n]*$/m;
+  // The colon and dash exclude frontmatter keys such as `flowchart:`.
+  const header =
+    /^([ \t]*(?:flowchart-elk|flowchart|graph)\b(?![:-]))(?:[ \t]*(?:(?:TB|TD|BT|RL|LR|BR|v)\b|[<>^]))?/m;
   if (!header.test(source)) {
-    return { ok: false, source, reason: 'Only flowchart and graph headers have a direction.' };
+    return failure(source, 'Only flowchart and graph headers have a direction.');
   }
-  const next = source.replace(header, (_match, indent: string, keyword: string) => {
-    return `${indent}${keyword} ${direction}`;
-  });
+  const next = source.replace(header, (_match, head: string) => `${head} ${direction}`);
   return next === source
-    ? { ok: false, source, reason: 'The direction is unchanged.' }
+    ? failure(source, 'The direction is unchanged.')
     : { ok: true, source: next };
 }

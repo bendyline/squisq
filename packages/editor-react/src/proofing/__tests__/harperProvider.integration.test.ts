@@ -55,6 +55,12 @@ describe.skipIf(!process.env.HARPER_INTEGRATION)('harper.js integration', () => 
 
     const exported = await provider.exportIgnored();
     expect(exported).toContain('context_hashes');
+    const flagsTypo = async () =>
+      (await provider.lint(text)).some((finding) => finding.originalText === 'teh');
+    await provider.clearIgnored();
+    expect(await flagsTypo()).toBe(true);
+    await provider.importIgnored(exported);
+    expect(await flagsTypo()).toBe(false);
     provider.dispose();
   });
 });

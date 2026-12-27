@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
-import { parseMarkdown, parseVideoEmbedUrl } from '@bendyline/squisq/markdown';
+import {
+  LOCAL_ONLY_RESOURCE_POLICY,
+  parseMarkdown,
+  parseVideoEmbedUrl,
+} from '@bendyline/squisq/markdown';
+import { ResourcePolicyContext } from '../hooks/MediaContext';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { VideoEmbedFrame } from '../VideoEmbedFrame';
 
@@ -47,6 +52,20 @@ describe('VideoEmbedFrame', () => {
 });
 
 describe('MarkdownRenderer video embeds', () => {
+  it('links to the video instead of contacting its provider under a local-only policy', () => {
+    const { container } = render(
+      <ResourcePolicyContext.Provider value={LOCAL_ONLY_RESOURCE_POLICY}>
+        <MarkdownRenderer
+          nodes={parseMarkdown(`[Launch keynote](https://www.youtube.com/watch?v=${YT})`).children}
+        />
+      </ResourcePolicyContext.Provider>,
+    );
+    expect(container.querySelector('iframe')).toBeNull();
+    const card = container.querySelector<HTMLElement>('.squisq-video-embed-frame a')!;
+    expect(card.getAttribute('href')).toBe(`https://www.youtube.com/watch?v=${YT}`);
+    expect(card.style.backgroundImage).toBe('');
+  });
+
   it('renders a paragraph that is only a video link as the player', () => {
     const { container } = renderMarkdown(`[Launch keynote](https://www.youtube.com/watch?v=${YT})`);
     expect(container.querySelector('iframe')!.getAttribute('src')).toBe(EMBED_SRC);

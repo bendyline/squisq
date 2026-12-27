@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { platformShortcut } from '../platformShortcuts';
 
 describe('platformShortcut', () => {
@@ -16,4 +16,17 @@ describe('platformShortcut', () => {
     expect(platformShortcut('1', 'Win32')).toBe('Ctrl+1');
     expect(platformShortcut('2', 'Linux x86_64')).toBe('Ctrl+2');
   });
+});
+
+it('names the Mac’s own keys in the toolbar on a Mac', async () => {
+  vi.resetModules();
+  vi.stubGlobal('navigator', { platform: 'MacIntel' });
+  try {
+    const { BUTTONS } = await import('../toolbar/toolbarButtons');
+    const titles = BUTTONS.map(({ title }) => title);
+    expect(titles).toContain('Bold (⌘B)');
+    expect(titles.filter((title) => title.includes('Ctrl'))).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

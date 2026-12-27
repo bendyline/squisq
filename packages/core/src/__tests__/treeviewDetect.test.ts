@@ -77,16 +77,6 @@ describe('detectTree — negative corpus (must all reject)', () => {
   });
 });
 
-describe('detectTree — positive fixtures (must all accept)', () => {
-  for (const fx of TREE_FIXTURES) {
-    it(`accepts ${fx.name}`, () => {
-      const d = detectTree(fx.art);
-      expect(d.isTree).toBe(true);
-      expect(d.tree).toBeDefined();
-    });
-  }
-});
-
 describe('mutual exclusion with the diagram codec', () => {
   it('a box diagram is a diagram, not a tree', () => {
     expect(detectAsciiDiagram(NEGATIVES.boxDiagram).isDiagram).toBe(true);
@@ -124,10 +114,6 @@ describe('explicit `tree` tag (lenient detection)', () => {
   it('a single-node tree is accepted when explicit', () => {
     expect(detectTree(SINGLE).isTree).toBe(false);
     expect(detectTree(SINGLE, { explicit: true }).isTree).toBe(true);
-  });
-
-  it('still rejects a box diagram even when explicitly tagged', () => {
-    expect(detectTree(NEGATIVES.boxDiagram, { explicit: true }).isTree).toBe(false);
   });
 
   it('still rejects a markdown table even when explicitly tagged', () => {

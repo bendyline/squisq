@@ -10,9 +10,9 @@
  *   the Outline pane. Top to bottom follows the screen left to right: the
  *   host's panes sit outside the editor, beside its Outline.
  * - **Views** (middle) — every view, under **Edit** (Write, Source, Blocks,
- *   Timeline, Summaries) and **Use** (Slideshow, Flashcards, …). Each group
- *   checks its own mode, the one Ctrl/Cmd+Shift+1/2/3 returns to; the view on
- *   screen is highlighted. Choosing one enters it and closes the menu.
+ *   Timeline, Summaries, Study cards) and **Use** (Slideshow, Flashcards, …).
+ *   Each group checks its own mode, the one Ctrl/Cmd+Shift+1/2/3 returns to; the
+ *   view on screen is highlighted. Choosing one enters it and closes the menu.
  * - **Panes** (right) — Block previews and the status bar, when block tags
  *   show, and the spelling & grammar check.
  *
@@ -58,7 +58,7 @@ export interface ViewMenuToggleItem {
 }
 
 export interface ViewMenuProps {
-  /** List the Edit views (Write, Source, Blocks, Timeline, Summaries). */
+  /** List the Edit views (Write, Source, Blocks, Timeline, Summaries, Study cards). */
   showEditViews?: boolean;
   /** List the Use views (Slideshow, Flashcards, …). Needs a preview-settings provider. */
   showUseViews?: boolean;
@@ -80,10 +80,7 @@ const MENU_GAP = 4;
 const MENU_MARGIN = 8;
 const HIDDEN_STYLE: CSSProperties = { position: 'fixed', top: 0, left: 0, visibility: 'hidden' };
 
-/**
- * Use, when there is no preview-settings provider to list its modes: one entry
- * that enters it, as the Use tab did.
- */
+/** Use, when there is no preview-settings provider to list its modes: one entry that enters it. */
 const USE_OPTION: ViewModeOption<'use'> = {
   key: 'use',
   label: 'Use',
@@ -247,9 +244,10 @@ export function ViewMenu({
     (current ?? first)?.focus({ preventScroll: true });
   }, [placed]);
 
+  // Close on an outside press (see the toolbar overflow menu for the event).
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       const path = event.composedPath();
       if (
         (triggerRef.current && path.includes(triggerRef.current)) ||
@@ -259,8 +257,8 @@ export function ViewMenu({
       }
       close();
     };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [close, open]);
 
   // A view chosen in a keyboard flow (see openedByKeyboardRef) returns focus
@@ -585,7 +583,7 @@ function ViewItem<K extends string>({
   idPrefix: string;
   option: ViewModeOption<K>;
   checked: boolean;
-  /** The view on screen, as opposed to the mode the other tab returns to. */
+  /** The view on screen, as opposed to the mode the other group returns to. */
   current: boolean;
   onSelect: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {

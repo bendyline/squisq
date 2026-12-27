@@ -7,15 +7,18 @@
  * transition writes `transition=` (and optionally `transitionDirection=` /
  * `transitionDuration=`) onto the block — the parent does the actual edit
  * via `onChange`; this component is purely presentational.
- *
- * Positioning/portal/outside-click logic mirrors `TemplatePicker` so the two
- * toolbar popovers behave identically.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getTransitionClass } from '@bendyline/squisq-react';
-import type { TransitionDirection, TransitionType } from '@bendyline/squisq/schemas';
+import { parseTimeSeconds } from '@bendyline/squisq/markdown';
+import {
+  normalizeTransitionDirection,
+  normalizeTransitionType,
+  type TransitionDirection,
+  type TransitionType,
+} from '@bendyline/squisq/schemas';
 import type { TransitionFields } from './headingTransition';
 import { EMPTY_TRANSITION } from './headingTransition';
 import {
@@ -44,8 +47,6 @@ export interface TransitionPickerProps {
  */
 export const TRANSITION_FLYOUT_PORTAL_ID = 'squisq-transition-flyout-portal';
 
-const FLYOUT_ID = TRANSITION_FLYOUT_PORTAL_ID;
-
 export function TransitionPicker({
   value,
   onChange,
@@ -61,7 +62,7 @@ export function TransitionPicker({
   const updatePosition = () => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const flyout = document.getElementById(FLYOUT_ID);
+    const flyout = document.getElementById(TRANSITION_FLYOUT_PORTAL_ID);
     const flyoutRect = flyout?.getBoundingClientRect();
     const width = flyoutRect?.width ?? 460;
     // Natural content height (the list scrolls inside, so scrollHeight is the
@@ -96,14 +97,15 @@ export function TransitionPicker({
   // Close on outside click
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
+    const handler = (e: PointerEvent) => {
       const target = e.target as Node;
       const inTrigger = triggerRef.current?.contains(target);
-      const inFlyout = document.getElementById(FLYOUT_ID)?.contains(target);
+      const inFlyout = document.getElementById(TRANSITION_FLYOUT_PORTAL_ID)?.contains(target);
       if (!inTrigger && !inFlyout) setOpen(false);
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    // Capture: drawings, diagrams and code snippets keep their presses to themselves.
+    document.addEventListener('pointerdown', handler, true);
+    return () => document.removeEventListener('pointerdown', handler, true);
   }, [open]);
 
   // Reposition on scroll/resize while open (and once after mount for width)
@@ -148,7 +150,7 @@ export function TransitionPicker({
       >
         <span className="squisq-transition-picker-trigger-label">Transition:</span>
         <span className="squisq-transition-picker-trigger-value">
-          {transitionLabel(value.type)}
+          {transitionLabel(canonicalFields(value).type)}
         </span>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path
@@ -198,25 +200,29 @@ function TransitionFlyout({
     [hasQuery, trimmed],
   );
 
-  const activeEntry = findTransitionEntry(value.type);
+  const shown = canonicalFields(value);
+  const activeEntry = findTransitionEntry(shown.type);
 
-  // Selecting a transition keeps the duration but drops a now-meaningless
-  // direction (only directional transitions carry one).
+  // Selecting a transition keeps the duration, and the direction when the new
+  // one takes it too.
   const selectType = (next: TransitionCatalogEntry | null) => {
     if (!next) {
       onChange({ ...EMPTY_TRANSITION });
       return;
     }
+    const directions = next.direction ? DIRECTION_OPTIONS[next.direction] : [];
     onChange({
       type: next.value,
-      direction: next.direction ? value.direction : '',
+      direction: directions.some((option) => option.value === shown.direction)
+        ? shown.direction
+        : '',
       duration: value.duration,
     });
   };
 
   const selectDirection = (dir: string) => {
     // Toggle off when re-clicking the active direction.
-    onChange({ ...value, direction: value.direction === dir ? '' : dir });
+    onChange({ ...value, direction: shown.direction === dir ? '' : dir });
   };
 
   const setDuration = (raw: string) => {
@@ -225,7 +231,7 @@ function TransitionFlyout({
 
   return (
     <div
-      id={FLYOUT_ID}
+      id={TRANSITION_FLYOUT_PORTAL_ID}
       className="squisq-transition-flyout"
       data-theme={colorScheme}
       role="menu"
@@ -247,8 +253,8 @@ function TransitionFlyout({
         <button
           type="button"
           role="menuitemradio"
-          aria-checked={value.type === ''}
-          className={`squisq-transition-option${value.type === '' ? ' squisq-transition-option--selected' : ''}`}
+          aria-checked={shown.type === ''}
+          className={`squisq-transition-option${shown.type === '' ? ' squisq-transition-option--selected' : ''}`}
           onClick={() => selectType(null)}
         >
           None
@@ -261,8 +267,8 @@ function TransitionFlyout({
                 <TransitionOption
                   key={entry.value}
                   entry={entry}
-                  selected={value.type === entry.value}
-                  direction={value.type === entry.value ? value.direction : undefined}
+                  selected={shown.type === entry.value}
+                  direction={shown.type === entry.value ? shown.direction : undefined}
                   onSelect={() => selectType(entry)}
                 />
               ))}
@@ -279,8 +285,8 @@ function TransitionFlyout({
                   <TransitionOption
                     key={entry.value}
                     entry={entry}
-                    selected={value.type === entry.value}
-                    direction={value.type === entry.value ? value.direction : undefined}
+                    selected={shown.type === entry.value}
+                    direction={shown.type === entry.value ? shown.direction : undefined}
                     onSelect={() => selectType(entry)}
                   />
                 ))}
@@ -301,7 +307,7 @@ function TransitionFlyout({
                   <button
                     key={opt.value}
                     type="button"
-                    className={`squisq-transition-direction-button${value.direction === opt.value ? ' squisq-transition-direction-button--selected' : ''}`}
+                    className={`squisq-transition-direction-button${shown.direction === opt.value ? ' squisq-transition-direction-button--selected' : ''}`}
                     onClick={() => selectDirection(opt.value)}
                   >
                     {opt.label}
@@ -319,7 +325,7 @@ function TransitionFlyout({
                 step="0.1"
                 className="squisq-transition-duration-input"
                 placeholder="0.7"
-                value={value.duration}
+                value={shown.duration}
                 onChange={(e) => setDuration(e.target.value)}
                 aria-label="Transition duration in seconds"
               />
@@ -332,7 +338,23 @@ function TransitionFlyout({
   );
 }
 
-function blockAccentStyle(accentColor: string | undefined): React.CSSProperties {
+/** The fields as core reads them, whichever spelling the author used; they are kept as written. */
+function canonicalFields({ type, direction, duration }: TransitionFields): TransitionFields {
+  return {
+    type: normalizeTransitionType(type) ?? type,
+    direction: normalizeTransitionDirection(direction) ?? direction,
+    duration: secondsText(duration),
+  };
+}
+
+/** A time value (`1:30`, `1500ms`) as the seconds a number field can show. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function secondsText(raw: string): string {
+  return Number.isFinite(Number(raw)) ? raw : String(parseTimeSeconds(raw) ?? '');
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function blockAccentStyle(accentColor: string | undefined): React.CSSProperties {
   return accentColor
     ? ({ ['--squisq-block-props-accent' as string]: accentColor } as React.CSSProperties)
     : {};

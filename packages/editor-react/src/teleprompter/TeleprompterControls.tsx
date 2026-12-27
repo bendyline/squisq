@@ -4,7 +4,7 @@
  *
  * 1. A toolbar row of actions — Start/Pause + Restart as one segmented
  *    control, the start countdown, the Record slot (mounted by
- *    NarrationStage so scenario 2, prompter-only, has zero recording code
+ *    NarrationStage, so a prompter-only host has zero recording code
  *    paths), and Pop out.
  * 2. Three settings areas — Pacing (speed, voice pace), Microphone
  *    (input, level, sensitivity), and Display (text size, mirror, eye-line
@@ -59,7 +59,7 @@ function rangeFill(value: number, limits: { min: number; max: number }): CSSProp
 export interface TeleprompterControlsProps {
   controller: TeleprompterController;
   float: FloatingWindowHandle;
-  /** Phase B mounts the narration Record button here. */
+  /** Rendered in the toolbar row: NarrationStage passes its Record button when recording is wired. */
   recordSlot?: ReactNode;
   /**
    * Show the Start/Pause transport button (default true). Hosts whose own
@@ -297,7 +297,6 @@ export function TeleprompterControls({
           id={sectionId('mic')}
           className="squisq-teleprompter-section"
           data-section="mic"
-          data-inactive={!prefs.voiceTracking || undefined}
           role="group"
           aria-labelledby={`${sectionId('mic')}-title`}
         >

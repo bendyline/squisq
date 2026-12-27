@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * The "always grid, card as fallback" contract: when the grid module fails
  * to load, the DataCardWidget degrades to the compact preview card instead
@@ -11,12 +9,16 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MediaEntry, MediaProvider } from '@bendyline/squisq/schemas';
+import { describe, expect, it, vi } from 'vitest';
+import { parseMarkdown } from '@bendyline/squisq/markdown';
+import { markdownDocToXlsx } from '@bendyline/squisq-formats/xlsx';
 import { markdownToTiptap } from '../tiptapBridge';
 import { LinkWithTitle } from '../WysiwygEditor';
+import { HeadingWithTemplate } from '../TemplateAnnotation';
 import { DATA_CARD_KEY, DataCardExtension } from '../dataCard/DataCardExtension';
 import { DataCardWidget } from '../dataCard/DataCardWidget';
+import { fakeMediaProvider } from './fakeMediaRecorder';
+import { trackEditor } from './testEditors';
 
 vi.mock('@bendyline/squisq-grid-react', () => {
   throw new Error('grid module unavailable');
@@ -29,40 +31,30 @@ function toDataUrl(text: string): string {
   return `data:text/csv;base64,${Buffer.from(text, 'utf8').toString('base64')}`;
 }
 
-function makeProvider(href = HREF): MediaProvider {
-  return {
-    async resolveUrl(relativePath: string) {
-      return relativePath === href ? toDataUrl(CSV) : relativePath;
-    },
-    async listMedia(): Promise<MediaEntry[]> {
-      return [{ name: href, mimeType: 'text/csv', size: CSV.length }];
-    },
-    async addMedia(name: string) {
-      return name;
-    },
-    async removeMedia() {},
-    dispose() {},
-  };
-}
+const makeProvider = (href = HREF) =>
+  fakeMediaProvider({
+    resolveUrl: async (path) => (path === href ? toDataUrl(CSV) : path),
+    listMedia: async () => [{ name: href, mimeType: 'text/csv', size: CSV.length }],
+  });
 
-const editors: Editor[] = [];
-
-afterEach(() => {
-  for (const editor of editors.splice(0)) editor.destroy();
-});
-
-describe('DataCardWidget grid fallback', () => {
-  it('renders the compact preview card when the grid module fails to load', async () => {
-    const markdown = [`## Q3 {[dataTable src=${HREF}]}`, '', `[q3.csv](${HREF})`].join('\n');
-    const editor = new Editor({
+function makeEditor(markdown: string): Editor {
+  return trackEditor(
+    new Editor({
       extensions: [
-        StarterKit,
+        StarterKit.configure({ heading: false }),
+        HeadingWithTemplate,
         LinkWithTitle.configure({ openOnClick: false, autolink: false }),
         DataCardExtension.configure({ mediaProvider: () => null, mediaRevision: () => 0 }),
       ],
       content: markdownToTiptap(markdown),
-    });
-    editors.push(editor);
+    }),
+  );
+}
+
+describe('DataCardWidget grid fallback', () => {
+  it('renders the compact preview card when the grid module fails to load', async () => {
+    const markdown = [`## Q3 {[dataTable src=${HREF}]}`, '', `[q3.csv](${HREF})`].join('\n');
+    const editor = makeEditor(markdown);
     const blockId = DATA_CARD_KEY.getState(editor.state)?.entries[0]?.id;
     expect(blockId).toBeDefined();
 
@@ -87,18 +79,43 @@ describe('DataCardWidget grid fallback', () => {
     expect(document.querySelector('.squisq-data-card-grid')).toBeNull();
   });
 
+  it('previews the sheet, cell and header row that the heading names', async () => {
+    const workbook = await markdownDocToXlsx(
+      parseMarkdown(
+        [
+          '# Big\n\n| K | V |\n| --- | --- |\n| big1 | 1 |\n| big2 | 2 |\n| big3 | 3 |',
+          '# Rates\n\n| Name | Pct |\n| --- | --- |\n| low | 5 |',
+        ].join('\n\n'),
+      ),
+    );
+    const href = 'report_files/data/book.xlsx';
+    const editor = makeEditor(
+      `## Rates {[dataTable src=${href} sheet=Rates headerRow=false]}\n\n[book.xlsx](${href})`,
+    );
+    const provider = fakeMediaProvider({
+      resolveUrl: async () =>
+        `data:application/octet-stream;base64,${Buffer.from(workbook).toString('base64')}`,
+      listMedia: async () => [
+        { name: href, mimeType: 'application/octet-stream', size: workbook.byteLength },
+      ],
+    });
+    const { container } = render(
+      <DataCardWidget
+        editor={editor}
+        blockId={DATA_CARD_KEY.getState(editor.state)!.entries[0]!.id}
+        getMediaProvider={() => provider}
+        getMediaRevision={() => 0}
+      />,
+    );
+    await waitFor(() => expect(container.querySelector('tbody')).not.toBeNull());
+    const cells = [...container.querySelectorAll('tbody td')].map((cell) => cell.textContent);
+    expect(cells).toEqual(['Name', 'Pct', 'low', '5']);
+  });
+
   it('shows a percent-encoded file name the way the person named it', async () => {
     const href = 'report_files/data/q3%20final.csv';
     const markdown = [`## Q3 {[dataTable src=${href}]}`, '', `[q3 final.csv](${href})`].join('\n');
-    const editor = new Editor({
-      extensions: [
-        StarterKit,
-        LinkWithTitle.configure({ openOnClick: false, autolink: false }),
-        DataCardExtension.configure({ mediaProvider: () => null, mediaRevision: () => 0 }),
-      ],
-      content: markdownToTiptap(markdown),
-    });
-    editors.push(editor);
+    const editor = makeEditor(markdown);
     const blockId = DATA_CARD_KEY.getState(editor.state)?.entries[0]?.id;
     expect(blockId).toBeDefined();
 

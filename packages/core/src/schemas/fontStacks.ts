@@ -52,10 +52,7 @@ export const AVAILABLE_FONT_STACKS: FontStack[] = [
     family: 'Consolas, "Courier New", monospace',
     kind: 'mono',
   },
-  // Curated Google Fonts. `googleFontFamily` is the canonical family
-  // name Google serves the face under (used by exports that emit a
-  // `<link rel="stylesheet" href="https://fonts.googleapis.com/...">`
-  // so the face renders even when the host doesn't preload it).
+  // Curated Google Fonts
   {
     id: 'inter',
     label: 'Inter',
@@ -182,17 +179,15 @@ export const AVAILABLE_FONT_STACKS: FontStack[] = [
   },
 ];
 
-const STACKS_BY_ID: Record<string, FontStack> = Object.fromEntries(
-  AVAILABLE_FONT_STACKS.map((s) => [s.id, s]),
-);
+const STACKS_BY_ID = new Map(AVAILABLE_FONT_STACKS.map((s) => [s.id, s]));
 
 /** Look up a stack by id. Returns undefined if not registered. */
 export function getFontStack(id: string): FontStack | undefined {
-  return STACKS_BY_ID[id];
+  return STACKS_BY_ID.get(id);
 }
 
-/** Default fallback CSS family per kind, used when a custom font has no fallback specified. */
-const FALLBACK_BY_KIND: Record<FontFamilyKind, string> = {
+/** Fallback CSS family per kind, for tools that need one. */
+export const FONT_FALLBACKS: Record<FontFamilyKind, string> = {
   sans: 'system-ui, sans-serif',
   serif: 'Georgia, serif',
   mono: 'Consolas, monospace',
@@ -211,19 +206,17 @@ export function resolveFontFamily(
   if (!family) return roleFallback;
   if (typeof family === 'string') return family;
   if ('stackId' in family) {
-    const stack = STACKS_BY_ID[family.stackId];
+    const stack = STACKS_BY_ID.get(family.stackId);
     return stack ? stack.family : roleFallback;
   }
   if ('custom' in family) {
     const { name, fallback } = family.custom;
     const fb =
-      fallback === 'system-ui'
-        ? 'system-ui, sans-serif'
-        : fallback === 'serif'
-          ? 'Georgia, serif'
-          : fallback === 'monospace'
-            ? 'Consolas, monospace'
-            : 'system-ui, sans-serif';
+      fallback === 'serif'
+        ? 'Georgia, serif'
+        : fallback === 'monospace'
+          ? 'Consolas, monospace'
+          : 'system-ui, sans-serif';
     // Always quote caller-owned family names. Besides preserving punctuation,
     // this prevents a custom name from terminating the font-family value and
     // injecting additional declarations. CSS string escapes are deliberately
@@ -260,7 +253,7 @@ export function buildGoogleFontsUrl(families: Array<FontFamily | undefined>): st
   for (const f of families) {
     if (!f || typeof f === 'string') continue;
     if ('stackId' in f) {
-      const stack = STACKS_BY_ID[f.stackId];
+      const stack = STACKS_BY_ID.get(f.stackId);
       if (stack?.googleFontFamily) names.add(stack.googleFontFamily);
     }
   }
@@ -272,9 +265,6 @@ export function buildGoogleFontsUrl(families: Array<FontFamily | undefined>): st
     .join('&');
   return `https://fonts.googleapis.com/css2?${params}&display=swap`;
 }
-
-/** Default fallback families exposed for tools that need them. */
-export const FONT_FALLBACKS = FALLBACK_BY_KIND;
 
 // ── Arbitrary font-name matching ─────────────────────────────────────
 //
@@ -296,7 +286,7 @@ function normalizeFontName(name: string): string {
  * Fonts family name, plus explicit aliases for common variants and the
  * web-safe faces that already anchor the system stacks' CSS families.
  */
-const STACK_NAME_ALIASES: Record<string, string> = (() => {
+const STACK_NAME_ALIASES: ReadonlyMap<string, string> = (() => {
   const aliases: Record<string, string> = {};
   for (const stack of AVAILABLE_FONT_STACKS) {
     aliases[normalizeFontName(stack.label)] = stack.id;
@@ -304,7 +294,6 @@ const STACK_NAME_ALIASES: Record<string, string> = (() => {
   }
   Object.assign(aliases, {
     playfair: 'playfair',
-    'source serif': 'source-serif',
     'source serif pro': 'source-serif',
     'crimson pro': 'crimson',
     cormorant: 'cormorant',
@@ -317,7 +306,7 @@ const STACK_NAME_ALIASES: Record<string, string> = (() => {
     'segoe ui': 'system-sans',
     'system-ui': 'system-sans',
   });
-  return aliases;
+  return new Map(Object.entries(aliases));
 })();
 
 const MONO_NAME_RE =
@@ -349,7 +338,7 @@ export function guessFontFallback(
 export function matchFontFamily(name: string): FontFamily {
   const normalized = normalizeFontName(name);
   if (!normalized) return { stackId: 'system-sans' };
-  const stackId = STACK_NAME_ALIASES[normalized];
+  const stackId = STACK_NAME_ALIASES.get(normalized);
   if (stackId) return { stackId };
   const displayName = name.trim().replace(/^["']+|["']+$/g, '');
   return { custom: { name: displayName, fallback: guessFontFallback(name) } };

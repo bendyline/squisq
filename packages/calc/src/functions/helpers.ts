@@ -8,22 +8,19 @@
 
 import type { Expr } from '../ast.js';
 import { toLogical, toNumber, toText } from '../coerce.js';
-import { NA, VALUE_ERROR, isCalcError } from '../errors.js';
-import {
-  isRangeView,
-  toScalar,
-  type EvalContext,
-  type EvalResult,
-  type RangeView,
-} from '../evaluate.js';
+import { VALUE_ERROR, isCalcError } from '../errors.js';
+import { isRangeView, toScalar, type EvalContext, type RangeView } from '../evaluate.js';
 import type { CalcErrorValue, CalcValue } from '../types.js';
+import type { CellSlot } from '../workbook.js';
 
+/**
+ * Left out (`F(a)`) or left empty (`F(a,)`). Only for functions where Excel
+ * treats the two the same: mostly, an empty argument is a blank value (0,
+ * FALSE or ""), so `VLOOKUP(x,range,2,)` is an exact match. Those functions
+ * test the argument itself.
+ */
 export const isMissing = (node: Expr | undefined): boolean =>
   node === undefined || node.type === 'missing';
-
-export function argResult(node: Expr, ctx: EvalContext): EvalResult {
-  return ctx.evaluate(node);
-}
 
 export function argScalar(node: Expr, ctx: EvalContext): CalcValue {
   return toScalar(ctx.evaluate(node), ctx);
@@ -41,7 +38,7 @@ export function argLogical(node: Expr, ctx: EvalContext): boolean | CalcErrorVal
   return toLogical(argScalar(node, ctx));
 }
 
-/** A range-shaped argument: reference/range or single value as 1×1-like. */
+/** A reference or range argument; anything else is #VALUE!. */
 export function argRange(node: Expr, ctx: EvalContext): RangeView | CalcErrorValue {
   const result = ctx.evaluate(node);
   if (isRangeView(result)) return result;
@@ -58,11 +55,13 @@ export interface AggVisit {
 /**
  * Walk every value an aggregate sees, in argument order. Errors inside
  * ranges are DELIVERED (the caller decides; SUM propagates, COUNT skips…).
+ * `skip` leaves out cells of a range.
  */
 export function visitAggregate(
   args: Expr[],
   ctx: EvalContext,
   visit: (item: AggVisit) => void,
+  skip?: (slot: CellSlot) => boolean,
 ): void {
   for (const node of args) {
     if (isMissing(node)) continue;
@@ -76,7 +75,11 @@ export function visitAggregate(
     }
     const result = ctx.evaluate(node);
     if (isRangeView(result)) {
-      result.forEach((value) => visit({ value, viaRange: true }));
+      const { sheet, startRow, startCol } = result;
+      result.forEach((value, row, col) => {
+        const slot = skip && sheet.get(startRow + row, startCol + col);
+        if (!slot || !skip(slot)) visit({ value, viaRange: true });
+      });
     } else {
       visit({ value: result, viaRange: false });
     }
@@ -88,8 +91,46 @@ export function visitAggregate(
  * range text/logicals/blanks skipped, direct scalars coerced, any error
  * propagated.
  */
-export function collectAggregateNumbers(args: Expr[], ctx: EvalContext): number[] | CalcErrorValue {
+export function collectAggregateNumbers(
+  args: Expr[],
+  ctx: EvalContext,
+  skip?: (slot: CellSlot) => boolean,
+): number[] | CalcErrorValue {
   const out: number[] = [];
+  let error: CalcErrorValue | null = null;
+  visitAggregate(
+    args,
+    ctx,
+    ({ value, viaRange }) => {
+      if (error) return;
+      if (isCalcError(value)) {
+        error = value;
+        return;
+      }
+      if (value === null) return;
+      if (viaRange) {
+        if (typeof value === 'number') out.push(value);
+        return;
+      }
+      const coerced = toNumber(value);
+      if (isCalcError(coerced)) {
+        error = coerced;
+        return;
+      }
+      out.push(coerced);
+    },
+    skip,
+  );
+  return error ?? out;
+}
+
+/**
+ * The logicals AND, OR and XOR consume. Direct text counts when it is "TRUE"
+ * or "FALSE"; other text and blanks are ignored, and with nothing left the
+ * result is #VALUE!.
+ */
+export function collectLogicals(args: Expr[], ctx: EvalContext): boolean[] | CalcErrorValue {
+  const out: boolean[] = [];
   let error: CalcErrorValue | null = null;
   visitAggregate(args, ctx, ({ value, viaRange }) => {
     if (error) return;
@@ -97,29 +138,17 @@ export function collectAggregateNumbers(args: Expr[], ctx: EvalContext): number[
       error = value;
       return;
     }
-    if (value === null) return;
-    if (viaRange) {
-      if (typeof value === 'number') out.push(value);
-      return;
-    }
-    const coerced = toNumber(value);
-    if (isCalcError(coerced)) {
-      error = coerced;
-      return;
-    }
-    out.push(coerced);
+    if (value === null || (viaRange && typeof value === 'string')) return;
+    const logical = toLogical(value);
+    if (!isCalcError(logical)) out.push(logical);
   });
-  return error ?? out;
+  return error ?? (out.length > 0 ? out : VALUE_ERROR);
 }
 
-/** 1-D view of a range (row OR column vector) as positioned values. */
-export function vectorOf(view: RangeView): { length: number; get(i: number): CalcValue } | null {
-  if (view.cols === 1) {
-    return { length: view.rows, get: (i) => view.get(i, 0) };
-  }
-  if (view.rows === 1) {
-    return { length: view.cols, get: (i) => view.get(0, i) };
-  }
+/** Accessor for a one-row or one-column range; null for any other shape. */
+export function vectorOf(view: RangeView): ((i: number) => CalcValue) | null {
+  if (view.cols === 1) return (i) => view.get(i, 0);
+  if (view.rows === 1) return (i) => view.get(0, i);
   return null;
 }
 
@@ -127,5 +156,3 @@ export function vectorOf(view: RangeView): { length: number; get(i: number): Cal
 export function effectiveVectorLength(view: RangeView): number {
   return view.cols === 1 ? view.effectiveRows : view.effectiveCols;
 }
-
-export { NA, VALUE_ERROR };

@@ -6,9 +6,7 @@
  *
  * - {@link createFfmpegPipeSink} streams stills into one long-running ffmpeg
  *   process over stdin (`image2pipe`) so x264 encodes as frames arrive and
- *   memory stays flat however long the document is. This replaced the
- *   retain-every-PNG-then-encode design, whose 256 MB budget held only a few
- *   seconds of 1080p photo slides.
+ *   memory stays flat however long the document is.
  * - {@link openDirectoryFrameStore} spools stills to a directory next to a
  *   manifest, so a render can be inspected frame by frame and resumed after
  *   an interruption without re-capturing frames already on disk.
@@ -36,6 +34,7 @@ import {
   ffmpegVideoQualityArgs,
 } from '@bendyline/squisq-video';
 import { lastMeaningfulFfmpegLine } from './runFfmpeg.js';
+import { moveIntoPlace, partialPathFor } from './wholeFile.js';
 
 /** Still-image format captured from the browser for each frame. */
 export type CaptureFormat = 'png' | 'jpeg';
@@ -52,7 +51,7 @@ export interface FrameSink {
   readonly frameCount: number;
 }
 
-/** Everything the pipe encoder needs; mirrors the memory path's ffmpeg flags. */
+/** Everything the pipe encoder needs. */
 export interface FfmpegPipeSinkOptions {
   ffmpegPath: string;
   outputPath: string;
@@ -64,13 +63,11 @@ export interface FfmpegPipeSinkOptions {
   /** Pre-mixed audio file to mux, or null for a silent video. */
   audioPath: string | null;
   signal?: AbortSignal;
-  /** Fail when neither a frame nor encoder output arrives for this long (default 120 s). */
-  idleTimeoutMs?: number;
 }
 
 /** ffmpeg arguments for the streaming (`image2pipe`) H.264 encode. Pure; unit-tested. */
 export function ffmpegPipeArgs(
-  options: Omit<FfmpegPipeSinkOptions, 'ffmpegPath' | 'signal' | 'idleTimeoutMs'>,
+  options: Omit<FfmpegPipeSinkOptions, 'ffmpegPath' | 'signal'>,
 ): string[] {
   const { outputPath, fps, width, height, quality, captureFormat, audioPath } = options;
   const args = [
@@ -87,7 +84,7 @@ export function ffmpegPipeArgs(
   if (audioPath) args.push('-i', audioPath);
   // JPEG stills decode as full-range (yuvj420p). Convert to limited range while
   // scaling and tag the stream, otherwise x264 emits full-range video that some
-  // players render washed out; PNG stills already arrive as limited-range RGB.
+  // players render washed out. PNG stills are RGB, which the scaler converts itself.
   const range = captureFormat === 'jpeg' ? ':in_range=pc:out_range=tv' : '';
   args.push(
     '-c:v',
@@ -108,11 +105,14 @@ export function ffmpegPipeArgs(
 
 const STDERR_TAIL_LINES = 200;
 const IDLE_POLL_MS = 5_000;
+/** Fail when neither a frame nor encoder output arrives for this long. */
+const IDLE_TIMEOUT_MS = 120_000;
 
 /** Stream stills into a long-running ffmpeg process. */
 export function createFfmpegPipeSink(options: FfmpegPipeSinkOptions): FrameSink {
-  const { ffmpegPath, signal, idleTimeoutMs = 120_000 } = options;
-  const child = spawn(ffmpegPath, ffmpegPipeArgs(options), {
+  const { ffmpegPath, outputPath, signal } = options;
+  const partialPath = partialPathFor(outputPath);
+  const child = spawn(ffmpegPath, ffmpegPipeArgs({ ...options, outputPath: partialPath }), {
     stdio: ['pipe', 'ignore', 'pipe'],
   });
   const stderrTail: string[] = [];
@@ -120,6 +120,7 @@ export function createFfmpegPipeSink(options: FfmpegPipeSinkOptions): FrameSink 
   let failure: Error | null = null;
   let frames = 0;
   let exitCode: number | null | undefined;
+  let complete = false;
 
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk: string) => {
@@ -146,8 +147,8 @@ export function createFfmpegPipeSink(options: FfmpegPipeSinkOptions): FrameSink 
   });
 
   const idleTimer = setInterval(() => {
-    if (Date.now() - lastActivity > idleTimeoutMs) {
-      failure ??= new Error(`ffmpeg produced no output for ${Math.round(idleTimeoutMs / 1000)}s`);
+    if (Date.now() - lastActivity > IDLE_TIMEOUT_MS) {
+      failure ??= new Error(`ffmpeg produced no output for ${IDLE_TIMEOUT_MS / 1000}s`);
       child.kill('SIGKILL');
     }
   }, IDLE_POLL_MS);
@@ -206,11 +207,14 @@ export function createFfmpegPipeSink(options: FfmpegPipeSinkOptions): FrameSink 
       cleanup();
       signal?.throwIfAborted();
       if (failure || exitCode !== 0) throw new Error(`ffmpeg failed: ${describeFailure()}`);
+      complete = true;
+      await moveIntoPlace(partialPath, outputPath);
     },
     async abort() {
       cleanup();
       if (exitCode === undefined) child.kill('SIGKILL');
       await exited;
+      if (!complete) await rm(partialPath, { force: true }).catch(() => undefined);
     },
   };
 }
@@ -231,6 +235,8 @@ export interface FrameManifest {
   motion?: string | null;
   animationsEnabled: boolean;
   coverPreRoll: number;
+  /** Present when the cover plays over the story instead of before it. */
+  coverPlayback?: 'overlay';
   captureFormat: CaptureFormat;
   /** Digest of the embedded font files; absent when the render embedded none. */
   fontsHash?: string;

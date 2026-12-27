@@ -95,9 +95,6 @@ describe('buildAdvanceTimingJson — structure', () => {
       [10, 22],
       [22, 30],
     ]);
-    for (let i = 0; i + 1 < timing.blocks.length; i++) {
-      expect(timing.blocks[i].endSec).toBe(timing.blocks[i + 1].startSec);
-    }
   });
 
   it('forces the first shown block to start at 0 even when its stamp is late', () => {
@@ -155,6 +152,76 @@ describe('buildAdvanceTimingJson — unshown blocks', () => {
     // With no observations at all, every range collapses to the end.
     expect(timing.blocks.every((b) => b.startSec === b.endSec)).toBe(true);
   });
+});
+
+describe('buildAdvanceTimingJson — blocks first shown out of document order', () => {
+  const FIVE = ['One', 'Two', 'Three', 'Four', 'Five']
+    .map((title) => `# ${title}\n\nWords for the block about ${title}.\n`)
+    .join('\n');
+
+  it.each([
+    [
+      'a step back after pressing Record on slide 2',
+      MD,
+      [
+        [1, 0],
+        [0, 10_000],
+        [2, 20_000],
+      ],
+      [
+        [0, 0],
+        [0, 20],
+        [20, 30],
+      ],
+      ['Intro'],
+    ],
+    [
+      'a jump from slide 1 to 3 and back to 2',
+      MD,
+      [
+        [0, 0],
+        [2, 5_000],
+        [1, 10_000],
+      ],
+      [
+        [0, 5],
+        [5, 5],
+        [5, 30],
+      ],
+      ['Middle'],
+    ],
+    [
+      'Record pressed on the last slide, then the deck from the start',
+      FIVE,
+      [
+        [4, 0],
+        [0, 1_000],
+        [1, 10_000],
+        [2, 15_000],
+        [3, 20_000],
+      ],
+      [
+        [0, 10],
+        [10, 15],
+        [15, 20],
+        [20, 30],
+        [30, 30],
+      ],
+      ['Five'],
+    ],
+  ])(
+    'stays contiguous and reports what is skipped: %s',
+    (_name, markdown, showings, ranges, skipped) => {
+      const doc = makeDoc(markdown);
+      const ids = blockIds(doc);
+      let log = EMPTY_ADVANCE_LOG;
+      for (const [index, atMs] of showings) log = recordSlideShown(log, ids[index], atMs);
+      expect(
+        buildAdvanceTimingJson(doc, log, 30).blocks.map((b) => [b.startSec, b.endSec]),
+      ).toEqual(ranges);
+      expect(advanceCoverage(doc, log).unshownHeadings).toEqual(skipped);
+    },
+  );
 });
 
 describe('buildAdvanceTimingJson — char ranges', () => {

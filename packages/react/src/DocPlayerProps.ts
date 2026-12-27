@@ -129,13 +129,13 @@ export interface DocPlayerProps {
   pipPosition?: PipPosition;
   enableSwipe?: boolean;
   globalKeyboardShortcuts?: boolean;
-  /** Show a Copy button on fenced code blocks in linear mode (default: false). */
+  /** Show a Copy button on fenced code blocks in linear and flashcards modes (default: false). */
   showCodeCopyButton?: boolean;
   /** Optional host clipboard adapter; otherwise the browser Clipboard API is used. */
   onCopyCode?: CodeBlockCopyHandler;
   /**
-   * Host fence-renderer registry (`@bendyline/squisq/fence`), applied in
-   * linear mode's markdown sections. Video/slideshow modes render blocks
+   * Host fence-renderer registry (`@bendyline/squisq/fence`), applied to the
+   * markdown of linear and flashcards modes. Video/slideshow modes render blocks
    * as SVG layers and do not consult it.
    */
   fenceRenderers?: FenceRendererMap;

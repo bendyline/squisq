@@ -1,13 +1,9 @@
 /**
  * Pandoc's dollar-math rules for single-`$` inline math.
  *
- * remark-math treats ANY pair of single dollars in a paragraph as TeX, so
- * prose such as `lawn care is $45 per visit and cleanup is $350` parsed as
- * inline math `45 per visit and cleanup is `: every non-Write view and every
- * export (DOCX, PDF, HTML, EPUB) then dropped both dollar signs and set the
- * span in a code font. A quote or price sheet is exactly the document where
- * that is unacceptable, and the Write view (whose bridge treats `$` as text)
- * gave no hint anything was wrong.
+ * remark-math treats any pair of single dollars as TeX, so prose such as
+ * `lawn care is $45 per visit and cleanup is $350` would parse as inline math
+ * and lose both dollar signs in every rendered view and export.
  *
  * Pandoc solves this with flanking rules, and this module applies them:
  *

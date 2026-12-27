@@ -17,6 +17,22 @@ const DOC = [
 ].join('\n');
 
 describe('stripFrontmatter', () => {
+  it.each([
+    ['an empty block', '---\n---\n\n'],
+    ['an empty block with CRLF', '---\r\n---\r\n\r\n'],
+    ['spaces after the fences', '--- \na: 1\n---\t\n\n'],
+    ['a byte order mark', '\ufeff---\na: 1\n---\n\n'],
+  ])('stops at the end of %s, not at a later rule', (_name, frontmatter) => {
+    const body = '# Title\n\nIntro\n\n---\n\nMore\n';
+    expect(stripFrontmatter(frontmatter + body)).toEqual({ frontmatter, body });
+    expect(frontmatterEndOffset(frontmatter + body)).toBe(frontmatter.length);
+  });
+
+  it('does not close a block on a line that only starts with dashes', () => {
+    const source = '---\n\nText\n\n----------\n\nMore\n';
+    expect(stripFrontmatter(source)).toEqual({ frontmatter: '', body: source });
+  });
+
   it('leaves a document without frontmatter alone', () => {
     expect(stripFrontmatter('# Title\n\nBody\n')).toEqual({
       body: '# Title\n\nBody\n',

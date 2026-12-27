@@ -1,24 +1,20 @@
 /**
- * Corpus import sweep: every fetched real-world file through the importers,
- * outcomes classified against the manifest's `expected` field.
+ * Corpus import sweep: every fetched real-world file through the importers.
  *
- * A `ZipSafetyError` (or any structured refusal) on a file the manifest
- * expects to import is a REPORTED deviation, and the suite asserts an
- * aggregate floor rather than per-file perfection — real-world files include
- * mislabeled formats and producer quirks, and the interesting signal is the
- * failure taxonomy, not a binary pass.
+ * A file that does not import (a `ZipSafetyError` or any structured refusal) is
+ * REPORTED, and the suite asserts an aggregate floor rather than per-file
+ * perfection — real-world files include mislabeled formats and producer quirks,
+ * and the interesting signal is the failure taxonomy, not a binary pass.
  */
 
 import { describe, expect, it } from 'vitest';
-import { corpusAvailable, entryBytes, presentEntries } from './corpusFiles';
+import { corpusEntries, entryBytes } from './corpusFiles';
 
 const IMPORT_FLOOR = 0.8;
 
 describe('corpus import sweep', () => {
-  it('imports the XLSX corpus at or above the floor', async () => {
-    if (!corpusAvailable()) return;
-    const entries = presentEntries('xlsx');
-    if (entries.length === 0) return;
+  it('imports the XLSX corpus at or above the floor', async (ctx) => {
+    const entries = corpusEntries('xlsx', ctx);
 
     const { xlsxToMarkdownDoc, xlsxToTables } = await import('@bendyline/squisq-formats/xlsx');
     const failures: string[] = [];
@@ -46,10 +42,8 @@ describe('corpus import sweep', () => {
     expect(ok / entries.length).toBeGreaterThanOrEqual(IMPORT_FLOOR);
   });
 
-  it('imports the CSV corpus at or above the floor', async () => {
-    if (!corpusAvailable()) return;
-    const entries = presentEntries('csv');
-    if (entries.length === 0) return;
+  it('imports the CSV corpus at or above the floor', async (ctx) => {
+    const entries = corpusEntries('csv', ctx);
 
     const { csvToMarkdownDoc } = await import('@bendyline/squisq-formats/csv');
     const { csvDataReader } = await import('@bendyline/squisq-formats/data');

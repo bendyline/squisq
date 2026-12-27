@@ -229,7 +229,7 @@ export interface HeaderFooterPlaceholder {
 
 const PLACEHOLDER_RE = /\{\[(page|pages|date)(?::(long|short|iso))?\]\}/gi;
 
-/** The placeholder a token names, e.g. `{[pages]}` → `{ kind: 'pages' }`. */
+/** The token that names a placeholder, e.g. `{ kind: 'pages' }` → `{[pages]}`. */
 export function headerFooterPlaceholderToken(placeholder: {
   kind: HeaderFooterPlaceholderKind;
   format?: HeaderFooterDateFormat;
@@ -377,14 +377,25 @@ export function fillHeaderFooterContent(
 // ── Writing source (importers) ───────────────────────────────────────────
 
 /**
+ * A bare web address, or (captured) a character to escape: `&` and `:` only
+ * where they begin an entity (`&copy;`) or a directive (`:Draft`). Markdown
+ * links an address whole and reads a backslash in it as part of it.
+ */
+const URL_OR_SIGNIFICANT_RE =
+  /(?<![\p{L}\p{N}])(?:https?:\/\/|www\.)[\w\-.~:/?#@!$&'()*+,;=%]+|([\\`*_[\]<>|~$]|&(?=#?\w+;)|:(?=[\p{L}_]))/giu;
+
+/**
  * Escape plain text for a zone: Markdown-significant characters and a pipe
- * that would otherwise split the row. Placeholder tokens are left as written.
+ * that would otherwise split the row. Placeholder tokens and web addresses are
+ * left as written.
  */
 export function escapeHeaderFooterText(text: string): string {
   return splitHeaderFooterPlaceholders(text)
     .map((part) =>
       typeof part === 'string'
-        ? part.replace(/[\\`*_[\]<>|]/g, (ch) => `\\${ch}`)
+        ? part.replace(URL_OR_SIGNIFICANT_RE, (match, significant?: string) =>
+            significant ? `\\${match}` : match,
+          )
         : headerFooterPlaceholderToken(part),
     )
     .join('');

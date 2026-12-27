@@ -13,6 +13,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Editor } from '@tiptap/react';
 import type { CodeBlockCopyHandler } from '@bendyline/squisq-react';
 import { createElement } from 'react';
+import { containFenceWidgetEvents } from '../fenceWidgets/fenceWidgetHost';
 import { mountWidgetRoot, type WidgetRoot } from '../widgetRoot';
 import { CodeSnippetWidget } from './CodeSnippetWidget';
 import { CODE_SNIPPET_FOCUS_INSERTED_META } from './codeSnippetFocus';
@@ -98,8 +99,7 @@ function buildDecorations(
           const container = document.createElement('div');
           container.className = 'squisq-code-snippet-widget-host';
           container.contentEditable = 'false';
-          container.addEventListener('mousedown', (event) => event.stopPropagation());
-          container.addEventListener('keydown', (event) => event.stopPropagation());
+          containFenceWidgetEvents(container);
           const root = mountWidgetRoot(
             container,
             'code snippet',
@@ -242,5 +242,3 @@ export const CodeSnippetExtension = Extension.create<CodeSnippetExtensionOptions
     ];
   },
 });
-
-export default CodeSnippetExtension;

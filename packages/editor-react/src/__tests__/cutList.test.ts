@@ -87,6 +87,8 @@ describe('timeline labels', () => {
     expect(formatTimecode(-1)).toBe('0:00.0');
     expect(formatLength(0.84)).toBe('0.8 s');
     expect(formatLength(12.44)).toBe('12.4 s');
+    expect(formatLength(59.94)).toBe('59.9 s');
+    expect(formatLength(59.97)).toBe('1:00');
     expect(formatLength(65)).toBe('1:05');
   });
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { markdownToDoc } from '@bendyline/squisq/doc';
-import { parseMarkdown, extractPlainText } from '@bendyline/squisq/markdown';
+import { parseMarkdown, extractPlainText, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import { docToHtml, markdownDocToPlainHtml } from '../html/index.js';
-import { htmlToMarkdown, htmlToMarkdownDocSync } from '../html/import.js';
+import { htmlToMarkdown, htmlToMarkdownDocSync, htmlToPlainText } from '../html/import.js';
 
 describe('htmlToMarkdown', () => {
   it('converts headings and paragraphs', () => {
@@ -57,12 +57,6 @@ describe('htmlToMarkdown', () => {
   it('strips javascript: links via sanitizer', () => {
     const md = htmlToMarkdown('<a href="javascript:alert(1)">click</a>');
     expect(md).not.toContain('javascript:alert(1)');
-  });
-
-  it('builds a document node tree', () => {
-    const doc = htmlToMarkdownDocSync('<h2>Hi</h2>');
-    expect(doc.type).toBe('document');
-    expect(doc.children[0]?.type).toBe('heading');
   });
 
   it('handles unwrapped div/span containers', () => {
@@ -191,5 +185,228 @@ describe('HTML literal text and mark boundaries', () => {
     const original = htmlToMarkdownDocSync(html);
     const output = parseMarkdown(htmlToMarkdown(html));
     expect(extractPlainText(output)).toBe(extractPlainText(original));
+  });
+});
+
+/** `html` imported, and the same after Markdown is read and written once more. */
+function importedText(html: string): string {
+  const md = htmlToMarkdown(html);
+  expect(stringifyMarkdown(parseMarkdown(md))).toBe(md);
+  return md;
+}
+
+const inTableCell = (cell: string): string => {
+  const md = importedText(`<table><tr><th>H</th></tr><tr><td>${cell}</td></tr></table>`);
+  return md.trimEnd().split('\n').pop()!.replace(/^\|/, '').replace(/\|$/, '').trim();
+};
+
+describe('line breaks at the edge of a mark', () => {
+  it.each([
+    ['<p><strong>Name<br></strong>Address</p>', '**Name**\\\nAddress\n'],
+    ['<p><b>Name<br></b></p>', '**Name**\n'],
+    ['<p><em>From:<br></em>Ann</p>', '*From:*\\\nAnn\n'],
+    ['<h2><b>Title<br></b></h2>', '## **Title**\n'],
+    ['<p>x<b><br></b>y</p>', 'x\\\ny\n'],
+    ['<p><b>Hello<br></b><b>World<br></b></p>', '**Hello**\\\n**World**\n'],
+    ['<p><b><i>a<br></i></b>c</p>', '***a***\\\nc\n'],
+    ['<p><a href="u">Top<br></a>next</p>', '[Top](u)\\\nnext\n'],
+    ['<p>Name<br></p><p><br></p>', 'Name\n'],
+  ])('reads %s', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+});
+
+describe('inline elements outside a paragraph', () => {
+  it.each([
+    ['<ul><li>E = mc<sup>2</sup> holds</li></ul>', '- E = mc<sup>2</sup> holds\n'],
+    ['<div>H<sub>2</sub>O is water</div>', 'H<sub>2</sub>O is water\n'],
+    [
+      '<blockquote>By <cite>Ann</cite>, <q>so</q> <time>now</time>, <var>x</var> <dfn>y</dfn> <data value="1">z</data></blockquote>',
+      '> By Ann, so now, x y z\n',
+    ],
+  ])('keeps %s in one sentence', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+
+  it('keeps every inline element inline without the sanitizer too', () => {
+    const html = '<div>a <tt>b</tt> <ins>c</ins> <big>d</big> <bdi>e</bdi> f<wbr>g</div>';
+    expect(htmlToMarkdown(html, { sanitize: false })).toBe('a `b` c d e fg\n');
+  });
+});
+
+describe('content written directly inside a list', () => {
+  it.each([
+    ['<ul><li>A</li><ul><li>B</li></ul><li>C</li></ul>', '- A\n\n  - B\n\n- C\n'],
+    ['<ol><li>A</li><ol><li>B</li></ol><li>C</li></ol>', '1. A\n\n   1. B\n\n2. C\n'],
+    ['<ul><ul><li>B</li></ul></ul>', '- - B\n'],
+    ['<ul>Intro <b>text</b><li>A</li></ul>', '- Intro **text**\n\n- A\n'],
+  ])('keeps %s', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+});
+
+describe('blocks inside a cell, a heading or an inline element', () => {
+  it.each([
+    ['<p>First</p><p>Second</p>', 'First<br>Second'],
+    ['<div>12 Main St</div>\n<div>Springfield</div>', '12 Main St<br>Springfield'],
+    ['<ul><li>x</li><li>y</li></ul>', 'x<br>y'],
+    ['a<br>b', 'a<br>b'],
+    ['a <b><div>x</div></b> z<br>', 'a<br>**x**<br>z'],
+    ['<pre>one\ntwo</pre>', '`one`<br>`two`'],
+    ['plain <b>text</b>', 'plain **text**'],
+  ])('keeps the lines of the cell %s', (cell, expected) => {
+    expect(inTableCell(cell)).toBe(expected);
+  });
+
+  it.each([
+    ['<h1><div>One</div><div>Two</div></h1>', 'One\\\nTwo\n===\n'],
+    ['<a href="u"><h3>Title</h3><p>Desc</p></a>', '### [Title](u)\n\n[Desc](u)\n'],
+    ['<b><p>One</p><p>Two</p></b>', '**One**\n\n**Two**\n'],
+    ['<b><a href="u"><p>One</p></a><strong><p>Two</p></strong></b>', '**[One](u)**\n\n**Two**\n'],
+    ['<span><ul><li>x</li></ul></span>', '- x\n'],
+    ['<a href="u"><div><img src="i.png" alt="x"></div></a>', '[![x](i.png)](u)\n'],
+    ['<a href="u"><div></div></a>', '[u](u)\n'],
+    ['<section>One</section><section>Two</section>', 'One\n\nTwo\n'],
+  ])('keeps the blocks of %s apart', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+
+  it('reads the whole document Google Docs puts on the clipboard', () => {
+    const html =
+      '<b style="font-weight:normal;" id="docs-internal-guid-1"><h1>Trip plan</h1>' +
+      '<p>We leave at nine.</p><p>Bring a coat.</p><ul><li><p>Map</p></li><li><p>Water</p></li></ul></b>';
+    expect(importedText(html)).toBe(
+      '# Trip plan\n\nWe leave at nine.\n\nBring a coat.\n\n- Map\n\n- Water\n',
+    );
+  });
+
+  it('keeps an embedded player in a paragraph or a cell', () => {
+    const player = '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="Talk"></iframe>';
+    const link = '[Talk](https://www.youtube.com/watch?v=dQw4w9WgXcQ)';
+    expect(importedText(`<p>${player}</p>`)).toBe(`${link}\n`);
+    expect(inTableCell(player)).toBe(link);
+  });
+
+  it.each([
+    [
+      'a titled video, without the text for old browsers',
+      '<p>One</p><video src="media/tour.mp4#t=3,8" title="The  tour" controls>No video here.</video><p>Two</p>',
+      'One\n\n[The tour](media/tour.mp4#t=3,8)\n\nTwo\n',
+    ],
+    [
+      'the first file a player can load',
+      '<audio controls><source type="audio/ogg"><source src="a/my%20song.ogg?v=2"><source src="b.mp3"></audio>',
+      '[my song.ogg](a/my%20song.ogg?v=2)\n',
+    ],
+    [
+      'a recording inside a sentence',
+      '<p>Say <b>cwm</b><audio src="cwm.mp3" aria-label="listen"></audio>out loud.</p>',
+      'Say **cwm** [listen](cwm.mp3) out loud.\n',
+    ],
+    [
+      'the address of a link around a clip',
+      '<a href="/watch/1"><video src="preview.webm" muted></video></a>',
+      '[preview.webm](/watch/1)\n',
+    ],
+    [
+      'only the text of a player without a usable file',
+      '<video><p>Get a newer browser.</p></video><audio src="data:audio/mpeg;base64,AAAA"></audio>',
+      'Get a newer browser.\n',
+    ],
+  ])('keeps %s', (_name, html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+
+  it('gives a clip in a cell a link, and never one that runs a script', () => {
+    expect(inTableCell('<video src="clip.mp4"></video>')).toBe('[clip.mp4](clip.mp4)');
+    expect(
+      htmlToMarkdown('<video src="javascript:steal()">Text</video>', { sanitize: false }).trim(),
+    ).toBe('Text');
+  });
+
+  it('keeps the caption of a data table as a paragraph before it', () => {
+    const md = importedText(
+      '<table><caption>Results</caption><tr><th>a</th></tr><tr><td>1</td></tr></table>',
+    );
+    expect(md).toBe('Results\n\n| a |\n| - |\n| 1 |\n');
+  });
+
+  it('puts each block on its own line of plain text', () => {
+    const html =
+      '<table><tr><td><p>First</p><p>Second</p></td></tr></table><b><p>One</p><p>Two</p></b>';
+    expect(htmlToPlainText(html)).toBe('First\nSecond\n\nOne\n\nTwo');
+  });
+
+  it('still removes scripts, event handlers and script URLs from the blocks it keeps', () => {
+    const hostile =
+      '<p onclick="steal()">Hi <a href="javascript:steal()">there</a><script>steal()</script></p>' +
+      '<p><img src="javascript:steal()" onerror="steal()"></p>' +
+      '<form action="javascript:steal()"><button onclick="steal()">Send</button></form>' +
+      '<iframe src="https://evil.test/steal()"></iframe>';
+    for (const html of [
+      `<b>${hostile}</b>`,
+      `<a href="javascript:steal()">${hostile}</a>`,
+      `<section>${hostile}</section>`,
+      `<ul>${hostile}<li>x</li></ul>`,
+      `<table><caption>${hostile}</caption><tr><td>${hostile}</td></tr></table>`,
+    ]) {
+      const md = htmlToMarkdown(html);
+      expect(md).toContain('Hi there');
+      expect(md).not.toMatch(/steal|javascript|onclick|onerror/i);
+    }
+  });
+});
+
+describe('anchors without an address', () => {
+  it.each([
+    ['<h2><a id="intro"></a>Introduction</h2>', '## Introduction\n'],
+    ['<p><a name="x">Body</a> text</p>', 'Body text\n'],
+    ['<p><a href=" ">Body</a></p>', 'Body\n'],
+  ])('reads %s as its text', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+});
+
+describe('lines and language of code', () => {
+  it.each([
+    ['<pre>line one<br>line two</pre>', '```\nline one\nline two\n```\n'],
+    ['<pre><code>npm i<br>npm test</code></pre>', '```\nnpm i\nnpm test\n```\n'],
+    ['<pre><div>a</div><div>  b</div></pre>', '```\na\n  b\n```\n'],
+    ['<pre><div>a</div>\n<div>b</div></pre>', '```\na\nb\n```\n'],
+    ['<pre><div>a</div><div><br></div><div>b</div></pre>', '```\na\n\nb\n```\n'],
+    ['<p><code>a<br>b</code></p>', '`a`\\\n`b`\n'],
+    ['<pre><code class="hljs language-ts">const a = 1;</code></pre>', '```ts\nconst a = 1;\n```\n'],
+    ['<pre class="lang-c++"><code>int a;</code></pre>', '```c++\nint a;\n```\n'],
+  ])('reads %s', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+
+  it('reads the language of a fence back from our own export', () => {
+    const source = '```mermaid\nflowchart LR\n  A --> B\n```\n';
+    expect(htmlToMarkdown(markdownDocToPlainHtml(parseMarkdown(source)))).toContain(source);
+  });
+});
+
+describe('the checklist of a rendered slide', () => {
+  it('reads its boxes, and drops the marker each item draws', () => {
+    expect(
+      importedText(
+        '<ul><li data-squisq-task><span aria-hidden="true">☑ </span><p>Map</p></li>' +
+          '<li data-squisq-task><span aria-hidden="true">☐ </span><p>Tent</p></li></ul>',
+      ),
+    ).toBe('- [x] Map\n\n- [ ] Tent\n');
+    const row = (marker: string) =>
+      `<li data-squisq-build-item><div data-squisq-build-step="1" data-squisq-build-row>` +
+      `<span aria-hidden="true">${marker}</span><div><p>Map</p></div></div></li>`;
+    expect(importedText(`<ul>${row('☑')}</ul>`)).toBe('- [x] Map\n');
+    expect(importedText(`<ol>${row('1.')}</ol>`)).toBe('1. Map\n');
+  });
+
+  it('takes no state from an attribute the page wrote itself', () => {
+    expect(
+      importedText(
+        '<ul><li data-squisq-task="yes">x</li><li data-squisq-task-state="true">y</li></ul>',
+      ),
+    ).toBe('- x\n\n- y\n');
   });
 });

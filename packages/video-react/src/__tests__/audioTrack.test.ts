@@ -12,12 +12,23 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   selectAudioTier,
   supportsWebCodecsAac,
-  REASON_NO_AAC_NO_SAB,
+  muxAudioWithFfmpegWasm,
   audioBufferToWav,
   renderAudioTimeline,
   encodeAacTrack,
   clipGainEnvelope,
 } from '../audioTrack.js';
+
+const ffmpeg = vi.hoisted(() => ({ exec: vi.fn(), terminate: vi.fn() }));
+vi.mock('@ffmpeg/ffmpeg', () => ({
+  FFmpeg: class {
+    load = async () => true;
+    writeFile = async () => true;
+    readFile = async () => new Uint8Array([1]);
+    exec = ffmpeg.exec;
+    terminate = ffmpeg.terminate;
+  },
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -29,18 +40,18 @@ describe('selectAudioTier', () => {
       selectAudioTier({
         hasClips: true,
         aacSupported: true,
-        sharedArrayBufferAvailable: true,
+        ffmpegProblem: null,
         canUseMainThreadWebCodecs: true,
       }),
     ).toEqual({ tier: 1, reason: null });
   });
 
-  it('tier 2 when AAC is unsupported but SharedArrayBuffer (ffmpeg.wasm) is available', () => {
+  it('tier 2 when AAC is unsupported but ffmpeg.wasm can run', () => {
     expect(
       selectAudioTier({
         hasClips: true,
         aacSupported: false,
-        sharedArrayBufferAvailable: true,
+        ffmpegProblem: null,
         canUseMainThreadWebCodecs: false,
       }),
     ).toEqual({ tier: 2, reason: null });
@@ -53,21 +64,21 @@ describe('selectAudioTier', () => {
       selectAudioTier({
         hasClips: true,
         aacSupported: true,
-        sharedArrayBufferAvailable: true,
+        ffmpegProblem: null,
         canUseMainThreadWebCodecs: false,
       }),
     ).toEqual({ tier: 2, reason: null });
   });
 
-  it('tier 3 with a reason when neither AAC nor SharedArrayBuffer is available', () => {
+  it('tier 3 with a reason when neither AAC nor ffmpeg.wasm is available', () => {
     expect(
       selectAudioTier({
         hasClips: true,
         aacSupported: false,
-        sharedArrayBufferAvailable: false,
+        ffmpegProblem: 'No core URL.',
         canUseMainThreadWebCodecs: false,
       }),
-    ).toEqual({ tier: 3, reason: REASON_NO_AAC_NO_SAB });
+    ).toEqual({ tier: 3, reason: 'This browser cannot encode AAC audio. No core URL.' });
   });
 
   it('tier 3 with a null reason when there is no audio to include', () => {
@@ -75,7 +86,7 @@ describe('selectAudioTier', () => {
       selectAudioTier({
         hasClips: false,
         aacSupported: true,
-        sharedArrayBufferAvailable: true,
+        ffmpegProblem: null,
         canUseMainThreadWebCodecs: true,
       }),
     ).toEqual({ tier: 3, reason: null });
@@ -96,14 +107,6 @@ describe('renderAudioTimeline', () => {
 
       async decodeAudioData(): Promise<AudioBuffer> {
         throw new Error('no audio stream');
-      }
-
-      createBufferSource(): AudioBufferSourceNode {
-        throw new Error('unreachable');
-      }
-
-      async startRendering(): Promise<AudioBuffer> {
-        throw new Error('unreachable');
       }
     }
     vi.stubGlobal('OfflineAudioContext', RejectingOfflineAudioContext);
@@ -246,6 +249,27 @@ describe('encodeAacTrack', () => {
 
     expect(maxQueueSize).toBeLessThan(100);
     expect(flushCount).toBe(1);
+  });
+});
+
+describe('muxAudioWithFfmpegWasm', () => {
+  it('stops ffmpeg.wasm when it is cancelled', async () => {
+    let stop!: (err: Error) => void;
+    ffmpeg.exec.mockImplementation(() => new Promise((_resolve, reject) => (stop = reject)));
+    ffmpeg.terminate.mockImplementation(() => stop?.(new Error('called FFmpeg.terminate()')));
+    const controller = new AbortController();
+    const muxing = muxAudioWithFfmpegWasm(
+      new Uint8Array([1]),
+      new Uint8Array([2]),
+      128_000,
+      { coreURL: '/vendor/core.js' },
+      controller.signal,
+    );
+    const outcome = expect(muxing).rejects.toThrow();
+    await vi.waitFor(() => expect(ffmpeg.exec).toHaveBeenCalled());
+    controller.abort();
+    await outcome;
+    expect(ffmpeg.terminate).toHaveBeenCalled();
   });
 });
 

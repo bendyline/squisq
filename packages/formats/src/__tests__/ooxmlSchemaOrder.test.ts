@@ -24,7 +24,6 @@ import { markdownDocToPptx } from '../pptx/export';
 
 /**
  * ECMA-376 Part 1, `EG_RPrBase` (the child sequence of `CT_RPr`), in order.
- * Trimmed to the elements this codebase can emit plus their neighbours.
  */
 const W_RPR_SEQUENCE = [
   'rStyle',
@@ -244,20 +243,20 @@ describe('DOCX w:rPr child order (ECMA-376 EG_RPrBase)', () => {
     expect(collectViolations(xml, ['w:rPr'], W_RPR_SEQUENCE)).toEqual([]);
   });
 
-  it('emits every w:rPr in styles.xml in schema sequence order', async () => {
-    const buffer = await markdownDocToDocx(RICH_DOC);
-    const zip = await JSZip.loadAsync(buffer);
-    const xml = await zip.file('word/styles.xml')!.async('text');
-
-    expect(collectViolations(xml, ['w:rPr'], W_RPR_SEQUENCE)).toEqual([]);
-  });
-
-  it('emits every w:pPr in styles.xml in schema sequence order', async () => {
-    const buffer = await markdownDocToDocx(RICH_DOC);
-    const zip = await JSZip.loadAsync(buffer);
-    const xml = await zip.file('word/styles.xml')!.async('text');
-
-    expect(collectViolations(xml, ['w:pPr'], W_PPR_SEQUENCE)).toEqual([]);
+  it('emits every w:pPr of the body and the notes in schema sequence order', async () => {
+    const note: MarkdownDocument['children'][number] = {
+      type: 'footnoteDefinition',
+      identifier: '1',
+      children: RICH_DOC.children,
+    };
+    const zip = await JSZip.loadAsync(
+      await markdownDocToDocx({ ...RICH_DOC, children: [...RICH_DOC.children, note] }),
+    );
+    for (const part of ['word/document.xml', 'word/footnotes.xml']) {
+      const xml = await zip.file(part)!.async('text');
+      expect(collectViolations(xml, ['w:pPr'], W_PPR_SEQUENCE), part).toEqual([]);
+      expect(collectViolations(xml, ['w:rPr'], W_RPR_SEQUENCE), part).toEqual([]);
+    }
   });
 
   it('orders the header and footer parts, and their styles, by the schema', async () => {

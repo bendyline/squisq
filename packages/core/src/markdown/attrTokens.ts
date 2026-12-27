@@ -48,9 +48,8 @@ const TEMPLATE_STRICT_RE = new RegExp(
 );
 
 /**
- * Legacy fallback matching the pre-quote-aware grammar (`[^\]]*` interior).
- * Tried after the strict form so inputs with unbalanced quotes keep parsing
- * exactly as they did before quote support landed.
+ * Legacy fallback for an interior the strict form refuses because its quotes
+ * are unbalanced: everything up to the first `]`.
  */
 const TEMPLATE_LEGACY_RE = /\s*\{\[([^\]]*)\]\}[\s\]}]*$/;
 
@@ -83,19 +82,28 @@ function matchTrailing(
 
 /**
  * Match a trailing `{[templateName key=value …]}` annotation. Quote-aware
- * (values may contain `]` when quoted), with a legacy fallback so inputs
- * the old `[^\]]+` grammar accepted still match.
+ * (values may contain `]` when quoted), with a legacy fallback.
  */
 export function matchTrailingTemplateAnnotation(text: string): TrailingAnnotationMatch | null {
   return matchTrailing(text, TEMPLATE_STRICT_RE, TEMPLATE_LEGACY_RE);
 }
 
+/** One entry of an attribute block: `#id`, `.class` or `key=value`. */
+const PANDOC_ENTRY_RE = /^(?:#[^\s=]+|\.[\p{L}\p{N}_-][^\s=]*|[^\s"'#.=][^\s"'=]*=.*)$/su;
+
 /**
  * Match a trailing Pandoc `{#id .class key=value}` block. Quote-aware
  * (values may contain `}` when quoted), with a legacy fallback.
+ *
+ * Every word in the braces must be an attribute, as in Pandoc. Otherwise they
+ * are ordinary text, such as `GET /users/{id}`, `f({})` or `{a, b}`, and there
+ * is no match: reading a block that holds other words would drop those words.
  */
 export function matchTrailingPandocAttr(text: string): TrailingAnnotationMatch | null {
-  return matchTrailing(text, PANDOC_STRICT_RE, PANDOC_LEGACY_RE);
+  const match = matchTrailing(text, PANDOC_STRICT_RE, PANDOC_LEGACY_RE);
+  if (!match) return null;
+  const entries = tokenizeAttrTokens(match.inner);
+  return entries.length > 0 && entries.every((entry) => PANDOC_ENTRY_RE.test(entry)) ? match : null;
 }
 
 // ============================================

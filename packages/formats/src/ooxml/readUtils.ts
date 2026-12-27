@@ -38,6 +38,21 @@ export function resolveTarget(baseDir: string, target: string): string {
   return stack.join('/');
 }
 
+const OFFICE_FORMATS = {
+  wordprocessingml: 'docx',
+  presentationml: 'pptx',
+  spreadsheetml: 'xlsx',
+} as const;
+
+/**
+ * The Office format of a package, from its content types. Only the types of
+ * XML parts count: a file embedded in the package has its own format's name.
+ */
+export function officeFormatOf(contentTypes: string): 'docx' | 'pptx' | 'xlsx' | undefined {
+  const part = /(wordprocessingml|presentationml|spreadsheetml)\.[\w.-]+\+xml/.exec(contentTypes);
+  return part ? OFFICE_FORMATS[part[1] as keyof typeof OFFICE_FORMATS] : undefined;
+}
+
 /** First relationship of the given type, if any. */
 export function findRelByType(rels: Relationship[], type: string): Relationship | undefined {
   return rels.find((r) => r.type === type);

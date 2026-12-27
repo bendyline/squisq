@@ -56,6 +56,7 @@ describe('tree battle — every fixture', () => {
       it('templateData round-trips', () => {
         const back = treeFromTemplateData(treeToTemplateData(t).items, { style: t.style });
         expect(flat(back)).toEqual(flat(t));
+        expect(renderTree(back)).toBe(renderTree(t));
       });
     });
   }

@@ -20,6 +20,8 @@ import { isExplicitDiagramLang } from '../doc/asciiDiagram/detect.js';
 import { isExplicitTimelineLang } from '../doc/asciiTimeline/detect.js';
 import { isExplicitTreeLang } from '../doc/treeview/detect.js';
 import { parseTimeSeconds } from '../markdown/annotationCoercion.js';
+import { createMediaTimeMap } from '../mediaEdit/timeMap.js';
+import { mediaEditValuesFromAttributes, parseMediaEdits } from '../mediaEdit/recipe.js';
 import { cloneData } from '../internal/immutable.js';
 
 /** A visual in a section's body: a video, a diagram fence, a table, a picture. */
@@ -174,8 +176,8 @@ function videoElements(node: unknown, found: Array<Record<string, unknown>> = []
 }
 
 /** A copy of `item`'s node for a slide that begins `elapsed` seconds after the
- * first slide showing it: a video picks up where that slide left off, and is
- * dropped once its authored out-point has passed. */
+ * first slide showing it: a video picks up where that slide left off (past its
+ * cuts, or still waiting out its delay), and is dropped once it has played. */
 export function presentationMediaNode(
   item: PresentationNodeMediaItem,
   elapsed: number,
@@ -186,13 +188,22 @@ export function presentationMediaNode(
     const attributes = (element.attributes ?? {}) as Record<string, string>;
     const seconds = (name: string) =>
       attributes[name] ? parseTimeSeconds(attributes[name]) : null;
-    const from =
-      (seconds('data-squisq-video-clip-start') ?? 0) +
-      Math.max(0, elapsed - (seconds('data-squisq-video-start-at') ?? 0));
-    const until = seconds('data-squisq-video-clip-end');
-    if (until !== null && from >= until) return null;
+    const set = (name: string, value: number) => {
+      element.attributes = { ...attributes, [name]: String(Math.round(value * 1000) / 1000) };
+    };
+    const played = elapsed - (seconds('data-squisq-video-start-at') ?? 0);
+    if (played < 0) {
+      set('data-squisq-video-start-at', -played);
+      continue;
+    }
+    const time = createMediaTimeMap({
+      clipStart: seconds('data-squisq-video-clip-start') ?? undefined,
+      clipEnd: seconds('data-squisq-video-clip-end') ?? undefined,
+      cuts: parseMediaEdits(mediaEditValuesFromAttributes('video', attributes))?.cuts,
+    });
+    if (played >= time.playedDuration) return null;
     delete attributes['data-squisq-video-start-at'];
-    element.attributes = { ...attributes, 'data-squisq-video-clip-start': String(from) };
+    set('data-squisq-video-clip-start', time.playedToSource(played));
   }
   return node;
 }

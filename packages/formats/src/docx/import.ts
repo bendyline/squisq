@@ -32,7 +32,7 @@ import {
   MARKDOWN_ALERT_KINDS,
   stringifyMarkdown,
 } from '@bendyline/squisq/markdown';
-import { readWordVideo } from './videoEmbed.js';
+import { firstDescendant, readWordVideo } from './videoEmbed.js';
 import type {
   MarkdownDocument,
   MarkdownBlockNode,
@@ -76,6 +76,7 @@ import { baseDirOf, resolveTarget } from '../ooxml/readUtils.js';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { buildContainer } from '../shared/container.js';
 import { extToMime } from '../shared/images.js';
+import { arrayBufferToBase64DataUrl } from '../html/imageUtils.js';
 import {
   ALERT_STYLE_IDS,
   HEADING_STYLE_MAP,
@@ -83,6 +84,7 @@ import {
   CODE_STYLE_IDS,
   INLINE_CODE_STYLE_IDS,
   BULLET_NUM_FORMATS,
+  UNCITED_NOTES_BOOKMARK,
 } from './styles.js';
 
 // ============================================
@@ -98,8 +100,9 @@ const DOCX_MAIN_PART = 'word/document.xml';
 export interface DocxImportOptions extends OoxmlOpenOptions {
   /**
    * Whether to extract embedded images as base64 data URIs.
-   * When false, images are represented as `[Image]` placeholders.
-   * Default: false
+   * When false, images are represented as `[Image]` placeholders, with the
+   * picture's alt text when it has one (`[Image: A chart]`).
+   * `docxToContainer` always extracts them, as files. Default: false
    */
   extractImages?: boolean;
 }
@@ -129,15 +132,7 @@ export async function docxToMarkdownDoc(
     return { type: 'document', children: [] };
   }
 
-  const { blocks, frontmatter } = await convertDocumentStories(body, ctx);
-
-  const doc: MarkdownDocument = { type: 'document', children: blocks, ...frontmatter };
-  // Word numbers its notes and gives them no label, so the identifiers above
-  // are this importer's invention (`fn1`, `endnote2`). Renumber to what a
-  // reader expects — and to what the author most likely typed — so a
-  // markdown → DOCX → markdown trip comes back spelled the way it went in.
-  renumberFootnotes(doc);
-  return doc;
+  return convertDocumentStories(body, ctx);
 }
 
 /**
@@ -174,7 +169,8 @@ export async function docxToContainer(
 ): Promise<ContentContainer> {
   const pkg = await openPackage(data, options);
   const mainPart = requireMainPartPath(pkg, DOCX_MAIN_PART, 'DOCX');
-  const ctx = await buildImportContext(pkg, { ...options, extractImages: true }, mainPart);
+  const ctx = await buildImportContext(pkg, options, mainPart);
+  ctx.imagesAsFiles = true;
 
   const documentXml = await getPartXml(pkg, mainPart);
   if (!documentXml) {
@@ -184,8 +180,7 @@ export async function docxToContainer(
   const body = getFirstElement(documentXml, 'body');
   if (!body) return buildContainer('', []);
 
-  const { blocks, frontmatter } = await convertDocumentStories(body, ctx);
-  const markdownDoc: MarkdownDocument = { type: 'document', children: blocks, ...frontmatter };
+  const markdownDoc = await convertDocumentStories(body, ctx);
 
   return buildContainer(stringifyMarkdown(markdownDoc), ctx.extractedImages);
 }
@@ -208,14 +203,20 @@ interface ImportContext {
   codeStyles: Set<string>;
   /** Character style IDs that represent inline code */
   inlineCodeStyles: Set<string>;
+  /** Style IDs of list paragraphs, which continue an item when they have no number */
+  listStyles: Set<string>;
+  /** Style ID → the numbering its paragraphs get from it */
+  styleNumbering: Map<string, NumPr>;
   /** Document relationship map: rId → Relationship */
   documentRels: Map<string, Relationship>;
-  /** Numbering definitions: numId → { levels: Map<ilvl, isOrdered> } */
+  /** Numbering definitions by numId */
   numbering: Map<string, NumberingInfo>;
   /** Footnote bodies: footnoteId → Element */
   footnotes: Map<string, Element>;
   /** Endnote bodies: endnoteId → Element */
   endnotes: Map<string, Element>;
+  /** The note a bookmark marks, for the cross-references to it: bookmark name → identifier */
+  noteBookmarks: Map<string, string>;
   /** Part whose relationships are active while converting runs. */
   currentPartPath: string;
   /** The resolved main document part (may differ from the conventional path). */
@@ -224,6 +225,8 @@ interface ImportContext {
   pkg: OoxmlPackage;
   /** Import options */
   options: DocxImportOptions;
+  /** Pictures become files of a container, collected in `extractedImages`. */
+  imagesAsFiles?: boolean;
   /** Collected image files: relative path → { data, mimeType } */
   extractedImages: Map<string, { data: ArrayBuffer; mimeType: string }>;
   /** Counter for generating unique image filenames */
@@ -234,8 +237,24 @@ interface ImportContext {
   videoParagraphs: WeakSet<MarkdownBlockNode>;
 }
 
+interface NumberingLevel {
+  ordered: boolean;
+  /** The first item's number. */
+  start: number;
+  /** Where an item's text starts, in twips. */
+  left: number;
+}
+
+/** What a paragraph or a style says about numbering; either part may be left to its base. */
+interface NumPr {
+  numId: string | null;
+  ilvl: number | null;
+  /** How deep a style's items are nested, when that is not `ilvl`. */
+  depth?: number;
+}
+
 interface NumberingInfo {
-  levels: Map<number, boolean>; // ilvl → isOrdered
+  levels: Map<number, NumberingLevel>; // ilvl → level
 }
 
 async function buildImportContext(
@@ -248,10 +267,13 @@ async function buildImportContext(
     quoteStyles: new Set(),
     codeStyles: new Set(),
     inlineCodeStyles: new Set(),
+    listStyles: new Set(['ListParagraph']),
+    styleNumbering: new Map(),
     documentRels: new Map(),
     numbering: new Map(),
     footnotes: new Map(),
     endnotes: new Map(),
+    noteBookmarks: new Map(),
     currentPartPath: mainPartPath,
     mainPartPath,
     pkg,
@@ -276,22 +298,17 @@ async function buildImportContext(
     ctx.inlineCodeStyles.add(id);
   }
 
-  // Parse styles.xml for custom heading/quote/code mappings
   await parseStyles(pkg, ctx);
 
-  // Parse document relationships
   const rels = await getPartRelationships(pkg, mainPartPath);
   for (const rel of rels) {
     ctx.documentRels.set(rel.id, rel);
   }
 
-  // Parse numbering.xml
   await parseNumbering(pkg, ctx);
 
-  // Parse footnotes.xml
   await parseFootnotes(pkg, ctx);
 
-  // Parse endnotes.xml
   await parseEndnotes(pkg, ctx);
 
   return ctx;
@@ -301,6 +318,61 @@ async function buildImportContext(
 // Styles Parsing
 // ============================================
 
+/** What one style says itself; what it leaves out comes from the style it is based on. */
+interface StyleFacts {
+  basedOn: string | null;
+  /** Heading depth, or 0 for a style set to be body text. */
+  heading?: number;
+  role?: 'quote' | 'code' | 'list';
+  numPr?: NumPr;
+}
+
+/** A style name or id without case and spaces: Word's own names are the same in every language. */
+const styleKey = (name: string): string => name.replace(/\s+/g, '').toLowerCase();
+const styleKeys = (ids: Iterable<string>): Set<string> => new Set(Array.from(ids, styleKey));
+
+const HEADING_KEYS = new Map(
+  Object.entries(HEADING_STYLE_MAP).map(([id, depth]) => [styleKey(id), depth]),
+);
+const QUOTE_KEYS = styleKeys(QUOTE_STYLE_IDS);
+const CODE_KEYS = styleKeys(CODE_STYLE_IDS);
+const INLINE_CODE_KEYS = styleKeys([...CODE_STYLE_IDS, ...INLINE_CODE_STYLE_IDS]);
+
+function readStyleFacts(style: Element, styleId: string, isCharacter: boolean): StyleFacts {
+  const childValue = (name: string): string | null => {
+    const child = getFirstChildElement(style, name);
+    return child && getAttr(child, 'val');
+  };
+  const name = childValue('name') ?? '';
+  const keys = [styleKey(name), styleKey(styleId)];
+  const facts: StyleFacts = { basedOn: childValue('basedOn') };
+  if (isCharacter) {
+    if (keys.some((key) => INLINE_CODE_KEYS.has(key))) facts.role = 'code';
+    return facts;
+  }
+
+  if (keys.some((key) => QUOTE_KEYS.has(key))) facts.role = 'quote';
+  else if (keys.some((key) => CODE_KEYS.has(key))) facts.role = 'code';
+  else if (keys.includes('listparagraph')) facts.role = 'list';
+
+  facts.heading = HEADING_KEYS.get(keys[0]!);
+  const pPr = getFirstChildElement(style, 'pPr');
+  if (!pPr) return facts;
+  const outlineLevel = childInt(pPr, 'outlineLvl');
+  if (outlineLevel !== null) {
+    if (outlineLevel >= 0 && outlineLevel <= 5) facts.heading = outlineLevel + 1;
+    else facts.heading ??= 0;
+  }
+  const numPr = readNumPr(pPr);
+  if (numPr) {
+    // Word nests its own lists of lists by style: List Bullet 2 is the level
+    // under List Bullet, with a numbering definition of its own.
+    const nested = /^list(?:bullet|number)([2-5])$/.exec(keys[0]!);
+    facts.numPr = nested ? { ...numPr, depth: Number(nested[1]) - 1 } : numPr;
+  }
+  return facts;
+}
+
 async function parseStyles(pkg: OoxmlPackage, ctx: ImportContext): Promise<void> {
   const doc = await getPartXml(pkg, 'word/styles.xml');
   if (!doc) return;
@@ -309,37 +381,43 @@ async function parseStyles(pkg: OoxmlPackage, ctx: ImportContext): Promise<void>
   // Fallback for documents that don't use namespace prefixes properly
   const stylesList = styles.length > 0 ? styles : doc.getElementsByTagName('style');
 
-  for (let i = 0; i < stylesList.length; i++) {
-    const style = stylesList[i];
-    const styleId = style.getAttributeNS(NS_WML, 'styleId') ?? style.getAttribute('w:styleId');
+  const characterStyles = new Set<string>();
+  const facts = new Map<string, StyleFacts>();
+  for (const style of Array.from(stylesList)) {
+    const styleId = getAttr(style, 'styleId');
     if (!styleId) continue;
+    const isCharacter = getAttr(style, 'type') === 'character';
+    if (isCharacter) characterStyles.add(styleId);
+    facts.set(styleId, readStyleFacts(style, styleId, isCharacter));
+  }
 
-    const nameEl = getFirstChildElement(style, 'name');
-    const styleName = nameEl?.getAttributeNS(NS_WML, 'val') ?? nameEl?.getAttribute('w:val') ?? '';
-
-    // Check if this is a heading style by name
-    const headingMatch = styleName.match(/^heading\s+(\d+)$/i);
-    if (headingMatch) {
-      const depth = parseInt(headingMatch[1], 10);
-      if (depth >= 1 && depth <= 6) {
-        ctx.headingStyles.set(styleId, depth);
-      }
+  const effective = <K extends keyof StyleFacts>(
+    styleId: string,
+    key: K,
+  ): StyleFacts[K] | undefined => {
+    const seen = new Set<string>();
+    let id: string | null = styleId;
+    while (id && !seen.has(id)) {
+      seen.add(id);
+      const style: StyleFacts | undefined = facts.get(id);
+      if (style?.[key] !== undefined) return style[key];
+      id = style?.basedOn ?? null;
     }
-
-    // Check pPr > outlineLvl for heading detection
-    const pPr = getFirstChildElement(style, 'pPr');
-    if (pPr) {
-      const outlineLvl = getFirstChildElement(pPr, 'outlineLvl');
-      if (outlineLvl) {
-        const val = outlineLvl.getAttributeNS(NS_WML, 'val') ?? outlineLvl.getAttribute('w:val');
-        if (val !== null) {
-          const depth = parseInt(val, 10) + 1;
-          if (depth >= 1 && depth <= 6) {
-            ctx.headingStyles.set(styleId, depth);
-          }
-        }
-      }
+    return undefined;
+  };
+  for (const styleId of facts.keys()) {
+    const role = effective(styleId, 'role');
+    if (characterStyles.has(styleId)) {
+      if (role === 'code') ctx.inlineCodeStyles.add(styleId);
+      continue;
     }
+    if (role === 'quote') ctx.quoteStyles.add(styleId);
+    if (role === 'code') ctx.codeStyles.add(styleId);
+    if (role === 'list') ctx.listStyles.add(styleId);
+    const heading = effective(styleId, 'heading');
+    if (heading) ctx.headingStyles.set(styleId, heading);
+    const numPr = effective(styleId, 'numPr');
+    if (numPr) ctx.styleNumbering.set(styleId, numPr);
   }
 }
 
@@ -352,14 +430,14 @@ async function parseNumbering(pkg: OoxmlPackage, ctx: ImportContext): Promise<vo
   if (!doc) return;
 
   // Parse abstract numbering definitions
-  const abstractNums = new Map<string, Map<number, boolean>>(); // abstractNumId → levels(ilvl → isOrdered)
+  const abstractNums = new Map<string, NumberingInfo['levels']>(); // abstractNumId → levels
 
   const abstractNumEls = getAllElements(doc, 'abstractNum');
   for (const absNum of abstractNumEls) {
     const absId = getAttr(absNum, 'abstractNumId');
     if (!absId) continue;
 
-    const levels = new Map<number, boolean>();
+    const levels: NumberingInfo['levels'] = new Map();
     const lvlEls = getAllChildElements(absNum, 'lvl');
     for (const lvl of lvlEls) {
       const ilvlStr = getAttr(lvl, 'ilvl');
@@ -369,8 +447,9 @@ async function parseNumbering(pkg: OoxmlPackage, ctx: ImportContext): Promise<vo
       const numFmtEl = getFirstChildElement(lvl, 'numFmt');
       const numFmt = numFmtEl ? getAttr(numFmtEl, 'val') : null;
 
-      const isOrdered = numFmt !== null && !BULLET_NUM_FORMATS.has(numFmt);
-      levels.set(ilvl, isOrdered);
+      const ordered = numFmt !== null && !BULLET_NUM_FORMATS.has(numFmt);
+      const left = leftIndent(getFirstChildElement(lvl, 'pPr')) ?? defaultIndent(ilvl);
+      levels.set(ilvl, { ordered, start: childInt(lvl, 'start') ?? 1, left });
     }
 
     abstractNums.set(absId, levels);
@@ -386,10 +465,16 @@ async function parseNumbering(pkg: OoxmlPackage, ctx: ImportContext): Promise<vo
     const absId = abstractNumIdEl ? getAttr(abstractNumIdEl, 'val') : null;
     if (!absId) continue;
 
-    const levels = abstractNums.get(absId);
-    if (levels) {
-      ctx.numbering.set(numId, { levels });
+    const abstractLevels = abstractNums.get(absId);
+    if (!abstractLevels) continue;
+    const levels = new Map(abstractLevels);
+    for (const override of getAllChildElements(num, 'lvlOverride')) {
+      const ilvl = parseInt(getAttr(override, 'ilvl') ?? '', 10);
+      const start = childInt(override, 'startOverride');
+      const level = levels.get(ilvl);
+      if (level && start !== null) levels.set(ilvl, { ...level, start });
     }
+    ctx.numbering.set(numId, { levels });
   }
 }
 
@@ -436,7 +521,8 @@ async function parseEndnotes(pkg: OoxmlPackage, ctx: ImportContext): Promise<voi
 async function convertDocumentStories(
   body: Element,
   ctx: ImportContext,
-): Promise<{ blocks: MarkdownBlockNode[]; frontmatter: { frontmatter?: Record<string, string> } }> {
+): Promise<MarkdownDocument> {
+  ctx.noteBookmarks = readNoteBookmarks(body);
   const bodyBlocks = await convertBody(body, ctx);
   const stories: Record<string, string> = {};
   for (const kind of ['header', 'footer'] as const) {
@@ -444,18 +530,96 @@ async function convertDocumentStories(
     if (source) stories[HEADER_FOOTER_FRONTMATTER_KEYS[kind]] = source;
   }
   const noteDefinitions = await convertNoteDefinitions(ctx);
-  return {
-    blocks: [...bodyBlocks, ...noteDefinitions],
-    frontmatter: Object.keys(stories).length > 0 ? { frontmatter: stories } : {},
+  const doc: MarkdownDocument = {
+    type: 'document',
+    children: [...bodyBlocks, ...noteDefinitions],
+    ...(Object.keys(stories).length > 0 ? { frontmatter: stories } : {}),
   };
+  // Word numbers its notes and gives them no label, so the identifiers above
+  // are this importer's invention (`fn1`, `endnote2`). Renumber to what a
+  // reader expects — and to what the author most likely typed — so a
+  // markdown → DOCX → markdown trip comes back spelled the way it went in.
+  renumberFootnotes(doc);
+  return doc;
+}
+
+/** The identifier of the note an element marks, or null when it marks none. */
+function noteIdentifier(el: Element): string | null {
+  const prefix = { footnoteReference: 'fn', endnoteReference: 'endnote' }[el.localName];
+  const id = prefix ? getAttr(el, 'id') : null;
+  return id && id !== '0' && id !== '-1' ? `${prefix}${id}` : null;
+}
+
+/** Each bookmark that holds a note's mark, with the note. */
+function readNoteBookmarks(body: Element): Map<string, string> {
+  const notes = new Map<string, string>();
+  const open = new Map<string, string>();
+  const walk = (parent: Element): void => {
+    for (const el of Array.from(parent.children)) {
+      const identifier = noteIdentifier(el);
+      if (identifier) {
+        for (const name of open.values()) if (!notes.has(name)) notes.set(name, identifier);
+      } else if (el.localName === 'bookmarkStart') {
+        open.set(getAttr(el, 'id') ?? '', getAttr(el, 'name') ?? '');
+      } else if (el.localName === 'bookmarkEnd') {
+        open.delete(getAttr(el, 'id') ?? '');
+      } else {
+        walk(el);
+      }
+    }
+  };
+  walk(body);
+  return notes;
 }
 
 /** Marks a tab in a header or footer paragraph: where one zone ends and the next begins. */
 const ZONE_BREAK = '\uE0F0';
 
+/** What a field stands for, or null for one whose result is its text. */
+function fieldNode(instruction: string, ctx: ImportContext): MarkdownInlineNode | null {
+  if (ctx.headerFooterStory) {
+    const placeholder = fieldPlaceholder(instruction);
+    return placeholder ? { type: 'text', value: placeholder } : null;
+  }
+  // A note cited again: a cross-reference to the bookmark at its mark.
+  const bookmark = /^\s*NOTEREF\s+"?([^\s"]+)/i.exec(instruction)?.[1];
+  const identifier = bookmark && ctx.noteBookmarks.get(bookmark);
+  return identifier ? { type: 'footnoteReference', identifier } : null;
+}
+
+/**
+ * The field that starts at `children[index]`: its instruction, and the index
+ * of its last element. A field is one `fldSimple`, or runs from a `begin` mark
+ * over the instruction, a `separate` mark and the cached result to an `end`.
+ */
+function readField(
+  children: Element[],
+  index: number,
+): { instruction: string; end: number } | null {
+  if (children[index]!.localName === 'fldSimple') {
+    return { instruction: getAttr(children[index]!, 'instr') ?? '', end: index };
+  }
+  let instruction = '';
+  let depth = 0;
+  let inResult = false;
+  for (let i = index; i < children.length; i++) {
+    for (const el of Array.from(children[i]!.children)) {
+      const mark = el.localName === 'fldChar' ? getAttr(el, 'fldCharType') : null;
+      if (mark === 'begin') depth++;
+      else if (mark === 'separate' && depth === 1) inResult = true;
+      else if (mark === 'end' && --depth === 0) return { instruction, end: i };
+      else if (el.localName === 'instrText' && depth === 1 && !inResult) {
+        instruction += el.textContent ?? '';
+      }
+    }
+    if (depth === 0) return null;
+  }
+  return null;
+}
+
 /** The placeholder a header/footer field stands for, or null for any other field. */
-function fieldPlaceholder(instruction: string | null): string | null {
-  const trimmed = instruction?.trim() ?? '';
+function fieldPlaceholder(instruction: string): string | null {
+  const trimmed = instruction.trim();
   const name = trimmed.split(/\s+/)[0]?.toUpperCase();
   if (name === 'PAGE') return '{[page]}';
   if (name === 'NUMPAGES' || name === 'SECTIONPAGES') return '{[pages]}';
@@ -607,6 +771,8 @@ async function convertBlockElements(
   ctx: ImportContext,
 ): Promise<MarkdownBlockNode[]> {
   const result: MarkdownBlockNode[] = [];
+  // The code block the previous paragraph was a line of.
+  let openCode: MarkdownCodeBlock | null = null;
 
   let i = 0;
   while (i < children.length) {
@@ -614,10 +780,8 @@ async function convertBlockElements(
     const localName = el.localName;
 
     if (localName === 'p') {
-      // Check if this is part of a list
-      const numPr = getNumPr(el);
+      const numPr = getNumPr(el, ctx);
       if (numPr) {
-        // Collect consecutive list paragraphs
         const { node, consumed } = await collectList(children, i, ctx);
         result.push(node);
         i += consumed;
@@ -627,8 +791,12 @@ async function convertBlockElements(
       const videoDrawingsBefore = ctx.videoDrawings;
       const block = await convertParagraph(el, ctx);
       if (block && ctx.videoDrawings > videoDrawingsBefore) ctx.videoParagraphs.add(block);
-      if (block && !absorbVideoCaption(result, block, ctx)) {
-        result.push(block);
+      if (block?.type === 'code' && openCode && result[result.length - 1] === openCode) {
+        // Word holds a code block as one paragraph per line.
+        openCode.value += `\n${block.value}`;
+      } else {
+        if (block && !absorbVideoCaption(result, block, ctx)) result.push(block);
+        openCode = block?.type === 'code' ? block : null;
       }
       i++;
     } else if (localName === 'tbl') {
@@ -700,10 +868,10 @@ async function convertParagraph(
   el: Element,
   ctx: ImportContext,
 ): Promise<MarkdownBlockNode | null> {
+  if (isUncitedNotesParagraph(el)) return null;
   const pPr = getFirstChildElement(el, 'pPr');
   const styleId = getParagraphStyleId(pPr);
 
-  // Check for heading
   if (styleId && ctx.headingStyles.has(styleId)) {
     const depth = ctx.headingStyles.get(styleId)!;
     const inlines = await convertRuns(el, ctx);
@@ -715,7 +883,6 @@ async function convertParagraph(
     } satisfies MarkdownHeading;
   }
 
-  // Check for blockquote
   if (styleId && ctx.quoteStyles.has(styleId)) {
     const inlines = await convertRuns(el, ctx);
     if (inlines.length === 0) return null;
@@ -723,7 +890,6 @@ async function convertParagraph(
     return { type: 'blockquote', children: [paragraph] } satisfies MarkdownBlockquote;
   }
 
-  // Check for code block
   if (styleId && ctx.codeStyles.has(styleId)) {
     const text = getElementTextContent(el);
     return { type: 'code', value: text } satisfies MarkdownCodeBlock;
@@ -733,6 +899,15 @@ async function convertParagraph(
   const inlines = await convertRuns(el, ctx);
   if (inlines.length === 0) return null;
   return { type: 'paragraph', children: inlines } satisfies MarkdownParagraph;
+}
+
+/** The marks the export closes a document with, for the notes its text does not cite. */
+function isUncitedNotesParagraph(el: Element): boolean {
+  return (
+    getAllChildElements(el, 'bookmarkStart').some(
+      (bookmark) => getAttr(bookmark, 'name') === UNCITED_NOTES_BOOKMARK,
+    ) && !getElementTextContent(el).trim()
+  );
 }
 
 // ============================================
@@ -753,43 +928,17 @@ async function convertInlineElements(
   ctx: ImportContext,
 ): Promise<MarkdownInlineNode[]> {
   const result: MarkdownInlineNode[] = [];
-  // A complex field (begin → instruction → separate → cached result → end)
-  // in a header or footer: PAGE, NUMPAGES and DATE become placeholders and
-  // their cached result is dropped; any other field keeps its result.
-  let field: { instruction: string; placeholder: string | null; inResult: boolean } | null = null;
 
-  for (const child of children) {
+  for (let index = 0; index < children.length; index++) {
+    const child = children[index]!;
     const localName = child.localName;
 
-    if (localName === 'r' && ctx.headerFooterStory) {
-      const fldChar = getFirstChildElement(child, 'fldChar');
-      const charType = fldChar ? getAttr(fldChar, 'fldCharType') : null;
-      if (charType === 'begin') {
-        field = { instruction: '', placeholder: null, inResult: false };
-        continue;
-      }
-      if (field && !field.inResult) {
-        field.instruction += getFirstChildElement(child, 'instrText')?.textContent ?? '';
-        if (charType === 'separate' || charType === 'end') {
-          field.placeholder = fieldPlaceholder(field.instruction);
-          if (field.placeholder) result.push({ type: 'text', value: field.placeholder });
-          field = charType === 'end' ? null : { ...field, inResult: true };
-        }
-        continue;
-      }
-      if (field?.inResult) {
-        if (charType === 'end') {
-          field = null;
-          continue;
-        }
-        if (field.placeholder) continue;
-      }
-    }
-
-    if (localName === 'fldSimple' && ctx.headerFooterStory) {
-      const placeholder = fieldPlaceholder(getAttr(child, 'instr'));
-      if (placeholder) {
-        result.push({ type: 'text', value: placeholder });
+    if (localName === 'r' || localName === 'fldSimple') {
+      const field = readField(children, index);
+      const node = field && fieldNode(field.instruction, ctx);
+      if (node) {
+        result.push(node);
+        index = field.end;
         continue;
       }
     }
@@ -835,35 +984,26 @@ async function convertRun(runEl: Element, ctx: ImportContext): Promise<MarkdownI
   const rPr = getFirstChildElement(runEl, 'rPr');
   const format = parseRunFormat(rPr, ctx);
 
+  let text = '';
+  const flushText = (): void => {
+    if (text) result.push(formattedText(text, format));
+    text = '';
+  };
+
   for (const child of Array.from(runEl.children)) {
     const localName = child.localName;
 
     if (localName === 't') {
-      const text = child.textContent ?? '';
-      if (!text) continue;
+      text += child.textContent ?? '';
+      continue;
+    }
+    if (localName === 'noBreakHyphen') {
+      text += '-';
+      continue;
+    }
+    flushText();
 
-      if (format.code) {
-        result.push({ type: 'inlineCode', value: text } satisfies MarkdownInlineCode);
-      } else {
-        let node: MarkdownInlineNode = { type: 'text', value: text } satisfies MarkdownText;
-        if (format.vertAlign) {
-          node =
-            format.vertAlign === 'superscript'
-              ? ({ type: 'superscript', children: [node] } satisfies MarkdownSuperscript)
-              : ({ type: 'subscript', children: [node] } satisfies MarkdownSubscript);
-        }
-        if (format.strike) {
-          node = { type: 'delete', children: [node] } satisfies MarkdownStrikethrough;
-        }
-        if (format.italic) {
-          node = { type: 'emphasis', children: [node] } satisfies MarkdownEmphasis;
-        }
-        if (format.bold) {
-          node = { type: 'strong', children: [node] } satisfies MarkdownStrong;
-        }
-        result.push(node);
-      }
-    } else if (localName === 'br' || localName === 'cr') {
+    if (localName === 'br' || localName === 'cr') {
       result.push({ type: 'break' } satisfies MarkdownBreak);
     } else if (localName === 'tab' || (localName === 'ptab' && ctx.headerFooterStory)) {
       // Tabs are visible separators in Word. A literal tab is unstable when
@@ -874,21 +1014,10 @@ async function convertRun(runEl: Element, ctx: ImportContext): Promise<MarkdownI
         type: 'text',
         value: ctx.headerFooterStory ? ZONE_BREAK : ' ',
       } satisfies MarkdownText);
-    } else if (localName === 'footnoteReference') {
-      const fnId = getAttr(child, 'id');
-      if (fnId && fnId !== '0' && fnId !== '-1') {
-        result.push({
-          type: 'footnoteReference',
-          identifier: `fn${fnId}`,
-        } satisfies MarkdownFootnoteReference);
-      }
-    } else if (localName === 'endnoteReference') {
-      const noteId = getAttr(child, 'id');
-      if (noteId && noteId !== '0' && noteId !== '-1') {
-        result.push({
-          type: 'footnoteReference',
-          identifier: `endnote${noteId}`,
-        } satisfies MarkdownFootnoteReference);
+    } else if (localName === 'footnoteReference' || localName === 'endnoteReference') {
+      const identifier = noteIdentifier(child);
+      if (identifier) {
+        result.push({ type: 'footnoteReference', identifier } satisfies MarkdownFootnoteReference);
       }
     } else if (localName === 'drawing' || localName === 'pict' || localName === 'object') {
       result.push(...(await convertDrawingContent(child, ctx)));
@@ -900,8 +1029,32 @@ async function convertRun(runEl: Element, ctx: ImportContext): Promise<MarkdownI
       }
     }
   }
+  flushText();
 
   return result;
+}
+
+/** A run's text wrapped in the run's formatting. */
+function formattedText(text: string, format: RunFormat): MarkdownInlineNode {
+  if (format.code) return { type: 'inlineCode', value: text } satisfies MarkdownInlineCode;
+
+  let node: MarkdownInlineNode = { type: 'text', value: text } satisfies MarkdownText;
+  if (format.vertAlign) {
+    node =
+      format.vertAlign === 'superscript'
+        ? ({ type: 'superscript', children: [node] } satisfies MarkdownSuperscript)
+        : ({ type: 'subscript', children: [node] } satisfies MarkdownSubscript);
+  }
+  if (format.strike) {
+    node = { type: 'delete', children: [node] } satisfies MarkdownStrikethrough;
+  }
+  if (format.italic) {
+    node = { type: 'emphasis', children: [node] } satisfies MarkdownEmphasis;
+  }
+  if (format.bold) {
+    node = { type: 'strong', children: [node] } satisfies MarkdownStrong;
+  }
+  return node;
 }
 
 async function convertDrawingContent(
@@ -1048,7 +1201,7 @@ function parseRunFormat(rPr: Element | null, ctx: ImportContext): RunFormat {
 
 function isFalseToggle(el: Element): boolean {
   const val = getAttr(el, 'val');
-  return val === '0' || val === 'false';
+  return val === '0' || val === 'false' || val === 'off';
 }
 
 // ============================================
@@ -1064,11 +1217,9 @@ async function convertHyperlink(el: Element, ctx: ImportContext): Promise<Markdo
     if (rel) url = rel.target;
   }
 
-  // Also check for w:anchor (internal bookmarks)
-  if (!url) {
-    const anchor = el.getAttributeNS(NS_WML, 'anchor') ?? el.getAttribute('w:anchor');
-    if (anchor) url = `#${anchor}`;
-  }
+  // `w:anchor` alone is a bookmark of this document; beside an address, a place in that page.
+  const anchor = getAttr(el, 'anchor');
+  if (anchor && !url.includes('#')) url += `#${anchor}`;
 
   const inlines = await convertInlineElements(Array.from(el.children), ctx);
 
@@ -1085,12 +1236,15 @@ async function convertHyperlink(el: Element, ctx: ImportContext): Promise<Markdo
 // Image Extraction
 // ============================================
 
-async function extractImage(el: Element, ctx: ImportContext): Promise<MarkdownImage | null> {
+async function extractImage(
+  el: Element,
+  ctx: ImportContext,
+): Promise<MarkdownImage | MarkdownText | null> {
   // DrawingML uses <a:blip r:embed="...">; older Word/VML documents use
   // <v:imagedata r:id="...">. Supporting both also recovers many scanned
   // forms and older templates in the corpus.
-  const blip = findDescendant(el, 'blip');
-  const imageData = findDescendant(el, 'imagedata');
+  const blip = firstDescendant(el, 'blip');
+  const imageData = firstDescendant(el, 'imagedata');
   const rId = blip
     ? (blip.getAttributeNS(NS_R, 'embed') ?? blip.getAttribute('r:embed'))
     : (imageData?.getAttributeNS(NS_R, 'id') ??
@@ -1101,49 +1255,47 @@ async function extractImage(el: Element, ctx: ImportContext): Promise<MarkdownIm
   const rel = ctx.documentRels.get(rId);
   if (!rel || rel.targetMode === 'External') return null;
 
+  // Alt text from the drawing's docPr element, or an older VML shape's own
+  const docPr = firstDescendant(el, 'docPr');
+  const shape = firstDescendant(el, 'shape');
+  const alt =
+    docPr?.getAttribute('descr') ||
+    docPr?.getAttribute('title') ||
+    shape?.getAttribute('alt') ||
+    shape?.getAttribute('title');
+
+  if (!ctx.imagesAsFiles && !ctx.options.extractImages) {
+    return { type: 'text', value: alt ? `[Image: ${alt}]` : '[Image]' };
+  }
+
   const target = resolveTarget(baseDirOf(ctx.currentPartPath), rel.target);
 
-  // Extract binary data from the zip
   const data = await getPartBinary(ctx.pkg, target);
   if (!data) return null;
 
-  // Determine extension and MIME type
   const dot = target.lastIndexOf('.');
   const ext = dot !== -1 ? target.slice(dot).toLowerCase() : '.png';
   const mimeType = extToMime(ext);
+
+  if (!ctx.imagesAsFiles) {
+    return {
+      type: 'image',
+      url: arrayBufferToBase64DataUrl(data, mimeType),
+      alt: alt || 'Image',
+    };
+  }
 
   // Generate a unique image path
   ctx.imageCounter++;
   const imagePath = `images/image${ctx.imageCounter}${ext}`;
 
-  // Store the extracted image data
   ctx.extractedImages.set(imagePath, { data, mimeType });
-
-  // Try to extract alt text from the drawing's docPr element
-  const docPr = findDescendant(el, 'docPr');
-  const shape = findDescendant(el, 'shape');
-  const alt =
-    docPr?.getAttribute('descr') ||
-    docPr?.getAttribute('title') ||
-    shape?.getAttribute('alt') ||
-    shape?.getAttribute('title') ||
-    'Image';
 
   return {
     type: 'image',
     url: imagePath,
-    alt,
+    alt: alt || 'Image',
   };
-}
-
-/** Recursively find the first descendant element with the given local name. */
-function findDescendant(el: Element, localName: string): Element | null {
-  for (const child of Array.from(el.children)) {
-    if (child.localName === localName) return child;
-    const found = findDescendant(child, localName);
-    if (found) return found;
-  }
-  return null;
 }
 
 /** Recursively find every descendant element with the given local name. */
@@ -1167,138 +1319,145 @@ interface ListResult {
 
 interface NumPrInfo {
   numId: string;
+  /** The level of the numbering definition, which gives the item's marker. */
   ilvl: number;
+  /** How deep the item is nested. */
+  depth: number;
+  /** Where the item's text starts, in twips, when it is deeper than its level. */
+  left?: number;
 }
 
+/**
+ * The list starting at `startIdx`, with each deeper level nested in the item
+ * above it. Word keeps lists as flat paragraphs, each naming its level; a
+ * nested list may use its parent's `numId` or one of its own. Ends at the
+ * first paragraph that is no list item nor continues one, belongs to another
+ * list at this level, or is at `parentDepth` or above.
+ */
 async function collectList(
   elements: Element[],
   startIdx: number,
   ctx: ImportContext,
+  parentDepth = -1,
 ): Promise<ListResult> {
-  const firstNumPr = getNumPr(elements[startIdx])!;
-  const { numId } = firstNumPr;
-
-  // Determine if ordered from numbering definition
-  const numInfo = ctx.numbering.get(numId);
-  const isOrdered = numInfo?.levels.get(0) ?? false;
-
   const items: MarkdownListItem[] = [];
-  let consumed = 0;
+  let level = getNumPr(elements[startIdx], ctx)!;
 
   let i = startIdx;
   while (i < elements.length) {
     const el = elements[i];
-    if (el.localName !== 'p') break;
+    const numPr = el.localName === 'p' ? getNumPr(el, ctx) : null;
+    const parent = items[items.length - 1];
+    if (!numPr && parent && continuesItem(el, level, ctx)) {
+      const paragraph = await convertParagraph(el, ctx);
+      if (paragraph) parent.children.push(paragraph);
+      i++;
+      continue;
+    }
+    if (!numPr || numPr.depth <= parentDepth) break;
 
-    const numPr = getNumPr(el);
-    if (!numPr || numPr.numId !== numId) break;
-
-    // Convert this paragraph's inline content
-    const inlines = await convertRuns(el, ctx);
-    if (inlines.length > 0) {
-      const paragraph: MarkdownParagraph = { type: 'paragraph', children: inlines };
-
-      // Check if this is a nested list item
-      if (numPr.ilvl > firstNumPr.ilvl) {
-        // Collect nested list items
-        const nested = await collectNestedList(elements, i, ctx, firstNumPr.ilvl);
-        if (items.length > 0) {
-          // Attach nested list to the last item
-          const lastItem = items[items.length - 1];
-          const nestedIsOrdered = numInfo?.levels.get(numPr.ilvl) ?? false;
-          const nestedList: MarkdownList = {
-            type: 'list',
-            ordered: nestedIsOrdered,
-            children: nested.items,
-          };
-          lastItem.children.push(nestedList);
-        } else {
-          // Some Word producers emit an empty parent-level numbering
-          // paragraph before the first real (more deeply indented) item. With
-          // no parent item to attach to, retain those items at this level
-          // instead of silently discarding the entire nested subtree.
-          items.push(...nested.items);
-        }
-        i += nested.consumed;
-        consumed += nested.consumed;
-        continue;
-      }
-
-      items.push({
-        type: 'listItem',
-        children: [paragraph],
-      });
+    if (numPr.depth > level.depth) {
+      const nested = await collectList(elements, i, ctx, level.depth);
+      // Some Word producers emit an empty parent-level numbering paragraph
+      // before the first real (more deeply indented) item. With no parent item
+      // to attach to, retain those items at this level instead of silently
+      // discarding the entire nested subtree.
+      if (parent) parent.children.push(nested.node);
+      else items.push(...nested.node.children);
+      i += nested.consumed;
+      continue;
     }
 
-    i++;
-    consumed++;
-  }
-
-  return {
-    node: {
-      type: 'list',
-      ordered: isOrdered,
-      children: items,
-    },
-    consumed,
-  };
-}
-
-interface NestedListResult {
-  items: MarkdownListItem[];
-  consumed: number;
-}
-
-async function collectNestedList(
-  elements: Element[],
-  startIdx: number,
-  ctx: ImportContext,
-  parentIlvl: number,
-): Promise<NestedListResult> {
-  const items: MarkdownListItem[] = [];
-  let consumed = 0;
-
-  let i = startIdx;
-  while (i < elements.length) {
-    const el = elements[i];
-    if (el.localName !== 'p') break;
-
-    const numPr = getNumPr(el);
-    if (!numPr) break;
-    if (numPr.ilvl <= parentIlvl) break;
-
+    if (numPr.numId !== level.numId) break;
+    // A list that started at a deeper level ends where another kind of marker starts.
+    if (
+      numPr.depth < level.depth &&
+      numberingLevel(numPr, ctx).ordered !== numberingLevel(level, ctx).ordered
+    ) {
+      break;
+    }
+    level = numPr;
     const inlines = await convertRuns(el, ctx);
     if (inlines.length > 0) {
       const paragraph: MarkdownParagraph = { type: 'paragraph', children: inlines };
       items.push({ type: 'listItem', children: [paragraph] });
     }
-
     i++;
-    consumed++;
   }
 
-  return { items, consumed };
+  const { ordered, start } = numberingLevel(level, ctx);
+  return {
+    node: {
+      type: 'list',
+      ordered,
+      ...(ordered && start !== 1 ? { start } : {}),
+      children: items,
+    },
+    consumed: i - startIdx,
+  };
 }
 
-function getNumPr(el: Element): NumPrInfo | null {
-  const pPr = getFirstChildElement(el, 'pPr');
-  if (!pPr) return null;
+function numberingLevel({ numId, ilvl }: NumPrInfo, ctx: ImportContext): NumberingLevel {
+  return (
+    ctx.numbering.get(numId)?.levels.get(ilvl) ?? {
+      ordered: false,
+      start: 1,
+      left: defaultIndent(ilvl),
+    }
+  );
+}
 
+/** Word numbers nine levels. Deeper items, as the export writes them, differ by indent alone. */
+const DEEPEST_LIST_LEVEL = 8;
+
+/** Where Word sets the text of a list level that does not say. */
+function defaultIndent(ilvl: number): number {
+  return 720 * (ilvl + 1);
+}
+
+/** The left indent, in twips, that paragraph properties set. */
+function leftIndent(pPr: Element | null): number | null {
+  const ind = pPr && getFirstChildElement(pPr, 'ind');
+  const value = ind ? parseInt(getAttr(ind, 'left') ?? getAttr(ind, 'start') ?? '', 10) : NaN;
+  return Number.isNaN(value) ? null : value;
+}
+
+/** Whether a paragraph without a number is more text of the item above it, at `level`. */
+function continuesItem(el: Element, level: NumPrInfo, ctx: ImportContext): boolean {
+  if (el.localName !== 'p') return false;
+  const pPr = getFirstChildElement(el, 'pPr');
+  const styleId = getParagraphStyleId(pPr);
+  if (!pPr || !styleId || !ctx.listStyles.has(styleId)) return false;
+  // Numbering switched off is how the export writes a task item.
+  if (getFirstChildElement(pPr, 'numPr')) return false;
+  return (leftIndent(pPr) ?? defaultIndent(0)) >= (level.left ?? numberingLevel(level, ctx).left);
+}
+
+function readNumPr(pPr: Element): NumPr | null {
   const numPr = getFirstChildElement(pPr, 'numPr');
   if (!numPr) return null;
+  const numId = getFirstChildElement(numPr, 'numId');
+  return { numId: numId && getAttr(numId, 'val'), ilvl: childInt(numPr, 'ilvl') };
+}
 
-  const ilvlEl = getFirstChildElement(numPr, 'ilvl');
-  const numIdEl = getFirstChildElement(numPr, 'numId');
+/** A paragraph's place in a list, from its own properties and its style's; null for no list. */
+function getNumPr(el: Element, ctx: ImportContext): NumPrInfo | null {
+  const pPr = getFirstChildElement(el, 'pPr');
+  if (!pPr) return null;
+  const styleId = getParagraphStyleId(pPr);
+  // A numbered heading is still a heading.
+  if (styleId && ctx.headingStyles.has(styleId)) return null;
 
-  const ilvlVal = ilvlEl ? getAttr(ilvlEl, 'val') : null;
-  const numIdVal = numIdEl ? getAttr(numIdEl, 'val') : null;
-
-  if (!numIdVal || numIdVal === '0') return null; // numId 0 means "no list"
-
-  return {
-    numId: numIdVal,
-    ilvl: ilvlVal ? parseInt(ilvlVal, 10) : 0,
-  };
+  const own = readNumPr(pPr);
+  const styled = styleId ? ctx.styleNumbering.get(styleId) : undefined;
+  const numId = own?.numId ?? styled?.numId;
+  if (!numId || numId === '0') return null; // numId 0 means "no list"
+  const ilvl = own?.ilvl ?? styled?.ilvl ?? 0;
+  const place: NumPrInfo = { numId, ilvl, depth: own ? ilvl : (styled?.depth ?? ilvl) };
+  const left = own && ilvl === DEEPEST_LIST_LEVEL ? leftIndent(pPr) : null;
+  if (left === null) return place;
+  const deeper = Math.round((left - numberingLevel(place, ctx).left) / defaultIndent(0));
+  return deeper > 0 ? { ...place, depth: ilvl + deeper, left } : place;
 }
 
 // ============================================
@@ -1432,9 +1591,6 @@ function getFirstChildElement(parent: Element | Document, localName: string): El
   return null;
 }
 
-/**
- * Get all direct child elements with a given local name.
- */
 function getAllChildElements(parent: Element, localName: string): Element[] {
   const result: Element[] = [];
   for (const child of Array.from(parent.children)) {
@@ -1443,9 +1599,6 @@ function getAllChildElements(parent: Element, localName: string): Element[] {
   return result;
 }
 
-/**
- * Get all elements with a given local name in the document.
- */
 function getAllElements(doc: Document | Element, localName: string): Element[] {
   // Try namespace-aware first
   const nsEls =
@@ -1475,16 +1628,17 @@ function getAttr(el: Element, localName: string): string | null {
   return el.getAttributeNS(NS_WML, localName) || el.getAttribute(`w:${localName}`) || null;
 }
 
-/**
- * Check if an element has a direct child with the given local name.
- */
+/** The whole number a direct child's `w:val` holds, or null when it holds none. */
+function childInt(parent: Element, localName: string): number | null {
+  const child = getFirstChildElement(parent, localName);
+  const value = child ? parseInt(getAttr(child, 'val') ?? '', 10) : NaN;
+  return Number.isNaN(value) ? null : value;
+}
+
 function hasChildElement(parent: Element, localName: string): boolean {
   return getFirstChildElement(parent, localName) !== null;
 }
 
-/**
- * Get the paragraph style ID from a pPr element.
- */
 function getParagraphStyleId(pPr: Element | null): string | null {
   if (!pPr) return null;
   const pStyle = getFirstChildElement(pPr, 'pStyle');
@@ -1493,14 +1647,23 @@ function getParagraphStyleId(pPr: Element | null): string | null {
 }
 
 /**
- * Get all text content from an element (concatenating all w:t descendants).
+ * Get all text content from an element: its w:t descendants, with the line
+ * breaks, tabs and hyphens Word keeps as elements between them.
  */
 function getElementTextContent(el: Element): string {
   const parts: string[] = [];
 
   function walk(node: Element): void {
+    // Properties hold tab stops, which share their name with a typed tab.
+    if (node.localName === 'pPr' || node.localName === 'rPr') return;
     if (node.localName === 't') {
       parts.push(node.textContent ?? '');
+    } else if (node.localName === 'br' || node.localName === 'cr') {
+      parts.push('\n');
+    } else if (node.localName === 'tab') {
+      parts.push('\t');
+    } else if (node.localName === 'noBreakHyphen') {
+      parts.push('-');
     }
     for (const child of Array.from(node.children)) {
       walk(child);
@@ -1521,32 +1684,12 @@ function mergeAdjacentText(nodes: MarkdownInlineNode[]): MarkdownInlineNode[] {
   for (const node of nodes) {
     const prev = result[result.length - 1];
     if (node.type === 'text' && prev?.type === 'text') {
-      // Merge into previous text node
       (prev as MarkdownText).value += (node as MarkdownText).value;
     } else {
       result.push(node);
     }
   }
   return result;
-}
-
-type ImportedInlineContainer =
-  | MarkdownEmphasis
-  | MarkdownStrong
-  | MarkdownStrikethrough
-  | MarkdownSuperscript
-  | MarkdownSubscript
-  | MarkdownLink;
-
-function isImportedInlineContainer(node: MarkdownInlineNode): node is ImportedInlineContainer {
-  return (
-    node.type === 'emphasis' ||
-    node.type === 'strong' ||
-    node.type === 'delete' ||
-    node.type === 'superscript' ||
-    node.type === 'subscript' ||
-    node.type === 'link'
-  );
 }
 
 /**
@@ -1588,7 +1731,7 @@ function liftFormattedBoundaryWhitespace(nodes: MarkdownInlineNode[]): MarkdownI
   const result: MarkdownInlineNode[] = [];
 
   for (const node of nodes) {
-    if (!isImportedInlineContainer(node)) {
+    if (!('children' in node)) {
       result.push(node);
       continue;
     }

@@ -11,9 +11,10 @@
  *   to register the theme, set it as the preview theme, persist it, etc.
  * - **Subset of the Theme schema** — the panel exposes seed colors,
  *   curated/free-text fonts, and a handful of preset groups. Everything
- *   else (templateHints, layoutOverrides, persistentLayers, individual
- *   colorSchemes, animation defaults) inherits from the compiler's
- *   STARTER_THEME and can only be edited by hand-modifying the JSON.
+ *   else (templateHints, layoutOverrides, persistentLayers, animation
+ *   defaults) is edited by hand in the JSON and kept as it is; a new theme
+ *   takes it from the compiler's STARTER_THEME. The colorSchemes of an
+ *   imported file are kept too.
  * - **Shared editing model** — the draft model, `compileDraft`, and the
  *   form rows live in `customThemes/themeDraft` + `customThemes/themeControls`,
  *   shared with the fuller `CustomThemeDialog` (which adds a base-theme
@@ -36,6 +37,8 @@ import {
   DEFAULT_DRAFT,
   themeToDraft,
   compileDraft,
+  draftProblem,
+  withContrast,
   BORDER_RADIUS_PRESETS,
   ANIMATION_SPEED_PRESETS,
   TEXT_SHADOW_PRESETS,
@@ -86,6 +89,7 @@ export function ThemeCustomizerPanel({
 }: ThemeCustomizerPanelProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => themeToDraft(value));
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const [popoverPosition, setPopoverPosition] = useState<PopoverPosition | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -93,16 +97,33 @@ export function ThemeCustomizerPanel({
 
   useEscapeDismissal(open, close, triggerRef);
 
+  // The host hears of an edit from the event handler, not from a state updater,
+  // which React can run while rendering and more than once.
+  const draftRef = useRef(draft);
+  const showDraft = useCallback((next: Draft) => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
   // Whenever an external value lands (e.g., page load with persisted theme),
-  // sync the draft. Internal edits update both draft and value via onChange.
-  const externalIdRef = useRef<string | null>(value?.id ?? null);
+  // sync the draft. The panel's own theme coming back is not one: the draft
+  // holds choices a theme can't give back, such as the contrast preset.
+  const draftIdRef = useRef<string | null>(value?.id ?? null);
   useEffect(() => {
     const incomingId = value?.id ?? null;
-    if (incomingId !== externalIdRef.current) {
-      externalIdRef.current = incomingId;
-      setDraft(themeToDraft(value));
+    if (incomingId !== draftIdRef.current) {
+      draftIdRef.current = incomingId;
+      showDraft(themeToDraft(value));
     }
-  }, [value]);
+  }, [value, showDraft]);
+
+  const emit = useCallback(
+    (theme: Theme) => {
+      draftIdRef.current = theme.id;
+      onChange(theme);
+    },
+    [onChange],
+  );
 
   // Click-outside to close.
   useEffect(() => {
@@ -150,18 +171,20 @@ export function ThemeCustomizerPanel({
 
   const updateDraft = useCallback(
     (patch: Partial<Draft> | ((d: Draft) => Draft)) => {
-      setDraft((prev) => {
-        const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
-        try {
-          const compiled = compileDraft(next, { existingId: value?.id });
-          onChange(compiled);
-        } catch {
-          // Invalid intermediate state (e.g., bad hex while typing) — skip emit.
-        }
-        return next;
-      });
+      const prev = draftRef.current;
+      const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
+      setSaveProblem(null);
+      showDraft(next);
+      let theme: Theme;
+      try {
+        theme = compileDraft(next, { edited: value });
+      } catch {
+        // Invalid intermediate state (e.g., bad hex while typing) — skip emit.
+        return;
+      }
+      emit(theme);
     },
-    [onChange, value?.id],
+    [emit, showDraft, value],
   );
 
   const updateSeed = useCallback(
@@ -172,23 +195,27 @@ export function ThemeCustomizerPanel({
   );
 
   const handleSave = useCallback(() => {
-    try {
-      const compiled = compileDraft(draft, { existingId: value?.id });
-      onSave?.(compiled, serializeTheme(compiled));
-    } catch {
-      // Validation should already have surfaced via the disabled state.
+    const problem = draftProblem(draft, 'Accent');
+    if (problem) {
+      setSaveProblem(problem);
+      return;
     }
-  }, [draft, onSave, value?.id]);
+    let compiled: Theme;
+    try {
+      compiled = compileDraft(draft, { edited: value });
+    } catch (err: unknown) {
+      setSaveProblem(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    onSave?.(compiled, serializeTheme(compiled));
+  }, [draft, onSave, value]);
 
   const handleReset = useCallback(() => {
-    setDraft({ ...DEFAULT_DRAFT });
-    try {
-      onChange(compileDraft(DEFAULT_DRAFT));
-    } catch {
-      // ignore
-    }
+    setSaveProblem(null);
+    showDraft({ ...DEFAULT_DRAFT });
+    emit(compileDraft(DEFAULT_DRAFT));
     onReset?.();
-  }, [onChange, onReset]);
+  }, [emit, showDraft, onReset]);
 
   const previewSwatches = useMemo(() => {
     const seed = draft.seeds.primary;
@@ -343,7 +370,7 @@ export function ThemeCustomizerPanel({
                 label="Contrast"
                 value={draft.contrast}
                 options={CONTRAST_PRESETS as readonly ContrastPreset[]}
-                onChange={(v) => updateDraft({ contrast: v })}
+                onChange={(v) => updateDraft((d) => withContrast(d, v))}
               />
               <PresetRow
                 label="Image grade"
@@ -355,6 +382,11 @@ export function ThemeCustomizerPanel({
           </div>
 
           <div className="squisq-theme-customizer-footer">
+            {saveProblem && (
+              <div className="squisq-theme-save-problem" role="alert">
+                {saveProblem}
+              </div>
+            )}
             <button type="button" className="squisq-theme-customizer-button" onClick={handleReset}>
               Reset
             </button>

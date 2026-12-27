@@ -101,7 +101,6 @@ export function useFeatureMediaAspectRatios(
   }>();
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
     let current = true;
     const cleanups: (() => void)[] = [];
     const ratios: Record<string, number> = {};
@@ -115,12 +114,7 @@ export function useFeatureMediaAspectRatios(
       if (kind === 'mermaid') {
         // Mermaid's SVG viewBox captures the real graph shape, including
         // portrait flowcharts whose direction alone cannot predict its size.
-        void renderMermaidSvg(
-          `squisq-feature-measure-${++diagramSequence}`,
-          source,
-          undefined,
-          theme,
-        )
+        void renderMermaidSvg(`squisq-feature-measure-${++diagramSequence}`, source, theme)
           .then(({ svg }) => {
             if (!current) return;
             const viewBox = new DOMParser()
@@ -159,7 +153,6 @@ export function useFeatureMediaAspectRatios(
         }
         cleanups.push(
           probeAspectRatio(kind, url, (ratio) => {
-            if (!current) return;
             ratioCache.set(cacheKey, ratio);
             report(source, ratio);
           }),

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
+import { LOCAL_ONLY_RESOURCE_POLICY } from '@bendyline/squisq/markdown';
 import type { Block, VideoEmbedLayer as VideoEmbedLayerType } from '@bendyline/squisq/schemas';
 import { BlockRenderer } from '../BlockRenderer';
+import { ResourcePolicyContext } from '../hooks/MediaContext';
 import { VideoEmbedLayer } from '../layers/VideoEmbedLayer';
 import { MediaFigureSection } from '../page/sections';
 
@@ -65,6 +67,24 @@ describe('VideoEmbedLayer', () => {
     expect(container.querySelector('image')).toBeNull();
     expect(container.querySelector('text')!.textContent).toBe('YouTube');
   });
+
+  it.each(['player', 'poster'] as const)(
+    'loads nothing remote in %s mode under a local-only policy',
+    (mode) => {
+      const { container } = inSvg(
+        <ResourcePolicyContext.Provider value={LOCAL_ONLY_RESOURCE_POLICY}>
+          <VideoEmbedLayer
+            layer={layer(`https://youtu.be/${YT}`, 'Demo')}
+            viewport={VIEWPORT}
+            mode={mode}
+          />
+        </ResourcePolicyContext.Provider>,
+      );
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(container.querySelector('image')).toBeNull();
+      expect(container.querySelector('text')!.textContent).toBe('Demo · YouTube');
+    },
+  );
 
   it('renders nothing for a URL that is not a supported video', () => {
     for (const url of ['https://evil.example/frame', 'javascript:alert(1)']) {

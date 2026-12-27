@@ -59,24 +59,18 @@ import { computeDiagramLayout } from './diagramLayout.js';
 
 const NODE_WIDTH = 180;
 const NODE_HEIGHT = 64;
-const PADDING = 80;
+/** Frame padding shared by the canvas templates. */
+export const PADDING = 80;
 
 // ============================================
 // Canvas frame (shared with drawingBlock)
 // ============================================
 //
-// Both fit-to-viewport canvases used to reserve a fixed 120px band for a
-// single-line title and centre the shape group in the whole frame. That
-// broke two ways: a long heading rendered as one unwrapped line running past
-// both frame edges, and an unconsumed image / mermaid fence (which the
-// materializer paints as an overlay card in the lower-right) landed on top
-// of the shapes. The helpers below set the title in the headline lockup every
-// other slide has (`conceptBlocks.frame`), pick the region of the frame the
-// media card leaves free, and surface the block's own prose as a muted
-// description under the canvas instead of dropping it.
+// The helpers below set the title in the headline lockup every other slide has
+// (`conceptBlocks.frame`), pick the region of the frame an unconsumed image or
+// mermaid fence (painted as an overlay card) leaves free, and surface the
+// block's own prose as a muted description under the canvas.
 
-/** Frame padding shared by the canvas templates. */
-export const CANVAS_PADDING = PADDING;
 const CANVAS_DESCRIPTION_LINE_HEIGHT = 1.35;
 const CANVAS_DESCRIPTION_MAX_LINES = 3;
 /** Space between the canvas bottom and the description's first line. */
@@ -106,20 +100,14 @@ export interface CanvasFrame {
   description?: { text: string; fit: ProseFit; widthPx: number };
   /** Where the canvas may start: beneath the headline, or the region's padding. */
   contentTop: number;
-  /** Gap plus description height (0 without a description). */
-  descriptionBlockPx: number;
   /** Width the scaled canvas may occupy. */
   availW: number;
   /** Height the scaled canvas may occupy. */
   availH: number;
-  /** Overlay card the materializer will paint for unconsumed media, if any. */
-  mediaRect?: CanvasRegion;
 }
 
 export interface CanvasPlacement {
   scale: number;
-  scaledW: number;
-  scaledH: number;
   /** Viewport-pixel origin of the scaled canvas. */
   offsetX: number;
   offsetY: number;
@@ -279,10 +267,8 @@ export function planCanvasFrame(
     lockup,
     ...(description ? { description } : {}),
     contentTop,
-    descriptionBlockPx,
     availW: innerWidth,
     availH: Math.max(1, region.y + region.height - PADDING - contentTop - descriptionBlockPx),
-    ...(mediaRect ? { mediaRect } : {}),
   };
 }
 
@@ -302,8 +288,6 @@ export function placeCanvasGroup(
   const offsetY = frame.contentTop + (frame.availH - scaledH) / 2;
   return {
     scale,
-    scaledW,
-    scaledH,
     offsetX,
     offsetY,
     descriptionY: offsetY + scaledH + CANVAS_DESCRIPTION_GAP_PX,
@@ -469,7 +453,7 @@ function nodesFromTemplateData(
     Number.isFinite(n.y);
   // Nodes written without positions are placed from the edges. A diagram is
   // either positioned by its author or not: one stray unplaced node among
-  // placed ones is dropped, as malformed data always was.
+  // placed ones is dropped.
   const valid: DiagramTemplateNode[] = named.some(positioned)
     ? named.filter(positioned)
     : placeDiagramNodes(named, input.edges, direction);
@@ -500,6 +484,7 @@ function nodesFromTemplateData(
   }));
 
   const rawEdges = Array.isArray(input.edges) ? input.edges : [];
+  const labelled = new Set<string>();
   const edges: ResolvedDiagramEdge[] = rawEdges
     .filter(
       (e): e is DiagramTemplateEdge =>
@@ -510,16 +495,23 @@ function nodesFromTemplateData(
         ids.has(e.source) &&
         ids.has(e.target),
     )
-    .map((e, i) => ({
-      id: e.label ? `${e.source}->${e.target}:${e.label}` : `${e.source}->${e.target}-${i}`,
-      source: e.source,
-      target: e.target,
-      ...(e.label ? { label: e.label } : {}),
-      directed: e.directed !== false,
-      ...(e.sourceAnchor ? { sourceAnchor: e.sourceAnchor } : {}),
-      ...(e.targetAnchor ? { targetAnchor: e.targetAnchor } : {}),
-      ...(e.routing ? { routing: e.routing } : {}),
-    }));
+    .map((e, i) => {
+      const ends = `${e.source}->${e.target}`;
+      const named = `${ends}:${e.label}`;
+      // Layers are keyed by id, so a repeated labelled edge needs its own.
+      const id = !e.label ? `${ends}-${i}` : labelled.has(named) ? `${named}-${i}` : named;
+      labelled.add(named);
+      return {
+        id,
+        source: e.source,
+        target: e.target,
+        ...(e.label ? { label: e.label } : {}),
+        directed: e.directed !== false,
+        ...(e.sourceAnchor ? { sourceAnchor: e.sourceAnchor } : {}),
+        ...(e.targetAnchor ? { targetAnchor: e.targetAnchor } : {}),
+        ...(e.routing ? { routing: e.routing } : {}),
+      };
+    });
   return { nodes, edges };
 }
 
@@ -575,8 +567,6 @@ export function diagramBlock(input: DiagramBlockInput, context: TemplateContext)
   const minY = Math.min(...resolved.nodes.map((n) => n.y));
   const maxY = Math.max(...resolved.nodes.map((n) => n.y + n.h));
 
-  // Frame plan: the region an unconsumed-media overlay leaves free, the
-  // measured (wrapped, stepped-down) title and the block's prose description.
   const frame = planCanvasFrame('diagram', input.title, context);
   const contentW = Math.max(1, maxX - minX);
   const contentH = Math.max(1, maxY - minY);
@@ -584,10 +574,7 @@ export function diagramBlock(input: DiagramBlockInput, context: TemplateContext)
   // Uniform scale so the diagram fits both dimensions. Small diagrams are
   // allowed to grow (everything here is vector) up to 1.8× so a three-node
   // flow doesn't render as a tiny cluster in an empty canvas; label fonts
-  // and strokes scale with the nodes, clamped so text never balloons. The
-  // title, the scaled diagram and the description are centered together as
-  // one group — a top-pinned title over a center-floated diagram split the
-  // block into two stranded pieces.
+  // and strokes scale with the nodes, clamped so text never balloons.
   const placement = placeCanvasGroup(frame, contentW, contentH);
   const { scale, offsetX, offsetY } = placement;
   const fontAdj = Math.min(Math.max(scale, 1), 1.5);
@@ -611,7 +598,7 @@ export function diagramBlock(input: DiagramBlockInput, context: TemplateContext)
   // Motion profile: with `diagramBuild` the diagram assembles itself —
   // containers fade in by depth, leaf nodes pop in reading order, each edge
   // draws on once both of its endpoints have landed, labels follow their
-  // node. `calm` emits no animations, exactly as before.
+  // node. `calm` emits no animations.
   const build = getMotionProfile(context).diagramBuild;
   const leafOrder = new Map<string, number>();
   [...leaves]
@@ -646,6 +633,9 @@ export function diagramBlock(input: DiagramBlockInput, context: TemplateContext)
     layers.push(card);
   }
 
+  const cardRadius = (height: number) =>
+    input.nodeShape === 'pill' ? height / 2 : input.nodeShape === 'rect' ? 0 : 10;
+
   // Position lookup by id for edge routing (containers included — edges may
   // attach to them, e.g. a through-border split from a parsed fence).
   // Each box carries the corner radius its card is drawn with, so connectors
@@ -662,8 +652,8 @@ export function diagramBlock(input: DiagramBlockInput, context: TemplateContext)
       cy: t.y + t.h / 2,
       rx: t.w / 2,
       ry: t.h / 2,
-      // Matches the drawing below: containers always 10, leaf cards pill or 10.
-      radius: !node.isContainer && input.nodeShape === 'pill' ? t.h / 2 : 10,
+      // Matches the drawing below: containers always 10, leaf cards by nodeShape.
+      radius: node.isContainer ? 10 : cardRadius(t.h),
     });
   }
 
@@ -737,7 +727,7 @@ export function diagramBlock(input: DiagramBlockInput, context: TemplateContext)
         fill: colors?.bg ?? theme.colors.backgroundLight,
         stroke: colors?.text ?? theme.colors.primary,
         strokeWidth: strokeW,
-        borderRadius: input.nodeShape === 'pill' ? t.h / 2 : 10,
+        borderRadius: cardRadius(t.h),
       },
       position: { x: t.x, y: t.y, width: t.w, height: t.h },
       ...at({ type: 'grow', origin: 'center', duration: 0.45, delay: nodeDelay(node.id) }),

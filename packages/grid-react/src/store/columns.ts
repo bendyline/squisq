@@ -47,6 +47,12 @@ export interface NumberColumn {
   name: string;
   data: Float64Array;
   valid: Uint8Array;
+  /**
+   * Text by row, for the cells that `data` does not reproduce: a number
+   * written another way (`10.50`), and a value of another kind, such as a
+   * formula error (its `valid` is 0). Absent when there are none.
+   */
+  text?: Map<number, string>;
 }
 
 export interface DictColumn {
@@ -62,6 +68,8 @@ export interface BooleanColumn {
   name: string;
   data: Uint8Array;
   valid: Uint8Array;
+  /** Text by row of the cells that are neither true nor false (`valid` 0). */
+  text?: Map<number, string>;
 }
 
 export type StoreColumn = NumberColumn | DictColumn | BooleanColumn;
@@ -71,13 +79,17 @@ export interface ColumnarTable {
   rowCount: number;
 }
 
+function isBlank(cell: IngestCell): boolean {
+  return cell === null || cell === undefined || (typeof cell === 'string' && cell.trim() === '');
+}
+
 function inferKind(cells: IngestCell[][], col: number): TableColumnKind {
   let sawNumber = false;
   let sawBoolean = false;
   let sawValue = false;
   for (const row of cells) {
     const cell = row[col];
-    if (cell === null || cell === undefined || cell === '') continue;
+    if (isBlank(cell)) continue;
     sawValue = true;
     if (typeof cell === 'number') {
       sawNumber = true;
@@ -104,10 +116,6 @@ function inferKind(cells: IngestCell[][], col: number): TableColumnKind {
   return 'string';
 }
 
-function isBlank(cell: IngestCell): boolean {
-  return cell === null || cell === undefined || (typeof cell === 'string' && cell.trim() === '');
-}
-
 /** Build typed columns from a neutral cell grid. */
 export function buildColumnarTable(table: IngestTable): ColumnarTable {
   const rowCount = table.cells.length;
@@ -117,28 +125,37 @@ export function buildColumnarTable(table: IngestTable): ColumnarTable {
     if (kind === 'number') {
       const data = new Float64Array(rowCount);
       const valid = new Uint8Array(rowCount);
+      const text = new Map<number, string>();
       for (let row = 0; row < rowCount; row++) {
         const cell = table.cells[row]?.[col];
         if (isBlank(cell)) continue;
-        const value = typeof cell === 'number' ? cell : Number(String(cell).trim());
-        if (!Number.isFinite(value)) continue; // stray non-numeric under a hint: blank
-        data[row] = value;
-        valid[row] = 1;
+        const written = String(cell).trim();
+        const value = Number(written);
+        if (Number.isFinite(value)) {
+          data[row] = value;
+          valid[row] = 1;
+        }
+        if (written !== String(value)) text.set(row, written);
       }
-      return { kind, name, data, valid };
+      return { kind, name, data, valid, ...(text.size > 0 ? { text } : {}) };
     }
 
     if (kind === 'boolean') {
       const data = new Uint8Array(rowCount);
       const valid = new Uint8Array(rowCount);
+      const text = new Map<number, string>();
       for (let row = 0; row < rowCount; row++) {
         const cell = table.cells[row]?.[col];
         if (isBlank(cell)) continue;
-        const truthy = typeof cell === 'boolean' ? cell : /^true$/i.test(String(cell).trim());
-        data[row] = truthy ? 1 : 0;
-        valid[row] = 1;
+        const written = String(cell).trim();
+        if (/^(?:true|false)$/i.test(written)) {
+          data[row] = written.toLowerCase() === 'true' ? 1 : 0;
+          valid[row] = 1;
+        } else {
+          text.set(row, written);
+        }
       }
-      return { kind, name, data, valid };
+      return { kind, name, data, valid, ...(text.size > 0 ? { text } : {}) };
     }
 
     const codes = new Int32Array(rowCount);
@@ -167,11 +184,9 @@ export function buildColumnarTable(table: IngestTable): ColumnarTable {
 
 /** Read one cell back out of typed columns (`null` = blank). */
 export function columnCellValue(column: StoreColumn, row: number): TableCellValue {
-  if (column.kind === 'number') {
-    return column.valid[row] ? column.data[row]! : null;
-  }
-  if (column.kind === 'boolean') {
-    return column.valid[row] ? column.data[row] === 1 : null;
+  if (column.kind === 'number' || column.kind === 'boolean') {
+    if (!column.valid[row]) return column.text?.get(row) ?? null;
+    return column.kind === 'number' ? column.data[row]! : column.data[row] === 1;
   }
   const code = column.codes[row]!;
   return code < 0 ? null : column.dict[code]!;

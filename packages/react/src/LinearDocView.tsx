@@ -65,7 +65,11 @@ export interface LinearDocViewProps {
    * Ignored when `doc` is provided.
    */
   markdown?: string;
-  /** Base path for resolving media URLs (images, etc.) */
+  /**
+   * Prefix for relative media paths when no media provider is in context.
+   * Without it, cover and template media load from `'/'`, and media in the
+   * Markdown text from the page's own folder.
+   */
   basePath?: string;
   /** Viewport config for embedded SVG canvas sections (default: landscape) */
   viewport?: ViewportConfig;
@@ -162,7 +166,7 @@ export type ImageDisplayMode = 'inline' | 'thumbnail';
 export function LinearDocView({
   doc,
   markdown,
-  basePath = '/',
+  basePath,
   viewport,
   className,
   theme,
@@ -250,7 +254,8 @@ export function LinearDocView({
     () => ({
       theme: activeTheme,
       pageStyle,
-      basePath,
+      basePath: basePath ?? '/',
+      markdownBasePath: basePath,
       viewport: activeViewport,
       renderContext,
       animationsEnabled,
@@ -404,8 +409,9 @@ export function LinearDocView({
           } as React.CSSProperties
         }
       >
-        {/* Structural page stylesheet (theme-independent; values via vars). */}
-        <style data-squisq-page="">{PAGE_BASE_CSS}</style>
+        {/* Structural page stylesheet (theme-independent; values via vars). Set as
+            HTML: a server would escape the `>` and quotes of a text child. */}
+        <style data-squisq-page="" dangerouslySetInnerHTML={{ __html: PAGE_BASE_CSS }} />
         <PageViewContext.Provider value={pageContext}>
           {running.header && (
             <RunningHeaderFooter kind="header" content={running.header} values={running.values} />

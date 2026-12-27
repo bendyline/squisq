@@ -155,7 +155,8 @@ heading comes back tagged.
 
 Projection outputs are not round-trippable. A projected slide list, or a document whose data
 references were resolved into preview rows, is for rendering only — serialize the `Doc` that
-`markdownToDoc` returned.
+`markdownToDoc` returned. To export a transformed document as text, use
+`docToMarkdown(readableDoc(doc))`, which writes each slide as a heading and its words.
 
 ## Design decisions to know
 
@@ -166,9 +167,10 @@ references were resolved into preview rows, is for rendering only — serialize 
   timelines, maps, charts, layouts) render through the fixed-viewport layer pipeline as SVG. Page
   view renders variable-height HTML sections and embeds SVG only for spatial content. Both read the
   same `Doc` and theme.
-- **One slideshow projection for every consumer.** The editor preview, the HTML slideshow export,
-  and the PPTX exporter all call `buildPreviewDoc` and then `expandDocBlocks`. Re-deriving slides
-  yourself is how a deck drifts from what the author saw.
+- **One slideshow projection for every consumer.** The editor preview, the PPTX exporter, and the
+  CLI's video and GIF renderers all call `buildPreviewDoc` and then `expandDocBlocks`. `DocPlayer`,
+  `docToHtml`, and `convert()` to an HTML slideshow draw the document they get, so project it before
+  you pass it. Re-deriving slides yourself is how a deck drifts from what the author saw.
 - **Big data lives beside the document.** Large tables are files in a
   `<docbasename>_files/data/` folder next to the Markdown; the document carries a reference
   (`{[dataTable src=…]}`) and a plain link. Rendering resolves a bounded preview at projection time

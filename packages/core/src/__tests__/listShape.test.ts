@@ -66,6 +66,20 @@ describe('classifyListShape', () => {
     ).toBe('funnel');
   });
 
+  it.each([
+    { heading: 'Water filters', items: ['Charcoal', 'Ceramic', 'Reverse osmosis'] },
+    { heading: 'Filters', items: ['Date', 'Author', 'Tag'] },
+    {
+      heading: 'Finding a report',
+      intro: 'The reports can be filtered by:',
+      items: ['Date', 'Author', 'Tag'],
+    },
+    { heading: 'Unit conversion', items: ['Miles', 'Pounds', 'Gallons'] },
+    { heading: 'School drop-off points', items: ['Oak Street', 'North gate', 'Library'] },
+  ])('does not take the things under "$heading" for the stages of a funnel', (input) => {
+    expect(shape(input)[1]).not.toBe('funnel');
+  });
+
   it('reads a heading or a closing item that says it comes round again as a cycle', () => {
     const water = ['Evaporation', 'Condensation', 'Precipitation'];
     expect(shape({ heading: 'The water cycle', items: water })).toEqual([

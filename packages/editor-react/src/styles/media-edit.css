@@ -19,7 +19,7 @@
   background: var(--squisq-surface-overlay);
   color: var(--squisq-editor-text);
   border-radius: 6px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 40px rgb(var(--squisq-shadow-rgb) / 40%);
   overflow: hidden;
   font: 400 13px/1.4 var(--squisq-ux-font, system-ui, -apple-system, sans-serif);
 }
@@ -56,7 +56,7 @@
   white-space: nowrap;
 }
 
-.squisq-media-edit-modal__close {
+.squisq-media-edit-modal button.squisq-media-edit-modal__close {
   width: 28px;
   height: 28px;
   padding: 0;
@@ -67,10 +67,6 @@
   border-radius: 4px;
   color: inherit;
   cursor: pointer;
-}
-
-.squisq-media-edit-modal__close:hover {
-  background: var(--squisq-editor-control-bg-hover);
 }
 
 /* A tabbed dialog keeps one size across tabs: a centered dialog that resized
@@ -153,8 +149,7 @@
   color: var(--squisq-text-muted);
 }
 
-.squisq-media-edit-modal button,
-.squisq-media-edit-modal__footer button {
+.squisq-media-edit-modal button {
   min-height: 28px;
   padding: 4px 10px;
   border: 1px solid var(--squisq-editor-control-border);
@@ -415,7 +410,7 @@
   vertical-align: middle;
 }
 
-/* Timeline clip menu: "Edit audio…" action row. */
+/* Timeline clip menu: "Edit clip…" action row. */
 .squisq-timeline-item-menu-action {
   display: block;
   width: 100%;
@@ -789,6 +784,10 @@
   border-radius: 4px;
   background: var(--squisq-danger);
   transform: translateY(-50%);
+}
+
+.squisq-media-edit-timeline__handle:hover::after {
+  background: var(--squisq-danger-hover);
 }
 
 .squisq-media-edit-timeline__handle:focus-visible {

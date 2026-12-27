@@ -7,6 +7,7 @@
  *
  * `--out` writes the docs into `<dir>/docs/` and copies the site's public
  * folder into `<dir>`, so `<dir>` can be served as-is to look at the pages.
+ * `<dir>` must be new, empty, or written by an earlier run.
  * `--layers blocks/quote.md` lists, per live example on that page, the
  * template each block resolved to and the layers it draws — a quick way to
  * confirm an example shows what it claims to without opening a browser.
@@ -18,16 +19,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
-import { buildPreviewDoc, markdownToDoc, materializeBlockLayers } from '@bendyline/squisq/doc';
-import { isTemplateBlock, type Block, type Doc } from '@bendyline/squisq/schemas';
+import {
+  buildPreviewDoc,
+  flattenRenderableBlocks,
+  markdownToDoc,
+  materializeBlockLayers,
+} from '@bendyline/squisq/doc';
+import type { Block, Doc } from '@bendyline/squisq/schemas';
 import { buildDocsSite } from '../packages/site/src/docsSite/buildDocsSite';
 import { nodeDocsSource } from '../packages/site/src/docsSite/nodeDocsSource';
+import { claimOutputDir } from './outputDir';
 
 const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const option = (name: string) => {
   const index = args.indexOf(name);
-  return index >= 0 ? args[index + 1] : undefined;
+  if (index < 0) return undefined;
+  const value = args[index + 1];
+  if (!value || value.startsWith('--')) throw new Error(`${name} needs a value.`);
+  return value;
 };
 
 const layersPage = option('--layers');
@@ -35,6 +45,9 @@ if (layersPage) {
   printLayers(layersPage);
   process.exit(0);
 }
+
+const out = option('--out');
+if (out !== undefined) claimOutputDir(path.resolve(out));
 
 const { PLAYER_BUNDLE } = await import('@bendyline/squisq-react/standalone-source');
 const started = Date.now();
@@ -44,8 +57,7 @@ console.log(
   `Built ${result.pages.length} pages with ${previews} live examples in ${Date.now() - started} ms.`,
 );
 
-const out = option('--out');
-if (out) {
+if (out !== undefined) {
   const root = path.resolve(out);
   fs.rmSync(path.join(root, 'docs'), { recursive: true, force: true });
   fs.cpSync(path.join(repoDir, 'packages/site/public'), root, { recursive: true });
@@ -77,29 +89,30 @@ function printLayers(page: string): void {
     const snippet = match[3];
     const mode = /preview=(\w+)/.exec(meta)?.[1] ?? 'slideshow';
     console.log(`\n── Example ${index} (${mode}) ──`);
-    let doc: Doc = markdownToDoc(parseMarkdown(snippet));
-    if (mode === 'slideshow') doc = buildPreviewDoc(doc);
-    for (const block of doc.blocks) describeBlock(block, doc, '');
+    const doc = markdownToDoc(parseMarkdown(snippet));
+    // Only a preview doc is flat; pages and dashboards nest the sections of a heading.
+    const blocks =
+      mode === 'slideshow' ? buildPreviewDoc(doc).blocks : flattenRenderableBlocks(doc.blocks);
+    for (const block of blocks) describeBlock(block, doc);
   }
   if (index === 0) console.log('No live examples on that page.');
 }
 
-function describeBlock(block: Block, doc: Doc, indent: string): void {
-  const template = isTemplateBlock(block) ? block.template : (block.template ?? '(none)');
-  console.log(`${indent}block "${block.id}" → template ${template}`);
+function describeBlock(block: Block, doc: Doc): void {
+  console.log(`block "${block.id}" → template ${block.template ?? '(none)'}`);
   try {
     const result = materializeBlockLayers(block, {
       persistentLayers: false,
       customTemplates: doc.customTemplates,
     });
-    console.log(`${indent}  (source: ${result.source})`);
+    console.log(`  (source: ${result.source})`);
     for (const layer of result.layers) {
       const content = 'content' in layer ? layer.content : undefined;
-      console.log(`${indent}  ${layer.type.padEnd(8)} ${layer.id}  ${summarize(content)}`);
+      console.log(`  ${layer.type.padEnd(8)} ${layer.id}  ${summarize(content)}`);
     }
-    if (result.diagnostic) console.log(`${indent}  ! ${JSON.stringify(result.diagnostic)}`);
+    if (result.diagnostic) console.log(`  ! ${JSON.stringify(result.diagnostic)}`);
   } catch (err: unknown) {
-    console.log(`${indent}  ! ${err instanceof Error ? err.message : String(err)}`);
+    console.log(`  ! ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

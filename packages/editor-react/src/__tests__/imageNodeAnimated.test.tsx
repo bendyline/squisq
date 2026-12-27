@@ -1,18 +1,11 @@
-/** @vitest-environment jsdom */
-
 /**
  * The Write view's image node: an animated GIF gets play/pause controls and
  * loses the Edit affordance (the raster editor would save one still frame
  * back over the animation); a still image keeps Edit and gets no controls.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Editor } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { EditorContent } from '@tiptap/react';
-import type { MediaProvider } from '@bendyline/squisq/schemas';
-import { EditorProvider } from '../EditorContext';
-import { ImageWithMediaProvider } from '../ImageNodeView';
+import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { mountImageNode, resolveFrom } from './mountImageNode';
 
 function gifDataUrl(frames: number): string {
   const bytes: number[] = [...'GIF89a'].map((c) => c.charCodeAt(0));
@@ -26,42 +19,11 @@ function gifDataUrl(frames: number): string {
   return `data:image/gif;base64,${Buffer.from(bytes).toString('base64')}`;
 }
 
-/** Resolves workspace paths to data URLs, as a container provider resolves to blob URLs. */
-function providerFor(files: Record<string, string>): MediaProvider {
-  return {
-    addMedia: vi.fn(async (name: string) => name),
-    resolveUrl: vi.fn(async (name: string) => files[name] ?? name),
-    listMedia: vi.fn(async () => []),
-    removeMedia: vi.fn(async () => {}),
-    dispose: vi.fn(),
-  };
-}
-
-const editors: Editor[] = [];
-
-function mountImage(src: string, provider: MediaProvider) {
-  const editor = new Editor({
-    extensions: [StarterKit, ImageWithMediaProvider.configure({ inline: false })],
-    content: `<img src="${src}" alt="demo">`,
-  });
-  editors.push(editor);
-  return render(
-    <EditorProvider initialMarkdown="" mediaProvider={provider} allowRecording={false}>
-      <EditorContent editor={editor} />
-    </EditorProvider>,
-  );
-}
-
-afterEach(() => {
-  cleanup();
-  for (const editor of editors.splice(0)) editor.destroy();
-});
-
 describe('ImageNodeView with animated images', () => {
   it('shows playback controls and hides Edit for an animated GIF', async () => {
-    const { container } = mountImage(
+    const { container } = mountImageNode(
       'media/party.gif',
-      providerFor({ 'media/party.gif': gifDataUrl(3) }),
+      resolveFrom({ 'media/party.gif': gifDataUrl(3) }),
     );
     await waitFor(() => expect(container.querySelector('img')?.src).toMatch(/^data:/));
     fireEvent.load(container.querySelector('img')!);
@@ -72,9 +34,9 @@ describe('ImageNodeView with animated images', () => {
   });
 
   it('keeps Edit and adds no controls for a single-frame GIF', async () => {
-    const { container } = mountImage(
+    const { container } = mountImageNode(
       'media/logo.gif',
-      providerFor({ 'media/logo.gif': gifDataUrl(1) }),
+      resolveFrom({ 'media/logo.gif': gifDataUrl(1) }),
     );
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
     fireEvent.load(container.querySelector('img')!);

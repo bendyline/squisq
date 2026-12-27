@@ -11,7 +11,7 @@ export function resolveValue(value: number | string, dimension: number): number 
   if (typeof value === 'number') {
     return value;
   }
-  if (value.endsWith('%')) {
+  if (value.trimEnd().endsWith('%')) {
     const percent = parseFloat(value);
     return (percent / 100) * dimension;
   }

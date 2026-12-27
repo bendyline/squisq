@@ -61,6 +61,30 @@ async function containerWith(sidecar: NarrationTimingJsonV3, path = 'audio/take.
 }
 
 describe('applyNarrationTiming', () => {
+  it('times two sections with the same {#id} by their own words', async () => {
+    const doc = makeDoc(
+      MD.replace('# Intro', '# Intro {#part}').replace('# Middle', '# Middle {#part}'),
+    );
+    const sidecar = makeSidecar(doc);
+    // Also from a take recorded when both sections had the same id.
+    const older = {
+      ...sidecar,
+      blocks: sidecar.blocks.map((b, i) => (i === 1 ? { ...b, blockId: 'part' } : b)),
+    };
+    for (const timing of [sidecar, older]) {
+      const result = await applyNarrationTiming(doc, await containerWith(timing));
+      const times = flattenRenderableBlocks(result.doc.blocks).map((b) => [
+        b.startTime,
+        b.duration,
+      ]);
+      expect(times).toEqual([
+        [0, 10],
+        [10, 12],
+        [22, 8],
+      ]);
+    }
+  });
+
   it('re-times blocks from v3 sidecar ranges and owns doc.duration', async () => {
     const doc = makeDoc();
     const container = await containerWith(makeSidecar(doc));
@@ -77,7 +101,7 @@ describe('applyNarrationTiming', () => {
     expect(flat[2].duration).toBe(8);
     expect(result.doc.duration).toBe(30);
     // Input doc untouched.
-    expect(doc.blocks[0].startTime).not.toBe(10);
+    expect(flattenRenderableBlocks(doc.blocks)[1].startTime).toBe(3);
   });
 
   it('returns the doc unchanged when no narration clip or sidecar exists', async () => {
@@ -159,6 +183,86 @@ describe('applyNarrationTiming', () => {
     expect(result.doc.duration).toBe(60);
   });
 
+  it('makes room for sections added after the take without losing the voice', async () => {
+    const recorded = makeDoc(MD.replace(/# Middle[^]*?(?=# Ending)/, ''));
+    const sidecar = makeSidecar(recorded);
+    sidecar.blocks = sidecar.blocks.map((entry, i) => ({
+      ...entry,
+      startSec: [0, 10][i],
+      endSec: [10, 30][i],
+    }));
+    const added = '# New one\n\nFresh words.\n\n# New two\n\nMore fresh words.\n\n';
+    const edited = makeDoc(
+      MD.replace(/# Middle[^]*?(?=# Ending)/, added) + '\n# Later\n\nAdded at the end.\n',
+    );
+    const result = await applyNarrationTiming(edited, await containerWith(sidecar));
+
+    // The added sections come out of the time of the section after them, which
+    // still ends with its words.
+    expect(result.doc.blocks.map((b) => [b.title, b.startTime, b.duration])).toEqual([
+      ['Intro', 0, 10],
+      ['New one', 10, 3],
+      ['New two', 13, 3],
+      ['Ending', 16, 14],
+      ['Later', 30, 3],
+    ]);
+    expect(result.doc.duration).toBe(33);
+  });
+
+  it('never lets added sections take more than half of the next section', async () => {
+    const recorded = makeDoc(MD.replace(/# Middle[^]*?(?=# Ending)/, ''));
+    const sidecar = makeSidecar(recorded);
+    sidecar.blocks = sidecar.blocks.map((entry, i) => ({
+      ...entry,
+      startSec: [0, 10][i],
+      endSec: [10, 14][i],
+    }));
+    const added = '# New one\n\nFresh words.\n\n# New two\n\nMore fresh words.\n\n';
+    const edited = makeDoc(MD.replace(/# Middle[^]*?(?=# Ending)/, added));
+    const result = await applyNarrationTiming(edited, await containerWith(sidecar));
+
+    expect(result.doc.blocks.map((b) => [b.startTime, b.duration])).toEqual([
+      [0, 10],
+      [10, 1],
+      [11, 1],
+      [12, 2],
+    ]);
+  });
+
+  it('gives the parts drawn inside a diagram no time of their own', async () => {
+    const doc = makeDoc(`${MD}\n# Parts {[diagram]}\n\n## One\n\n## Two\n\n## Three\n\n## Four\n`);
+    const sidecar = makeSidecar(doc);
+    sidecar.blocks = sidecar.blocks.map((entry, i) => ({
+      ...entry,
+      startSec: [0, 5, 10, 20][i],
+      endSec: [5, 10, 20, 30][i],
+    }));
+    const result = await applyNarrationTiming(doc, await containerWith(sidecar));
+
+    expect(result.doc.duration).toBe(30);
+    const parts = result.doc.blocks[3];
+    expect([parts.startTime, parts.duration]).toEqual([20, 10]);
+    expect(parts.children!.map((child) => [child.startTime, child.duration])).toEqual(
+      Array.from({ length: 4 }, () => [20, 10]),
+    );
+  });
+
+  it('reports a timing sidecar it cannot read', async () => {
+    const doc = makeDoc();
+    const container = await containerWith(makeSidecar(doc));
+    await container.writeFile(
+      'audio/take.webm.timing.json',
+      new TextEncoder().encode('{"version": 3, "blocks": ['),
+      'application/json',
+    );
+    const result = await applyNarrationTiming(doc, container);
+
+    expect(result.applied).toBe(false);
+    expect(result.doc.diagnostics).toMatchObject([
+      { severity: 'warning', code: 'narration-timing-unreadable' },
+    ]);
+    expect(result.doc.diagnostics![0].message).toContain('audio/take.webm.timing.json');
+  });
   it('matches a renamed heading through text similarity', async () => {
     const original = makeDoc();
     const sidecar = makeSidecar(original);
@@ -242,6 +346,13 @@ describe('resolveAudioMapping with a narration take', () => {
     expect(resolved.audio.segments.length).toBe(1);
     expect(resolved.audio.segments[0].src).toBe('audio/clip.mp3');
     expect(resolved.duration).toBe(7);
+  });
+
+  it('reads a v3 sidecar beside a per-block audio file like a v1 one', async () => {
+    const doc = makeDoc('# Intro\n\nAlpha beta gamma delta epsilon words for the intro block.\n');
+    const sidecar = makeSidecar(doc, { duration: 7 });
+    const resolved = await resolveAudioMapping(doc, await containerWith(sidecar, 'audio/clip.mp3'));
+    expect(resolved.audio.segments).toMatchObject([{ src: 'audio/clip.mp3', duration: 7 }]);
   });
 });
 

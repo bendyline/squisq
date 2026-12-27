@@ -5,22 +5,13 @@
  * their section, a block card holds them with their section, and a new block
  * is never inserted among them.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorProvider, useEditorContext } from '../EditorContext';
 import { OutlinePanel } from '../OutlinePanel';
 import { getBlockSlices } from '../blockRange';
 import { blockInsertionPoint, sourceOutline, resolveOutlineInsertion } from '../sourceEdits';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    globalThis.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-  }
-});
+import './resizeObserverStub';
 
 const MARKDOWN = [
   '## Results',

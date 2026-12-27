@@ -22,7 +22,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { REPORT_DIR, corpusAvailable, entryBytes, presentEntries } from './corpusFiles';
+import { REPORT_DIR, corpusEntries, entryBytes } from './corpusFiles';
 
 /** IronCalc's oracle skip list plus the RAND family. */
 const VOLATILE = new Set([
@@ -50,10 +50,8 @@ function functionsIn(formula: string): string[] {
 const MIN_ELIGIBLE_PAIRS = 50;
 
 describe('cached-value oracle extraction', () => {
-  it('extracts formula/value pairs and writes the oracle dataset', async () => {
-    if (!corpusAvailable()) return;
-    const entries = presentEntries('xlsx');
-    if (entries.length === 0) return;
+  it('extracts formula/value pairs and writes the oracle dataset', async (ctx) => {
+    const entries = corpusEntries('xlsx', ctx);
 
     const { xlsxToCellGrids } = await import('@bendyline/squisq-formats/xlsx');
 

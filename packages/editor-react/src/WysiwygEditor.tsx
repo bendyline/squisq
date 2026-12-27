@@ -2,9 +2,9 @@
  * WysiwygEditor
  *
  * Tiptap-based rich text editor that provides a WYSIWYG editing experience
- * for markdown content. Uses squisq's parseMarkdown/stringifyMarkdown for
- * conversion rather than Tiptap's built-in HTML serialization, ensuring
- * perfect fidelity with the markdown format.
+ * for markdown content. `tiptapBridge` converts between Markdown and the
+ * editor's HTML, and `sourcePreservation` keeps the source text of whatever
+ * the author did not change.
  *
  * Includes extensions for GFM features: tables, task lists, strikethrough,
  * and code blocks.
@@ -12,16 +12,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { flushSync } from 'react-dom';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { Selection, type Transaction } from '@tiptap/pm/state';
 import { Extension } from '@tiptap/core';
 import type { EditorView as ProseMirrorView } from '@tiptap/pm/view';
-import StarterKit from '@tiptap/starter-kit';
 import Table from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import { AlignedTableCell, AlignedTableHeader } from './tiptap/alignedTableCells';
 import { AlertExtension } from './alerts/AlertExtension';
 import { CodeFenceSource } from './tiptap/codeFenceSource';
+import { ListDelimiter } from './tiptap/listDelimiter';
+import { MarkedCodeStarterKit, outsideInlineCode } from './tiptap/markedInlineCode';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import Link from '@tiptap/extension-link';
@@ -33,7 +35,7 @@ import {
   FONT_FALLBACKS,
   VIEWPORT_PRESETS,
 } from '@bendyline/squisq/schemas';
-import { DEFAULT_THEME, flattenBlocks, markdownToDoc } from '@bendyline/squisq/doc';
+import { DEFAULT_THEME, markdownToDoc } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import type { MarkdownWrapState } from '@bendyline/squisq/markdown';
 import { HeadingWithTemplate } from './TemplateAnnotation';
@@ -83,8 +85,15 @@ import {
 } from './customTemplates';
 import { saveLibraryTemplate } from './customTemplates/library';
 import { useDocCustomTemplates } from './customTemplates/useDocCustomTemplates';
+import { writeDocCustomTemplates } from './customDefinitionsFrontmatter';
 import type { CustomTemplateDefinition, MediaProvider } from '@bendyline/squisq/schemas';
-import { findBlockSliceByHeadingIndex, recommendTemplatesForSlice } from './blockSlice';
+import {
+  blockOfHeading,
+  recommendTemplatesForSlice,
+  sliceOfHeading,
+  viewHeadingAt,
+  type ViewHeading,
+} from './blockSlice';
 import { frontmatterEndOffset, stripFrontmatter } from './frontmatter';
 import { lineToOffset } from './blockRange';
 import { ingestForWrite, persistFromWrite } from './wrapPolicy';
@@ -92,7 +101,7 @@ import { createSourceBaseline, preserveSource } from './sourcePreservation';
 import { createDocumentHtmlSerializer } from './documentHtml';
 import type { SourceBaseline } from './sourcePreservation';
 import { useEditorContext } from './EditorContext';
-import { buildMentionExtension } from './MentionExtension';
+import { buildMentionExtension, mentionCandidatesShown } from './MentionExtension';
 import { markdownToTiptap, tiptapToMarkdown } from './tiptapBridge';
 import { looksLikeMarkdown } from './detectMarkdown';
 import {
@@ -108,6 +117,7 @@ import {
   uploadAndInsertImages,
   uploadAndInsertMediaPlayers,
 } from './wysiwygImageUpload';
+import { classifyFile } from './utils/dropUtils';
 import { isAllowedLinkHref } from './tiptap/linkHrefPolicy';
 import { autolinkAttribute } from './tiptap/autolinkAttribute';
 import { writeCanvasSettingsStyle, type WriteCanvasSettings } from './writeCanvasSettings';
@@ -123,12 +133,6 @@ import { resetUndoHistory } from './tiptap/undoHistory';
 import { replacesWriteSurface } from './writeModes';
 
 type MediaMutationView = Pick<ProseMirrorView, 'state' | 'dispatch'>;
-
-/**
- * Rotating placeholder prompts shown when the editor is empty. One is
- * picked at random per editor mount. Hosts can override by passing the
- * `placeholder` prop with a fixed string.
- */
 
 /**
  * `@tiptap/extension-link`'s default attributes are href/target/rel/class —
@@ -155,6 +159,9 @@ export const LinkWithTitle = Link.extend({
       title: { default: null },
       ...autolinkAttribute,
     };
+  },
+  addPasteRules() {
+    return outsideInlineCode(this.parent?.() ?? []);
   },
 });
 
@@ -314,12 +321,8 @@ export function WysiwygEditor({
   // Custom templates inlined in the active doc's frontmatter + the
   // persist callback that writes a new list back into the source.
   const { docTemplates, onDocTemplatesChange } = useDocCustomTemplates();
-  // Designer modal visibility. `null` when closed; `{ initial }` when
-  // open. `initial` is undefined for a "+ New" flow or set to an
-  // existing template to edit it.
-  const [designerState, setDesignerState] = useState<{ initial?: CustomTemplateDefinition } | null>(
-    null,
-  );
+  // Whether the block-type designer is open.
+  const [designerOpen, setDesignerOpen] = useState(false);
   const handleDesignerSave = useCallback(
     (def: CustomTemplateDefinition, target: DesignerSaveTarget) => {
       if (target === 'doc') {
@@ -494,7 +497,7 @@ export function WysiwygEditor({
     editable: !readOnly,
     extensions: [
       SourceFrontmatter.configure({ initial: frontmatterRef.current }),
-      StarterKit.configure({
+      MarkedCodeStarterKit.configure({
         // Disable built-in heading; we use HeadingWithTemplate instead
         heading: false,
         codeBlock: {
@@ -503,6 +506,7 @@ export function WysiwygEditor({
       }),
       HeadingWithTemplate.configure({ levels: [1, 2, 3, 4, 5, 6] }),
       CodeFenceSource,
+      ListDelimiter,
       AlertExtension,
       Superscript,
       Subscript,
@@ -533,7 +537,10 @@ export function WysiwygEditor({
       RepairableDiagramExtension.configure({ onRepair: applyRepairCommand }),
       TimelineViewExtension,
       TreeViewExtension,
-      SceneBlockExtension.configure({ textChannel: sceneTextChannel }),
+      SceneBlockExtension.configure({
+        textChannel: sceneTextChannel,
+        mediaProvider: () => mediaProviderRef.current,
+      }),
       FillAvailableExtension,
       Table.configure({ resizable: true }),
       TableRow,
@@ -635,20 +642,9 @@ export function WysiwygEditor({
           view.dom.getAttribute('aria-controls')?.startsWith('squisq-wiki-options-')
         )
           return false;
-        // Defer Enter to an open mention/suggestion popover so the user
-        // can pick the highlighted candidate. ProseMirror plugins fire
-        // AFTER editorProps.handleKeyDown, so without this short-circuit
-        // plain Enter submits the message and the popover closes
-        // without inserting the mention. The MentionExtension marks
-        // its container with `display: block` while items are showing
-        // and `display: none` when empty — only short-circuit when
-        // there's actually a candidate to pick.
-        const popover = view.dom
-          .closest('.squisq-editor-shell')
-          ?.querySelector<HTMLElement>('.squisq-mention-popover');
-        if (popover && popover.style.display !== 'none') {
-          return false;
-        }
+        // An open mention list takes Enter. This prop runs before the plugins
+        // that own the list, so it has to stand aside.
+        if (mentionCandidatesShown(view.dom)) return false;
         if (event.metaKey || event.ctrlKey) {
           // User wants a newline. Insert a hard-break and stop propagation so
           // we don't also create a new paragraph.
@@ -685,6 +681,10 @@ export function WysiwygEditor({
           return true;
         }
 
+        const text = clipboard.getData('text/plain');
+        // Inside a code block, a paste stays text.
+        if (text && view.state.selection.$from.parent.type.spec.code) return false;
+
         // Image files in the clipboard → upload via MediaProvider and insert
         const imageFiles = filesFromClipboard(clipboard);
         if (imageFiles.length > 0 && mediaProviderRef.current) {
@@ -693,7 +693,6 @@ export function WysiwygEditor({
           return true;
         }
 
-        const text = clipboard.getData('text/plain');
         if (!text) return false;
 
         // A provider's embed code (`<iframe src="…youtube.com/embed/…">`) →
@@ -704,8 +703,8 @@ export function WysiwygEditor({
         }
 
         // Raw SVG markup → a ```svg fence (an SVG island), not a paragraph
-        // of literal tags. Inside a code block, a paste stays text.
-        if (!view.state.selection.$from.parent.type.spec.code && shouldPasteAsSvgFence(text)) {
+        // of literal tags.
+        if (shouldPasteAsSvgFence(text)) {
           const codeBlockType = view.state.schema.nodes.codeBlock;
           if (codeBlockType) {
             event.preventDefault();
@@ -727,8 +726,7 @@ export function WysiwygEditor({
           if (codeBlockType) {
             event.preventDefault();
             // Tag the fence `diagram` so its identity survives a later
-            // flatten → markdown → re-import round-trip (the language class
-            // round-trips; fence meta does not).
+            // flatten → markdown → re-import round-trip.
             view.dispatch(
               view.state.tr.replaceSelectionWith(
                 codeBlockType.create({ language: 'diagram' }, view.state.schema.text(text)),
@@ -877,8 +875,8 @@ export function WysiwygEditor({
   }, [editor, readOnly, syncFailed]);
 
   // ── Template badge → popover ─────────────────────────────────────
-  // The HeadingWithTemplate extension renders an inert `.squisq-template-badge`
-  // span inside templated headings. We delegate clicks at the container
+  // The HeadingWithTemplate extension renders a `.squisq-template-badge`
+  // button inside each heading. We delegate clicks at the container
   // level so we can locate the heading position and open the gallery
   // anchored at that badge.
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -886,7 +884,7 @@ export function WysiwygEditor({
     rect: DOMRect;
     template: string;
     headingPos: number;
-    headingIndex: number;
+    heading: ViewHeading | null;
   } | null>(null);
   const [propsMenu, setPropsMenu] = useState<{
     rect: DOMRect;
@@ -933,7 +931,7 @@ export function WysiwygEditor({
       // A summary's chip only names it; there is nothing to choose.
       if (templateBadge?.classList.contains('squisq-template-badge--accessory')) return;
       const badge = propsBadge ?? templateBadge;
-      if (!badge || !root.contains(badge)) return;
+      if (!badge || !root.contains(badge) || !editor.isEditable) return;
       e.preventDefault();
       e.stopPropagation();
       // Find the parent heading element and resolve its document position.
@@ -968,25 +966,13 @@ export function WysiwygEditor({
         return;
       }
 
-      // Template badge → open the template gallery. Count how many headings
-      // precede this one so the markdown-source slice helper can locate the
-      // matching heading by index.
-      let headingIndex = 0;
-      let count = 0;
-      editor.state.doc.descendants((n, p) => {
-        if (n.type.name !== 'heading') return;
-        if (p === headingPos) {
-          headingIndex = count;
-          return false;
-        }
-        count++;
-      });
+      // Template badge → open the template gallery.
       setPropsMenu(null);
       setBadgeMenu({
         rect: badge.getBoundingClientRect(),
         template: (node.attrs.dataTemplate as string | null) ?? '',
         headingPos,
-        headingIndex,
+        heading: viewHeadingAt(editor.state.doc, headingPos),
       });
     };
     // Preserve the selection for pointer users. Activation goes through click
@@ -1038,7 +1024,9 @@ export function WysiwygEditor({
       startHistoryIfRebound();
       return;
     }
-    if (editorSource === lastSourceRef.current) {
+    // After a failed load every source is loaded, the last good one too: that is
+    // what ends the pause.
+    if (editorSource === lastSourceRef.current && !syncFailedRef.current) {
       startHistoryIfRebound();
       return;
     }
@@ -1047,16 +1035,14 @@ export function WysiwygEditor({
     // re-extracted `editorSource` differs from what we just emitted by trailing
     // whitespace only. Re-setting content for that would reset the caret to the
     // end on every keystroke — so only reload when the body actually changed.
-    if (editorSource.replace(/\s+$/, '') === lastSourceRef.current.replace(/\s+$/, '')) {
+    if (
+      !syncFailedRef.current &&
+      editorSource.replace(/\s+$/, '') === lastSourceRef.current.replace(/\s+$/, '')
+    ) {
       lastSourceRef.current = editorSource;
       startHistoryIfRebound();
       return;
     }
-    // Apply outside React's commit. Content that creates a React node view
-    // (image, audio, video) makes Tiptap's renderer call flushSync, which React
-    // refuses inside an effect ("flushSync was called from inside a lifecycle
-    // method") and so cannot render the view with the document. A microtask
-    // runs before the next browser event and before paint.
     const applyExternalSource = (target: NonNullable<typeof editor>): void => {
       isExternalUpdate.current = true;
       try {
@@ -1157,7 +1143,7 @@ export function WysiwygEditor({
   // Match the WYSIWYG editor's appearance to the active Squisq theme when one
   // is set in frontmatter or picked in the preview dropdown. The block-props
   // affordance always carries the theme's primary as UI accent (like the
-  // outline); document-content inheritance is driven by the View menu setting:
+  // outline); document-content inheritance is a setting in Document settings:
   //   - 'none'         → don't inherit anything
   //   - 'fonts'        → body + heading fonts only (historical default)
   //   - 'fonts-colors' → fonts plus the theme's canvas / text colors
@@ -1168,7 +1154,7 @@ export function WysiwygEditor({
     if (!badgeMenu) return undefined;
     try {
       const previewDoc = markdownToDoc(parseMarkdown(editorSource), { autoTemplates: false });
-      const block = flattenBlocks(previewDoc.blocks)[badgeMenu.headingIndex];
+      const block = blockOfHeading(previewDoc.blocks, badgeMenu.heading);
       if (!block) return undefined;
       return {
         block,
@@ -1239,7 +1225,7 @@ export function WysiwygEditor({
   // the nearest point of the page rather than letting it vanish.
   const handleDeskDrop = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
-      if (event.defaultPrevented || readOnly || !editor || editor.isDestroyed) return;
+      if (event.defaultPrevented || !editor || editor.isDestroyed || !editor.isEditable) return;
       const { view } = editor;
       // A drag out of the document itself also carries its image as a file.
       if (view.dragging || view.dom.contains(event.target as Node)) return;
@@ -1255,7 +1241,7 @@ export function WysiwygEditor({
         bumpMediaRevision,
       );
     },
-    [bumpMediaRevision, editor, readOnly],
+    [bumpMediaRevision, editor],
   );
 
   return (
@@ -1290,23 +1276,41 @@ export function WysiwygEditor({
             value={badgeMenu.template}
             colorScheme={colorScheme}
             recommended={(() => {
-              // `headingIndex` is counted within the mounted Tiptap doc, which
-              // reflects `editorSource` — the active block's slice in block
-              // mode, the full document otherwise.
-              const slice = findBlockSliceByHeadingIndex(editorSource, badgeMenu.headingIndex);
+              // The mounted Tiptap doc reflects `editorSource` — the active
+              // block's slice in block mode, the full document otherwise.
+              const { heading } = badgeMenu;
+              const slice = heading && sliceOfHeading(parseMarkdown(editorSource), heading);
               return slice ? recommendTemplatesForSlice(slice, TEMPLATE_NAMES) : undefined;
             })()}
             previewSource={badgePreviewSource}
             onOpenDesigner={() => {
               setBadgeMenu(null);
-              setDesignerState({});
+              setDesignerOpen(true);
             }}
-            onChange={(name) => {
+            onChange={(name, custom) => {
               if (!editor) return;
+              // The document must hold every layout it uses, so one picked from
+              // the library is copied in.
+              const copied =
+                custom && !docTemplates.some((template) => template.name === custom.name)
+                  ? [...docTemplates, custom]
+                  : null;
+              // A single block's editor writes only its own slice. Write the
+              // copy first, so the slice is spliced into the source that has it.
+              if (copied && layoutMode !== 'document') {
+                flushSync(() => onDocTemplatesChange(copied));
+              }
               const tr = editor.state.tr.setNodeMarkup(badgeMenu.headingPos, undefined, {
                 ...editor.state.doc.nodeAt(badgeMenu.headingPos)?.attrs,
                 dataTemplate: name === '' ? null : name,
               });
+              if (copied && layoutMode === 'document') {
+                const frontmatter = String(tr.doc.attrs.sourceFrontmatter ?? '');
+                tr.setDocAttribute(
+                  'sourceFrontmatter',
+                  writeDocCustomTemplates(frontmatter, copied),
+                );
+              }
               editor.view.dispatch(tr);
             }}
             onClose={closeBadgeMenu}
@@ -1343,11 +1347,10 @@ export function WysiwygEditor({
             onClose={keyboardBadge.current ? closeBadgeMenu : () => setPropsMenu(null)}
           />
         )}
-        {designerState && (
+        {designerOpen && (
           <TemplateDesigner
-            initial={designerState.initial}
             onSave={handleDesignerSave}
-            onClose={() => setDesignerState(null)}
+            onClose={() => setDesignerOpen(false)}
             mediaProvider={mediaProvider}
             colorScheme={colorScheme}
           />
@@ -1489,6 +1492,11 @@ function insertDroppedMedia(
   const imageFiles = droppedFiles.filter(looksLikeImageFile);
   const playerFiles = droppedFiles.filter(isPlayableMediaFile);
   if (imageFiles.length === 0 && playerFiles.length === 0) {
+    // The shell stores any other file and inserts its block or link at the caret.
+    if (droppedFiles.some((file) => classifyFile(file) !== 'text')) {
+      moveSelectionToPoint(view, point);
+      return false;
+    }
     // Nothing media-like in the drop. Let the browser / ProseMirror
     // handle it (links, text, etc.). Log enough to debug if the user
     // expected this to be a media drop — Windows/browser combos
@@ -1520,10 +1528,3 @@ function insertDroppedMedia(
   }
   return true;
 }
-
-/**
- * Hook to access the Tiptap editor instance for toolbar commands.
- * The WysiwygEditor must be mounted as a sibling or descendant.
- */
-// eslint-disable-next-line react-refresh/only-export-components
-export { useEditor as useTiptapEditor } from '@tiptap/react';

@@ -13,17 +13,19 @@
  * `BudgetExceededSignal` past the interpreter to whoever owns the batch.
  */
 
-import type { Expr } from './ast.js';
+import type { BinaryExpr, Expr } from './ast.js';
 import {
   CALC_ERROR,
+  DIV0,
   NAME_ERROR,
+  NUM_ERROR,
   REF_ERROR,
   VALUE_ERROR,
   calcError,
   isCalcError,
 } from './errors.js';
 import { compareValues, toNumber, toText } from './coerce.js';
-import type { CalcBudgets, CalcValue } from './types.js';
+import type { CalcBudgets, CalcErrorValue, CalcValue } from './types.js';
 import { MAX_COL_INDEX, MAX_ROW_INDEX } from './refs.js';
 import type { SheetData, WorkbookData } from './workbook.js';
 
@@ -159,18 +161,14 @@ export interface EvalContext {
   readonly date1904: boolean;
   readonly now: () => Date;
   readonly functions: ReadonlyMap<string, CalcFunctionDef>;
-  /**
-   * Read a cell's VALUE. The engine's recalc path resolves dirty formula
-   * precedents here (demand-driven DFS); the values-context path just
-   * reads storage.
-   */
+  /** Read a cell's stored VALUE; it never evaluates the cell. */
   readCell(sheet: SheetData, row: number, col: number): CalcValue;
   /** Defined-name expression source, or undefined. */
   definedName(name: string): string | undefined;
   activeDefinedNames?: Set<string>;
-  /** Parse cache for defined names / INDIRECT (engine-owned). */
+  /** Parse cache for defined names (engine-owned). */
   parseSubFormula(source: string): Expr | null;
-  /** Nested-context evaluation used by names and INDIRECT. */
+  /** Evaluate a subexpression in this same context. */
   evaluate(expr: Expr): EvalResult;
 }
 
@@ -259,7 +257,7 @@ export function evaluateExpr(expr: Expr, ctx: EvalContext): EvalResult {
     }
 
     case 'binary':
-      return evaluateBinary(expr.op, expr.left, expr.right, ctx);
+      return evaluateBinary(expr, ctx);
 
     case 'array': {
       // Scalar context takes the top-left element; functions that want the
@@ -274,7 +272,8 @@ export function evaluateExpr(expr: Expr, ctx: EvalContext): EvalResult {
         return VALUE_ERROR;
       }
       try {
-        return def.fn(expr.args, ctx);
+        const result = def.fn(expr.args, ctx);
+        return typeof result === 'number' ? finite(result) : result;
       } catch (err: unknown) {
         if (err instanceof BudgetExceededSignal) throw err;
         if (err instanceof RangeError) return CALC_ERROR; // stack overflow etc.
@@ -284,14 +283,37 @@ export function evaluateExpr(expr: Expr, ctx: EvalContext): EvalResult {
   }
 }
 
-function evaluateBinary(op: string, leftNode: Expr, rightNode: Expr, ctx: EvalContext): CalcValue {
-  const left = toScalar(ctx.evaluate(leftNode), ctx);
-  if (isCalcError(left) && op !== '=') {
-    // Comparisons still propagate errors; short-circuit is just an
-    // optimization for the arithmetic path.
-  }
-  const right = toScalar(ctx.evaluate(rightNode), ctx);
+/** Excel has no infinity: a result that is too large is #NUM!. */
+const finite = (value: number): number | CalcErrorValue =>
+  Number.isFinite(value) ? value : NUM_ERROR;
 
+/** `^` and POWER. */
+export function power(base: number, exponent: number): number | CalcErrorValue {
+  if (base === 0 && exponent <= 0) return exponent === 0 ? NUM_ERROR : DIV0;
+  return finite(Math.pow(base, exponent));
+}
+
+/**
+ * `a+b+c+…` nests to the left, one level per operator. Evaluated in a loop, so
+ * a long sum does not run out of stack.
+ */
+function evaluateBinary(expr: BinaryExpr, ctx: EvalContext): CalcValue {
+  const chain: BinaryExpr[] = [expr];
+  let first = expr.left;
+  while (first.type === 'binary') {
+    chain.push(first);
+    first = first.left;
+  }
+  ctx.budget.charge(chain.length - 1);
+  let value = toScalar(ctx.evaluate(first), ctx);
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const { op, right } = chain[i]!;
+    value = applyBinary(op, value, toScalar(ctx.evaluate(right), ctx));
+  }
+  return value;
+}
+
+function applyBinary(op: BinaryExpr['op'], left: CalcValue, right: CalcValue): CalcValue {
   switch (op) {
     case '&': {
       const l = toText(left);
@@ -330,19 +352,15 @@ function evaluateBinary(op: string, leftNode: Expr, rightNode: Expr, ctx: EvalCo
       if (isCalcError(r)) return r;
       switch (op) {
         case '+':
-          return l + r;
+          return finite(l + r);
         case '-':
-          return l - r;
+          return finite(l - r);
         case '*':
-          return l * r;
+          return finite(l * r);
         case '/':
-          return r === 0 ? calcError('#DIV/0!') : l / r;
-        case '^': {
-          const result = Math.pow(l, r);
-          return Number.isFinite(result) ? result : calcError('#NUM!');
-        }
+          return r === 0 ? DIV0 : finite(l / r);
         default:
-          return VALUE_ERROR;
+          return power(l, r);
       }
     }
   }

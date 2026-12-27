@@ -35,13 +35,18 @@ const plan = buildNarrationSavePlan({
   generator: { name: 'my-tts', method: 'tts' },
 });
 
-const { mediaProvider, workspaceContainer, setMarkdownSource, bumpMediaRevision } =
-  useEditorContext();
+const {
+  mediaProvider,
+  workspaceContainer,
+  getMarkdownSource, // reads the source LIVE, not a render snapshot
+  setMarkdownSource,
+  bumpMediaRevision,
+} = useEditorContext();
 if (!mediaProvider) return; // saving narration needs somewhere to put the audio
 const deps: ExecuteNarrationSaveDeps = {
   mediaProvider,
   container: workspaceContainer,
-  getMarkdownSource: () => sourceRef.current, // read LIVE, not a render snapshot
+  getMarkdownSource,
   setMarkdownSource,
   bumpMediaRevision,
 };
@@ -59,9 +64,11 @@ narration preamble in **one** undoable source write. A retry may pass the same
 `generator.method: 'tts'` marks the timings as synthesized: **block and
 sentence boundaries are exact** because each was synthesized separately, and
 **word times are interpolated** (by syllables within a sentence, say). The
-other methods are `'dsp-align'` (the teleprompter's aligner, the default) and
-`'presenter-advance'` (slide advances observed while recording). Hosts calling
-`buildNarrationTimingJson` directly pass the same `generator` option.
+other methods are `'dsp-align'` (the teleprompter's aligner, the default),
+`'presenter-advance'` (slide advances observed while recording) and
+`'transcript-align'` (a recognizer's timed words matched to the script). Hosts calling
+`buildNarrationTimingJson` directly pass the same `generator` option. A TTS host
+can also record its `voice` there, to tell later which voice made the take.
 
 When the sidecar carries word bookmarks, `applyNarrationTiming` (run by
 `resolveAudioMapping`) also rebuilds `doc.captions` from them, mapped through
@@ -135,9 +142,11 @@ if (mixed) {
 - Pass the doc video export would get: narration timing and audio mapping
   resolved (`resolveAudioMapping`). The mix spans the doc's duration.
 - It returns `null` when the doc has no audio. A scheduled file `readMedia`
-  cannot find rejects with its name, unless `missingMedia: 'skip'`.
+  cannot find, or that cannot be decoded, rejects with its name, unless
+  `missingMedia: 'skip'` leaves it out.
 - The mix is an `OfflineAudioContext` render, so the whole mix is one
   `AudioBuffer` (about 23 MB per minute of 48 kHz stereo). Pass
   `sampleRate: 24_000` for speech-only documents to halve that.
 - `renderAudioTimeline` (the mixer) is exported too, for hosts that schedule
-  their own clips.
+  their own clips. Its optional last argument, `onUndecodable(src)`, is told of
+  each file that cannot be decoded, and the mix goes on without it.

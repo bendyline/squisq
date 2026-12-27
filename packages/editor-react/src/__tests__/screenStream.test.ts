@@ -1,20 +1,7 @@
 /**
- * @vitest-environment jsdom
- *
- * Regression coverage for the screen-capture audio mix.
- *
- * The bug: `requestScreenStream` stopped the system-audio tracks
- * immediately after wiring them into the mix `AudioContext`, on the
- * false premise that "the mixed output keeps its own copies via the
- * AudioContext graph". `new MediaStream([track])` does NOT clone a
- * track, and a `MediaStreamAudioSourceNode` whose track has ended
- * outputs silence — so screen+mic takes recorded with "system audio"
- * enabled came back mic-only, unrecoverably.
- *
- * The fix keeps the source tracks live for the lifetime of the mixed
- * output and moves their teardown into `dispose()`. Both halves are
- * asserted here: losing the second half would trade a data-loss bug for
- * a stuck screen-share indicator.
+ * Regression: the system-audio and mic tracks must stay live while the mixed
+ * output is in use, because a source node whose track has ended is silent.
+ * dispose() must then stop them, or the share indicator stays lit.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestScreenStream } from '../recorder/sources/screenStream';
@@ -155,7 +142,6 @@ describe('requestScreenStream — mixed system audio lifecycle', () => {
     // Without a mix there's no AudioContext: the display stream is handed
     // back as-is, so the caller's own `stream.getTracks()` teardown
     // reaches the system audio and dispose() has nothing to own.
-    expect(handle.stream as unknown as FakeStream).toBeInstanceOf(FakeStream);
     expect((handle.stream as unknown as FakeStream).getAudioTracks()).toContain(sysAudio);
     expect(sysAudio.readyState).toBe('live');
   });

@@ -18,8 +18,4 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
-  external: ['react', 'react-dom', '@bendyline/squisq', '@bendyline/squisq-graph', 'mermaid'],
-  esbuildOptions(options) {
-    options.jsx = 'automatic';
-  },
 });

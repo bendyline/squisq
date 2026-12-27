@@ -1,6 +1,4 @@
 /**
- * @vitest-environment jsdom
- *
  * Source shows the whole file in every layout.
  *
  * Block and Timeline are Write modes. Source used to follow them and show only
@@ -10,28 +8,17 @@
  * block across instead of a scroll position.
  */
 import { describe, expect, it } from 'vitest';
-import { act, render, waitFor } from '@testing-library/react';
-import { EditorProvider, useEditorContext } from '../EditorContext';
+import { act, waitFor } from '@testing-library/react';
 import type { EditorContextValue, EditorView } from '../EditorContext';
+import { captureEditorContext } from './captureEditorContext';
 
 type MonacoDouble = Parameters<EditorContextValue['setMonacoEditor']>[0];
 
 // Lines: 1 "# One", 3 "Alpha.", 5 "## Two", 7 "Beta.", 9 "## Three", 11 "Gamma."
 const DOC = '# One\n\nAlpha.\n\n## Two\n\nBeta.\n\n## Three\n\nGamma.\n';
 
-function capture(layoutMode: 'block' | 'timeline', initialView: EditorView) {
-  const ref: { current: EditorContextValue | null } = { current: null };
-  function Probe() {
-    ref.current = useEditorContext();
-    return null;
-  }
-  render(
-    <EditorProvider initialMarkdown={DOC} layoutMode={layoutMode} initialView={initialView}>
-      <Probe />
-    </EditorProvider>,
-  );
-  return ref as { current: EditorContextValue };
-}
+const capture = (layoutMode: 'block' | 'timeline', initialView: EditorView) =>
+  captureEditorContext({ initialMarkdown: DOC, layoutMode, initialView });
 
 /** A Monaco double that records where it was positioned and revealed. */
 function fakeMonaco(caretLine = 1) {

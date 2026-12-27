@@ -26,6 +26,7 @@ import {
   type BodyExpectation,
   type ContentVariant,
 } from './content';
+import { waitForImages, waitForMermaid } from '../reviewWaits';
 import { coverageWords, measureFrame, type SwatchMetrics } from './measure';
 
 /** Capture frames at two-thirds of the viewport so a landscape swatch is 1280×720. */
@@ -142,6 +143,7 @@ function prepare(
   const { markdown, heading, bodyText } = buildSwatchMarkdown(templateId, variant);
   const diagnostics: Array<{ code: string; message: string }> = [];
   const applicable = variantApplies(templateId, variant);
+  const base = { variant, applicable, markdown, heading, bodyWords: [], diagnostics };
   try {
     const doc = markdownToDoc(parseMarkdown(markdown), {
       generateCoverBlock: false,
@@ -149,17 +151,7 @@ function prepare(
     });
     for (const d of doc.diagnostics ?? []) diagnostics.push({ code: d.code, message: d.message });
     const source = doc.blocks[0];
-    if (!source) {
-      return {
-        variant,
-        applicable,
-        markdown,
-        heading,
-        bodyWords: [],
-        diagnostics,
-        error: 'No block parsed',
-      };
-    }
+    if (!source) return { ...base, error: 'No block parsed' };
     const [block] = expandDocBlocks([source], {
       theme,
       viewport,
@@ -167,76 +159,14 @@ function prepare(
         diagnostics.push({ code: d.code, message: d.message }),
     });
     return {
-      variant,
-      applicable,
+      ...base,
       block,
-      markdown,
-      heading,
       // Fenced code and mermaid are not prose a template is expected to show.
       bodyWords: coverageWords(bodyText.replace(/```[\s\S]*?```/g, ' ')),
-      diagnostics,
     };
   } catch (error) {
-    return {
-      variant,
-      applicable,
-      markdown,
-      heading,
-      bodyWords: [],
-      diagnostics,
-      error: error instanceof Error ? error.message : String(error),
-    };
+    return { ...base, error: error instanceof Error ? error.message : String(error) };
   }
-}
-
-function waitForImages(root: ParentNode, deadlineMs: number): Promise<void> {
-  const images = Array.from(root.querySelectorAll('img')).filter((img) => !img.complete);
-  // SVG <image> elements (contain/fill fits) expose no `complete` flag, so
-  // warm the same URLs through HTMLImageElement: once decoded, the SVG
-  // image paints from cache on the next frame.
-  const svgHrefs = Array.from(root.querySelectorAll('image'))
-    .map((el) => el.getAttribute('href') ?? el.getAttribute('xlink:href') ?? '')
-    .filter(Boolean);
-  const waits: Array<Promise<unknown>> = [];
-  for (const img of images) {
-    waits.push(
-      new Promise<void>((resolve) => {
-        img.addEventListener('load', () => resolve(), { once: true });
-        img.addEventListener('error', () => resolve(), { once: true });
-      }),
-    );
-  }
-  for (const href of new Set(svgHrefs)) {
-    const probe = new Image();
-    waits.push(
-      new Promise<void>((resolve) => {
-        probe.onload = () => resolve();
-        probe.onerror = () => resolve();
-        probe.src = href;
-      }).then(() => probe.decode().catch(() => undefined)),
-    );
-  }
-  if (waits.length === 0) return Promise.resolve();
-  return Promise.race([
-    Promise.all(waits).then(() => undefined),
-    new Promise<void>((resolve) => window.setTimeout(resolve, deadlineMs)),
-  ]);
-}
-
-function waitForMermaid(root: ParentNode, deadlineMs: number): Promise<void> {
-  const frames = Array.from(root.querySelectorAll('.block-layer--mermaid'));
-  if (frames.length === 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    const started = performance.now();
-    const tick = () => {
-      const settled = frames.every(
-        (f) => f.querySelector('svg') || f.querySelector('[data-error], .squisq-mermaid-error'),
-      );
-      if (settled || performance.now() - started > deadlineMs) resolve();
-      else window.setTimeout(tick, 100);
-    };
-    tick();
-  });
 }
 
 function waitForFonts(theme: Theme, useGoogle: boolean): Promise<unknown> {

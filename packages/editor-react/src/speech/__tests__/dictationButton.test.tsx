@@ -1,5 +1,3 @@
-/** @vitest-environment jsdom */
-
 /**
  * Dictation end to end through `EditorProvider` + the toolbar button, with a
  * FAKE provider injected via `speechInput` (the designed seam), a fake
@@ -12,13 +10,13 @@
  * Source view inserting through Monaco.
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { useEffect } from 'react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { EditorProvider, useEditorContext, type EditorContextValue } from '../../EditorContext';
-import type { EditorView } from '../../EditorContext';
+import type { EditorView, LayoutMode } from '../../EditorContext';
 import { markdownToTiptap } from '../../tiptapBridge';
 import { DictationButton } from '../DictationButton';
 import { DictationExtension } from '../DictationExtension';
@@ -27,19 +25,10 @@ import type {
   SpeechInputReadiness,
   SpeechInputTranscribeOptions,
 } from '../types';
+import { useDictationController } from '../useDictationController';
 // Warm the lazily-imported session module so its dynamic import resolves promptly.
 import '../dictationSession';
-
-beforeAll(() => {
-  if (typeof globalThis.ResizeObserver === 'undefined') {
-    class ResizeObserverStub {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    }
-    globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
-  }
-});
+import '../../__tests__/resizeObserverStub';
 
 class FakeTrack {
   readyState: 'live' | 'ended' = 'live';
@@ -347,6 +336,83 @@ describe('DictationButton', () => {
     expect(streams[0].tracks[0].readyState).toBe('ended');
   });
 
+  it.each([
+    ['refuses to load its model', 'prepare', new Error('Access to the model was denied')],
+    [
+      'cannot find its stored model',
+      'transcribe',
+      Object.assign(new Error('ggml-base.bin is missing'), { name: 'NotFoundError' }),
+    ],
+    ['cannot say whether it is ready', 'status', new Error('403 permission denied')],
+  ] as const)('shows the own message of a provider that %s', async (_case, step, failure) => {
+    const provider = makeProvider();
+    mount(provider);
+    await settle();
+    provider[step] = async () => {
+      throw failure;
+    };
+    fireEvent.click(micButton());
+    if (step === 'transcribe') {
+      await waitFor(() => expect(micButton().getAttribute('data-state')).toBe('listening'));
+      fireEvent.click(micButton());
+    }
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(`Dictation stopped: ${failure.message}`);
+  });
+
+  it.each(['summary', 'study'] as const)(
+    'ends the session when the %s layout hides the Write editor',
+    async (layoutMode) => {
+      const capability = makeProvider();
+      const { result, rerender } = renderHook(useDictationController, {
+        initialProps: {
+          capability,
+          activeView: 'wysiwyg' as EditorView,
+          layoutMode: 'document' as LayoutMode,
+          editorMode: 'markdown' as const,
+          tiptapEditor: null,
+          monacoEditor: null,
+        },
+      });
+      await waitFor(() => expect(result.current.control?.available).toBe(true));
+      act(() => result.current.control?.toggle());
+      await waitFor(() => expect(result.current.state?.status).toBe('listening'));
+
+      const input = {
+        capability,
+        editorMode: 'markdown' as const,
+        tiptapEditor: null,
+        monacoEditor: null,
+      };
+      rerender({ ...input, activeView: 'wysiwyg', layoutMode });
+      await waitFor(() => expect(result.current.state?.status).toBe('idle'));
+      expect(streams[0].tracks[0].readyState).toBe('ended');
+      expect(result.current.control?.available).toBe(false);
+
+      // Source shows the text whatever layout Write is in.
+      rerender({ ...input, activeView: 'raw', layoutMode });
+      expect(result.current.control?.available).toBe(true);
+    },
+  );
+
+  it('says why it stopped when the provider becomes unavailable', async () => {
+    const provider = makeProvider();
+    let crash!: (error: Error) => void;
+    provider.prepare = () =>
+      new Promise((_resolve, reject) => {
+        crash = reject;
+      });
+    mount(provider);
+    await settle();
+    fireEvent.click(micButton());
+    await waitFor(() => expect(micButton().getAttribute('data-state')).toBe('listening'));
+    act(() => provider.push?.({ state: 'unavailable' }));
+    await act(async () => crash(new Error('engine crashed')));
+    expect((await screen.findByRole('alert')).textContent).toContain('engine crashed');
+    fireEvent.click(screen.getByLabelText('Dismiss dictation message'));
+    expect(screen.queryByTestId('squisq-dictation-button')).toBeNull();
+  });
+
   it('is driven by the context control, and Esc stops it', async () => {
     const provider = makeProvider();
     mount(provider);
@@ -366,6 +432,11 @@ describe('DictationButton', () => {
     act(() => ctx?.setActiveView('preview'));
     expect(ctx?.dictation?.available).toBe(false);
     expect(screen.queryByTestId('squisq-dictation-button')).toBeNull();
+    // Study cards stand where the Write editor was.
+    act(() => ctx?.setActiveView('wysiwyg'));
+    expect(ctx?.dictation?.available).toBe(true);
+    act(() => ctx?.setLayoutMode('study'));
+    expect(ctx?.dictation?.available).toBe(false);
   });
 
   it('disposes a provider it created from a factory, never a host instance', async () => {

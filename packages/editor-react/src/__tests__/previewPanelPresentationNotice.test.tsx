@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -12,9 +11,9 @@ vi.mock('@bendyline/squisq-react', async (importOriginal) => {
   };
 });
 
-import { EditorProvider, useEditorContext } from '../EditorContext';
-import { PreviewSettingsProvider } from '../PreviewControls';
+import { EditorProvider } from '../EditorContext';
 import { PreviewPanel } from '../PreviewPanel';
+import { DocPreviewSettings } from './DocPreviewSettings';
 
 // A saved presentation that no longer compiles: the deck falls back to the
 // sections as written, which the player alone cannot explain.
@@ -28,19 +27,12 @@ squisq-presentation: '{}'
 The sky is pink.
 `;
 
-function Harness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <PreviewPanel />
-    </PreviewSettingsProvider>
-  );
-}
-
 function renderMode(displayMode: string) {
   return render(
     <EditorProvider initialMarkdown={source(displayMode)} initialView="preview">
-      <Harness />
+      <DocPreviewSettings>
+        <PreviewPanel />
+      </DocPreviewSettings>
     </EditorProvider>,
   );
 }

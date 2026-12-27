@@ -16,6 +16,15 @@ const imageIn = (markdown: string) =>
   (parseMarkdown(markdown).children[0] as MarkdownParagraph).children[0] as MarkdownImage;
 
 describe('HTML <img> as an image node', () => {
+  it('reads an image after a closed <object><param></object>', () => {
+    const [paragraph] = parseMarkdown(
+      't <object data="a"><param name="x" value="y"></object> <img src="x.png"> b\n',
+    ).children as MarkdownParagraph[];
+    expect(paragraph.children).toContainEqual(
+      expect.objectContaining({ type: 'image', url: 'x.png' }),
+    );
+  });
+
   it('reads the editor’s sized image as a paragraph holding an image', () => {
     const source = `Intro.\n\n${EDITOR_IMAGE}\n\nAfter.\n`;
     const doc = parseMarkdown(source);

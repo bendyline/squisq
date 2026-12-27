@@ -46,13 +46,24 @@ export interface AnimatedImagePlayback {
 const INSPECTION_CACHE_LIMIT = 64;
 const inspections = new Map<string, Promise<AnimatedImageInfo | null>>();
 
+/** `fetch` resolves for an HTTP error too, with the error page as its body. */
+function readOk(response: Response): Response {
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+}
+
 function inspectUrl(url: string): Promise<AnimatedImageInfo | null> {
   const cached = inspections.get(url);
   if (cached) return cached;
   const pending = fetch(url)
-    .then((response) => (response.ok ? response.arrayBuffer() : null))
-    .then((buffer) => (buffer ? inspectAnimatedImage(buffer) : null))
-    .catch(() => null);
+    .then(readOk)
+    .then((response) => response.arrayBuffer())
+    .then(inspectAnimatedImage)
+    .catch(() => {
+      // Not cached: the read may work the next time the image is shown.
+      inspections.delete(url);
+      return null;
+    });
   // A data: URL is its own payload; caching it would pin the whole image.
   if (!/^data:/i.test(url)) {
     inspections.set(url, pending);
@@ -158,6 +169,7 @@ export function useAnimatedImage(src: string, resolvedUrl: string): AnimatedImag
     // Stay on the still frame until the fresh copy is ready, so the image
     // never flashes the frame its old clock had reached.
     fetch(replayUrl ?? resolvedUrl)
+      .then(readOk)
       .then((response) => response.blob())
       .then(
         (blob) => start(URL.createObjectURL(blob)),

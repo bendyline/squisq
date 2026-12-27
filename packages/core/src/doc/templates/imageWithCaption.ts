@@ -4,13 +4,12 @@
  * Full-screen background image with text overlay.
  * Supports Ken Burns animation effects (zoom, pan).
  * Adapts caption positioning and font sizes for different viewports.
- *
- * This is shared code used by both site and efb-app doc renderers.
  */
 
 import type { Layer } from '../../schemas/Doc.js';
 import type { ImageWithCaptionInput, TemplateContext } from '../../schemas/BlockTemplates.js';
 import {
+  captionFontSize,
   getThemeFont,
   shouldUseShadow,
   themedFontSize,
@@ -39,10 +38,8 @@ export function imageWithCaption(input: ImageWithCaptionInput, context: Template
 
   const treatment = themedImageTreatment(context, input.imageTreatment);
 
-  // Scale font sizes for viewport
-  // Captions keep this size on a plate (no slideshow growth), so it starts a
-  // little larger than the old band's base.
-  const captionFontSize = themedFontSize(40, context, false);
+  // Captions sit on a plate and do not grow in the slideshow, so the base is generous.
+  const captionSize = captionFontSize(40, context);
   const titleFontSize = themedFontSize(96, context, true);
   const subtitleFontSize = themedFontSize(36, context, false);
 
@@ -152,7 +149,7 @@ export function imageWithCaption(input: ImageWithCaptionInput, context: Template
         text: caption,
         position: captionPosition,
         centerYPct: CAPTION_CENTER_Y_PCT[captionPosition],
-        fontSize: captionFontSize,
+        fontSize: captionSize,
         maxLines: 2,
         animation: motionEntrance(context, { type: 'fadeIn', duration: 1.5, delay: 0.5 }),
       }),

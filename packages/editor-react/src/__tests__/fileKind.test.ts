@@ -113,6 +113,14 @@ describe('resolveFileKind', () => {
     expect(resolveFileKind('logo.svg')).toEqual({ mode: 'code', language: 'xml' });
   });
 
+  it.each(['constructor', 'src/foo.constructor', '__proto__'])(
+    'opens %s as Markdown, like any unknown name',
+    (name) => {
+      expect(detectLanguageFromFileName(name)).toBeNull();
+      expect(resolveFileKind(name)).toEqual({ mode: 'markdown', language: 'markdown' });
+    },
+  );
+
   it('respects an explicit language=image override', () => {
     expect(resolveFileKind(undefined, 'image')).toEqual({ mode: 'image', language: 'image' });
   });

@@ -18,6 +18,27 @@ describe('getBlockAtTime', () => {
     expect(getBlockAtTime(blocks, 7.401573)?.id).toBe('b');
   });
 
+  it('keeps the block that began last on screen in a gap and after the end', () => {
+    const [a, b] = blocks;
+    const gap = [a, { ...b, startTime: 20 }];
+    expect(getBlockAtTime(blocks, 7.4015734 + 11.9)?.id).toBe('b');
+    expect(getBlockAtTime(blocks, 60)?.id).toBe('b');
+    expect(getBlockAtTime(gap, 12)?.id).toBe('a');
+    // A pinned start can put a later block of the list first in time.
+    const pinned = { ...b, id: 'c', startTime: 1, duration: 1 };
+    expect(getBlockAtTime([a, b, pinned], 60)?.id).toBe('b');
+    expect(
+      getBlockAtTime(
+        [
+          { ...a, startTime: 5 },
+          { ...b, startTime: 20 },
+        ],
+        1,
+      )?.id,
+    ).toBe('a');
+    expect(getBlockAtTime([], 1)).toBeNull();
+  });
+
   it('keeps the earlier block until just before the boundary', () => {
     expect(getBlockAtTime(blocks, 7.39)?.id).toBe('a');
   });

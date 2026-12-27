@@ -16,14 +16,14 @@
 /* A marker with no definition yet: quieter, and its tooltip says why. No
    underline of its own, so it never stacks on a spelling squiggle. */
 .squisq-footnote-ref--missing {
-  color: var(--squisq-text-muted);
+  color: var(--squisq-theme-text-muted, var(--squisq-text-muted));
   background: transparent;
 }
 
 /* `[^note]: …` lines: footnote text, set apart from the prose above. */
 .squisq-footnote-definition {
   font-size: 0.875em;
-  color: var(--squisq-text-muted);
+  color: var(--squisq-theme-text-muted, var(--squisq-text-muted));
 }
 
 .squisq-footnote-definition:not(.squisq-footnote-definition + .squisq-footnote-definition) {
@@ -33,6 +33,10 @@
 }
 
 .squisq-footnote-label {
-  color: var(--squisq-accent);
+  color: color-mix(
+    in srgb,
+    var(--squisq-theme-primary, var(--squisq-accent)) 65%,
+    var(--squisq-theme-text, var(--squisq-accent))
+  );
   font-weight: 600;
 }

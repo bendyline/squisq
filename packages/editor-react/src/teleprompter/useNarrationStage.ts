@@ -37,6 +37,13 @@ export interface TeleprompterRecordingDeps {
   mediaProvider: MediaProvider;
   container: ContentContainer | null;
   markdownSource: string;
+  /**
+   * Read the document as it is at the moment of the call. A save can outlive
+   * the view that started it, and `markdownSource` is then the text of its last
+   * render. Without this, such a save keeps its files but leaves the document
+   * alone rather than writing old text over newer edits.
+   */
+  getMarkdownSource?: () => string;
   setMarkdownSource: (next: string) => void;
   bumpMediaRevision: () => void;
 }
@@ -111,6 +118,13 @@ export function useNarrationStage(opts: UseNarrationStageOptions): NarrationStag
   // rather than a snapshot taken before the awaited media writes.
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const getAudioBasenameRef = useRef(getAudioBasename);
   getAudioBasenameRef.current = getAudioBasename;
@@ -141,15 +155,19 @@ export function useNarrationStage(opts: UseNarrationStageOptions): NarrationStag
     void discardNarrationSaveProgress(pending.progress, {
       mediaProvider: deps.mediaProvider,
       container: deps.container,
+      getMarkdownSource: () => deps.markdownSource,
     });
   }, []);
 
+  // A running save would still link the take whose files are cleaned up here.
   const handleRetake = useCallback(() => {
+    if (recorderRef.current.state === 'saving') return;
     cleanupAbandonedSave();
     recorderRef.current.retake();
   }, [cleanupAbandonedSave]);
 
   const handleDiscard = useCallback(() => {
+    if (recorderRef.current.state === 'saving') return;
     cleanupAbandonedSave();
     recorderRef.current.discard();
   }, [cleanupAbandonedSave]);
@@ -177,6 +195,7 @@ export function useNarrationStage(opts: UseNarrationStageOptions): NarrationStag
     const take = recorderRef.current.take;
     if (!take || !recording) return;
     recorderRef.current.beginSave();
+    const progress = progressForTake(take);
     try {
       const basename = getAudioBasenameRef.current?.();
       const plan = buildNarrationSavePlan({
@@ -195,11 +214,16 @@ export function useNarrationStage(opts: UseNarrationStageOptions): NarrationStag
         {
           mediaProvider: recording.mediaProvider,
           container: recording.container,
-          getMarkdownSource: () => recordingRef.current?.markdownSource ?? '',
+          getMarkdownSource: () => {
+            const deps = recordingRef.current ?? recording;
+            if (deps.getMarkdownSource) return deps.getMarkdownSource();
+            if (mountedRef.current) return deps.markdownSource;
+            throw new Error('The view was closed before the take could be added to the document.');
+          },
           setMarkdownSource: recording.setMarkdownSource,
           bumpMediaRevision: recording.bumpMediaRevision,
         },
-        progressForTake(take),
+        progress,
       );
       // Committed: the markdown now references these paths, so they are no
       // longer orphan candidates.
@@ -209,7 +233,14 @@ export function useNarrationStage(opts: UseNarrationStageOptions): NarrationStag
         `Saved ${result.audioPath}${take.alignment ? ' — blocks re-timed to your voice' : ''}`,
       );
     } catch (err: unknown) {
-      recorderRef.current.finishSave(false, err instanceof Error ? err : new Error(String(err)));
+      const error = err instanceof Error ? err : new Error(String(err));
+      if (!mountedRef.current && progress.audioPath) {
+        console.warn(
+          `[squisq-editor] Narration saved as "${progress.audioPath}" but not added to the ` +
+            `document: ${error.message}`,
+        );
+      }
+      recorderRef.current.finishSave(false, error);
     }
   }, [recording, progressForTake]);
 

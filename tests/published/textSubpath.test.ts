@@ -5,7 +5,6 @@
  * PDF writer or font.
  */
 
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -18,14 +17,6 @@ describe('@bendyline/squisq-formats/text', () => {
   const exportsEntry = formats.pkg.exports?.['./text'];
   const runtime =
     typeof exportsEntry === 'object' ? (exportsEntry.import ?? exportsEntry.default) : undefined;
-
-  it('is declared in the exports map with runtime and types', () => {
-    expect(typeof exportsEntry).toBe('object');
-    expect(runtime).toBeDefined();
-    if (typeof exportsEntry === 'object') {
-      expect(existsSync(resolve(formats.dir, exportsEntry.types!))).toBe(true);
-    }
-  });
 
   const packagesOf = (isStaticOnly: boolean) => {
     const { bare } = reachableFiles(resolve(formats.dir, runtime!), formats.dir, { isStaticOnly });

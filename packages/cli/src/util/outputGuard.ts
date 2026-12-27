@@ -2,9 +2,8 @@
  * Output-file overwrite protection.
  *
  * The CLI writes into the user's working directory — by default right next to
- * the input file. A bare `squisq convert report.md` emits seven files, and
- * before this guard every one of them clobbered any existing file of that name
- * with no prompt, warning, or flag. Hand-edited exports were destroyed silently.
+ * the input file. A bare `squisq convert report.md` emits seven files, and a
+ * file already there under one of those names may have been edited by hand.
  *
  * Policy: refuse to replace an existing file unless `--overwrite` is passed.
  * The flag is deliberately named `--overwrite` rather than `--force`/`-f`

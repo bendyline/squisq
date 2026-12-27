@@ -2,9 +2,9 @@ import type { WikiLinkSupport } from '@bendyline/squisq/markdown';
 /**
  * EditorShell
  *
- * Top-level shell component that composes the Toolbar, ViewSwitcher, editor
- * views, and StatusBar into a complete editing experience. Wraps everything
- * in an EditorProvider for shared state.
+ * Top-level shell component that composes the Toolbar, editor views, and
+ * StatusBar into a complete editing experience. Wraps everything in an
+ * EditorProvider for shared state.
  */
 
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
@@ -72,12 +72,14 @@ import {
   PrintPreviewToolbar,
   usePrintMode,
 } from './print/PrintMode';
+import { CustomTemplateProvider, useDocCustomTemplates } from './customTemplates';
 import { CustomThemeProvider, useDocCustomThemes } from './customThemes';
 import { PageTemplateContext, type PageTemplateSettings } from './pageTemplates';
 import { MediaBin } from './MediaBin';
 import { RecorderEntry } from './RecorderEntry';
 import { DropZoneOverlay } from './DropZoneOverlay';
 import { TooltipLayer } from './Tooltip';
+import { UnstoredFilesNotice } from './UnstoredFilesNotice';
 import { EditorContextMenuProvider } from './EditorContextMenu';
 import { MediaEditContextMenuItems } from './mediaEdit/MediaEditContextMenuItems';
 import { MediaEditModal } from './mediaEdit/MediaEditModal';
@@ -98,6 +100,7 @@ import {
 } from './mediaReferences';
 import { filterVisibleMediaEntries } from './mediaEntries';
 import { fileReference } from './mediaDragMime';
+import { useShellMediaProvider } from './shellMediaProvider';
 import {
   insertDataReference,
   insertMediaReference,
@@ -106,12 +109,9 @@ import {
 import type { MediaProvider, Theme, ViewportPreset } from '@bendyline/squisq/schemas';
 import { getDocPlaybackDuration, resolveMediaSchedule } from '@bendyline/squisq/schemas';
 import type { ContentContainer } from '@bendyline/squisq/storage';
-import {
-  MemoryContentContainer,
-  createMediaProviderFromContainer,
-} from '@bendyline/squisq/storage';
+import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import type { PrunePolicy, SaveVersionResult } from '@bendyline/squisq/versions';
-import type { CSSProperties, ReactNode, RefObject } from 'react';
+import type { CSSProperties, DragEvent, ReactNode, RefObject } from 'react';
 import { MediaContext, useMediaClipDurations } from '@bendyline/squisq-react';
 import {
   createMediaEditRenderManager,
@@ -120,6 +120,7 @@ import {
 } from '@bendyline/squisq-video-react/media-edit';
 import type { CodeBlockCopyHandler } from '@bendyline/squisq-react';
 import { writeCanvasSettingsStyle, type WriteCanvasSettings } from './writeCanvasSettings';
+import { usePortaledUxFont } from './usePortaledUxFont';
 import type { ViewMenuToggleItem } from './ViewMenu';
 import type { EditorHostMode, EditorToolbarPosition } from './editorHostMode';
 import type { FindRequest } from './find/findModel';
@@ -256,7 +257,10 @@ export interface EditorShellProps {
    * `'empty'`). Useful for hosts that want a "Last saved" indicator.
    */
   onSaveVersion?: (result: SaveVersionResult) => void;
-  /** Show the Files toggle in the toolbar. Defaults to true when mediaProvider is passed. */
+  /**
+   * Show the Files toggle in the toolbar. Defaults to true when a
+   * `mediaProvider` or `workspaceContainer` is passed.
+   */
   showFilesToggle?: boolean;
   /**
    * Open the Attachments panel when its accessory bin becomes non-empty. The user
@@ -368,7 +372,7 @@ export interface EditorShellProps {
   reviewProviders?: readonly ReviewCapability[];
   /**
    * Whether to show the "Play" (preview) tab in the toolbar. When false, the
-   * tab and its preview panel are hidden, and ⌘3 becomes a no-op. Use this
+   * tab and its preview panel are hidden, and Ctrl/Cmd+Shift+3 does nothing. Use this
    * when embedding the editor somewhere the slideshow preview doesn't make
    * sense (e.g. editing free-form prompt documents). Defaults to true.
    */
@@ -435,7 +439,8 @@ export interface EditorShellProps {
   fullWidth?: boolean;
   /**
    * Font-family stack applied to the editor **chrome** — toolbar buttons,
-   * tabs, status bar, and control surfaces. The actual editing areas
+   * tabs, status bar, menus, tooltips and dialogs. Those last three hang from
+   * `<body>`, which gets the stack as `--squisq-ux-font`. The actual editing areas
    * (Tiptap / Monaco) keep their own fonts so document editing isn't
    * affected. Use this when the editor is embedded in a larger product
    * that has its own UX type system and you want the controls to blend in.
@@ -616,12 +621,11 @@ export interface EditorShellProps {
    */
   linkSchemes?: readonly string[];
   /**
-   * Whether the in-editor media recorder is surfaced in the toolbar.
-   * Defaults to true — when a `mediaProvider` is wired, a record
-   * button appears next to the version history. Pass `false` to
-   * suppress it (read-only embeds, surfaces where camera/screen
-   * permission prompts would be jarring). Without a `mediaProvider`,
-   * the button is hidden regardless of this prop.
+   * Whether the in-editor media recorder is offered: the Insert menu's
+   * Record media and Document narration, the Attachments panel's Record
+   * button, and recording in Narrate. Defaults to true. Pass `false` where
+   * camera/screen permission prompts would be jarring. Without a media
+   * provider none of them show.
    */
   allowRecording?: boolean;
   /**
@@ -660,8 +664,8 @@ export interface EditorShellProps {
   /**
    * When true, both editing surfaces become non-editable: Monaco runs in
    * `readOnly` mode and Tiptap is set to `editable: false`. The toolbar
-   * still renders, without the commands that rewrite the document's source —
-   * hide it from the host side if you want a pure preview.
+   * still renders, without the commands that change the document — hide it
+   * from the host side if you want a pure preview. Attachments are listed only.
    * Useful for reference panels that show file content without inviting
    * accidental edits.
    */
@@ -682,7 +686,7 @@ export interface EditorShellProps {
    * Whether the image surface should render as a read-only viewer
    * (`'view'`, default) or as the editable {@link ImageEditor}
    * (`'edit'`). Editing requires {@link EditorShellProps.imageEditorContainer}
-   * — without it the shell falls back to view mode and logs a warning.
+   * — without it the shell falls back to view mode.
    */
   imageMode?: 'view' | 'edit';
   /**
@@ -771,16 +775,16 @@ export interface EditorShellProps {
   /**
    * How much of the active Squisq theme the WYSIWYG editing surface
    * mirrors. Defaults to `'fonts'` — the historical behavior of
-   * inheriting body / heading fonts only. The View menu can change it
+   * inheriting body / heading fonts only. Document settings can change it
    * at runtime.
    */
   themeInheritance?: ThemeInheritance;
   /**
    * Bundled view preferences — a serializable JSON blob covering the
-   * runtime-toggleable view options surfaced in the View menu. When
-   * provided, fields here override the corresponding individual props
-   * (`outline`, `inlinePreview`, `showStatusBar`, `blockTagVisibility`,
-   * `blockTags`). Pair with
+   * runtime-toggleable view options. When provided, fields here override the
+   * corresponding individual props (`outline`, `inlinePreview`,
+   * `showStatusBar`, `blockTagVisibility`, `blockTags`, `themeInheritance`);
+   * `layoutMode` can be set only here. Pair with
    * {@link onViewPreferencesChange} to externalize storage of these
    * preferences in the host.
    */
@@ -947,29 +951,26 @@ export function EditorShell({
     colorScheme,
   );
 
-  // If the host gave us a `workspaceContainer` but no explicit `mediaProvider`,
-  // derive one automatically. Without this, drag-and-drop of an image
-  // into the editor silently failed (no provider \u2192 nothing to upload to)
-  // even though we had a perfectly good ContentContainer to write into.
-  const effectiveMediaProvider = useMemo<MediaProvider | null | undefined>(() => {
-    if (mediaProvider !== undefined) return mediaProvider;
-    if (effectiveContainer) return createMediaProviderFromContainer(effectiveContainer);
-    return undefined;
-  }, [mediaProvider, effectiveContainer]);
+  const effectiveMediaProvider = useShellMediaProvider(mediaProvider, effectiveContainer, readOnly);
 
   // Media edits: a host-owned manager, or one this shell owns for its provider.
-  const ownedMediaEditRenders = useMemo(
-    () =>
-      mediaEditRenders === undefined && effectiveMediaProvider
-        ? createMediaEditRenderManager({ mediaProvider: effectiveMediaProvider })
-        : null,
-    [mediaEditRenders, effectiveMediaProvider],
+  // Made in the effect that disposes it: under StrictMode a memoized manager
+  // stays in use after the first cleanup.
+  const [ownedMediaEditRenders, setOwnedMediaEditRenders] = useState<MediaEditRenderManager | null>(
+    null,
   );
-  useEffect(() => () => ownedMediaEditRenders?.dispose(), [ownedMediaEditRenders]);
+  useEffect(() => {
+    if (mediaEditRenders !== undefined || !effectiveMediaProvider) return;
+    const manager = createMediaEditRenderManager({ mediaProvider: effectiveMediaProvider });
+    setOwnedMediaEditRenders(manager);
+    return () => {
+      manager.dispose();
+      setOwnedMediaEditRenders(null);
+    };
+  }, [mediaEditRenders, effectiveMediaProvider]);
   const effectiveMediaEditRenders =
     mediaEditRenders === undefined ? ownedMediaEditRenders : mediaEditRenders;
 
-  // Show the toggle when explicitly opted in, or when mediaProvider prop was passed at all
   const filesToggleEnabled = showFilesToggle ?? effectiveMediaProvider !== undefined;
 
   // Chat is a single-surface composer: always boot into Write. Otherwise,
@@ -1024,7 +1025,8 @@ export function EditorShell({
         fenceRenderers={fenceRenderers}
         onCopyCode={onCopyCode}
         linkSchemes={linkSchemes}
-        allowRecording={allowRecording}
+        readOnly={readOnly}
+        allowRecording={allowRecording && !readOnly}
         allowNarrate={allowNarrate}
         allowNarratePopOut={allowNarratePopOut}
         preserveSourceWrapping={preserveSourceWrapping}
@@ -1165,12 +1167,6 @@ interface EditorShellInnerProps {
   allowPresentationFullscreen: boolean;
   allowPrint: boolean;
   submitOnEnter?: () => void;
-  /**
-   * Calc backend for the data card's XLSX formula sessions (default: the
-   * in-house tier from `@bendyline/squisq-calc`). Hosts inject e.g.
-   * IronCalc: `(config) => import('@bendyline/squisq-calc/ironcalc')
-   * .then((m) => m.createIronCalcEngine({ ...config, wasmSource }))`.
-   */
   calcEngineFactory?: import('./dataCard/formulaSupport').CalcEngineFactory;
   codeContext?: CodeContext;
   fullWidth: boolean;
@@ -1337,6 +1333,7 @@ function EditorShellInner({
   // CustomTemplateProvider is fed. Wraps the preview subtree so the theme
   // picker + designer can read/write both pools.
   const { docThemes, onDocThemesChange } = useDocCustomThemes();
+  const { docTemplates, onDocTemplatesChange } = useDocCustomTemplates();
   // `editingView` (from context) is the last editing surface; it stays mounted
   // behind preview. Besides preserving selection and undo, preview settings
   // can then make one undoable source edit.
@@ -1369,11 +1366,9 @@ function EditorShellInner({
     workspaceContainer,
   );
   const timelineDoc = timelineProjection?.contentDoc ?? doc;
-  // Probe unlocked videos' intrinsic lengths so the timeline caps them to their
-  // own duration (a ~20s clip no longer scheduled across the whole 3:07 doc):
-  // the clip bar shrinks to the real length and the video goes inactive at its
-  // end instead of holding its last frame. Until a duration arrives (or when no
-  // probe applies) the historical fill-to-end schedule is used.
+  // Probe unlocked videos' intrinsic lengths so the timeline caps them there:
+  // the video goes inactive at its end instead of holding its last frame. With
+  // no known duration a clip fills to the end of the document.
   const timelineRawSchedule = useMemo(
     () => (timelineDoc ? resolveMediaSchedule(timelineDoc) : []),
     [timelineDoc],
@@ -1420,10 +1415,8 @@ function EditorShellInner({
   const [showFiles, setShowFiles] = useState(false);
   /** Sidecar path the Attachments panel should highlight (data card "Show in Attachments"). */
   const [filesFocusPath, setFilesFocusPath] = useState<string | null>(null);
-  const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
   const [mediaCount, setMediaCount] = useState(0);
   const [mediaBinRecorderOpen, setMediaBinRecorderOpen] = useState(false);
-  const mediaListRefreshKey = mediaRefreshKey + mediaRevision;
   const usedMediaPaths = useMemo(
     () => collectMediaReferencesFromMarkdown(markdownSource),
     [markdownSource],
@@ -1473,7 +1466,7 @@ function EditorShellInner({
     return () => {
       cancelled = true;
     };
-  }, [mediaProvider, mediaListRefreshKey]);
+  }, [mediaProvider, mediaRevision]);
 
   useEffect(() => {
     if (showFilesWhenNotEmpty && mediaCount > 0) setShowFiles(true);
@@ -1487,8 +1480,6 @@ function EditorShellInner({
     setMediaBinRecorderOpen(true);
   }, []);
 
-  // ── Drag-and-drop file handling ──
-
   // Where drops and Files-panel uploads land: the active editor's caret, or —
   // with no interactive editor (the Use tab) — appended to the source so the
   // reference is still in the buffer. `insertAtCursor` appends with a
@@ -1499,74 +1490,37 @@ function EditorShellInner({
   );
 
   /**
-   * Insert an uploaded file at the editor's current cursor: an image as an
-   * image, video/audio as an inline player, anything else as a link to the
-   * file (`insertMediaReference`, shared with the toolbar's Image/Media and
-   * File items).
-   *
-   * Without this, upload-via-MediaBin and upload-via-drop both
-   * added the file to the bin and nowhere else — the composer sent
-   * an empty body and the downstream consumer reported "nothing came
-   * through."
+   * Insert a file uploaded through the Attachments panel at the editor's
+   * cursor: a data file as its reference block, an image as an image,
+   * video/audio as an inline player, anything else as a link to the file.
+   * Storing it alone would leave the document without the upload.
    */
-  const insertMediaRef = useCallback(
-    (relativePath: string, name: string, mimeType: string) => {
-      // A drop of a file the OS could not type arrives as
-      // application/octet-stream; its extension still says what it is.
-      insertMediaReference(insertionTarget, fileReference(relativePath, name, mimeType));
-    },
-    [insertionTarget],
-  );
-
-  // Doc basename for the data-sidecar convention (`<basename>_files/data/`),
-  // resolved from the workspace container's primary document path. The
-  // fallback keeps drops working in container-less hosts.
-  const docBasenameRef = useRef('document');
-  useEffect(() => {
-    let cancelled = false;
-    docBasenameRef.current = 'document';
-    void resolveDocBasename(workspaceContainer).then((base) => {
-      if (!cancelled) docBasenameRef.current = base;
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceContainer]);
-
-  /**
-   * Insert a data-sidecar reference block (`## <title> {[dataTable src=…]}`
-   * plus the body link) — the sibling of `insertMediaRef` for
-   * csv/tsv/xlsx/parquet files.
-   */
-  const insertDataRef = useCallback(
-    (relativePath: string, name: string) => {
-      insertDataReference(insertionTarget, relativePath, name);
-    },
-    [insertionTarget],
-  );
-
   const handleMediaUploaded = useCallback(
     (relativePath: string, name: string, mimeType: string) => {
-      // A data file uploaded through the Attachments panel becomes a reference
-      // block, not a bare attachment link.
       if (classifyFile({ name, type: mimeType }) === 'data') {
-        insertDataRef(relativePath, name);
+        insertDataReference(insertionTarget, relativePath, name);
       } else {
-        insertMediaRef(relativePath, name, mimeType);
+        // A file the OS could not type arrives as application/octet-stream;
+        // its extension still says what it is.
+        insertMediaReference(insertionTarget, fileReference(relativePath, name, mimeType));
       }
-      setMediaRefreshKey((k) => k + 1);
-    },
-    [insertDataRef, insertMediaRef],
-  );
-
-  const handleMediaRemoved = useCallback(
-    (relativePath: string) => {
-      const nextSource = removeMediaReferencesFromMarkdown(markdownSource, relativePath);
-      if (nextSource !== markdownSource) replaceAll(nextSource);
-      setMediaRefreshKey((k) => k + 1);
       bumpMediaRevision();
     },
-    [bumpMediaRevision, markdownSource, replaceAll],
+    [bumpMediaRevision, insertionTarget],
+  );
+
+  const liveDocumentRef = useRef({ markdownSource, replaceAll });
+  liveDocumentRef.current = { markdownSource, replaceAll };
+  const handleMediaRemoved = useCallback(
+    (relativePath: string) => {
+      // The panel calls the handler it had when Remove was chosen, once the
+      // file is gone: edit the document as it is by then.
+      const live = liveDocumentRef.current;
+      const nextSource = removeMediaReferencesFromMarkdown(live.markdownSource, relativePath);
+      if (nextSource !== live.markdownSource) live.replaceAll(nextSource);
+      bumpMediaRevision();
+    },
+    [bumpMediaRevision],
   );
 
   const handleFileDrop = useCallback(
@@ -1574,29 +1528,40 @@ function EditorShellInner({
       try {
         const { media, text, data, other } = partitionFiles(files);
 
+        // Only a text replaces the document. Files dropped with it keep their
+        // references, which follow the new text.
+        const replacement =
+          target === 'replace' && text[0] ? await processTextFile(text[0], mediaProvider) : null;
+        const appended: string[] = [];
+        const place: MediaInsertionTarget =
+          replacement === null
+            ? insertionTarget
+            : {
+                activeView: 'preview',
+                tiptapEditor: null,
+                monacoEditor: null,
+                appendMarkdown: (snippet) => appended.push(snippet),
+              };
+
         // Process data files (csv/tsv/xlsx/parquet): store under the doc's
-        // `_files/data/` sidecar and insert a reference block. Data ignores
-        // the 'replace' target — a document is never replaced by a card.
+        // `_files/data/` sidecar and insert a reference block.
         if (data.length > 0 && mediaProvider) {
-          const prefix = dataSidecarPrefix(docBasenameRef.current);
+          const prefix = dataSidecarPrefix(await resolveDocBasename(workspaceContainer));
           const paths = await processDataFiles(data, mediaProvider, prefix);
-          setMediaRefreshKey((k) => k + 1);
+          bumpMediaRevision();
           if (!showFiles) setShowFiles(true);
-          for (let i = 0; i < data.length; i++) {
-            const file = data[i];
+          for (const [i, file] of data.entries()) {
             const path = paths[i];
-            if (!file || !path) continue;
-            insertDataRef(path, file.name);
+            if (path) insertDataReference(place, path, file.name);
           }
         }
 
         // Process media files — and any other file (a .zip, a .dat), which
-        // is stored the same way and inserted as a link to it. Like data,
-        // these ignore the 'replace' target.
+        // is stored the same way and inserted as a link to it.
         const attachments = [...media, ...other];
         if (attachments.length > 0 && mediaProvider) {
           const paths = await processMediaFiles(attachments, mediaProvider);
-          setMediaRefreshKey((k) => k + 1);
+          bumpMediaRevision();
           // Auto-open the media bin so the user sees the new files
           if (!showFiles) setShowFiles(true);
           // Insert each uploaded file as a markdown ref at the cursor so
@@ -1604,31 +1569,36 @@ function EditorShellInner({
           // bin holds the file but the serialized markdown stays empty,
           // and anything downstream (chat send, document save) sees no
           // reference to the upload.
-          for (let i = 0; i < attachments.length; i++) {
-            const file = attachments[i];
+          for (const [i, file] of attachments.entries()) {
             const path = paths[i];
-            if (!file || !path) continue;
-            insertMediaRef(path, file.name, file.type);
+            if (path) insertMediaReference(place, fileReference(path, file.name, file.type));
           }
         }
 
-        // Process text files
-        if (text.length > 0) {
-          if (target === 'replace') {
-            // Replace with first text file
-            const content = await processTextFile(text[0]);
-            replaceAll(content);
-          } else {
-            // Insert all text files concatenated
-            const content = await processTextFiles(text);
-            insertAtCursor(content);
-          }
+        if (replacement !== null) {
+          replaceAll(
+            appended.length > 0
+              ? `${[replacement.trimEnd(), ...appended].join('\n\n')}\n`
+              : replacement,
+          );
+        } else if (text.length > 0) {
+          insertAtCursor(await processTextFiles(text, mediaProvider));
         }
+        // A Word file brings pictures, stored as attachments.
+        if (text.length > 0) bumpMediaRevision();
       } catch (err: unknown) {
         console.error('Failed to process dropped files:', err instanceof Error ? err.message : err);
       }
     },
-    [mediaProvider, showFiles, replaceAll, insertAtCursor, insertMediaRef, insertDataRef],
+    [
+      mediaProvider,
+      workspaceContainer,
+      showFiles,
+      replaceAll,
+      insertAtCursor,
+      insertionTarget,
+      bumpMediaRevision,
+    ],
   );
 
   const { isDragging, dragContentType, containerProps, zoneProps } = useFileDrop({
@@ -1636,7 +1606,19 @@ function EditorShellInner({
     enabled: !readOnly,
   });
 
-  // Notify parent of changes
+  // The Write view has no overlay for these files: Tiptap places the pictures
+  // and players where they were dropped, and any other file goes to the caret,
+  // which the drop has moved there too.
+  const tiptapTakesDrop = activeView === 'wysiwyg' && dragContentType === 'media';
+  const handleShellDrop = (event: DragEvent) => {
+    containerProps.onDrop(event);
+    if (readOnly || !tiptapTakesDrop || showFormattingControls === 'inline') return;
+    // React also reports drops on a dialog of this shell, which hangs from <body>.
+    if ((event.target as Element).closest('.squisq-editor-shell') !== event.currentTarget) return;
+    const { data, other } = partitionFiles(Array.from(event.dataTransfer.files));
+    if (data.length + other.length > 0) void handleFileDrop([...data, ...other], 'insert');
+  };
+
   useEffect(() => {
     onChange?.(markdownSource);
   }, [markdownSource, onChange]);
@@ -1687,6 +1669,8 @@ function EditorShellInner({
     </div>
   );
 
+  usePortaledUxFont(uxFont);
+
   const shell = (
     <div
       ref={shellRef}
@@ -1724,6 +1708,7 @@ function EditorShellInner({
         } as CSSProperties),
       }}
       {...containerProps}
+      onDrop={handleShellDrop}
     >
       <CustomThemeProvider docThemes={docThemes} onDocThemesChange={onDocThemesChange}>
         <PreviewSettingsProvider
@@ -1739,11 +1724,11 @@ function EditorShellInner({
             allowPresentationFullscreen={allowPresentationFullscreen}
           >
             {toolbarPosition === 'top' && header}
+            <UnstoredFilesNotice />
             {isMarkdownMode && !isPreview && documentHeaderSlot && (
               <div className="squisq-editor-document-header">{documentHeaderSlot}</div>
             )}
 
-            {/* Main content area */}
             <div
               className="squisq-editor-content"
               data-timeline-preview-count={isTimelineMode ? timelinePreviewCount : undefined}
@@ -1940,10 +1925,11 @@ function EditorShellInner({
                 <MediaBin
                   mediaProvider={mediaProvider}
                   isDark={isDark}
-                  refreshKey={mediaListRefreshKey}
+                  refreshKey={mediaRevision}
                   usedMediaPaths={usedMediaPaths}
                   onMediaUploaded={handleMediaUploaded}
                   onMediaRemoved={handleMediaRemoved}
+                  readOnly={readOnly}
                   onCountChange={setMediaCount}
                   allowBinaryDownloads={allowBinaryDownloads}
                   onRecord={allowRecording ? handleOpenMediaBinRecorder : undefined}
@@ -1952,15 +1938,14 @@ function EditorShellInner({
                 />
               )}
 
-              {/* Docked custom-theme designer — a flex sibling of the preview, so
-              opening it reflows the preview narrower. Renders nothing when the
-              designer is closed. */}
               {isMarkdownMode && <ProofingPanel />}
 
               {isMarkdownMode && <ReviewPanel />}
 
               {isMarkdownMode && sidePanelSlot}
 
+              {/* A flex sibling of the preview, so opening it reflows the
+              preview narrower. Renders nothing while closed. */}
               {isMarkdownMode && <ThemeDesignerDock />}
 
               {/* Drop zone overlay — image / text drop UX is markdown-specific.
@@ -1971,15 +1956,13 @@ function EditorShellInner({
               when the dragged content is media-only on the WYSIWYG view —
               the user gets a one-step "drop where you want it" flow
               instead of a two-step "drop in bin, then insert" flow. */}
-              {isMarkdownMode &&
-                isDragging &&
-                !(activeView === 'wysiwyg' && dragContentType === 'media') && (
-                  <DropZoneOverlay
-                    dragContentType={dragContentType}
-                    zoneProps={zoneProps}
-                    hasMediaProvider={mediaProvider !== null}
-                  />
-                )}
+              {isMarkdownMode && isDragging && !tiptapTakesDrop && (
+                <DropZoneOverlay
+                  dragContentType={dragContentType}
+                  zoneProps={zoneProps}
+                  hasMediaProvider={mediaProvider !== null}
+                />
+              )}
             </div>
 
             {/* Timeline track — horizontal strip of block + media bars shown
@@ -2020,11 +2003,7 @@ function EditorShellInner({
             (RecorderEntry falls back to plain doc-scoped resolution without
             one). The modal itself portals to document.body. */}
             {isMarkdownMode && allowRecording && mediaProvider && (
-              <RecorderEntry
-                open={mediaBinRecorderOpen}
-                onOpenChange={setMediaBinRecorderOpen}
-                showTrigger={false}
-              />
+              <RecorderEntry open={mediaBinRecorderOpen} onOpenChange={setMediaBinRecorderOpen} />
             )}
           </UseModeProviders>
         </PreviewSettingsProvider>
@@ -2053,7 +2032,12 @@ function EditorShellInner({
   return (
     <EditorContextMenuProvider rootRef={shellRef} readOnly={readOnly}>
       <MediaEditContextMenuItems />
-      {shell}
+      <CustomTemplateProvider
+        docTemplates={docTemplates}
+        onDocTemplatesChange={onDocTemplatesChange}
+      >
+        {shell}
+      </CustomTemplateProvider>
     </EditorContextMenuProvider>
   );
 }

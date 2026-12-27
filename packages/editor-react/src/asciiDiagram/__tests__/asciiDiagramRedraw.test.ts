@@ -60,6 +60,20 @@ describe('redrawAsciiDiagram', () => {
     expect(topLeft(back).col).toBe(topLeft(edited).col);
   });
 
+  it('refuses an edit no layout can draw without losing a label', () => {
+    const art = [
+      '┌──────────┐              ┌──────────┐',
+      '│   API    │ ─── reads ──►│ Database │',
+      '└────┬─────┘              └──────────┘',
+      '     │ writes',
+      '     ▼',
+      '┌──────────┐',
+      '│  Cache   │',
+      '└──────────┘',
+    ].join('\n');
+    expect(redrawAsciiDiagram(addEdgeOp(parseAsciiDiagram(art), 'cache', 'api'))).toBeNull();
+  });
+
   it('draws an empty diagram as nothing', () => {
     const empty: AsciiDiagram = { nodes: [], edges: [], style: 'ascii', warnings: [] };
     expect(redrawAsciiDiagram(empty)).toBe('');

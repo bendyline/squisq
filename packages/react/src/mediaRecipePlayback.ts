@@ -80,7 +80,8 @@ export function mediaCropStyle(crop: MediaCrop | null | undefined): CSSPropertie
 
 /**
  * Linear level of a recipe at a played position: its gain times the fade at
- * either end of the played clip. 1 for a clip with neither.
+ * either end of the played clip. 1 for a clip with neither. Fades that do not
+ * both fit in the clip are shortened in proportion, as the export mix does.
  */
 export function recipeLevelAt(
   recipe: { gain?: number; fadeIn?: number; fadeOut?: number },
@@ -88,9 +89,13 @@ export function recipeLevelAt(
   playedDuration: number,
 ): number {
   let level = recipe.gain ? Math.pow(10, recipe.gain / 20) : 1;
-  if (recipe.fadeIn && played < recipe.fadeIn) level *= Math.max(0, played / recipe.fadeIn);
-  if (recipe.fadeOut && played > playedDuration - recipe.fadeOut) {
-    level *= Math.max(0, (playedDuration - played) / recipe.fadeOut);
+  const total = (recipe.fadeIn ?? 0) + (recipe.fadeOut ?? 0);
+  const fit = total > playedDuration && playedDuration > 0 ? playedDuration / total : 1;
+  const fadeIn = (recipe.fadeIn ?? 0) * fit;
+  const fadeOut = (recipe.fadeOut ?? 0) * fit;
+  if (fadeIn && played < fadeIn) level *= Math.max(0, played / fadeIn);
+  if (fadeOut && played > playedDuration - fadeOut) {
+    level *= Math.max(0, (playedDuration - played) / fadeOut);
   }
   return level;
 }

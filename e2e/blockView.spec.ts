@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { waitForAppReady } from './appReady';
+import { loadSample } from './appReady';
 import { selectWriteMode, switchView, toggleViewPane } from './view-tabs';
 
 /**
@@ -12,10 +12,7 @@ import { selectWriteMode, switchView, toggleViewPane } from './view-tabs';
  */
 
 async function loadFeaturesSample(page: Page) {
-  await page.goto('/');
-  await waitForAppReady(page);
-  await page.locator('select').first().selectOption('features-demo');
-  await page.locator('.tiptap.ProseMirror').waitFor({ state: 'visible', timeout: 5_000 });
+  await loadSample(page, 'features-demo');
 }
 
 async function enterBlockMode(page: Page) {
@@ -60,7 +57,7 @@ test.describe('Block-at-a-time view', () => {
 
     await page.locator('.squisq-outline-row', { hasText: 'Lists' }).first().click();
     // "Lists" is the third top-level section in the sample.
-    await expect(page.locator('.squisq-block-card-position')).not.toContainText('Block 1 of');
+    await expect(page.locator('.squisq-block-card-position')).toContainText('Block 3 of');
   });
 
   test('Add block inserts a new block and moves to it', async ({ page }) => {

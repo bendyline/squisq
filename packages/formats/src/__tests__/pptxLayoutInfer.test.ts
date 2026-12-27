@@ -87,6 +87,80 @@ describe('analyzePptxLayouts — extraction', () => {
   });
 });
 
+describe('analyzePptxLayouts — inherited and grouped geometry', () => {
+  it('takes the anchor of the master placeholder when the layout names none', async () => {
+    const { layouts } = await inspectPptxLayouts(
+      await buildThemedPptx({
+        masterShapes: [
+          phSp({ type: 'title', rect: TITLE_RECT }, 9).replace(
+            '<a:bodyPr/>',
+            '<a:bodyPr anchor="ctr"/>',
+          ),
+        ],
+        layouts: [twoContentLayout()],
+        slides: [{ xml: slideXml('T'), layoutIndex: 0 }],
+      }),
+    );
+    const title = layouts[0]!.customTemplate!.layers.find((layer) => layer.type === 'text');
+    expect((title as TextLayer).content.style.verticalAlign).toBe('middle');
+  });
+
+  it('places a decoration through the groups it sits in', async () => {
+    const group = (xfrm: string, inner: string) =>
+      `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="40" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+      `<p:grpSpPr><a:xfrm>${xfrm}</a:xfrm></p:grpSpPr>${inner}</p:grpSp>`;
+    const bar =
+      `<p:sp><p:nvSpPr><p:cNvPr id="41" name="Bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>` +
+      `<a:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="1371600"/></a:xfrm>` +
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
+      `<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>`;
+    // The inner group halves the bar's height; the outer one moves it.
+    const inner = group(
+      `<a:off x="0" y="0"/><a:ext cx="6096000" cy="685800"/>` +
+        `<a:chOff x="0" y="0"/><a:chExt cx="6096000" cy="1371600"/>`,
+      bar,
+    );
+    const outer = group(
+      `<a:off x="6096000" y="6172200"/><a:ext cx="6096000" cy="685800"/>` +
+        `<a:chOff x="0" y="0"/><a:chExt cx="6096000" cy="685800"/>`,
+      inner,
+    );
+    const data = await buildThemedPptx({
+      layouts: [
+        layoutXml({ name: 'Bar', shapes: [phSp({ type: 'title', rect: TITLE_RECT }, 2), outer] }),
+      ],
+      slides: [{ xml: slideXml('T'), layoutIndex: 0 }],
+    });
+    const analysis = await analyzePptxLayouts(await openPackage(data));
+    expect(analysis.layouts[0]!.extracted.decorations.map(({ rect }) => rect)).toEqual([
+      { x: 50, y: 90, w: 50, h: 10 },
+    ]);
+  });
+
+  it.each(['Constructor', '__proto__'])('reads a layout named %s by its geometry', async (name) => {
+    const { layouts } = await inspectPptxLayouts(
+      await buildThemedPptx({
+        layouts: [twoContentLayout(name)],
+        slides: [{ xml: slideXml('T'), layoutIndex: 0 }],
+      }),
+    );
+    expect(layouts.map((layout) => layout.verdict)).toEqual(['custom']);
+  });
+
+  it('follows the package to a presentation part with another name', async () => {
+    const { layouts, slideSize } = await inspectPptxLayouts(
+      await buildThemedPptx({
+        mainPart: 'ppt/presentation2.xml',
+        sldSz: { cx: 9144000, cy: 6858000 },
+        layouts: [twoContentLayout()],
+        slides: [{ xml: slideXml('T'), layoutIndex: 0 }],
+      }),
+    );
+    expect(layouts.map((layout) => layout.name)).toEqual(['Two Content']);
+    expect(slideSize).toEqual({ cx: 9144000, cy: 6858000 });
+  });
+});
+
 describe('layout classification → importer annotations', () => {
   it('annotates a title-layout slide with {[title subtitle="…"]} and omits the subtitle bullet', async () => {
     const data = await buildThemedPptx({

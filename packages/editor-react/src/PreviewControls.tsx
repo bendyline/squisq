@@ -6,12 +6,14 @@
  * (viewport format, display mode, theme, transform, caption style).
  *
  * The context is provided by EditorShell and consumed by both:
- * - PreviewControls (toolbar dropdowns, rendered in the main toolbar)
+ * - PreviewToolbarControls (toolbar dropdowns, rendered in the main toolbar)
  * - PreviewPanel (the actual player, which reads the selected values)
  */
 
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useState,
@@ -49,10 +51,6 @@ import {
   resolveThemeForDoc,
   readCustomThemesFromFrontmatter,
   readCustomTemplatesFromFrontmatter,
-  writeCustomThemesToFrontmatter,
-  writeCustomTemplatesToFrontmatter,
-  FRONTMATTER_CUSTOM_THEMES_KEY,
-  FRONTMATTER_CUSTOM_TEMPLATES_KEY,
   COVER_SLIDE_TEMPLATE_OPTIONS,
   createTemplateContext,
   expandCoverBlock,
@@ -71,13 +69,11 @@ import {
   DashboardImageExportModal,
   type DashboardResolutionId,
 } from '@bendyline/squisq-video-react/dashboard-image';
+import { addDocCustomTemplates, writeDocCustomThemes } from './customDefinitionsFrontmatter';
 import { useEditorContext } from './EditorContext';
-import {
-  useCustomThemes,
-  CustomThemeDialog,
-  type ThemeSaveTarget,
-  type ThemeSaveExtras,
-} from './customThemes';
+import { useAnchoredPopover } from './useAnchoredPopover';
+import { useEscapeDismissal } from './useEscapeDismissal';
+import { useCustomThemes, type ThemeSaveTarget, type ThemeSaveExtras } from './customThemes';
 import { Icon } from './Icon';
 import { ActiveSlideProvider } from './slideshow/ActiveSlide';
 import { SlideBlockTypeControl } from './slideshow/SlideBlockTypeControl';
@@ -89,6 +85,13 @@ import {
   omitFrontmatterDefault,
   themeFrontmatterValue,
 } from './frontmatterSettings';
+
+// Loaded the first time the designer opens: most visits never design a theme.
+const CustomThemeDialog = lazy(() =>
+  import('./customThemes/CustomThemeDialog').then((module) => ({
+    default: module.CustomThemeDialog,
+  })),
+);
 
 // ── Context ──────────────────────────────────────────────────────
 
@@ -253,7 +256,7 @@ function resolveRenderAs(value: unknown): ViewportPreset | null {
     standard: 'standard',
     '4:3': 'standard',
   };
-  return mapping[v] ?? null;
+  return Object.prototype.hasOwnProperty.call(mapping, v) ? mapping[v] : null;
 }
 
 function resolveDisplayMode(value: unknown): DisplayMode | null {
@@ -352,7 +355,7 @@ function resolvePipPosition(value: unknown): PipPosition | null {
     'bottom-right': 'bottom-right',
     'lower-right': 'bottom-right',
   };
-  return aliases[normalized] ?? null;
+  return Object.prototype.hasOwnProperty.call(aliases, normalized) ? aliases[normalized] : null;
 }
 
 function resolveFrontmatterBoolean(value: unknown): boolean | null {
@@ -459,6 +462,9 @@ function readDocCustomsFromSource(source: string): DocCustoms | null {
 const THEME_WRITE_ABORTED =
   'Could not read the document, so the theme was not saved (saving would have erased the document’s other custom themes). Fix the document, then try again.';
 
+const THEME_SAVE_READ_ONLY =
+  'This document is read-only, so the theme was not saved. You can save it to your library instead.';
+
 export function PreviewSettingsProvider({
   doc,
   children,
@@ -468,24 +474,27 @@ export function PreviewSettingsProvider({
   defaultThemeLabel,
 }: PreviewSettingsProviderProps) {
   const frontmatter = doc?.frontmatter;
-  const { markdownSource, setMarkdownSource, allowNarrate } = useEditorContext();
+  const { markdownSource, setMarkdownSource, allowNarrate, readOnly } = useEditorContext();
 
+  // In a read-only document a choice lasts for the session only.
   const persistFrontmatter = useCallback(
-    (updates: Record<string, string | number | boolean | null | undefined>) => {
-      const next = setFrontmatterValues(markdownSource, updates);
+    (
+      updates: Record<string, string | number | boolean | null | undefined>,
+      /** The live source, with other edits of the same action already in it. */
+      base = markdownSource,
+    ) => {
+      if (readOnly) return;
+      const next = setFrontmatterValues(base, updates);
       if (next !== markdownSource) {
         setMarkdownSource(next);
       }
     },
-    [markdownSource, setMarkdownSource],
+    [markdownSource, readOnly, setMarkdownSource],
   );
 
   // Display mode. A frontmatter-forced `narrate` clamps back to video when
   // the host disabled the mode, so hostile frontmatter can't turn it on.
-  const fmMode = useMemo(
-    () => resolveDisplayMode(frontmatter?.[FRONTMATTER_EDITOR_KEYS.displayMode]),
-    [frontmatter],
-  );
+  const fmMode = resolveDisplayMode(frontmatter?.[FRONTMATTER_EDITOR_KEYS.displayMode]);
   const [selectedDisplayMode, setSelectedDisplayMode] = useState<DisplayMode | null>(null);
   useEffect(() => setSelectedDisplayMode(null), [fmMode]);
   const requestedDisplayMode = selectedDisplayMode ?? fmMode ?? 'slideshow';
@@ -495,10 +504,7 @@ export function PreviewSettingsProvider({
   // Viewport. The host default is deliberately limited to the fixed-canvas
   // slideshow/video modes; Page and Document keep their historical landscape
   // fallback unless the document or user explicitly chooses another format.
-  const fmPreset = useMemo(
-    () => resolveRenderAs(frontmatter?.[FRONTMATTER_EDITOR_KEYS.renderAs]),
-    [frontmatter],
-  );
+  const fmPreset = resolveRenderAs(frontmatter?.[FRONTMATTER_EDITOR_KEYS.renderAs]);
   const [selectedPreset, setSelectedPreset] = useState<ViewportPreset | null>(null);
   useEffect(() => setSelectedPreset(null), [fmPreset]);
   const playbackDefaultPreset =
@@ -513,18 +519,14 @@ export function PreviewSettingsProvider({
   // Custom themes (doc + browser library). `useCustomThemes` returns null when
   // no provider is mounted; document-scoped themes still remain available.
   const custom = useCustomThemes();
-  const docThemes = useMemo(
-    () => custom?.docThemes ?? doc?.customThemes ?? [],
+  const customThemes = useMemo(
+    () => custom?.allThemes ?? doc?.customThemes ?? [],
     [custom, doc?.customThemes],
   );
-  const customThemes = useMemo(() => custom?.allThemes ?? docThemes, [custom, docThemes]);
   const customIds = useMemo(() => new Set(customThemes.map((t) => t.id)), [customThemes]);
 
   // Theme — persisted to `squisq-theme`; `themeId` / `theme` remain readable.
-  const fmTheme = useMemo(
-    () => resolveFrontmatterTheme(readFrontmatterThemeId(frontmatter), customIds),
-    [frontmatter, customIds],
-  );
+  const fmTheme = resolveFrontmatterTheme(readFrontmatterThemeId(frontmatter), customIds);
   const [selectedThemeId, setSelectedThemeId] = useState<string | null>(null);
   useEffect(() => setSelectedThemeId(null), [fmTheme]);
   // Host default — a FALLBACK for documents that name no theme, resolved like
@@ -532,14 +534,11 @@ export function PreviewSettingsProvider({
   // resolves to nothing still counts as a host default (pickers keep the
   // explicit-write semantics) but renders as the built-in default.
   const hostDefaultThemeId = defaultThemeId?.trim() || undefined;
-  const inheritedThemeId = useMemo(
-    () =>
-      hostDefaultThemeId === undefined
-        ? undefined
-        : (resolveFrontmatterTheme(hostDefaultThemeId, customIds) ??
-          FRONTMATTER_SETTING_DEFAULTS.theme),
-    [hostDefaultThemeId, customIds],
-  );
+  const inheritedThemeId =
+    hostDefaultThemeId === undefined
+      ? undefined
+      : (resolveFrontmatterTheme(hostDefaultThemeId, customIds) ??
+        FRONTMATTER_SETTING_DEFAULTS.theme);
   const inheritedThemeLabel = defaultThemeLabel?.trim() || 'Default';
   const explicitThemeId = selectedThemeId ?? fmTheme;
   // The single theme resolution point: every surface (Use/Play, the inline
@@ -582,32 +581,33 @@ export function PreviewSettingsProvider({
         [FRONTMATTER_SETTING_KEYS.theme.legacy[1]]: null,
       };
       if (id === '') {
-        // Follow the inherited default: drop the document's own theme.
+        // Follow the inherited default: drop the document's own theme, or
+        // show the default over it when the document can't change.
         setThemeSaveError(null);
-        setSelectedThemeId(null);
+        setSelectedThemeId(readOnly ? (inheritedThemeId ?? null) : null);
         persistFrontmatter(updates);
         return;
       }
       const selectedCustom = customThemes.find((theme) => theme.id === id);
+      let source = markdownSource;
       // A built-in selection only writes the id — nothing to merge, so it can
       // never clobber the custom-themes key. Copying a library theme into the
       // doc rewrites that key wholesale, so it must merge onto the live source.
-      if (selectedCustom) {
+      if (selectedCustom && !readOnly) {
         const existing = readDocCustomsFromSource(markdownSource);
         if (!existing) {
           setThemeSaveError(THEME_WRITE_ABORTED);
           return;
         }
         if (!existing.themes.some((theme) => theme.id === id)) {
-          updates[FRONTMATTER_CUSTOM_THEMES_KEY] =
-            writeCustomThemesToFrontmatter([...existing.themes, selectedCustom]) ?? null;
+          source = writeDocCustomThemes(source, [...existing.themes, selectedCustom]);
         }
       }
       setThemeSaveError(null);
       setSelectedThemeId(id);
-      persistFrontmatter(updates);
+      persistFrontmatter(updates, source);
     },
-    [customThemes, inheritedThemeId, markdownSource, persistFrontmatter],
+    [customThemes, inheritedThemeId, markdownSource, persistFrontmatter, readOnly],
   );
 
   const openThemeDesigner = useCallback((theme: Theme | null) => {
@@ -624,17 +624,22 @@ export function PreviewSettingsProvider({
     (theme: Theme, target: ThemeSaveTarget, extras?: ThemeSaveExtras) => {
       if (target === 'library') {
         // Imported slide layouts are doc-scoped in v1; the dialog hints at this.
-        custom?.upsertLibraryTheme(theme);
+        try {
+          custom?.upsertLibraryTheme(theme);
+        } catch (err: unknown) {
+          setThemeSaveError(err instanceof Error ? err.message : String(err));
+          return;
+        }
+      } else if (readOnly) {
+        setThemeSaveError(THEME_SAVE_READ_ONLY);
+        return;
       } else {
         // Write the theme payload, its selection, AND any imported layout
         // templates in a SINGLE frontmatter update. Separate
         // `setMarkdownSource` calls would each derive from the same stale
         // source, so later writes would clobber earlier ones.
         //
-        // Both keys are REPLACED wholesale, so the lists we merge into must
-        // come from the live source: the parsed `doc` lags the source by the
-        // parse debounce and is null outright while the source doesn't parse,
-        // either of which would silently erase the other themes/templates.
+        // The keys are replaced whole, so merge onto the live source, never the parsed doc.
         const existing = readDocCustomsFromSource(markdownSource);
         if (!existing) {
           // Abort with the designer still open: the user's draft survives and
@@ -647,25 +652,16 @@ export function PreviewSettingsProvider({
           idx >= 0
             ? existing.themes.map((t, i) => (i === idx ? theme : t))
             : [...existing.themes, theme];
-        const updates: Record<string, string | null> = {
-          [FRONTMATTER_CUSTOM_THEMES_KEY]: writeCustomThemesToFrontmatter(nextThemes) ?? null,
-          [FRONTMATTER_SETTING_KEYS.theme.canonical]: theme.id,
-        };
+        let source = writeDocCustomThemes(markdownSource, nextThemes);
         if (extras?.templates && extras.templates.length > 0) {
-          const merged = [
-            ...existing.templates.filter((t) => !extras.templates!.some((n) => n.name === t.name)),
-            ...extras.templates,
-          ];
-          updates[FRONTMATTER_CUSTOM_TEMPLATES_KEY] =
-            writeCustomTemplatesToFrontmatter(merged) ?? null;
+          source = addDocCustomTemplates(source, extras.templates);
         }
-        setThemeSaveError(null);
-        persistFrontmatter(updates);
+        persistFrontmatter({ [FRONTMATTER_SETTING_KEYS.theme.canonical]: theme.id }, source);
         setSelectedThemeId(theme.id);
       }
       closeThemeDesigner();
     },
-    [custom, markdownSource, persistFrontmatter, closeThemeDesigner],
+    [custom, markdownSource, persistFrontmatter, readOnly, closeThemeDesigner],
   );
   const deleteCustomTheme = useCallback(
     (id: string) => {
@@ -676,16 +672,12 @@ export function PreviewSettingsProvider({
   );
 
   // Transform — persisted to `squisq-transform` (legacy `transform-style` read for compat)
-  const fmTransform = useMemo(
-    () =>
-      resolvePersistedTransformStyleId(
-        readFrontmatterKey(
-          frontmatter,
-          FRONTMATTER_SETTING_KEYS.transform.canonical,
-          FRONTMATTER_SETTING_KEYS.transform.legacy,
-        ),
-      ),
-    [frontmatter],
+  const fmTransform = resolvePersistedTransformStyleId(
+    readFrontmatterKey(
+      frontmatter,
+      FRONTMATTER_SETTING_KEYS.transform.canonical,
+      FRONTMATTER_SETTING_KEYS.transform.legacy,
+    ),
   );
   const [selectedTransformStyle, setSelectedTransformStyle] = useState<string | null>(null);
   useEffect(() => setSelectedTransformStyle(null), [fmTransform]);
@@ -708,9 +700,6 @@ export function PreviewSettingsProvider({
     [persistFrontmatter],
   );
 
-  // Caption mode — 'off' | 'standard' | 'social'. Persisted to `squisq-captions`
-  // (legacy `caption-style` read for compat). `activeCaptionStyle` is the style
-  // used when enabled; `activeCaptionsEnabled` is the off/on split.
   const hasVideoMedia = useMemo(
     () => !!doc && resolveMediaSchedule(doc).some((clip) => clip.kind === 'video'),
     [doc],
@@ -833,6 +822,9 @@ export function PreviewSettingsProvider({
     [persistFrontmatter],
   );
 
+  // Caption mode — 'off' | 'standard' | 'social'. Persisted to `squisq-captions`
+  // (legacy `caption-style` read for compat). `activeCaptionStyle` is the style
+  // used when enabled; `activeCaptionsEnabled` is the off/on split.
   const fmCaptionMode = useMemo(
     () =>
       resolveFrontmatterCaptionMode(
@@ -991,9 +983,7 @@ export function PreviewSettingsProvider({
     [designer.open, designer.editing, handleDesignerSave, closeThemeDesigner],
   );
 
-  // Dashboard mode — layout choice + title band, persisted with the same
-  // Pattern-A idiom as every other scalar setting. The layout options list
-  // is customs (hand-authored `squisq-dashboard-layouts`) then built-ins.
+  // Dashboard mode — layout, title band and cell style.
   const fmDashboardLayout = useMemo(
     () =>
       resolveDashboardLayoutId(
@@ -1219,12 +1209,14 @@ export function ThemeDesignerDock() {
           {themeSaveError}
         </div>
       )}
-      <CustomThemeDialog
-        value={themeDesigner.value}
-        onChange={themeDesigner.onChange}
-        onSave={themeDesigner.onSave}
-        onClose={themeDesigner.onClose}
-      />
+      <Suspense fallback={null}>
+        <CustomThemeDialog
+          value={themeDesigner.value}
+          onChange={themeDesigner.onChange}
+          onSave={themeDesigner.onSave}
+          onClose={themeDesigner.onClose}
+        />
+      </Suspense>
     </>
   );
 }
@@ -1270,8 +1262,8 @@ export const DISPLAY_MODE_OPTIONS: {
   key: DisplayMode;
   label: string;
   /**
-   * The Use tab's label in a narrow toolbar. Each is a run of letters from
-   * `label`, so the tab's accessible name (always the full label) still
+   * The view button's label in a narrow toolbar. Each is a run of letters from
+   * `label`, so the button's accessible name (always the full label) still
    * contains the words a speech-input user sees.
    */
   shortLabel?: string;
@@ -1326,16 +1318,6 @@ export const DISPLAY_MODE_OPTIONS: {
   },
 ];
 
-export function displayModeLabel(mode: DisplayMode): string {
-  return DISPLAY_MODE_OPTIONS.find((option) => option.key === mode)?.label ?? 'Slideshow';
-}
-
-/** The mode's label for a narrow toolbar; its full label when that is short already. */
-export function displayModeShortLabel(mode: DisplayMode): string {
-  const option = DISPLAY_MODE_OPTIONS.find((candidate) => candidate.key === mode);
-  return option?.shortLabel ?? option?.label ?? 'Slides';
-}
-
 /**
  * Left-to-right priority order for the preview controls. As the toolbar
  * narrows, controls drop into the overflow menu from the END of this list
@@ -1376,12 +1358,13 @@ const CONTROL_KEYS: ControlKey[] = [
  * too: slides are stepped by hand with no running clock, so the player shows
  * no timed captions there (they apply in Video). Dashboard is a static canvas
  * with no clock, captions, or managed cover — it shows the format switch,
- * its own layout picker, and theme. Cover and Theme remain live in every
- * other mode. The block type is Slideshow's alone: it is the one mode where a
+ * its own layout picker, theme, and image export. Flashcards, Document
+ * (`page`) and Narrate show text, without slides or a cover, so they have only
+ * the theme. The block type is Slideshow's alone: it is the one mode where a
  * single slide stays on screen until the author moves on.
  */
 function controlKeysForMode(displayMode: string, hasVideoMedia: boolean): ControlKey[] {
-  if (displayMode === 'flashcards') {
+  if (displayMode === 'flashcards' || displayMode === 'page' || displayMode === 'narrate') {
     return ['theme'];
   }
   if (displayMode === 'dashboard') {
@@ -1404,22 +1387,6 @@ function controlKeysForMode(displayMode: string, hasVideoMedia: boolean): Contro
     return keys.filter((key) => key !== 'captions');
   }
   return keys;
-}
-
-const PREVIEW_POPOVER_GAP = 4;
-const PREVIEW_POPOVER_MARGIN = 8;
-const PREVIEW_POPOVER_FALLBACK_WIDTH = 220;
-
-function clampPreviewPopoverLeft(
-  triggerRect: DOMRect,
-  popoverWidth: number,
-  viewportWidth: number,
-): number {
-  const maxLeft = Math.max(
-    PREVIEW_POPOVER_MARGIN,
-    viewportWidth - popoverWidth - PREVIEW_POPOVER_MARGIN,
-  );
-  return Math.min(Math.max(PREVIEW_POPOVER_MARGIN, triggerRect.right - popoverWidth), maxLeft);
 }
 
 // ── Shared styles ────────────────────────────────────────────────
@@ -1451,22 +1418,6 @@ const selectStyle: React.CSSProperties = {
 
 // ── Toolbar Controls Component ───────────────────────────────────
 
-/**
- * Inline preview controls rendered in the main toolbar row.
- *
- * Collapse is *progressive* (a priority-plus pattern): rather than switch the
- * whole row in and out at a fixed window-width breakpoint, the controls
- * measure how many of them actually fit in the width the toolbar gives them
- * and keep that many inline, folding the rest — from the low-priority end of
- * {@link CONTROL_KEYS} — into a single ellipsis button's popover. As
- * the toolbar widens or narrows, controls migrate one at a time between the
- * inline row and the menu, so the available space is always well used and the
- * row never wraps onto a second line.
- */
-const COVER_MENU_WIDTH = 336;
-const COVER_MENU_GAP = 4;
-const COVER_MENU_MARGIN = 8;
-
 /** Aspect preset → the dashboard export dialog's initial resolution. */
 const DASHBOARD_EXPORT_RESOLUTION_BY_PRESET: Record<ViewportPreset, DashboardResolutionId> = {
   landscape: 'fhd',
@@ -1475,15 +1426,30 @@ const DASHBOARD_EXPORT_RESOLUTION_BY_PRESET: Record<ViewportPreset, DashboardRes
   standard: 'standard',
 };
 
+interface ExportControlProps {
+  compact: boolean;
+  /** Told when this control's export dialog opens and closes. */
+  onDialogChange: (open: boolean) => void;
+}
+
+function useReportDialog(open: boolean, onDialogChange: (open: boolean) => void) {
+  useEffect(() => {
+    if (!open) return;
+    onDialogChange(true);
+    return () => onDialogChange(false);
+  }, [open, onDialogChange]);
+}
+
 /**
  * "Export dashboard as image…" toolbar button (Dashboard mode only) — opens
  * the DashboardImageExportModal seeded from the active preview settings.
  */
-function DashboardImageExportControl({ compact }: { compact: boolean }) {
+function DashboardImageExportControl({ compact, onDialogChange }: ExportControlProps) {
   const settings = usePreviewSettings();
   const { colorScheme, doc, fileName, mediaProvider, saveDashboardImageOutput } =
     useEditorContext();
   const [exportOpen, setExportOpen] = useState(false);
+  useReportDialog(exportOpen, onDialogChange);
   return (
     <div className={`squisq-preview-control${compact ? ' squisq-preview-control--compact' : ''}`}>
       {compact && <label style={labelStyle}>Export:</label>}
@@ -1519,30 +1485,19 @@ function DashboardImageExportControl({ compact }: { compact: boolean }) {
   );
 }
 
-function CoverSlideMenuControl({ compact }: { compact: boolean }) {
+function CoverSlideMenuControl({ compact, onDialogChange }: ExportControlProps) {
   const settings = usePreviewSettings();
   const { colorScheme, doc, fileName, mediaProvider, saveCoverImageOutput } = useEditorContext();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  useReportDialog(exportOpen, onDialogChange);
 
-  const updatePosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const width = Math.min(COVER_MENU_WIDTH, window.innerWidth - COVER_MENU_MARGIN * 2);
-    setAnchor({
-      top: rect.bottom + COVER_MENU_GAP,
-      left: clampPreviewPopoverLeft(rect, width, window.innerWidth),
-    });
-  }, []);
-
-  const closeMenu = useCallback(() => {
-    setOpen(false);
-    setAnchor(null);
-  }, []);
+  // The preview's height follows the aspect ratio, which can change meanwhile.
+  const menuStyle = useAnchoredPopover(open, triggerRef, menuRef, { trackContent: true });
+  const closeMenu = useCallback(() => setOpen(false), []);
+  useEscapeDismissal(open, closeMenu, triggerRef);
 
   useEffect(() => {
     if (!open) return;
@@ -1551,23 +1506,9 @@ function CoverSlideMenuControl({ compact }: { compact: boolean }) {
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       closeMenu();
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      closeMenu();
-      triggerRef.current?.focus();
-    };
     document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
-    };
-  }, [closeMenu, open, updatePosition]);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [closeMenu, open]);
 
   const coverExists = !!doc?.startBlock;
 
@@ -1603,14 +1544,7 @@ function CoverSlideMenuControl({ compact }: { compact: boolean }) {
         aria-label="Cover slide settings"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => {
-          if (open) {
-            closeMenu();
-          } else {
-            updatePosition();
-            setOpen(true);
-          }
-        }}
+        onClick={() => setOpen(!open)}
       >
         <span
           className={`squisq-cover-slide-status${settings.activeCoverSlide ? ' squisq-cover-slide-status--enabled' : ''}`}
@@ -1625,7 +1559,6 @@ function CoverSlideMenuControl({ compact }: { compact: boolean }) {
       </button>
 
       {open &&
-        anchor &&
         createPortal(
           <div
             ref={menuRef}
@@ -1633,7 +1566,7 @@ function CoverSlideMenuControl({ compact }: { compact: boolean }) {
             data-theme={colorScheme}
             role="dialog"
             aria-label="Cover slide settings"
-            style={{ top: anchor.top, left: anchor.left }}
+            style={menuStyle}
           >
             <div className="squisq-cover-slide-menu-heading">
               <span>Cover slide</span>
@@ -1803,6 +1736,18 @@ export interface PreviewToolbarControlsProps {
   displayMode?: DisplayMode;
 }
 
+/**
+ * Inline preview controls rendered in the main toolbar row.
+ *
+ * Collapse is *progressive* (a priority-plus pattern): rather than switch the
+ * whole row in and out at a fixed window-width breakpoint, the controls
+ * measure how many of them actually fit in the width the toolbar gives them
+ * and keep that many inline, folding the rest — from the low-priority end of
+ * {@link CONTROL_KEYS} — into a single ellipsis button's popover. As
+ * the toolbar widens or narrows, controls migrate one at a time between the
+ * inline row and the menu, so the available space is always well used and the
+ * row never wraps onto a second line.
+ */
 export function PreviewToolbarControls({ displayMode }: PreviewToolbarControlsProps = {}) {
   const s = usePreviewSettings();
   const controlKeys = controlKeysForMode(displayMode ?? s.activeDisplayMode, s.hasVideoMedia);
@@ -1822,25 +1767,14 @@ export function PreviewToolbarControls({ displayMode }: PreviewToolbarControlsPr
   // React still bubbles their events through it, so the last mousedown seen
   // here marks a press inside the popover that DOM containment would miss.
   const popoverPointerEventRef = useRef<Event | null>(null);
-  const [popoverAnchor, setPopoverAnchor] = useState<{ top: number; left: number } | null>(null);
-
-  const updatePopoverPosition = useCallback(() => {
-    const trigger = popoverTriggerRef.current;
-    if (!trigger) return;
-    const triggerRect = trigger.getBoundingClientRect();
-    const measuredWidth =
-      popoverPanelRef.current?.getBoundingClientRect().width ?? PREVIEW_POPOVER_FALLBACK_WIDTH;
-    const popoverWidth = Math.min(measuredWidth, window.innerWidth - PREVIEW_POPOVER_MARGIN * 2);
-    setPopoverAnchor({
-      top: triggerRect.bottom + PREVIEW_POPOVER_GAP,
-      left: clampPreviewPopoverLeft(triggerRect, popoverWidth, window.innerWidth),
-    });
-  }, []);
-
-  const closePopover = useCallback(() => {
-    setPopoverOpen(false);
-    setPopoverAnchor(null);
-  }, []);
+  const popoverStyle = useAnchoredPopover(popoverOpen, popoverTriggerRef, popoverPanelRef, {
+    trackContent: true,
+  });
+  const closePopover = useCallback(() => setPopoverOpen(false), []);
+  // An export dialog opened from the popover closes with it, and handles
+  // Escape itself.
+  const [dialogOpen, setDialogOpen] = useState(false);
+  useEscapeDismissal(popoverOpen && !dialogOpen, closePopover, popoverTriggerRef);
 
   // Fit detection: keep as many controls inline as fit, overflow the rest.
   useLayoutEffect(() => {
@@ -1893,25 +1827,10 @@ export function PreviewToolbarControls({ displayMode }: PreviewToolbarControlsPr
     return () => document.removeEventListener('mousedown', handler);
   }, [closePopover, popoverOpen]);
 
-  useLayoutEffect(() => {
-    if (!popoverOpen) return;
-    updatePopoverPosition();
-  }, [popoverOpen, updatePopoverPosition, visibleCount]);
-
-  useEffect(() => {
-    if (!popoverOpen) return;
-    window.addEventListener('resize', updatePopoverPosition);
-    window.addEventListener('scroll', updatePopoverPosition, true);
-    return () => {
-      window.removeEventListener('resize', updatePopoverPosition);
-      window.removeEventListener('scroll', updatePopoverPosition, true);
-    };
-  }, [popoverOpen, updatePopoverPosition]);
-
   // "Edit theme" pencil next to the dropdown. A custom theme opens directly in
   // the designer; a built-in seeds a NEW "Modified <name>" custom theme based
   // on it — Cancel leaves the current theme untouched, Save engages the custom.
-  const handleEditCurrentTheme = useCallback(() => {
+  const handleEditCurrentTheme = () => {
     const existing = s.customThemes.find((t) => t.id === s.activeThemeId);
     if (existing) {
       s.openThemeDesigner(existing);
@@ -1919,7 +1838,7 @@ export function PreviewToolbarControls({ displayMode }: PreviewToolbarControlsPr
       const base = s.activeTheme;
       s.openThemeDesigner({ ...base, name: `Modified ${base.name}`, basedOn: base.id });
     }
-  }, [s]);
+  };
 
   // Render a single control by key. `compact` switches to the stacked
   // label-over-control layout used inside the overflow popover.
@@ -2174,9 +2093,17 @@ export function PreviewToolbarControls({ displayMode }: PreviewToolbarControlsPr
           />
         );
       case 'cover':
-        return <CoverSlideMenuControl key="cover" compact={compact} />;
+        return (
+          <CoverSlideMenuControl key="cover" compact={compact} onDialogChange={setDialogOpen} />
+        );
       case 'dashboardImage':
-        return <DashboardImageExportControl key="dashboardImage" compact={compact} />;
+        return (
+          <DashboardImageExportControl
+            key="dashboardImage"
+            compact={compact}
+            onDialogChange={setDialogOpen}
+          />
+        );
     }
   };
 
@@ -2220,25 +2147,18 @@ export function PreviewToolbarControls({ displayMode }: PreviewToolbarControlsPr
           <button
             ref={popoverTriggerRef}
             className={`squisq-toolbar-button${popoverOpen ? ' squisq-toolbar-button--active' : ''}`}
-            onClick={() => {
-              if (popoverOpen) {
-                closePopover();
-                return;
-              }
-              updatePopoverPosition();
-              setPopoverOpen(true);
-            }}
+            onClick={() => setPopoverOpen(!popoverOpen)}
             aria-label="More preview settings"
             title="More preview settings"
             aria-expanded={popoverOpen}
           >
             <Icon icon="fa-solid fa-ellipsis" />
           </button>
-          {popoverOpen && popoverAnchor && (
+          {popoverOpen && (
             <div
               ref={popoverPanelRef}
               className="squisq-preview-controls-popover"
-              style={{ top: popoverAnchor.top, left: popoverAnchor.left }}
+              style={popoverStyle}
             >
               {overflowKeys.map((key) => renderControl(key, true))}
             </div>

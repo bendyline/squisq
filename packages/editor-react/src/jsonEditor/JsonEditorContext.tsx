@@ -18,25 +18,23 @@ export interface JsonEditorContextValue {
   rootData: unknown;
   /** Commit a new value at `pointer`, computing & emitting a new root. */
   setAtPath: (pointer: string, value: unknown) => void;
-  density: 'comfortable' | 'compact';
   errors: ReadonlyMap<string, JsonFormValidationError[]>;
-  /** Optional richtext editor component, supplied internally. */
 }
 
-const JsonEditorContext = createContext<JsonEditorContextValue | null>(null);
+// eslint-disable-next-line react-refresh/only-export-components
+export const JsonEditorContext = createContext<JsonEditorContextValue | null>(null);
 
 export interface JsonEditorProviderProps {
   rootSchema: SquisqAnnotatedSchema;
   rootData: unknown;
   onRootChange: (next: unknown) => void;
-  density: 'comfortable' | 'compact';
   validate?: JsonFormValidator;
   onValidate?: (errors: readonly JsonFormValidationError[]) => void;
   children: ReactNode;
 }
 
 export function JsonEditorProvider(props: JsonEditorProviderProps) {
-  const { rootSchema, rootData, onRootChange, density, validate, onValidate, children } = props;
+  const { rootSchema, rootData, onRootChange, validate, onValidate, children } = props;
 
   const validationErrors = useMemo(
     () => (validate ? validate(rootData, rootSchema) : []),
@@ -52,10 +50,13 @@ export function JsonEditorProvider(props: JsonEditorProviderProps) {
     return grouped;
   }, [validationErrors]);
 
+  // Reported by content: a validator written inline returns a new list on every
+  // render, and a listener that stores the list in state renders again.
+  const report = JSON.stringify(validationErrors.map((e) => [e.path, e.message, e.keyword]));
   useEffect(() => {
-    if (!onValidate) return;
-    onValidate(validationErrors);
-  }, [validationErrors, onValidate]);
+    onValidate?.(validationErrors);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report]);
 
   const setAtPath = useMemo(
     () => (pointer: string, value: unknown) => {
@@ -66,8 +67,8 @@ export function JsonEditorProvider(props: JsonEditorProviderProps) {
   );
 
   const value: JsonEditorContextValue = useMemo(
-    () => ({ rootSchema, rootData, setAtPath, density, errors }),
-    [rootSchema, rootData, setAtPath, density, errors],
+    () => ({ rootSchema, rootData, setAtPath, errors }),
+    [rootSchema, rootData, setAtPath, errors],
   );
 
   return <JsonEditorContext.Provider value={value}>{children}</JsonEditorContext.Provider>;

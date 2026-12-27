@@ -13,6 +13,9 @@ npm run docs:check -- --out /tmp/site       # write the site; serve /tmp/site to
 npm run docs:check -- --layers blocks/quote.md   # what each live example on a page renders
 ```
 
+`--out` takes a new or empty folder, or one an earlier run wrote. It refuses any other, so a mistyped
+folder is never overwritten.
+
 `packages/site/src/__tests__/docsSite.test.ts` runs in `npm test` and fails on any problem
 `docs:check` reports, on a built-in template with no gallery page, and on leftover `STUB`/`TODO`
 text.

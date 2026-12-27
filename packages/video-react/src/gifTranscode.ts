@@ -1,9 +1,8 @@
 /**
  * Animated GIF finalization for the browser export path.
  *
- * The frame-capture pipeline already produces a compact, video-only MP4. For
- * the GIF MVP we use that MP4 as a bounded-memory intermediate, then run a
- * bounded palette generation and application passes through ffmpeg.wasm.
+ * The frame-capture pipeline already produces a compact, video-only MP4: a
+ * bounded-memory intermediate for two ffmpeg.wasm passes, palette then GIF.
  */
 
 import {

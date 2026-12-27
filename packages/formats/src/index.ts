@@ -5,13 +5,13 @@
  * MarkdownDocument / Doc and various file formats via Office Open XML.
  *
  * Supported formats:
- * - **DOCX** — Microsoft Word (import + export) ✅
- * - **PDF**  — Portable Document Format (import + export) ✅
- * - **PPTX** — Microsoft PowerPoint (import + export ✅; import extracts slide-level embedded images)
- * - **XLSX** — Microsoft Excel (import ✅, export ✅ tables-only)
- * - **CSV**  — Comma-separated values (import ✅, export ✅)
+ * - **DOCX** — Microsoft Word (import + export)
+ * - **PDF**  — Portable Document Format (import + export)
+ * - **PPTX** — Microsoft PowerPoint (import + export; import extracts slide-level embedded images)
+ * - **XLSX** — Microsoft Excel (import + tables-only export)
+ * - **CSV**  — Comma-separated values (import + export)
  * - **HTML** — import + export (single-file, ZIP, plain, and player-embedding)
- * - **EPUB** — export ✅
+ * - **EPUB** — export
  *
  * All converters run in the browser — no server or native binaries required.
  * The shared `ooxml/` subpath export provides reusable OOXML infrastructure, and the
@@ -28,7 +28,7 @@
  * ```
  */
 
-// DOCX (fully implemented)
+// DOCX (import + export)
 export { markdownDocToDocx, docToDocx, docxToMarkdownDoc, docxToDoc } from './docx/index.js';
 export type { DocxExportOptions, DocxImportOptions } from './docx/index.js';
 
@@ -36,7 +36,7 @@ export type { DocxExportOptions, DocxImportOptions } from './docx/index.js';
 export { markdownDocToPptx, docToPptx, pptxToMarkdownDoc, pptxToDoc } from './pptx/index.js';
 export type { PptxExportOptions, PptxImportOptions } from './pptx/index.js';
 
-// XLSX (import + export; export is tables-only → one worksheet per markdown table)
+// XLSX (import + export; export is tables-only)
 export {
   markdownDocToXlsx,
   docToXlsx,
@@ -57,7 +57,7 @@ export type {
 export { csvToMarkdownDoc, csvToDoc, markdownDocToCsv, parseCsv } from './csv/index.js';
 export type { CsvImportOptions, CsvExportOptions } from './csv/index.js';
 
-// PDF (fully implemented)
+// PDF (import + export)
 export {
   markdownDocToPdf,
   docToPdf,
@@ -67,7 +67,7 @@ export {
 } from './pdf/index.js';
 export type { PdfExportOptions, PdfImportOptions } from './pdf/index.js';
 
-// HTML (fully implemented)
+// HTML (import + export)
 export { docToHtml, docToHtmlZip, collectImagePaths } from './html/index.js';
 export type { HtmlExportOptions, HtmlZipExportOptions } from './html/index.js';
 export {

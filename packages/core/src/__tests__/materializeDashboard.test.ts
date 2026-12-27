@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { markdownToDoc } from '../doc/index';
 import { parseMarkdown } from '../markdown/index';
+import { THEMES } from '../schemas/index';
 import type { Doc } from '../schemas/index';
 import {
   composeDashboardLayers,
@@ -45,9 +46,7 @@ Epsilon body prose.
 describe('materializeDashboard', () => {
   it('auto-picks a layout and fills cells in document order', () => {
     const result = materializeDashboard(docFrom(SIX_BLOCKS));
-    // 6 candidates (title block kept: it carries body-less heading? The doc
-    // title matches the first heading, so the leading block dedupes into the
-    // title band), leaving 5 → mosaic-5.
+    // The leading block says the doc title, so it becomes the title band.
     expect(result.layout.name).toBe('mosaic-5');
     expect(result.layoutSource).toBe('auto');
     expect(result.cells).toHaveLength(5);
@@ -225,13 +224,12 @@ Body.
   });
 
   it('keeps theme persistent layers out of cells and in the backdrop', () => {
-    const result = materializeDashboard(docFrom(SIX_BLOCKS));
-    expect(result.backdrop.bottomLayers.length).toBeGreaterThan(0);
-    expect(result.backdrop.bottomLayers[0].id).toBe('dashboard-backdrop');
-    // Cell layers were materialized with persistentLayers: false — no cell
-    // layer id collides with the canvas backdrop id.
+    const result = materializeDashboard(docFrom(SIX_BLOCKS), { theme: THEMES.documentary });
+    const backdropIds = result.backdrop.bottomLayers.map((layer) => layer.id);
+    expect(backdropIds[0]).toBe('dashboard-backdrop');
+    expect(backdropIds.some((id) => id.startsWith('persistent-'))).toBe(true);
     for (const cell of result.cells) {
-      expect(cell.layers.some((layer) => layer.id === 'dashboard-backdrop')).toBe(false);
+      expect(cell.layers.some((layer) => layer.id.startsWith('persistent-'))).toBe(false);
     }
   });
 
@@ -242,13 +240,13 @@ title: Pics
 
 # Pics
 
-## One
+## One {[diagram]}
 
-Body one.
+### Pier
 
 ![a](a.png)
-![b](b.png)
-![c](c.png)
+
+### Shed
 
 ## Two
 
@@ -317,10 +315,6 @@ ${LONG_BODY}
     expect(cellFor(result, 'Sparse').zoom).toBe(2);
     expect(cellFor(result, 'Dense').zoom).toBe(1);
     expect(cellFor(result, 'Chart').zoom).toBe(1);
-    // Never more than base 1× plus one boost level.
-    expect(
-      new Set(result.cells.map((cell) => cell.zoom).filter((zoom) => zoom !== 1)).size,
-    ).toBeLessThanOrEqual(1);
   });
 
   it('bakes the zoom into the rendered type (≈2× the un-zoomed size)', () => {
@@ -355,8 +349,8 @@ ${LONG_BODY}
         },
       },
     });
-    // Cell 0 (Sparse) pinned to 1.5×; without the pin the auto pick would be
-    // 2× — but the pin outweighs, so no cell renders above 1.5×.
+    // Cell 0 is the lead block, pinned to 1.5×. The auto pick for the others
+    // would be 2×, but the pin outweighs it.
     expect(result.cells[0].zoom).toBe(1.5);
     expect(result.cells.every((cell) => cell.zoom === 1 || cell.zoom === 1.5)).toBe(true);
   });

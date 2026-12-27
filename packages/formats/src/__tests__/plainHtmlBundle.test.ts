@@ -1,27 +1,12 @@
 /**
  * Tests for the recursive plain-HTML bundle export
  * (`markdownDocsToPlainHtmlBundle`).
- *
- * Each test sets up an in-memory "container" — a `Map<path, string>`
- * for markdown sources and a `Map<path, ArrayBuffer>` for binary
- * assets — wires it up as the `readDocument` / `readBinary` callbacks,
- * exports the bundle, and inspects the resulting JSZip.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import JSZip from 'jszip';
 import { compileTheme, createThemeRegistry } from '@bendyline/squisq/schemas';
 import { markdownDocsToPlainHtmlBundle } from '../html/plainHtmlBundle';
-
-/** Helper to read a Blob as Uint8Array (works in jsdom). */
-async function blobToUint8Array(blob: Blob): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
-}
 
 function makeContainer(docs: Record<string, string>, binaries: Record<string, ArrayBuffer> = {}) {
   return {
@@ -31,13 +16,13 @@ function makeContainer(docs: Record<string, string>, binaries: Record<string, Ar
 }
 
 async function readZipPath(blob: Blob, path: string): Promise<string | null> {
-  const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+  const zip = await JSZip.loadAsync(blob);
   const file = zip.file(path);
   return file ? file.async('text') : null;
 }
 
 async function listZipPaths(blob: Blob): Promise<string[]> {
-  const zip = await JSZip.loadAsync(await blobToUint8Array(blob));
+  const zip = await JSZip.loadAsync(blob);
   // JSZip emits implicit directory entries (paths ending in `/`) when
   // any file lives in a subfolder. We're testing file content; the
   // directory placeholders are noise.
@@ -261,6 +246,72 @@ describe('markdownDocsToPlainHtmlBundle', () => {
     });
     const paths = await listZipPaths(blob);
     expect(paths).toEqual(['home.html']);
+    // A page that was not produced keeps its link as written.
+    expect(await readZipPath(blob, 'home.html')).toContain('href="resume.md"');
+  });
+
+  it('points a link at a page that a shorter way reached first', async () => {
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'home.md',
+      maxDepth: 1,
+      ...makeContainer({
+        'home.md': '[a](a.md) [b](b.md)',
+        'a.md': '[b](b.md) [home](home.md)',
+        'b.md': '[c](c.md)',
+        'c.md': '# C',
+      }),
+    });
+    expect(await listZipPaths(blob)).toEqual(['a.html', 'b.html', 'home.html']);
+    const a = await readZipPath(blob, 'a.html');
+    expect(a).toContain('href="b.html"');
+    expect(a).toContain('href="home.html"');
+    expect(await readZipPath(blob, 'b.html')).toContain('href="c.md"');
+  });
+
+  it('rewrites links written as raw HTML', async () => {
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'home.md',
+      ...makeContainer({
+        'home.md':
+          '<div>\n<a href="resume.md">Resume</a>\n</div>\n\nMy <a href="resume.md#work">work</a>.',
+        'resume.md': '# Resume\n\n## Work {#work}',
+      }),
+    });
+    const home = await readZipPath(blob, 'home.html');
+    expect(home).toContain('<a href="resume.html">Resume</a>');
+    expect(home).toContain('<a href="resume.html#work">work</a>');
+    expect(await readZipPath(blob, 'resume.html')).toContain('<h2 id="work">Work</h2>');
+  });
+
+  it('draws icons from the outlines it is given', async () => {
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'home.md',
+      ...makeContainer({
+        'home.md': 'A {[fa-solid:star]} [two](two.md)',
+        'two.md': 'B {[fa-solid:star]} c',
+      }),
+      icons: new Map([['solid:star', { width: 576, height: 512, path: 'M0 0Z' }]]),
+    });
+    for (const page of ['home.html', 'two.html']) {
+      expect(await readZipPath(blob, page)).toContain('<path d="M0 0Z"/>');
+    }
+  });
+
+  it('warns when it leaves out an SVG it cannot use', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await markdownDocsToPlainHtmlBundle({
+        entryPath: 'home.md',
+        ...makeContainer(
+          { 'home.md': '![Art](art.svg)' },
+          { 'art.svg': new TextEncoder().encode('not an svg').buffer as ArrayBuffer },
+        ),
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain('art.svg');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('does not rewrite external links (http://) or fragment-only links', async () => {
@@ -276,5 +327,123 @@ describe('markdownDocsToPlainHtmlBundle', () => {
     expect(home).toContain('href="https://google.com"');
     expect(home).toContain('href="#somewhere"');
     expect(home).toContain('href="mailto:me@example.com"');
+  });
+
+  it('finds linked documents, data and images by their decoded names', async () => {
+    const bytes = new Uint8Array(4).buffer;
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'home.md',
+      ...makeContainer(
+        {
+          'home.md': [
+            '[notes](my%20notes.md#part%20two)',
+            '[same](<my notes.md>)',
+            '[data](home_files/data/q3%20final.csv)',
+            '![pic](my%20pic.png) ![hash](<a %23 b.png>)',
+            '![odd](100%.png)',
+            '',
+          ].join('\n\n'),
+          'my notes.md': '# Notes\n\n[back](home.md)',
+        },
+        {
+          'home_files/data/q3 final.csv': bytes,
+          'my pic.png': bytes,
+          'a # b.png': bytes,
+          '100%.png': bytes,
+        },
+      ),
+    });
+
+    expect(await listZipPaths(blob)).toEqual([
+      '100%.png',
+      'a # b.png',
+      'home.html',
+      'home_files/data/q3 final.csv',
+      'my notes.html',
+      'my pic.png',
+    ]);
+    const home = await readZipPath(blob, 'home.html');
+    expect(home).toContain('href="my%20notes.html#part%20two"');
+    expect(home).toContain('href="my%20notes.html"');
+    expect(home).toContain('href="home_files/data/q3%20final.csv"');
+    expect(home).toContain('src="my%20pic.png"');
+    expect(home).toContain('src="a%20%23%20b.png"');
+    expect(home).toContain('src="100%25.png"');
+  });
+
+  it('asks for nothing outside the container, however the path is written', async () => {
+    const asked: string[] = [];
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'docs/home.md',
+      readDocument: async (path) => {
+        asked.push(path);
+        return path === 'docs/home.md'
+          ? [
+              '![a](%2e%2e/%2e%2e/secret.png) ![b](..%2F..%2Fsecret.png) ![c](..%5C..%5Csecret.png)',
+              '<img src="..\\..\\secret.png"> ![d](a%00.png)',
+              '[e](%2e%2e/%2e%2e/secret.md) [f](javascript%3Aalert(1))',
+            ].join('\n\n')
+          : null;
+      },
+      readBinary: async (path) => {
+        asked.push(path);
+        return null;
+      },
+    });
+    expect(asked).toEqual(['docs/home.md', 'docs/a%00.png']);
+    expect(await listZipPaths(blob)).toEqual(['docs/home.html']);
+    expect(await readZipPath(blob, 'docs/home.html')).not.toContain('javascript:');
+  });
+
+  it('leaves an external link alone when its scheme has capital letters', async () => {
+    const asked: string[] = [];
+    const c = makeContainer({
+      'home.md': '[spec](HTTPS://example.com/README.md) ![pic](Https://example.com/a.png)',
+    });
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'home.md',
+      ...c,
+      readBinary: async (path) => {
+        asked.push(path);
+        return null;
+      },
+    });
+    expect(asked).toEqual([]);
+    const home = await readZipPath(blob, 'home.html');
+    expect(home).toContain('href="HTTPS://example.com/README.md"');
+  });
+
+  it('carries the pictures and documents a header or footer refers to', async () => {
+    const page = (title: string) =>
+      `---\nsquisq-header: '![Logo](logo.png) | [About](about.md)'\nsquisq-footer: '[Home](home.md)'\n---\n\n# ${title}\n`;
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'home.md',
+      ...makeContainer(
+        { 'home.md': page('Home'), 'about.md': page('About') },
+        { 'logo.png': new Uint8Array(4).buffer },
+      ),
+    });
+    expect(await listZipPaths(blob)).toEqual(['about.html', 'home.html', 'logo.png']);
+    for (const name of ['home.html', 'about.html']) {
+      const html = await readZipPath(blob, name);
+      expect(html).toContain('href="about.html"');
+      expect(html).toContain('href="home.html"');
+      expect(html).not.toMatch(/href="[^"]*\.md"/);
+    }
+  });
+
+  it('follows reference-style links and images', async () => {
+    const blob = await markdownDocsToPlainHtmlBundle({
+      entryPath: 'home.md',
+      ...makeContainer(
+        {
+          'home.md': '[notes][n] ![Logo][l]\n\n[n]: notes.md\n[l]: logo.png\n',
+          'notes.md': '# Notes',
+        },
+        { 'logo.png': new Uint8Array(4).buffer },
+      ),
+    });
+    expect(await listZipPaths(blob)).toEqual(['home.html', 'logo.png', 'notes.html']);
+    expect(await readZipPath(blob, 'home.html')).toContain('<a href="notes.html">notes</a>');
   });
 });

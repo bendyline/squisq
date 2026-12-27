@@ -14,13 +14,14 @@
  *
  * The separator belongs to the frontmatter, not to the body. Canonical
  * markdown serialization always puts a blank line after the closing fence,
- * so a match that stopped at that fence handed the body a leading blank
- * line — which `markdownToTiptap` renders as a real empty paragraph at the
- * top of the document. Deleting it could never stick: the write dropped the
- * blank line, the next canonical serialization put it back, and the phantom
- * paragraph returned on the next open.
+ * and `markdownToTiptap` renders one left at the start of the body as an
+ * empty paragraph at the top of the document.
+ *
+ * The fences must match core's `splitFrontmatterBlock`: spaces after a fence,
+ * a byte order mark and an empty block are all frontmatter.
  */
-export const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?(?:[ \t]*\r?\n)*/;
+export const FRONTMATTER_RE =
+  /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*/;
 
 /** Strip YAML frontmatter from markdown, returning both parts. */
 export function stripFrontmatter(md: string): { body: string; frontmatter: string } {

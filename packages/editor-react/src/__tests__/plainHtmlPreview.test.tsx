@@ -4,10 +4,15 @@ import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { resolveTheme } from '@bendyline/squisq/schemas';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { PlainHtmlPreview } from '../PlainHtmlPreview';
+import { fakeMediaProvider } from './fakeMediaRecorder';
 
 function getIframeSrcDoc(): string {
   const iframe = screen.getByTestId('plain-html-preview') as HTMLIFrameElement;
   return iframe.srcdoc;
+}
+
+function resolvingTo(prefix: string): MediaProvider {
+  return { ...fakeMediaProvider(), resolveUrl: vi.fn(async (ref: string) => prefix + ref) };
 }
 
 describe('PlainHtmlPreview', () => {
@@ -127,13 +132,7 @@ describe('PlainHtmlPreview', () => {
   });
 
   it('resolves image URLs through the supplied mediaProvider', async () => {
-    const provider: MediaProvider = {
-      resolveUrl: vi.fn(async (ref: string) => `blob:resolved/${ref}`),
-      listMedia: vi.fn(async () => []),
-      addMedia: vi.fn(async () => ''),
-      removeMedia: vi.fn(async () => {}),
-      dispose: vi.fn(() => {}),
-    };
+    const provider = resolvingTo('blob:resolved/');
     render(<PlainHtmlPreview markdown={'![a](cat.jpg)'} mediaProvider={provider} />);
     await waitFor(() => {
       expect(getIframeSrcDoc()).toContain('src="blob:resolved/cat.jpg"');
@@ -142,13 +141,7 @@ describe('PlainHtmlPreview', () => {
   });
 
   it('does not resolve external URLs through the provider', async () => {
-    const provider: MediaProvider = {
-      resolveUrl: vi.fn(async (ref: string) => `blob:should-not-fire/${ref}`),
-      listMedia: vi.fn(async () => []),
-      addMedia: vi.fn(async () => ''),
-      removeMedia: vi.fn(async () => {}),
-      dispose: vi.fn(() => {}),
-    };
+    const provider = resolvingTo('blob:should-not-fire/');
     render(
       <PlainHtmlPreview markdown={'![ext](https://example.com/x.jpg)'} mediaProvider={provider} />,
     );
@@ -172,20 +165,12 @@ describe('PlainHtmlPreview', () => {
   it('does not add remote Google Fonts to the sandboxed preview', async () => {
     const theme = resolveTheme('documentary');
     render(<PlainHtmlPreview markdown={'# Hi'} theme={theme} />);
-    await waitFor(() => expect(getIframeSrcDoc()).not.toContain('fonts.googleapis.com'));
+    await waitFor(() => expect(getIframeSrcDoc()).toContain('<!DOCTYPE html>'));
+    expect(getIframeSrcDoc()).not.toContain('fonts.googleapis.com');
   });
 
   it('resolves raw HTML <img> tags too (resized image case)', async () => {
-    // Resized images round-trip through the markdown source as raw
-    // HTML, which the preview must scan to keep the iframe's <img>
-    // pointing at a fetchable blob URL.
-    const provider: MediaProvider = {
-      resolveUrl: vi.fn(async (ref: string) => `blob:r/${ref}`),
-      listMedia: vi.fn(async () => []),
-      addMedia: vi.fn(async () => ''),
-      removeMedia: vi.fn(async () => {}),
-      dispose: vi.fn(() => {}),
-    };
+    const provider = resolvingTo('blob:r/');
     render(
       <PlainHtmlPreview
         markdown={'<img alt="resized" src="resized.png" width="194">'}
@@ -207,6 +192,21 @@ describe('PlainHtmlPreview', () => {
       timeout: 10_000,
     });
     expect(getIframeSrcDoc()).not.toContain('{[');
+  });
+
+  it('never goes back to a document older than the one on screen', async () => {
+    const icon = '{[fa-solid:star]}';
+    const { rerender } = render(<PlainHtmlPreview markdown={`Document A ${icon}`} />);
+    await waitFor(() => expect(getIframeSrcDoc()).toContain('<svg class="squisq-icon"'), {
+      timeout: 10_000,
+    });
+    rerender(<PlainHtmlPreview markdown="Document B" />);
+    await waitFor(() => expect(getIframeSrcDoc()).toContain('Document B'));
+
+    rerender(<PlainHtmlPreview markdown={`Document C ${icon}`} />);
+    expect(getIframeSrcDoc()).toContain('Document C');
+    await waitFor(() => expect(getIframeSrcDoc()).toContain('<svg class="squisq-icon"'));
+    expect(getIframeSrcDoc()).toContain('Document C');
   });
 
   it("fills a data table from the workspace's data file", async () => {

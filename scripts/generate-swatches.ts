@@ -27,6 +27,7 @@
 import { chromium, type Browser, type Page } from '@playwright/test';
 import type { Plugin } from 'vite';
 import { createHarnessServer, REPO_ROOT } from './harness-server.js';
+import { clearOutputDir } from './outputDir.js';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -88,7 +89,6 @@ interface HarnessResult {
   diagnostics: Array<{ code: string; message: string }>;
   metrics: {
     layerCount: number;
-    textLayerCount: number;
     minFontPx: number | null;
     renderedText: string;
     bodyCoverage: number | null;
@@ -244,7 +244,6 @@ function parseArgs(argv: string[]): Options {
 // Vite harness server
 // ---------------------------------------------------------------------------
 
-/** Point every workspace package specifier at its source entry (no rebuild loop). */
 const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -864,7 +863,7 @@ async function run(): Promise<void> {
         `\n`,
     );
 
-    if (!options.keep) await fs.rm(outDir, { recursive: true, force: true });
+    if (!options.keep) clearOutputDir(outDir, path.resolve(REPO_ROOT, DEFAULT_OUT_DIR));
     await fs.mkdir(outDir, { recursive: true });
 
     const records: SwatchRecord[] = [];

@@ -294,6 +294,19 @@ describe('calm is byte-identical to pre-profile output', () => {
     expect(allAnimations(plain.filter((b) => b.id === 'diagram'))).toEqual([]);
   });
 
+  it('takes a text entrance set on calm, and keeps the rest of calm', () => {
+    const blocks = expandDocBlocks(motionBlocks(), {
+      theme: DEFAULT_THEME,
+      motion: { textEntrance: { type: 'fadeInUp', duration: 0.5 } },
+    });
+    const entrance = { type: 'fadeInUp', duration: 0.5 };
+    expect(animationOf(layersOf(blocks, 'bars'), 'title')).toMatchObject(entrance);
+    expect(animationOf(layersOf(blocks, 'compare'), 'left-label')).toMatchObject(entrance);
+    expect(allAnimations(blocks).some(({ type }) => type === 'grow' || type === 'countUp')).toBe(
+      false,
+    );
+  });
+
   it('motionEntrance returns the very same fallback object under calm', () => {
     const context = createTemplateContext(DEFAULT_THEME, 0, 1);
     const fallback: Animation = { type: 'fadeIn', duration: 1, delay: 0.3 };
@@ -419,6 +432,9 @@ describe('geometry-bound templates', () => {
   it('names the templates whose text must not grow to fit', () => {
     for (const name of ['barChart', 'pieChart', 'comparisonBar', 'timeline', 'diagram', 'map']) {
       expect(isGeometryBoundTemplate(name)).toBe(true);
+    }
+    for (const alias of ['diagramBlock', 'mapBlock']) {
+      expect(isGeometryBoundTemplate(alias)).toBe(true);
     }
     for (const name of ['title', 'statHighlight', 'list', 'imageWithCaption', undefined]) {
       expect(isGeometryBoundTemplate(name)).toBe(false);

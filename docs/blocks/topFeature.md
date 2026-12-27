@@ -94,8 +94,7 @@ section.
 
 - Wide pictures suit Top Feature best. The media is shown whole, never cropped, so a wide picture
   fills the band and a tall one sits narrow in the middle of it.
-- Put one picture per Top Feature. In a slideshow, every image after the first in a section is
-  also shown again later as a slide of its own.
+- One picture reads best. Two or more share the band side by side, each narrower.
 - Keep the body short — a sentence or a few list items — so the media keeps most of the slide.
 - In [page view](../guide/display-modes.md#page), Top Feature reads as ordinary prose under its
   heading, with the media in place.

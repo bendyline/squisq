@@ -193,6 +193,23 @@ describe('formatHeaderFooterSource', () => {
     expect(escaped).toBe('a \\| \\*b\\* \\[c\\] {[page]}');
     expect(rowTexts(parseHeaderFooter(escaped))[0].center).toBe(text);
   });
+
+  it.each([
+    '~~Draft~~',
+    '~Draft~',
+    'AT&amp;T',
+    '&copy; 2026 Acme',
+    'Smith & Sons',
+    'Status:Draft',
+    'état:été',
+    ':::note',
+    'From 9:30, $x$ or $5',
+    'https://example.com/~ann/a_b_c?x=1',
+  ])('keeps %s as the text it is', (text) => {
+    expect(rowTexts(parseHeaderFooter(escapeHeaderFooterText(text)))).toEqual([
+      { left: '', center: text, right: '' },
+    ]);
+  });
 });
 
 describe('resolveDocHeaderFooter', () => {
@@ -391,7 +408,7 @@ describe('materializeBlockLayers with a header and footer', () => {
     ]);
   });
 
-  it('reports content for an empty header', () => {
+  it('reports no content for an empty header', () => {
     expect(hasHeaderFooterContent(parseHeaderFooter('  \n '))).toBe(false);
   });
 

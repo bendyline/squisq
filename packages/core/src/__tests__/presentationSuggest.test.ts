@@ -166,6 +166,19 @@ describe('suggestPresentationDesign', () => {
     expect(result.refined).toBeGreaterThanOrEqual(1);
     expect(headlines(result.source).length).toBe(result.refined);
   });
+
+  it('counts the slides already left automatic when a request fails', async () => {
+    let sent = 0;
+    const answer: PresentationModel = async (request) => {
+      if (request.kind === 'storyboard') return { text: '{}' };
+      if (++sent > 4) throw new Error('model down');
+      return { text: '{}' };
+    };
+    // Two replies are refused for each of the first two slides; the third request fails.
+    expect(await suggestPresentationDesign(DOCUMENT, answer, { density: 'section' })).toMatchObject(
+      { refined: 0, retained: 2, slides: 3, error: 'model down' },
+    );
+  });
 });
 
 describe('wordPresentationPlan skip', () => {

@@ -37,7 +37,6 @@ function hasViewContent(region: HTMLElement): boolean {
   );
 }
 
-/** `1 line`, `2 lines`: an empty document used to read "1 lines". */
 function countLabel(count: number, noun: string): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
@@ -49,6 +48,7 @@ function countLabel(count: number, noun: string): string {
 export function StatusBar({ className, slotRight }: StatusBarProps) {
   const { markdownSource, doc, parseError, activeView } = useEditorContext();
   const proofingState = useProofingState();
+  const proofingFailed = proofingState != null && proofingState.errorMessage !== null;
   const shareViewRegion = useStatusBarViewRegionRef();
   const barRef = useRef<HTMLDivElement>(null);
   const viewRegion = useRef<HTMLDivElement | null>(null);
@@ -119,25 +119,24 @@ export function StatusBar({ className, slotRight }: StatusBarProps) {
           <button
             type="button"
             className={`squisq-status-item squisq-proof-status${
-              proofingState.status === 'error' ? ' squisq-proof-status--error' : ''
+              proofingFailed ? ' squisq-proof-status--error' : ''
             }`}
             title={
-              proofingState.status === 'error'
-                ? `Proofing failed: ${proofingState.errorMessage ?? 'unknown error'} — click to retry`
+              proofingFailed
+                ? `Proofing failed: ${proofingState.errorMessage} — click to retry`
                 : 'Toggle the proofing panel'
             }
             onClick={() => {
-              if (proofingState.status === 'error') proofingState.retrySetup();
+              if (proofingFailed) proofingState.retrySetup();
               else proofingState.setPanelVisible(!proofingState.panelVisible);
             }}
           >
             {proofingState.status === 'loading' && 'Proofing…'}
-            {proofingState.status === 'error' && '⚠ Proofing'}
+            {proofingFailed && '⚠ Proofing'}
             {proofingState.status === 'ready' &&
+              !proofingFailed &&
               (proofingState.findings.length > 0
-                ? `${proofingState.findings.length} ${
-                    proofingState.findings.length === 1 ? 'issue' : 'issues'
-                  }`
+                ? countLabel(proofingState.findings.length, 'issue')
                 : '✓ Proofing')}
             {proofingState.status === 'idle' && 'Proofing'}
           </button>

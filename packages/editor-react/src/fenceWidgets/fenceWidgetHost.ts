@@ -16,10 +16,8 @@
  * `keydown`/`keyup`/`pointerdown`/`mousedown` are contained for the same
  * reason: they drive ProseMirror's keymap and selection handling.
  *
- * This must stay ONE list used by every host — it drifted into three
- * divergent copies once already (only the timeline stopped the composition /
- * paste stream, so IME and paste edits leaked out of the diagram and tree
- * widgets).
+ * This must stay ONE list used by every host: a host with a shorter list
+ * leaks its IME and paste edits into the document.
  */
 
 /**
@@ -31,8 +29,7 @@
  * clipboard, and since it sits on an ancestor it runs after a widget's own
  * copy handler — whichever `setData` runs last wins, so a Ctrl/Cmd-C inside
  * a widget (a selected grid range, a diagram label field) would ship the
- * document selection instead of the widget's. Its absence while `cut` and
- * `paste` were contained was an oversight, not a decision.
+ * document selection instead of the widget's.
  */
 export const FENCE_WIDGET_CONTAINED_EVENTS = [
   'pointerdown',

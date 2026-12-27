@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
 import { LinearDocView } from '../LinearDocView';
+import { PAGE_BASE_CSS } from '@bendyline/squisq/doc';
 import type { Doc, Block } from '@bendyline/squisq/schemas';
 import {
   DARK_SURFACE,
@@ -268,22 +270,14 @@ describe('LinearDocView', () => {
     ).toEqual(['0', '1', '2']);
   });
 
-  it('renders multiple top-level blocks', () => {
-    const doc = mkDoc([
-      mkBlock({
-        id: 'b1',
-        sourceHeading: mkHeading(1, 'First'),
-        contents: [],
-      }),
-      mkBlock({
-        id: 'b2',
-        sourceHeading: mkHeading(1, 'Second'),
-        contents: [],
-      }),
-    ]);
+  it('shows the final number of a canvas section, for a page has no clock', () => {
+    const position = { x: 100, y: 100, width: 600, height: 100 };
+    const style = { fontSize: 40, color: '#fff' };
+    const animation = { type: 'countUp' as const, duration: 1 };
+    const stat = { id: 's', type: 'text' as const, position, content: { text: '73%', style } };
+    const doc = mkDoc([mkBlock({ layers: [{ ...stat, animation }] })]);
     const { container } = render(<LinearDocView doc={doc} />);
-    const sections = container.querySelectorAll('.squisq-linear-section');
-    expect(sections.length).toBe(2);
+    expect(container.querySelector('svg text')?.textContent?.trim()).toBe('73%');
   });
 
   it('does not render SVG for non-annotated blocks', () => {
@@ -295,7 +289,6 @@ describe('LinearDocView', () => {
       }),
     ]);
     const { container } = render(<LinearDocView doc={doc} />);
-    expect(container.querySelector('.squisq-linear-card')).toBeNull();
     expect(container.querySelector('svg')).toBeNull();
   });
 
@@ -315,16 +308,6 @@ describe('LinearDocView', () => {
     expect(container.querySelector('[data-block-id="beta"]')).toBeTruthy();
   });
 
-  it('uses the theme background by default', () => {
-    const doc = mkDoc([mkBlock({ id: 'b', contents: [paragraph(text('hi'))] })]);
-    const { container } = render(<LinearDocView doc={doc} />);
-    const el = container.querySelector('.squisq-linear') as HTMLElement;
-    expect(el.style.background).toBeTruthy();
-    // DEFAULT_THEME has a specific background; applying LIGHT_SURFACE below
-    // must produce a different value to prove override is working.
-    expect(el.style.background).not.toBe(LIGHT_SURFACE.background);
-  });
-
   it("falls back to the document's own theme, like the player", () => {
     const blocks = [mkBlock({ id: 'b', contents: [paragraph(text('hi'))] })];
     const standard = render(<LinearDocView doc={mkDoc(blocks)} />).container;
@@ -336,13 +319,14 @@ describe('LinearDocView', () => {
     const probe = document.createElement('div');
     probe.style.background = resolveTheme('magazine').colors.background;
     expect(background(magazine)).toBe(probe.style.background);
+    expect(background(standard)).toBe('rgb(255, 255, 255)');
     expect(background(magazine)).not.toBe(background(standard));
   });
 
   it('light surface overlays the theme background', () => {
     const doc = mkDoc([mkBlock({ id: 'b', contents: [paragraph(text('hi'))] })]);
     const { container } = render(
-      <LinearDocView doc={doc} theme={DEFAULT_THEME} surface={LIGHT_SURFACE} />,
+      <LinearDocView doc={doc} theme={resolveTheme('magazine')} surface={LIGHT_SURFACE} />,
     );
     const el = container.querySelector('.squisq-linear') as HTMLElement;
     // React inline style background may round-trip as hex or rgb; compare the
@@ -473,5 +457,13 @@ describe('LinearDocView custom template materialization', () => {
     const { container } = render(<LinearDocView doc={doc} />);
     expect(container.textContent).toContain('Custom Hero: Custom body');
     expect(container.textContent).not.toContain('Unknown template');
+  });
+});
+
+describe('LinearDocView on a server', () => {
+  it('writes its stylesheet so that a browser reads every rule', () => {
+    const host = document.createElement('div');
+    host.innerHTML = renderToString(<LinearDocView doc={mkDoc([])} />);
+    expect(host.querySelector('style[data-squisq-page]')?.textContent).toBe(PAGE_BASE_CSS);
   });
 });

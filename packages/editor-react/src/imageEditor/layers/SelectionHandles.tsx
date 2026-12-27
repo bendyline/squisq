@@ -11,15 +11,19 @@ import type { CanvasRect } from '../state.js';
 
 export type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
-const HANDLE_SIZE = 10; // canvas-pixel size of each square handle
+/** Size of each square handle in screen pixels. */
+const HANDLE_SIZE = 10;
 
 interface Props {
   box: CanvasRect;
+  /** Screen pixels per canvas pixel. */
+  zoom: number;
   onHandlePointerDown: (e: React.PointerEvent<SVGRectElement>, handle: Handle) => void;
 }
 
-export function SelectionHandles({ box, onHandlePointerDown }: Props) {
-  const half = HANDLE_SIZE / 2;
+export function SelectionHandles({ box, zoom, onHandlePointerDown }: Props) {
+  const size = HANDLE_SIZE / zoom;
+  const half = size / 2;
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
 
@@ -71,8 +75,8 @@ export function SelectionHandles({ box, onHandlePointerDown }: Props) {
           key={h.id}
           x={h.x - half}
           y={h.y - half}
-          width={HANDLE_SIZE}
-          height={HANDLE_SIZE}
+          width={size}
+          height={size}
           fill="#fff"
           stroke="#39f"
           strokeWidth={2}

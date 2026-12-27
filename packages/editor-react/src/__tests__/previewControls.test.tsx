@@ -1,9 +1,7 @@
-/**
- * @vitest-environment jsdom
- */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { compileTheme } from '@bendyline/squisq/schemas';
+import { compileTheme, resolveTheme } from '@bendyline/squisq/schemas';
 import type {
   CustomTemplateDefinition,
   Doc,
@@ -22,6 +20,7 @@ import {
   PreviewModeSwitch,
   PreviewSettingsProvider,
   PreviewToolbarControls,
+  ThemeDesignerDock,
   usePreviewSettings,
 } from '../PreviewControls';
 import { Toolbar } from '../Toolbar';
@@ -138,6 +137,11 @@ function LibraryThemeHarness() {
   );
 }
 
+function DocSettings({ children }: { children: ReactNode }) {
+  const { doc } = useEditorContext();
+  return <PreviewSettingsProvider doc={doc}>{children}</PreviewSettingsProvider>;
+}
+
 function CoverSlideProbe() {
   const {
     activeCoverSlide,
@@ -180,15 +184,6 @@ function CoverSlideProbe() {
   );
 }
 
-function CoverSlideHarness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <CoverSlideProbe />
-    </PreviewSettingsProvider>
-  );
-}
-
 function VideoLoopProbe() {
   const { activeVideoLoop, setVideoLoopEnabled } = usePreviewSettings();
   const { markdownSource } = useEditorContext();
@@ -203,15 +198,6 @@ function VideoLoopProbe() {
       <div data-testid="active-video-loop">{String(activeVideoLoop)}</div>
       <pre data-testid="markdown-source">{markdownSource}</pre>
     </>
-  );
-}
-
-function VideoLoopHarness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <VideoLoopProbe />
-    </PreviewSettingsProvider>
   );
 }
 
@@ -263,15 +249,6 @@ function DashboardProbe() {
   );
 }
 
-function DashboardHarness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <DashboardProbe />
-    </PreviewSettingsProvider>
-  );
-}
-
 function PipShapeProbe() {
   const { activePipShape, setPipShape } = usePreviewSettings();
   const { markdownSource } = useEditorContext();
@@ -286,15 +263,6 @@ function PipShapeProbe() {
       <div data-testid="active-pip-shape">{activePipShape}</div>
       <pre data-testid="markdown-source">{markdownSource}</pre>
     </>
-  );
-}
-
-function PipShapeHarness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <PipShapeProbe />
-    </PreviewSettingsProvider>
   );
 }
 
@@ -329,15 +297,6 @@ function ManagedDefaultsProbe() {
       />
       <pre data-testid="markdown-source">{markdownSource}</pre>
     </>
-  );
-}
-
-function ManagedDefaultsHarness() {
-  const { doc } = useEditorContext();
-  return (
-    <PreviewSettingsProvider doc={doc}>
-      <ManagedDefaultsProbe />
-    </PreviewSettingsProvider>
   );
 }
 
@@ -477,6 +436,94 @@ describe('PreviewModeSwitch', () => {
   });
 });
 
+describe('preview settings of a read-only document', () => {
+  const themed = (id: string, name: string) =>
+    compileTheme({ id, name }, { base: resolveTheme('bold') });
+
+  function ReadOnlyProbe() {
+    const s = usePreviewSettings();
+    const { markdownSource } = useEditorContext();
+    const actions: [string, () => void][] = [
+      ['library theme', () => s.setSelectedThemeId('custom-library')],
+      ['default theme', () => s.setSelectedThemeId('')],
+      ['transform', () => s.setSelectedTransformStyle('minimal')],
+      ['captions', () => s.setCaptionMode('social')],
+      ['pip', () => s.setPipShape('wide')],
+      ['cover', () => s.setCoverSlideEnabled(false)],
+      ['delete theme', () => s.deleteCustomTheme('custom-own')],
+      ['save theme', () => s.themeDesigner?.onSave(themed('custom-new', 'New'), 'doc')],
+      ['design theme', () => s.openThemeDesigner(null)],
+    ];
+    return (
+      <>
+        {actions.map(([label, run]) => (
+          <button key={label} type="button" onClick={run}>
+            {label}
+          </button>
+        ))}
+        <pre data-testid="state">
+          {JSON.stringify([
+            s.activeTheme.name,
+            s.activeTransformStyle,
+            s.activeCaptionStyle,
+            s.activePipShape,
+            s.activeCoverSlide,
+          ])}
+        </pre>
+        <output>{s.themeSaveError}</output>
+        <pre data-testid="markdown-source">{markdownSource}</pre>
+      </>
+    );
+  }
+
+  function ReadOnlyHarness() {
+    const { doc } = useEditorContext();
+    const { docThemes, onDocThemesChange } = useDocCustomThemes();
+    return (
+      <CustomThemeProvider docThemes={docThemes} onDocThemesChange={onDocThemesChange}>
+        <PreviewSettingsProvider doc={doc} defaultThemeId="documentary">
+          <ReadOnlyProbe />
+        </PreviewSettingsProvider>
+      </CustomThemeProvider>
+    );
+  }
+
+  it('apply for the session and leave the document as it is', async () => {
+    clearThemeLibrary();
+    saveLibraryTheme(themed('custom-library', 'From library'));
+    const source = setFrontmatterValues('# Doc\n', {
+      [FRONTMATTER_CUSTOM_THEMES_KEY]: writeCustomThemesToFrontmatter([
+        themed('custom-own', 'Own'),
+      ]),
+      'squisq-theme': 'custom-own',
+    });
+    render(
+      <EditorProvider initialMarkdown={source} readOnly>
+        <ReadOnlyHarness />
+      </EditorProvider>,
+    );
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const state = () => JSON.parse(screen.getByTestId('state').textContent!) as unknown[];
+    await waitFor(() => expect(state()[0]).toBe('Own'));
+
+    press('library theme');
+    press('transform');
+    press('captions');
+    press('pip');
+    press('cover');
+    expect(state()).toEqual(['From library', 'minimal', 'social', 'wide', false]);
+    press('default theme');
+    expect(state()[0]).toBe('Documentary');
+
+    press('delete theme');
+    press('design theme');
+    press('save theme');
+    expect(screen.getByRole('status').textContent).toMatch(/read-only/);
+    expect(screen.getByTestId('markdown-source').textContent).toBe(source);
+    clearThemeLibrary();
+  });
+});
+
 describe('preview viewport default', () => {
   it('follows a responsive host default until the user selects a format', () => {
     const renderHarness = (defaultViewportPreset: ViewportPreset) => (
@@ -502,6 +549,22 @@ describe('preview viewport default', () => {
     expect(screen.getByTestId('active-preset').textContent).toBe('square');
   });
 
+  it.each(['constructor', '__proto__', 'nonsense'])('ignores the unknown format %s', (value) => {
+    const markdown = `---\ndocument-render-as: ${value}\nsquisq-pip-position: ${value}\n---\n\n# Hello`;
+    function Probe() {
+      const { activePreset, activeViewport, activePipPosition } = usePreviewSettings();
+      return <output>{`${activePreset} ${activeViewport.width} ${activePipPosition}`}</output>;
+    }
+    render(
+      <EditorProvider initialMarkdown={markdown}>
+        <DocSettings>
+          <Probe />
+        </DocSettings>
+      </EditorProvider>,
+    );
+    expect(screen.getByRole('status').textContent).toBe('landscape 1920 bottom-right');
+  });
+
   it('keeps the document viewport authoritative over the host default', () => {
     const doc: Doc = {
       articleId: 'test',
@@ -524,7 +587,9 @@ describe('cover-slide frontmatter', () => {
   it('writes the non-default as a boolean and removes the default value', async () => {
     render(
       <EditorProvider initialMarkdown="# Hello">
-        <CoverSlideHarness />
+        <DocSettings>
+          <CoverSlideProbe />
+        </DocSettings>
       </EditorProvider>,
     );
 
@@ -551,7 +616,9 @@ describe('cover-slide frontmatter', () => {
   it('removes a legacy cover-slide override when restoring the default', async () => {
     render(
       <EditorProvider initialMarkdown={'---\ncover-slide: false\ntitle: Hello\n---\n\n# Hello'}>
-        <CoverSlideHarness />
+        <DocSettings>
+          <CoverSlideProbe />
+        </DocSettings>
       </EditorProvider>,
     );
 
@@ -571,7 +638,9 @@ describe('cover-slide frontmatter', () => {
   it('persists appearance, duration, and overlay timing with typed values', async () => {
     render(
       <EditorProvider initialMarkdown="# Hello">
-        <CoverSlideHarness />
+        <DocSettings>
+          <CoverSlideProbe />
+        </DocSettings>
       </EditorProvider>,
     );
 
@@ -610,7 +679,9 @@ describe('video-loop frontmatter', () => {
   it('persists enabled looping and removes the default disabled value', async () => {
     render(
       <EditorProvider initialMarkdown="# Hello">
-        <VideoLoopHarness />
+        <DocSettings>
+          <VideoLoopProbe />
+        </DocSettings>
       </EditorProvider>,
     );
 
@@ -639,7 +710,9 @@ describe('PIP shape frontmatter', () => {
   it('persists wide and removes square because square is the compatibility default', async () => {
     render(
       <EditorProvider initialMarkdown="# Hello">
-        <PipShapeHarness />
+        <DocSettings>
+          <PipShapeProbe />
+        </DocSettings>
       </EditorProvider>,
     );
 
@@ -679,7 +752,9 @@ title: Hello
 # Hello`;
     render(
       <EditorProvider initialMarkdown={markdown}>
-        <ManagedDefaultsHarness />
+        <DocSettings>
+          <ManagedDefaultsProbe />
+        </DocSettings>
       </EditorProvider>,
     );
 
@@ -832,7 +907,7 @@ describe('PreviewToolbarControls', () => {
     }
   });
 
-  it('leaves choosing a summary style to Write › Summarize', () => {
+  it('leaves choosing a summary style to Edit › Summaries', () => {
     const originalResizeObserver = globalThis.ResizeObserver;
     class ResizeObserverStub implements ResizeObserver {
       observe() {}
@@ -913,11 +988,9 @@ describe('PreviewToolbarControls', () => {
       disconnect() {}
     }
 
+    const offsetWidth = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(220);
     globalThis.ResizeObserver = ResizeObserverStub;
     HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
-      if (this.classList.contains('squisq-preview-controls-popover')) {
-        return new DOMRect(0, 0, 220, 240);
-      }
       if (this.getAttribute('aria-label') === 'More preview settings') {
         return new DOMRect(6, 20, 28, 28);
       }
@@ -941,9 +1014,11 @@ describe('PreviewToolbarControls', () => {
       await waitFor(() => {
         const popover = document.querySelector<HTMLElement>('.squisq-preview-controls-popover');
         expect(popover).not.toBeNull();
-        expect(popover?.style.left).toBe('8px');
+        const left = window.innerWidth - parseFloat(popover!.style.right) - 220;
+        expect(left).toBe(8);
       });
     } finally {
+      offsetWidth.mockRestore();
       if (originalResizeObserver) {
         globalThis.ResizeObserver = originalResizeObserver;
       } else {
@@ -1057,6 +1132,104 @@ describe('PreviewToolbarControls', () => {
   });
 });
 
+describe('PreviewToolbarControls popovers', () => {
+  const rects: Record<string, DOMRect> = {};
+
+  // A 40px toolbar folds every control into the overflow popover.
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const rect = rects[this.getAttribute('aria-label') ?? ''];
+      if (rect) return rect;
+      return new DOMRect(0, 0, this.classList.contains('squisq-preview-control') ? 100 : 0, 24);
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(40);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(320);
+    vi.stubGlobal('innerWidth', 800);
+    vi.stubGlobal('innerHeight', 500);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    for (const key of Object.keys(rects)) delete rects[key];
+  });
+
+  const overflow = () => document.querySelector<HTMLElement>('.squisq-preview-controls-popover');
+  const openOverflow = () =>
+    fireEvent.click(screen.getByRole('button', { name: 'More preview settings' }));
+  const openCover = () =>
+    fireEvent.click(within(overflow()!).getByRole('button', { name: 'Cover slide settings' }));
+  const coverMenu = () => screen.queryByRole('dialog', { name: 'Cover slide settings' });
+
+  it('caps the overflow popover and the cover menu at the room below them, and scrolls', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(930);
+    rects['More preview settings'] = new DOMRect(700, 60, 28, 28);
+    rects['Cover slide settings'] = new DOMRect(600, 100, 100, 24);
+    renderPreviewToolbar('# Hello');
+
+    const box = ({ style }: HTMLElement) => [style.top, style.maxHeight, style.overflowY];
+
+    openOverflow();
+    expect(box(overflow()!)).toEqual(['92px', '400px', 'auto']);
+    openCover();
+    expect(box(coverMenu()!)).toEqual(['128px', '364px', 'auto']);
+  });
+
+  it('closes the overflow popover on Escape, after the menu opened from it', () => {
+    renderPreviewToolbar('# Hello');
+    openOverflow();
+    openCover();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(coverMenu()).toBeNull();
+    expect(overflow()).not.toBeNull();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(overflow()).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'More preview settings' }),
+    );
+  });
+
+  it('leaves Escape in the export dialog to that dialog', async () => {
+    renderPreviewToolbar('# Hello');
+    openOverflow();
+    openCover();
+    fireEvent.click(screen.getByRole('button', { name: 'Export cover as image…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Export cover slide' });
+
+    fireEvent.keyDown(within(dialog).getByRole('spinbutton', { name: 'Image width' }), {
+      key: 'Escape',
+    });
+    expect(dialog.isConnected).toBe(false);
+    expect(overflow()).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(overflow()).toBeNull();
+  });
+
+  it.each([
+    ['page', ['Theme', 'Edit theme', 'Cover slide settings']],
+    ['document', ['Theme', 'Edit theme']],
+    ['narrate', ['Theme', 'Edit theme']],
+    ['flashcards', ['Theme', 'Edit theme']],
+  ])('offers only the settings that change the %s view', (mode, expected) => {
+    renderPreviewToolbar(`---\ndisplay-mode: ${mode}\n---\n\n# Hello`);
+    openOverflow();
+    const controls = overflow()!.querySelectorAll('.squisq-preview-control [aria-label]');
+    expect([...controls].map((el) => el.getAttribute('aria-label'))).toEqual(expected);
+  });
+});
+
 describe('Use modes in the View menu', () => {
   it('lists the Use modes in the View menu and selects a mode without a toolbar radio group', () => {
     render(
@@ -1122,7 +1295,13 @@ describe('custom-theme writes merge onto the live source', () => {
     [FRONTMATTER_CUSTOM_TEMPLATES_KEY]: writeCustomTemplatesToFrontmatter([keeperTemplate]) ?? null,
   });
 
-  function SaveProbe({ theme }: { theme: Theme }) {
+  function SaveProbe({
+    theme,
+    templates,
+  }: {
+    theme: Theme;
+    templates?: CustomTemplateDefinition[];
+  }) {
     const s = usePreviewSettings();
     const { markdownSource } = useEditorContext();
     return (
@@ -1130,12 +1309,16 @@ describe('custom-theme writes merge onto the live source', () => {
         <button type="button" onClick={() => s.openThemeDesigner(null)}>
           Open designer
         </button>
-        <button type="button" onClick={() => s.themeDesigner?.onSave(theme, 'doc')}>
+        <button type="button" onClick={() => s.themeDesigner?.onSave(theme, 'doc', { templates })}>
           Save designed theme
+        </button>
+        <button type="button" onClick={() => s.themeDesigner?.onSave(theme, 'library')}>
+          Save theme to library
         </button>
         <button type="button" onClick={() => s.setSelectedThemeId('library-theme')}>
           Select library theme
         </button>
+        <div data-testid="designer-open">{String(s.themeDesigner !== null)}</div>
         <div data-testid="theme-save-error">{s.themeSaveError ?? ''}</div>
         <pre data-testid="markdown-source">{markdownSource}</pre>
       </>
@@ -1146,17 +1329,44 @@ describe('custom-theme writes merge onto the live source', () => {
    * Pins `doc={null}` — the post-parse-failure / pre-debounce state whose
    * empty derived lists were the whole bug.
    */
-  function StaleDocHarness({ theme, markdown }: { theme: Theme; markdown: string }) {
+  function StaleDocHarness({
+    theme,
+    templates,
+    markdown,
+  }: {
+    theme: Theme;
+    templates?: CustomTemplateDefinition[];
+    markdown: string;
+  }) {
     return (
       <EditorProvider initialMarkdown={markdown}>
         <CustomThemeProvider docThemes={[]} onDocThemesChange={() => {}}>
           <PreviewSettingsProvider doc={null}>
-            <SaveProbe theme={theme} />
+            <SaveProbe theme={theme} templates={templates} />
           </PreviewSettingsProvider>
         </CustomThemeProvider>
       </EditorProvider>
     );
   }
+
+  it('opens the designer in its dock and closes it again', async () => {
+    const theme = compileTheme({ id: 'mine', name: 'Mine', seedColors: { primary: '#445566' } });
+    render(
+      <EditorProvider initialMarkdown="# Hello">
+        <CustomThemeProvider docThemes={[]} onDocThemesChange={() => {}}>
+          <PreviewSettingsProvider doc={null}>
+            <SaveProbe theme={theme} />
+            <ThemeDesignerDock />
+          </PreviewSettingsProvider>
+        </CustomThemeProvider>
+      </EditorProvider>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open designer' }));
+    const designer = await screen.findByRole('dialog', { name: 'Design custom theme' });
+    fireEvent.click(within(designer).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 
   it('preserves other custom themes and templates when the parsed doc is null/stale', async () => {
     const fresh = compileTheme({ id: 'fresh', name: 'Fresh', seedColors: { primary: '#445566' } });
@@ -1197,6 +1407,41 @@ describe('custom-theme writes merge onto the live source', () => {
       // The doc's own theme survives the copy.
       expect(source).toContain('"keeper"');
     });
+  });
+
+  it('keeps custom themes and templates it cannot read', async () => {
+    const brokenTheme = '"broken-theme":{"id":"broken-theme","colors":{"primary":"#112233"}}';
+    const markdown =
+      `---\n${FRONTMATTER_CUSTOM_THEMES_KEY}: {${brokenTheme}}\n` +
+      `${FRONTMATTER_CUSTOM_TEMPLATES_KEY}: {"broken-layout": oops}\n---\n\n# Hello\n`;
+    const fresh = compileTheme({ id: 'fresh', name: 'Fresh', seedColors: { primary: '#445566' } });
+    render(<StaleDocHarness theme={fresh} templates={[keeperTemplate]} markdown={markdown} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open designer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save designed theme' }));
+
+    const source = screen.getByTestId('markdown-source').textContent ?? '';
+    expect(source).toContain(`${FRONTMATTER_CUSTOM_THEMES_KEY}: {${brokenTheme},"fresh":{`);
+    expect(source).toContain(
+      `${FRONTMATTER_CUSTOM_TEMPLATES_KEY}: {"unreadable":"{\\"broken-layout\\": oops}","keeper-layout":{`,
+    );
+    expect(source).toContain('squisq-theme: fresh');
+  });
+
+  it('keeps the designer open and says why when the browser refuses a library save', () => {
+    const fresh = compileTheme({ id: 'fresh', name: 'Fresh' });
+    render(<StaleDocHarness theme={fresh} markdown={populatedMarkdown} />);
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Open designer' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save theme to library' }));
+    } finally {
+      setItem.mockRestore();
+    }
+    expect(screen.getByTestId('theme-save-error').textContent).toContain('full or blocked');
+    expect(screen.getByTestId('designer-open').textContent).toBe('true');
   });
 
   it('aborts the save (rather than writing a destructive default) when the source cannot be read', async () => {
@@ -1274,7 +1519,9 @@ describe('dashboard mode', () => {
   function renderDashboardHarness(markdown: string) {
     render(
       <EditorProvider initialMarkdown={markdown}>
-        <DashboardHarness />
+        <DocSettings>
+          <DashboardProbe />
+        </DocSettings>
       </EditorProvider>,
     );
   }

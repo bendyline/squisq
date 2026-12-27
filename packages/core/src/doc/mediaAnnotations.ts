@@ -10,6 +10,7 @@
  */
 
 import { parseTimeSeconds } from '../markdown/annotationCoercion.js';
+import { stringifyMarkdown } from '../markdown/stringify.js';
 import type { HtmlElement, HtmlNode, MarkdownBlockNode } from '../markdown/types.js';
 import type {
   MediaClip,
@@ -74,7 +75,7 @@ function videoPipPosition(raw: string | undefined): VideoPipPosition | undefined
 }
 
 /** Build a {@link MediaClip} from a parsed media annotation, or null if invalid. */
-function toMediaClip(parsed: ParsedAnnotation, id: string): MediaClip | null {
+function toMediaClip(parsed: ParsedAnnotation): MediaClip | null {
   const { template, params } = parsed;
   if (!template || !MEDIA_TEMPLATES.has(template)) return null;
   const src = params.src;
@@ -86,7 +87,7 @@ function toMediaClip(parsed: ParsedAnnotation, id: string): MediaClip | null {
   // `startAt` is canonical; `startTime` is accepted as an alias (it is the
   // heading-attribute spelling, so authors reach for it here too).
   const clip: MediaClip = {
-    id,
+    id: '',
     src,
     kind,
     startAt: time(params.startAt ?? params.startTime) ?? 0,
@@ -126,46 +127,63 @@ function toMediaClip(parsed: ParsedAnnotation, id: string): MediaClip | null {
   return clip;
 }
 
-function firstVideoElement(children: HtmlNode[]): HtmlElement | null {
-  const visit = (nodes: HtmlNode[]): HtmlElement | null => {
-    for (const child of nodes) {
-      if (child.type !== 'htmlElement') continue;
-      if (child.tagName === 'video') return child;
-      const nested = visit(child.children);
-      if (nested) return nested;
-    }
-    return null;
-  };
-  return visit(children);
+function firstElement(
+  nodes: HtmlNode[],
+  matches: (element: HtmlElement) => boolean,
+): HtmlElement | null {
+  for (const node of nodes) {
+    if (node.type !== 'htmlElement') continue;
+    const found = matches(node) ? node : firstElement(node.children, matches);
+    if (found) return found;
+  }
+  return null;
+}
+
+const isVideoElement = (element: HtmlElement): boolean => element.tagName === 'video';
+
+/** The file a `<video>` plays: its own `src`, or the first nested `<source>` with one. */
+function videoSrc(element: HtmlElement, within: HtmlNode[]): string | undefined {
+  if (element.attributes.src) return element.attributes.src;
+  const source = firstElement(
+    within,
+    ({ tagName, attributes }) => tagName === 'source' && Boolean(attributes.src),
+  );
+  return source?.attributes.src;
 }
 
 function standaloneHtmlVideo(
   node: MarkdownBlockNode,
-): { element: HtmlElement; raw: string } | null {
+): { element: HtmlElement; src: string | undefined } | null {
   if (node.type === 'htmlBlock') {
     // The WYSIWYG video atom serializes as a standalone tag. Avoid promoting
     // a video nested inside a larger raw-HTML component, because removing that
     // whole markdown node would also remove its surrounding authored content.
     if (!/^\s*<video\b/i.test(node.rawHtml)) return null;
-    const element = firstVideoElement(node.htmlChildren);
-    return element ? { element, raw: node.rawHtml.trim() } : null;
+    const element = firstElement(node.htmlChildren, isVideoElement);
+    if (!element) return null;
+    return { element, src: videoSrc(element, element.children) };
   }
 
   // CommonMark parses `<video>` as inline HTML inside a paragraph. Accept it
-  // only when the entire paragraph is the video tag.
-  if (node.type !== 'paragraph' || !node.children.every((child) => child.type === 'htmlInline')) {
-    return null;
-  }
-  const raw = node.children
-    .map((child) => (child.type === 'htmlInline' ? child.rawHtml : ''))
-    .join('');
-  if (!/^\s*<video\b[\s\S]*<\/video>\s*$/i.test(raw)) return null;
-  for (const child of node.children) {
-    if (child.type !== 'htmlInline') continue;
-    const element = firstVideoElement(child.htmlChildren);
-    if (element) return { element, raw: raw.trim() };
-  }
-  return null;
+  // only when the entire paragraph is one video: words between its tags are
+  // what a browser without a player shows, words anywhere else are content.
+  if (node.type !== 'paragraph') return null;
+  const html = node.children.map((child) => (child.type === 'htmlInline' ? child.rawHtml : ''));
+  if (!/^\s*<video\b/i.test(html[0] ?? '')) return null;
+  const end = html.findIndex((tag) => /<\/video>\s*$/i.test(tag));
+  if (end === -1 || end !== html.length - 1) return null;
+  // Each tag is a node of its own, so a nested `<source>` is a sibling here.
+  const tags = node.children.flatMap((child) =>
+    child.type === 'htmlInline' ? child.htmlChildren : [],
+  );
+  const element = firstElement(tags, isVideoElement);
+  return element ? { element, src: videoSrc(element, tags) } : null;
+}
+
+/** The Markdown source of an HTML video, to write back as it was. */
+function htmlVideoSource(node: MarkdownBlockNode): string {
+  if (node.type === 'htmlBlock') return node.rawHtml.trim();
+  return stringifyMarkdown({ type: 'document', children: [node] }).trim();
 }
 
 /**
@@ -181,19 +199,18 @@ export function isStandaloneHtmlVideo(node: MarkdownBlockNode): boolean {
  * the same typed schedule used by `{[video ...]}` annotations. Plain videos
  * remain untouched in the block body and continue through rich-media layout.
  */
-function htmlVideoClip(node: MarkdownBlockNode, id: string): MediaClip | null {
+function htmlVideoClip(node: MarkdownBlockNode): MediaClip | null {
   const authored = standaloneHtmlVideo(node);
   if (!authored) return null;
-  const { element } = authored;
+  const { element, src } = authored;
   const placement = videoPlacement({
     placement: element.attributes['data-squisq-video-placement'] ?? '',
   });
   if (!placement || placement === 'content') return null;
-  const src = element.attributes.src;
   if (!src) return null;
   const locked = lockToBlock(element.attributes['data-squisq-video-lock-to-block']);
   const clip: MediaClip = {
-    id,
+    id: '',
     src,
     kind: 'video',
     placement,
@@ -249,7 +266,7 @@ export function extractMediaFromContents(
 
   for (const node of contents ?? []) {
     const parsed = parseStandaloneAnnotation(node);
-    const clip = parsed ? toMediaClip(parsed, '') : htmlVideoClip(node, '');
+    const clip = parsed ? toMediaClip(parsed) : htmlVideoClip(node);
     if (clip) {
       clip.id = makeId(clip.src, index++);
       const line = node.position?.start.line;
@@ -261,7 +278,9 @@ export function extractMediaFromContents(
         const rawText =
           node.type === 'paragraph' && node.children?.[0]?.type === 'text'
             ? node.children[0].value.trim()
-            : authoredHtml?.raw;
+            : authoredHtml
+              ? htmlVideoSource(node)
+              : undefined;
         clip.origin = {
           blockId,
           index: originalIndex,

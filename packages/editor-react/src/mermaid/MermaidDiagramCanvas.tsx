@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../Icon';
 import { calculateFitScale, type SceneSize } from '../scene/fitScale';
+import { useZoomWheel } from '../scene/hooks/useZoomWheel';
 import { SceneViewControls } from '../scene/SceneViewControls';
 import {
   mermaidEditableTexts,
@@ -213,6 +214,10 @@ export function MermaidDiagramCanvas({
     };
   }, [panning]);
 
+  // Read through a ref: a host's inline callback is new each time it renders,
+  // and rendering the diagram again for it would never end.
+  const onModelChangeRef = useRef(onModelChange);
+  onModelChangeRef.current = onModelChange;
   useEffect(() => {
     let current = true;
     const id = `squisq-mermaid-svg-${++renderSequence}`;
@@ -228,14 +233,14 @@ export function MermaidDiagramCanvas({
         const nextModel = result.model ?? null;
         setSvg(result.svg);
         setModel(nextModel);
-        onModelChange?.(nextModel);
+        onModelChangeRef.current?.(nextModel);
         setDiagramType(result.diagramType);
       })
       .catch((caught: unknown) => {
         if (!current) return;
         setSvg('');
         setModel(null);
-        onModelChange?.(null);
+        onModelChangeRef.current?.(null);
         setError(mermaidErrorMessage(caught));
       })
       .finally(() => {
@@ -244,7 +249,7 @@ export function MermaidDiagramCanvas({
     return () => {
       current = false;
     };
-  }, [source, onModelChange, theme]);
+  }, [source, theme]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -664,6 +669,8 @@ export function MermaidDiagramCanvas({
     setZoom((value) => Math.min(3, Math.max(0.02, Math.round((value + delta) * 100) / 100)));
   };
 
+  useZoomWheel(scrollRef, (event) => adjustZoom(event.deltaY > 0 ? -0.1 : 0.1));
+
   const onPanMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
     if (event.button !== 2 || excludesCanvasPan(event.target, event.currentTarget)) return;
     setViewMode('manual');
@@ -680,6 +687,9 @@ export function MermaidDiagramCanvas({
   const editingNodeLabel = renamingNodeId !== null && renamingNodeId === selectedNodeId;
   const editingEdgeLabel = renamingEdgeId !== null && renamingEdgeId === selectedEdgeId;
   const editingText = renamingTextId !== null && renamingTextId === selectedTextId;
+  const edgeLabelRequired =
+    editingEdgeLabel &&
+    model?.edges.find((edge) => edge.id === renamingEdgeId)?.origin?.labelDeletable === false;
   const editCapabilities = model ? mermaidEditCapabilities(model) : null;
   const selectedText =
     model && selectedTextId
@@ -741,11 +751,6 @@ export function MermaidDiagramCanvas({
         onContextMenu={(event) => {
           if (!excludesCanvasPan(event.target, event.currentTarget)) event.preventDefault();
         }}
-        onWheel={(event) => {
-          if (!event.ctrlKey && !event.metaKey) return;
-          event.preventDefault();
-          adjustZoom(event.deltaY > 0 ? -0.1 : 0.1);
-        }}
       >
         {rendering && <div className="squisq-mermaid-status">Rendering Mermaid diagram…</div>}
         {!rendering && error && (
@@ -799,7 +804,7 @@ export function MermaidDiagramCanvas({
                   ref={renameInputRef}
                   type="text"
                   value={renameValue}
-                  required={editingNodeLabel || editingText}
+                  required={editingNodeLabel || editingText || edgeLabelRequired}
                   spellCheck
                   aria-label={
                     editingNodeLabel
@@ -811,10 +816,7 @@ export function MermaidDiagramCanvas({
                   aria-describedby={renameHintId}
                   onChange={(event) => setRenameValue(event.target.value)}
                   onBeforeInput={(event) => event.stopPropagation()}
-                  onInput={(event) => {
-                    event.stopPropagation();
-                    setRenameValue(event.currentTarget.value);
-                  }}
+                  onInput={(event) => event.stopPropagation()}
                   onKeyUp={(event) => event.stopPropagation()}
                   onPaste={(event) => event.stopPropagation()}
                   onBlur={commitInlineLabel}
@@ -833,7 +835,7 @@ export function MermaidDiagramCanvas({
                   }}
                 />
                 <span id={renameHintId} aria-hidden="true">
-                  {editingEdgeLabel
+                  {editingEdgeLabel && !edgeLabelRequired
                     ? 'Enter to save · leave blank to remove · Esc to cancel'
                     : 'Enter to save · Esc to cancel'}
                 </span>
@@ -972,5 +974,3 @@ function CanvasAction({
     </button>
   );
 }
-
-export default MermaidDiagramCanvas;

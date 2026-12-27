@@ -44,6 +44,11 @@ export interface AsciiDiagram {
   edges: AsciiDiagramEdge[];
   /** Character vocabulary detected in the source; render emits the same style. */
   style: 'unicode' | 'ascii';
+  /**
+   * Words in the fence that no box or edge uses (captions, remarks beside the
+   * art), one line each. Render writes them back below the drawing.
+   */
+  notes?: string[];
   /** Non-fatal parse notes (loose text, dropped labels, ambiguous buses, …). */
   warnings: string[];
 }

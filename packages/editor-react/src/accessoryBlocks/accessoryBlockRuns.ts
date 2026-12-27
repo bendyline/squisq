@@ -118,14 +118,6 @@ export function computeAccessoryRuns(doc: PMNode): AccessoryRun[] {
   return runs;
 }
 
-/** The run containing document position `pos`. */
-export function accessoryRunAt(
-  runs: readonly AccessoryRun[],
-  pos: number,
-): AccessoryRun | undefined {
-  return runs.find((run) => pos >= run.from && pos < run.to);
-}
-
 /** The run, if any, that ends the document. */
 export function documentFinalAccessoryRun(doc: PMNode): AccessoryRun | null {
   const runs = computeAccessoryRuns(doc);

@@ -152,6 +152,19 @@ describe('dashboard layouts frontmatter codec', () => {
     expect(read?.map((def) => def.name)).toEqual(['good']);
   });
 
+  it('gives a title slot without a height the default one', () => {
+    const cells = { ls: [{ x: '0%', y: '0%', wd: '100%', hg: '100%' }] };
+    const read = readDashboardLayoutsFromFrontmatter({
+      [FRONTMATTER_DASHBOARD_LAYOUTS_KEY]: JSON.stringify({
+        low: { lb: 'Low', ce: cells, ts: { pl: 'bottom' } },
+        wrong: { lb: 'Wrong', ce: cells, ts: { pl: 'bottom', hg: 'tall' } },
+      }),
+    });
+    expect(read?.map((def) => [def.name, def.titleSlot])).toEqual([
+      ['low', { placement: 'bottom', height: '9%' }],
+    ]);
+  });
+
   it('writes undefined for an empty list so the key stays off the doc', () => {
     expect(writeDashboardLayoutsToFrontmatter(undefined)).toBeUndefined();
     expect(writeDashboardLayoutsToFrontmatter([])).toBeUndefined();

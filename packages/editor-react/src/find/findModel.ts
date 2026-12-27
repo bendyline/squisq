@@ -30,13 +30,19 @@ const WORD_CHARACTER = /^[\p{L}\p{N}\p{M}_]$/u;
 const WORD_BOUNDARY_BEFORE = '(?<![\\p{L}\\p{N}\\p{M}_])';
 const WORD_BOUNDARY_AFTER = '(?![\\p{L}\\p{N}\\p{M}_])';
 
+/** One character, also as a letter and separate accents: text from macOS has those. */
+function characterPattern(character: string): string {
+  const decomposed = character.normalize('NFD');
+  return decomposed === character ? escapeRegExp(character) : `(?:${character}|${decomposed})`;
+}
+
 /** Build the literal matcher for a query, or null when it cannot match. */
 export function createFindMatcher(query: string, options: FindOptions = {}): RegExp | null {
   const needle = query.trim().normalize('NFC');
   if (!needle) return null;
-  let source = escapeRegExp(needle);
+  const characters = [...needle];
+  let source = characters.map(characterPattern).join('');
   if (options.wholeWord) {
-    const characters = [...needle];
     if (WORD_CHARACTER.test(characters[0]!)) source = WORD_BOUNDARY_BEFORE + source;
     if (WORD_CHARACTER.test(characters[characters.length - 1]!)) source += WORD_BOUNDARY_AFTER;
   }
@@ -59,9 +65,6 @@ export function findTextMatches(
   let match: RegExpExecArray | null;
   while ((match = matcher.exec(text)) !== null) {
     matches.push({ from: match.index, to: match.index + match[0].length });
-    // Literal non-empty queries always advance, but retain this guard so a
-    // future matcher change cannot create an infinite loop.
-    if (match[0].length === 0) matcher.lastIndex += 1;
   }
   return matches;
 }

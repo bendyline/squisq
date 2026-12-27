@@ -10,12 +10,9 @@
  * - Noto Sans KR — Korean.
  *
  * The fonts come unmodified from pinned devDependencies, whose licenses the
- * formats build copies into THIRD_PARTY_LICENSES.txt. They ship as font files
- * beside the code that loads them (src/assets/fontFiles.ts), never as base64
- * in JavaScript: encoded font data is megabytes of random-looking text, which
- * credential scanners misread (a run that happens to read `AIza…` looks like
- * a Google API key) and which costs a third more bytes. The Font Awesome
- * faces in the same folder are checked in directly (see its README).
+ * formats build copies into THIRD_PARTY_LICENSES.txt. Never turn them into
+ * base64 (src/assets/fonts/README.md says why). The Font Awesome faces in the
+ * same folder are checked in by hand.
  *
  * Run from the repository root after changing a pinned font version.
  */

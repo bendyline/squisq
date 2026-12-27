@@ -26,14 +26,16 @@
  *   summary.md                   flagged cells, worst first
  *   index.html                   the flagged composites, worst first
  *
- * Pages render workspace source through the harness server's Vite aliases,
- * so a fix shows on the next run without rebuilding a package.
+ * Pages render core, graph, react and editor-react from source through the
+ * harness server's Vite aliases, so a fix there shows on the next run. The
+ * `html` and `editor` cells also use the built formats package: rebuild that.
  */
 import { chromium, webkit, type Browser, type BrowserType, type Page } from '@playwright/test';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { createHarnessServer, REPO_ROOT } from './harness-server.js';
+import { clearOutputDir } from './outputDir.js';
 
 const HARNESS_PATH = '/scripts/cross-browser/index.html';
 const DEFAULT_OUT_DIR = 'reports/cross-browser/latest';
@@ -73,7 +75,6 @@ interface Issue {
 interface CellCapture {
   id: string;
   label: string;
-  template?: string;
   frame: { w: number; h: number };
   boxes: Record<string, Rect>;
   issues: Issue[];
@@ -115,9 +116,14 @@ function parseArgs(args: string[]): Options {
   const options: Options = { outDir: DEFAULT_OUT_DIR, help: false };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
+    const value = () => {
+      const next = args[++i];
+      if (!next || next.startsWith('--')) throw new Error(`${arg} needs a value.`);
+      return next;
+    };
     if (arg === '--help' || arg === '-h') options.help = true;
-    else if (arg === '--out') options.outDir = args[++i] ?? DEFAULT_OUT_DIR;
-    else if (arg === '--only') options.only = new RegExp(args[++i] ?? '.');
+    else if (arg === '--out') options.outDir = value();
+    else if (arg === '--only') options.only = new RegExp(value());
     else throw new Error(`Unknown option: ${arg}\n\n${usage()}`);
   }
   return options;
@@ -236,7 +242,6 @@ async function captureCase(
     cells.push({
       id: cell.id,
       label: cell.label,
-      template: cell.template,
       frame: measured.frame,
       boxes: measured.boxes,
       issues: (cell.metrics?.issues ?? []).filter((issue) => issue.severity !== 'info'),
@@ -411,7 +416,6 @@ const DIFF_IMAGES_JS = `async ({ aUrl, bUrl }) => {
   return { score: differing / (w * h), sizeMismatch: ia.width !== ib.width || ia.height !== ib.height, composite: out.toDataURL('image/png') };
 }`;
 
-/** Pixel score of two captures, and a Chromium | WebKit | difference composite. */
 async function diffImages(
   page: Page,
   a: string,
@@ -442,7 +446,7 @@ async function run(): Promise<void> {
     return;
   }
   const outDir = path.resolve(REPO_ROOT, options.outDir);
-  await fs.rm(outDir, { recursive: true, force: true });
+  clearOutputDir(outDir, path.resolve(REPO_ROOT, DEFAULT_OUT_DIR));
   await fs.mkdir(path.join(outDir, 'diff'), { recursive: true });
 
   const { server, baseUrl } = await createHarnessServer();
@@ -551,6 +555,7 @@ ${flagged
     process.stdout.write(
       `Wrote ${path.relative(REPO_ROOT, outDir)} — ${flagged.length} flagged of ${comparisons.length} cells, ${errors.length} errors\n`,
     );
+    if (errors.length > 0) process.exitCode = 1;
   } finally {
     await server.close();
   }

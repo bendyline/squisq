@@ -6,10 +6,7 @@
  * — handing a hostile archive one free pass at default budgets before the real
  * importer applied stricter per-format limits.
  *
- * The sniff now uses the most permissive effective limit across the ZIP-based
- * candidates (docx/pptx/xlsx/dbk): never stricter than the importer that will
- * actually run (no false rejections), but a caller who tightens every ZIP
- * format gets that budget at sniff time too.
+ * The sniff opens at the most permissive limit across the ZIP formats (see `sniffZipLimits`).
  *
  * Note the sniff only runs when the extension is unknown/absent and no
  * `options.from` is given — a recognized extension short-circuits detection.

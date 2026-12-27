@@ -3,9 +3,9 @@
  *
  * The automatic cover takes its title from the document's first heading and
  * its subtitle from the paragraph beneath it. When that heading holds nothing
- * else and its author chose no template for it, a deck opened on the cover and
- * then showed the same words again, small, as slide one. Players and the video
- * exporter show the cover as that slide instead of before it.
+ * else and its author chose no template for it, showing both would repeat the
+ * same words. Players, the video exporter and the PowerPoint export show the
+ * cover as that slide instead of before it.
  */
 
 import type { Block, Doc } from '../schemas/Doc.js';

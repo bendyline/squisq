@@ -1,10 +1,6 @@
 /**
  * DictationButton — the toolbar microphone for the host-injected `speechInput`
- * capability. Lives in its own module (Toolbar.tsx is near its line budget);
- * the toolbar mounts it beside the recorder entry and it decides for itself
- * whether to render: nothing without a capability, nothing while the provider
- * is `unavailable` or hasn't answered yet, nothing outside the Write and
- * Source views.
+ * capability.
  *
  * All orchestration lives in `useDictationController` (inside
  * `EditorProvider`); this component is presentation: state → icon, label,
@@ -144,15 +140,14 @@ function DictationButtonView({ state }: { state: DictationState }) {
 /**
  * The toolbar microphone. Renders nothing when the host injected no
  * `speechInput`, while readiness is unknown or `unavailable`, or when neither
- * text view is showing (it stays while a session it started is finishing).
+ * text view is showing (it stays while a session it started is finishing, or
+ * has an error to show).
  */
 export function DictationButton(): JSX.Element | null {
   const state = useDictationState();
   if (!state) return null;
-  if (state.status === 'idle') {
-    // A session in flight always keeps its button (it may need stopping).
-    if (!state.readiness || state.readiness.state === 'unavailable') return null;
-    if (!state.available && state.error === null) return null;
-  }
+  // A session in flight keeps its button (it may need stopping), and so does an
+  // error the author has not seen.
+  if (state.status === 'idle' && !state.available && state.error === null) return null;
   return <DictationButtonView state={state} />;
 }

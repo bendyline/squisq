@@ -1,18 +1,41 @@
 /**
  * Shared plain-text helpers used by every format exporter.
- *
- * These were previously copy-pasted into the docx / pptx / epub exporters with
- * subtle drift (e.g. some handled `inlineMath`, some handled `break`). Keeping a
- * single implementation here means a fix or a newly-supported inline node type
- * only has to be added in one place.
  */
 
-import type { MarkdownInlineNode } from '@bendyline/squisq/markdown';
-import { isHtmlLineBreak } from '@bendyline/squisq/markdown';
+import type {
+  HtmlNode,
+  MarkdownBlockNode,
+  MarkdownContainerDirective,
+  MarkdownInlineNode,
+} from '@bendyline/squisq/markdown';
+import { isHtmlLineBreak, parseHtmlToNodes } from '@bendyline/squisq/markdown';
 
-/** Strip HTML tags from a string, keeping only the text content. */
+/** Elements whose content a page never shows as text. */
+const UNSEEN_TAGS = new Set(['script', 'style']);
+
+function htmlText(nodes: HtmlNode[]): string {
+  return nodes
+    .map((node) => {
+      if (node.type === 'htmlText') return node.value;
+      if (node.type === 'htmlComment' || UNSEEN_TAGS.has(node.tagName)) return '';
+      return htmlText(node.children);
+    })
+    .join('');
+}
+
+/** The text a reader would see of some raw HTML, with its entities decoded. */
 export function stripHtmlTags(html: string): string {
-  return html.replace(/<[^>]*>/g, '');
+  return htmlText(parseHtmlToNodes(html));
+}
+
+/** A `:::name[Label]` container as ordinary blocks: its label as a bold line, then its content. */
+export function containerBlocks(node: MarkdownContainerDirective): MarkdownBlockNode[] {
+  if (!node.label) return node.children;
+  const label: MarkdownInlineNode = { type: 'text', value: node.label };
+  return [
+    { type: 'paragraph', children: [{ type: 'strong', children: [label] }] },
+    ...node.children,
+  ];
 }
 
 /** Flatten a single inline node to its plain-text content. */
@@ -28,8 +51,14 @@ export function inlineToPlainText(node: MarkdownInlineNode): string {
     case 'superscript':
     case 'subscript':
     case 'link':
+    case 'linkReference':
       return extractPlainText(node.children);
+    case 'textDirective':
+      return node.children.length > 0 ? extractPlainText(node.children) : `:${node.name}`;
+    case 'mention':
+      return `@${node.displayName}`;
     case 'image':
+    case 'imageReference':
       return node.alt ?? '';
     case 'inlineIcon':
       // Plain-text formats cannot associate one character with an embedded
@@ -40,6 +69,7 @@ export function inlineToPlainText(node: MarkdownInlineNode): string {
     case 'htmlInline':
       return isHtmlLineBreak(node.rawHtml) ? ' ' : '';
     default:
+      // A footnote marker: plain text has nowhere to put the note.
       return '';
   }
 }

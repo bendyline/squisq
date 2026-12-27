@@ -130,10 +130,10 @@ const CURRENCY_AMOUNT =
 const LARGE_AMOUNT = /\d,\d{3}|\d{4}|million|billion|trillion|thousand/i;
 
 const STAT_PATTERNS = [
-  /\b(roughly |about |approximately |nearly |over |under |more than |less than |fewer than )?([\d,]+(?:\.\d+)?)\s*%/gi,
-  /\b([\d,]+(?:\.\d+)?)\s*(million|billion|trillion|thousand|hundred)\b/gi,
-  /\b([\d,]+(?:\.\d+)?)\s*(miles?|feet|ft|meters?|m|kilometers?|km|acres?|square miles?|sq mi|hectares?)\b/gi,
-  /\b([\d,]+(?:\.\d+)?)\s*(x|times)\b/gi,
+  /\b(roughly |about |approximately |nearly |over |under |more than |less than |fewer than )?(\d+(?:,\d+)*(?:\.\d+)?)\s*%/gi,
+  /\b(\d+(?:,\d+)*(?:\.\d+)?)\s*(million|billion|trillion|thousand|hundred)\b/gi,
+  /\b(\d+(?:,\d+)*(?:\.\d+)?)\s*(miles?|feet|ft|meters?|m|kilometers?|km|acres?|square miles?|sq mi|hectares?)\b/gi,
+  /\b(\d+(?:,\d+)*(?:\.\d+)?)\s*(x|times)\b/gi,
   CURRENCY_AMOUNT,
   /\b(\d+)(st|nd|rd|th)\s+(largest|smallest|oldest|newest|most|least)/gi,
 ];
@@ -146,19 +146,24 @@ const DATE_PATTERNS = [
 ];
 
 const QUOTE_PATTERNS = [
-  /"([^"]{15,200})"/g,
+  // The same mark opens and closes, so the words around it say which it is: text
+  // between two short quoted phrases is not a quotation.
+  /(?<![\w"])"(?=\S)([^"]{15,200})(?<=\S)"(?!\w)/g,
   /\u201c([^\u201d]{15,200})\u201d/g,
   /(\w+(?:\s+\w+)?)\s+(?:said|stated|wrote|noted|observed|commented),?\s*"([^"]+)"/gi,
 ];
 
-// A single side of a comparison ("X" in "from X to Y"). Deliberately excludes
-// sentence/clause terminators (. ! ? ;) and newlines so a capture group can
-// never swallow text from an adjacent sentence. Without this, greedy `.{2,30}`
-// matches across a period — e.g. "…contradicted from witness to witness.
-// Robertson said…" yields right="witness. Robertson", producing a nonsensical
-// "witness → witness. Robertson" slide. Commas and colons are allowed (ranges
-// like "9:00 to 17:00", ratios); downstream label truncation trims commas.
-const COMPARISON_SIDE = '[^.!?;\\r\\n]{2,30}';
+// One side of a comparison ("X" in "from X to Y"): up to 30 characters of whole
+// words. It excludes sentence ends and newlines so a match never runs into the next
+// sentence; commas and colons stay for ranges like "9:00 to 17:00", and a period
+// inside a word for "3.5" and "index.html". It starts and ends on a word, so a long
+// run of spaces (a blanked table) is not searched again from each of its positions.
+const SIDE_LETTER = '(?:[^\\s.!?;]|\\.(?=\\w))';
+const COMPARISON_SIDE = `(?<!\\S)${SIDE_LETTER}(?:(?:[^.!?;\\r\\n]|\\.(?=\\w)){0,28}${SIDE_LETTER})?(?!${SIDE_LETTER})`;
+
+// Where a phrase too long for a label stops: "70 degrees depending on altitude".
+const COMPARISON_QUALIFIER =
+  /\s+(?:about|across|after|at|because|before|between|by|depending|during|for|from|in|into|near|on|over|through|under|when|where|which|while|with)\b.*$/i;
 
 const COMPARISON_PATTERNS = [
   new RegExp(`from\\s+(${COMPARISON_SIDE})\\s+to\\s+(${COMPARISON_SIDE})`, 'gi'),
@@ -211,7 +216,10 @@ const SENTENCE_ABBREVIATIONS = new Set([
   'rd',
 ]);
 
-const FACT_INDICATORS = [
+/** Whole words only: "award" is not "war", and "monkey" is not "key". */
+const anyWord = (words: string[]): RegExp => new RegExp(`\\b(?:${words.join('|')})\\b`, 'i');
+
+const FACT_WORD = anyWord([
   'largest',
   'smallest',
   'oldest',
@@ -247,12 +255,12 @@ const FACT_INDICATORS = [
   'revolutionized',
   'changed',
   'shaped',
-];
+]);
 
-const SOMBER_INDICATORS = [
-  'disaster',
-  'tragedy',
-  'death',
+const SOMBER_WORD = anyWord([
+  'disasters?',
+  'traged(?:y|ies)',
+  'deaths?',
   'died',
   'killed',
   'destroyed',
@@ -261,31 +269,32 @@ const SOMBER_INDICATORS = [
   'lost',
   'abandoned',
   'declined',
-  'war',
-  'battle',
-  'conflict',
-  'earthquake',
-  'fire',
-  'flood',
-];
+  'wars?',
+  'battles?',
+  'conflicts?',
+  'earthquakes?',
+  'fires?',
+  'floods?',
+  'flooded',
+]);
 
-const CELEBRATORY_INDICATORS = [
-  'celebration',
-  'victory',
-  'success',
-  'achievement',
-  'triumph',
+const CELEBRATORY_WORD = anyWord([
+  'celebrations?',
+  'victor(?:y|ies)',
+  'success(?:es|ful)?',
+  'achievements?',
+  'triumphs?',
   'opened',
   'completed',
   'inaugurated',
   'launched',
   'won',
-  'record',
-  'breakthrough',
-  'milestone',
+  'records?',
+  'breakthroughs?',
+  'milestones?',
   'golden',
   'grand',
-];
+]);
 
 const IMPACT_VERBS = [
   'check',
@@ -307,16 +316,32 @@ const IMPACT_VERBS = [
   'beware',
   'enjoy',
 ];
+const OPENING_IMPACT_VERB = new RegExp(`^(?:${IMPACT_VERBS.join('|')})\\b`, 'i');
 
 const LIST_PATTERNS = [
-  /(?:including|such as|namely|like|features?|offers?)\s+([^.]{10,150})/gi,
-  /(?:three|four|five|six|several|many|various)\s+(?:main|key|primary|notable|popular|important)?\s*\w+(?:\s+\w+)?:\s*([^.]{10,150})/gi,
+  /(?:including|such as|namely|like|features?|offers?)\s+([^.]{10,150})(?![^\s.])/gi,
+  /(?:three|four|five|six|several|many|various)\s+(?:main|key|primary|notable|popular|important)?\s*\w+(?:\s+\w+)?:\s*([^.]{10,150})(?![^\s.])/gi,
 ];
 
+// Where the sentence goes on after a list's last item: "…, and climbing are popular".
+// A verb after "who" or "that" belongs to the item: "people who are new here".
+const AFTER_LIST =
+  /^((?:(?!\(|\b(?:that|which|who|whose|what|when|where|how)\b).)+?)\s+(?:is|are|was|were|has|have|had|can|could|will|would|shall|should|may|might|must)\b.*$/is;
+
+// Words that open a sentence without naming anything: "There is a small museum".
+const NOT_A_TERM =
+  '(?!(?:There|Here|This|That|These|Those|What|Who|Which|Where|When|Why|How|It|He|She|They|One|Another|Above|Below)\\b)';
+
 const DEFINITION_PATTERNS = [
-  /\b([A-Z][a-z]+(?:\s+[A-Z]?[a-z]+){0,3})\s+is\s+(?:a|an|the)\s+([^.]{10,120})/g,
+  new RegExp(
+    `\\b${NOT_A_TERM}([A-Z][a-z]+(?:\\s+[A-Z]?[a-z]+){0,3})\\s+is\\s+(?:a|an|the)\\s+([^.]{10,120})`,
+    'g',
+  ),
   /known\s+as\s+([A-Z][a-z]+(?:\s+[A-Z]?[a-z]+){0,3}),\s+([^.]{10,120})/gi,
-  /\b([A-Z][a-z]+(?:\s+[A-Z]?[a-z]+){0,3})\s+refers?\s+to\s+([^.]{10,120})/g,
+  new RegExp(
+    `\\b${NOT_A_TERM}([A-Z][a-z]+(?:\\s+[A-Z]?[a-z]+){0,3})\\s+refers?\\s+to\\s+([^.]{10,120})`,
+    'g',
+  ),
   /called\s+([A-Z][a-z]+(?:\s+[A-Z]?[a-z]+){0,3}),?\s+(?:which|meaning|a)\s+([^.]{10,120})/gi,
 ];
 
@@ -433,7 +458,8 @@ function extractDates(text: string): ExtractedElement[] {
       seen.add(position);
 
       const context = getSentenceContext(text, position, match[0].length);
-      const dateStr = match[0].trim();
+      // "in 1995" is the year 1995, but "before 1995" and "by 1995" are not.
+      const dateStr = match[0].trim().replace(/^(?:in|during|from)\s+/i, '');
 
       elements.push({
         type: 'date',
@@ -475,7 +501,12 @@ function extractQuotes(text: string): ExtractedElement[] {
         confidence: calculateQuoteConfidence(quote),
         sourcePosition: position,
         endPosition: position + match[0].length,
-        data: { type: 'quote', quote: quote.trim(), attribution: attribution?.trim() },
+        data: {
+          type: 'quote',
+          // American style puts the sentence's own comma inside the marks.
+          quote: quote.trim().replace(/,$/, ''),
+          attribution: attribution?.trim(),
+        },
       });
     }
   }
@@ -501,16 +532,14 @@ function extractComparisons(text: string): ExtractedElement[] {
       // ("4,000") survive because those are comma+digit, not comma+space.
       const trimClause = (s: string) => s.replace(/,\s+.*$/, '').trim();
       const left = trimClause(match[1].trim());
-      const right = trimClause(match[2].trim());
+      let right = trimClause(match[2].trim());
+      const goesOn = /[^\S\r\n]/.test(text.charAt(pattern.lastIndex));
+      if (goesOn && right === match[2]) right = right.replace(COMPARISON_QUALIFIER, '');
       if (left.length < 2 || left.length > 30) continue;
       if (right.length < 2 || right.length > 30) continue;
-      // Reject "from X to X"-style idioms — "from witness to witness",
-      // "from day to day", "from generation to generation". These mean "it
-      // varied", not "A versus B", and render as a pointless "X → X" card.
-      // The signature is a word repeated across the connector: the last word
-      // of the left side equals the first word of the right side. (Greedy
-      // matching may append trailing context to the right side, so a whole-
-      // string equality check is not enough.)
+      // Skip idioms such as "from day to day", which compare nothing. The right
+      // side may carry trailing words, so compare the last word of the left side
+      // with the first word of the right side.
       const wordsOf = (s: string) =>
         s
           .toLowerCase()
@@ -550,7 +579,7 @@ function extractComparisons(text: string): ExtractedElement[] {
  * slide "They were met at George W" from "…at George W. Tibbetts' store…".
  * Returns false for any non-terminator character so callers can scan freely.
  */
-function isSentenceBoundary(text: string, index: number): boolean {
+export function isSentenceBoundary(text: string, index: number): boolean {
   const ch = text[index];
   if (ch === '!' || ch === '?') return true;
   if (ch !== '.') return false;
@@ -621,7 +650,7 @@ function extractFacts(text: string): ExtractedElement[] {
   forEachSentenceSpan(text, (trimmed, start, end) => {
     if (trimmed.length <= 20) return;
 
-    const score = scoreSentenceAsFact(trimmed);
+    const score = scoreSentenceAsFact(trimmed, text[end] === '?');
     if (score < 0.4) return;
 
     elements.push({
@@ -644,15 +673,8 @@ function extractImpactLines(text: string): ExtractedElement[] {
     if (trimmed.length < 8 || trimmed.length > 60) return;
 
     let score = 0.3;
-    const lower = trimmed.toLowerCase();
 
-    for (const verb of IMPACT_VERBS) {
-      if (lower.startsWith(verb)) {
-        score += 0.25;
-        break;
-      }
-    }
-
+    if (OPENING_IMPACT_VERB.test(trimmed)) score += 0.25;
     if (end < text.length && text[end] === '!') score += 0.15;
     if (trimmed.length < 30) score += 0.1;
     if (trimmed.includes(',')) score -= 0.1;
@@ -688,6 +710,9 @@ function extractLists(text: string): ExtractedElement[] {
       const items = listContent
         .split(/,\s*(?:and|or)\s+|,\s+|\s+and\s+|\s+or\s+/)
         .map((item) => item.trim())
+        .map((item, index, all) =>
+          index === all.length - 1 ? item.replace(AFTER_LIST, '$1') : item,
+        )
         .filter((item) => item.length >= 2 && item.length <= 60);
 
       if (items.length < 3 || items.length > 5) continue;
@@ -787,32 +812,20 @@ function calculateQuoteConfidence(quote: string): number {
   return Math.min(1, Math.max(0, score));
 }
 
-function scoreSentenceAsFact(sentence: string): number {
+function scoreSentenceAsFact(sentence: string, isQuestion: boolean): number {
   let score = 0.3;
-  const lower = sentence.toLowerCase();
-  for (const indicator of FACT_INDICATORS) {
-    if (lower.includes(indicator)) {
-      score += 0.1;
-      break;
-    }
-  }
+  if (FACT_WORD.test(sentence)) score += 0.1;
   const properNouns = sentence.match(/\b[A-Z][a-z]+\b/g);
   if (properNouns && properNouns.length >= 2) score += 0.15;
   if (/\d/.test(sentence)) score += 0.1;
-  if (sentence.endsWith('?')) score -= 0.3;
+  if (isQuestion) score -= 0.3;
   if (sentence.length > 200) score -= 0.15;
   return Math.min(1, Math.max(0, score));
 }
 
 function detectMood(sentence: string): 'neutral' | 'somber' | 'celebratory' {
-  const lower = sentence.toLowerCase();
-  for (const word of SOMBER_INDICATORS) {
-    if (lower.includes(word)) return 'somber';
-  }
-  for (const word of CELEBRATORY_INDICATORS) {
-    if (lower.includes(word)) return 'celebratory';
-  }
-  return 'neutral';
+  if (SOMBER_WORD.test(sentence)) return 'somber';
+  return CELEBRATORY_WORD.test(sentence) ? 'celebratory' : 'neutral';
 }
 
 function cleanDescription(sentence: string, value: string): string {
@@ -829,12 +842,8 @@ function cleanDescription(sentence: string, value: string): string {
   for (const pattern of prepositionPatterns) {
     desc = desc.replace(pattern, '');
   }
-  // A statistic is often an essential noun-phrase complement rather than a
-  // disposable modifier: "reach a modest 125 feet" becomes the ungrammatical
-  // "reach a modest at their highest point" if the value is blindly removed.
-  // Keep the complete sentence unless the value arrived in one of the
-  // explicitly removable prepositional phrases above. Repeating the prominent
-  // value in the supporting copy is preferable to damaging the sentence.
+  // Keep the value anywhere else: in "reach a modest 125 feet" it is part of
+  // the noun phrase, and the sentence breaks without it.
 
   desc = desc.replace(/^[,:\-–—]+\s*/, '').replace(/\s*[,:\-–—]+$/, '');
   desc = desc.replace(
@@ -926,8 +935,9 @@ export function stripMarkdown(markdown: string): string {
       .replace(/^#{1,6}\s+/gm, '')
       .replace(/\*\*([^*]+)\*\*/g, '$1')
       .replace(/\*([^*]+)\*/g, '$1')
-      .replace(/__([^_]+)__/g, '$1')
-      .replace(/_([^_]+)_/g, '$1')
+      // An underscore inside a word is part of it: `max_page_size`
+      .replace(/(?<!\w)__([^_]+)__(?!\w)/g, '$1')
+      .replace(/(?<!\w)_([^_]+)_(?!\w)/g, '$1')
       .replace(/`([^`]+)`/g, '$1')
       .replace(/^>\s+/gm, '')
       .replace(/^[-*_]{3,}$/gm, '')

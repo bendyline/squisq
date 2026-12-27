@@ -19,6 +19,25 @@ export interface JournalEntry {
   col: number;
   prev: TableCellValue;
   next: TableCellValue;
+  /** Source (no `=`) of the formula the value replaced; undo brings it back. */
+  prevFormula?: string;
+  /**
+   * Source of the formula this edit entered, with its result as `next`. The
+   * host saves formulas, so `entries()` and `dirtyCount` leave the cell out.
+   */
+  nextFormula?: string;
+}
+
+/** An edit to apply; one with a `formula` must also give the cell that formula. */
+type JournalEdit = TableCellEdit & { formula?: string };
+
+function toEdit(entry: JournalEntry, value: TableCellValue, formula?: string): JournalEdit {
+  return {
+    rowId: entry.rowId,
+    col: entry.col,
+    value,
+    ...(formula !== undefined ? { formula } : {}),
+  };
 }
 
 export class EditJournal {
@@ -28,7 +47,9 @@ export class EditJournal {
   private readonly redoStack: JournalEntry[][] = [];
 
   get dirtyCount(): number {
-    return this.latest.size;
+    let count = 0;
+    for (const entry of this.latest.values()) if (entry.nextFormula === undefined) count++;
+    return count;
   }
 
   get canUndo(): boolean {
@@ -39,6 +60,7 @@ export class EditJournal {
     return this.redoStack.length > 0;
   }
 
+  /** Whether the cell holds an unsaved value or formula. */
   isDirty(rowId: number, col: number): boolean {
     return this.latest.has(`${rowId}:${col}`);
   }
@@ -52,31 +74,28 @@ export class EditJournal {
   }
 
   /** Pop the latest batch; returns the INVERSE edits to apply to the store. */
-  undo(): TableCellEdit[] {
+  undo(): JournalEdit[] {
     const batch = this.undoStack.pop();
     if (!batch) return [];
     this.redoStack.push(batch);
-    const inverse = batch.map((entry) => ({
-      rowId: entry.rowId,
-      col: entry.col,
-      value: entry.prev,
-    }));
     this.rebuildLatest();
-    return inverse;
+    return batch.map((entry) => toEdit(entry, entry.prev, entry.prevFormula));
   }
 
   /** Re-apply the most recently undone batch. */
-  redo(): TableCellEdit[] {
+  redo(): JournalEdit[] {
     const batch = this.redoStack.pop();
     if (!batch) return [];
     this.undoStack.push(batch);
     this.rebuildLatest();
-    return batch.map((entry) => ({ rowId: entry.rowId, col: entry.col, value: entry.next }));
+    return batch.map((entry) => toEdit(entry, entry.next, entry.nextFormula));
   }
 
-  /** Net outstanding edits (what a Save must persist). */
+  /** Net outstanding value edits (what a Save must persist). */
   entries(): JournalEntry[] {
-    return [...this.latest.values()].map((entry) => ({ ...entry }));
+    return [...this.latest.values()]
+      .filter((entry) => entry.nextFormula === undefined)
+      .map((entry) => ({ ...entry }));
   }
 
   /** Advance the save baseline without losing edits (or undo) made during I/O. */
@@ -86,10 +105,13 @@ export class EditJournal {
     );
     for (const entry of saved) {
       const key = `${entry.rowId}:${entry.col}`;
+      // A formula entered since then is not a value to put back.
+      if (this.latest.get(key)?.nextFormula !== undefined) continue;
       const current = remaining.get(key);
       const next = current ? current.next : entry.prev;
+      // The saved file holds the value, so its `prevFormula` is gone for good.
       if (next === entry.next) remaining.delete(key);
-      else remaining.set(key, { ...entry, prev: entry.next, next });
+      else remaining.set(key, { rowId: entry.rowId, col: entry.col, prev: entry.next, next });
     }
     this.clear();
     this.commit([...remaining.values()]);
@@ -104,8 +126,15 @@ export class EditJournal {
   private applyLatest(entry: JournalEntry): void {
     const key = `${entry.rowId}:${entry.col}`;
     const existing = this.latest.get(key);
-    const merged: JournalEntry = existing ? { ...entry, prev: existing.prev } : { ...entry };
-    if (merged.prev === merged.next) this.latest.delete(key);
+    const merged: JournalEntry = { ...entry };
+    if (existing) {
+      merged.prev = existing.prev;
+      merged.prevFormula = existing.prevFormula;
+    }
+    const unchanged =
+      merged.prevFormula === merged.nextFormula &&
+      (merged.nextFormula !== undefined || merged.prev === merged.next);
+    if (unchanged) this.latest.delete(key);
     else this.latest.set(key, merged);
   }
 

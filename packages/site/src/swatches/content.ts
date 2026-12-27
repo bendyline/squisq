@@ -302,7 +302,7 @@ export const CONTENT_VARIANTS: readonly ContentVariant[] = [
   {
     id: 'long',
     label: 'Long prose',
-    description: 'Two long paragraphs (~180 words) — overflow stress for prose slots.',
+    description: 'Two long paragraphs (~165 words) — overflow stress for prose slots.',
     body: `${P_LONG_A}\n\n${P_LONG_B}`,
     features: ['text', 'long'],
   },
@@ -431,7 +431,7 @@ export const CONTENT_VARIANTS: readonly ContentVariant[] = [
   {
     id: 'code',
     label: 'Code fence',
-    description: 'A twelve-line TypeScript fence.',
+    description: 'An eleven-line TypeScript fence.',
     body: CODE,
     features: ['code'],
   },
@@ -459,7 +459,7 @@ export const CONTENT_VARIANTS: readonly ContentVariant[] = [
   {
     id: 'long-title',
     label: 'Long title',
-    description: 'A sixteen-word heading over a short paragraph — title wrap stress.',
+    description: 'An eighteen-word heading over a short paragraph — title wrap stress.',
     body: P_SHORT,
     heading: LONG_TITLE,
     features: ['text', 'long-title'],
@@ -714,14 +714,14 @@ export const TEMPLATE_SEEDS: Readonly<Record<string, TemplateSeed>> = {
   },
   videoWithCaption: {
     heading: 'Video templates use a generated poster',
-    mediaPrefix: `<video src="${CLIP}" poster="${POSTER}" aria-label="Generated video poster"></video>`,
+    mediaPrefix: VIDEO_PREFIX,
     params: { captionPosition: 'bottom', videoCredit: 'Generated fixture' },
     bodyExpectation: 'none',
     variants: PROSE_BLIND_VARIANTS,
   },
   videoPullQuote: {
     heading: 'Motion-backed templates still need a strong still frame',
-    mediaPrefix: `<video src="${CLIP}" poster="${POSTER}" aria-label="Generated video poster"></video>`,
+    mediaPrefix: VIDEO_PREFIX,
     params: { attribution: 'Video QA fixture' },
     bodyExpectation: 'partial',
   },

@@ -80,8 +80,11 @@ describe('detectAsciiTimeline', () => {
       '│       └── grandchild/',
       '│           └── ●────────● benchmark.txt',
     ].join('\n');
-    expect(detectAsciiTimeline(tree).isTimeline).toBe(false);
-    expect(detectTree(tree).isTree).toBe(true);
+    // The `tree` command writes no-break spaces after its rails.
+    for (const art of [tree, tree.replace(/│ {3}/g, '│\u00a0\u00a0 ')]) {
+      expect(detectAsciiTimeline(art).isTimeline).toBe(false);
+      expect(detectTree(art).isTree).toBe(true);
+    }
   });
 
   it('leaves a single closed box as authored code instead of treating its top as an axis', () => {

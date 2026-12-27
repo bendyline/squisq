@@ -9,27 +9,48 @@ import { unified } from 'unified';
 import { remarkWikiLinks } from './remarkWikiLinks.js';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { remarkMath } from './remarkMath.js';
 import remarkDirective from 'remark-directive';
 import remarkFrontmatter from 'remark-frontmatter';
 import type { MarkdownDocument, ParseOptions } from './types.js';
 import { fromMdast } from './convert.js';
 import { remarkDollarMathRules } from './dollarMath.js';
+import { keepRichTableCellSource } from './richTableCell.js';
+import { remarkTextDirectiveRules } from './textDirectives.js';
 import { parseFrontmatter } from './utils.js';
 import { assertMarkdownDocumentWithinLimits, assertMarkdownSourceWithinLimits } from './limits.js';
 
-// Cache the default processor (all extensions enabled) to avoid rebuilding on every call.
-let defaultProcessor: any;
+/** A line that can close a frontmatter block. */
+const CLOSING_FENCE_RE = /[\r\n]---[ \t]*(?:[\r\n]|$)/;
+
+// Processors with all other extensions enabled, with and without frontmatter,
+// kept to avoid rebuilding them on every call.
+const defaultProcessors = new Map<boolean, any>();
+
+// unified's .use() chaining changes the generic signature each time,
+// making strict typing impractical — use a widened Processor type.
+function buildProcessor(options: ParseOptions | undefined, frontmatter: boolean): any {
+  let processor: any = unified().use(remarkWikiLinks).use(remarkParse);
+  if (options?.gfm !== false) {
+    processor = processor.use(remarkGfm);
+  }
+  if (options?.math !== false) {
+    processor = processor.use(remarkMath).use(remarkDollarMathRules);
+  }
+  if (options?.directive !== false) {
+    processor = processor.use(remarkDirective).use(remarkTextDirectiveRules);
+  }
+  if (frontmatter) {
+    processor = processor.use(remarkFrontmatter, ['yaml']);
+  }
+  return processor;
+}
 
 /**
  * Parse a markdown string into a MarkdownDocument.
  *
  * All extensions (GFM, math, directives) are enabled by default.
  * Use the `options` parameter to disable specific extensions.
- *
- * @param markdown - The markdown source text
- * @param options - Parser options (extensions, HTML parsing)
- * @returns A MarkdownDocument representing the parsed markdown
  *
  * @example
  * ```ts
@@ -42,46 +63,17 @@ let defaultProcessor: any;
 export function parseMarkdown(markdown: string, options?: ParseOptions): MarkdownDocument {
   options?.signal?.throwIfAborted();
   assertMarkdownSourceWithinLimits(markdown, options?.limits);
-  // Use cached default processor when all extensions are enabled (the common case).
+  // After an opening `---` the frontmatter extension reads to the end of the
+  // text for the closing one. If there is none, the lines it gives back can no
+  // longer become lists, quotes or footnotes, so it only runs where one exists.
+  const frontmatter = options?.frontmatter !== false && CLOSING_FENCE_RE.test(markdown);
   const useDefaults =
-    !options ||
-    (options.gfm !== false &&
-      options.math !== false &&
-      options.directive !== false &&
-      options.frontmatter !== false);
+    options?.gfm !== false && options?.math !== false && options?.directive !== false;
 
-  let processor: any;
-
-  if (useDefaults) {
-    if (!defaultProcessor) {
-      defaultProcessor = unified()
-        .use(remarkWikiLinks)
-        .use(remarkParse)
-        .use(remarkGfm)
-        .use(remarkMath)
-        .use(remarkDollarMathRules)
-        .use(remarkDirective)
-        .use(remarkFrontmatter, ['yaml']);
-    }
-    processor = defaultProcessor;
-  } else {
-    // Build a custom processor with requested extensions.
-    // unified's .use() chaining changes the generic signature each time,
-    // making strict typing impractical — use a widened Processor type.
-    processor = unified().use(remarkWikiLinks).use(remarkParse);
-
-    if (options?.gfm !== false) {
-      processor = processor.use(remarkGfm);
-    }
-    if (options?.math !== false) {
-      processor = processor.use(remarkMath).use(remarkDollarMathRules);
-    }
-    if (options?.directive !== false) {
-      processor = processor.use(remarkDirective);
-    }
-    if (options?.frontmatter !== false) {
-      processor = processor.use(remarkFrontmatter, ['yaml']);
-    }
+  let processor = useDefaults ? defaultProcessors.get(frontmatter) : undefined;
+  if (!processor) {
+    processor = buildProcessor(options, frontmatter);
+    if (useDefaults) defaultProcessors.set(frontmatter, processor);
   }
 
   // Parse markdown → mdast tree (result is an mdast Root node)
@@ -90,14 +82,13 @@ export function parseMarkdown(markdown: string, options?: ParseOptions): Markdow
     children?: Array<{ type: string; value?: string }>;
   };
 
-  // Convert mdast → MarkdownDocument
+  keepRichTableCellSource(mdastTree, markdown);
   const doc = fromMdast(mdastTree as Parameters<typeof fromMdast>[0], {
     parseHtml: options?.parseHtml,
   });
   assertMarkdownDocumentWithinLimits(doc, options?.limits, options?.signal);
 
-  // Extract YAML frontmatter if present
-  if (options?.frontmatter !== false) {
+  if (frontmatter) {
     const yamlNode = mdastTree.children?.find((n) => n.type === 'yaml');
     if (yamlNode?.value) {
       const fm = parseFrontmatter(yamlNode.value);

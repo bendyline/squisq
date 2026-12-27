@@ -114,8 +114,9 @@ tests each of those trips.
 
 ```bash
 npm run install:safe       # Install deps + run allowlisted install scripts (see docs/dependencies.md)
-npm run build              # Build all packages in dep order: core → calc → formats → react
-                           #   → grid → video → video-react → editor → cli → site
+npm run build              # Build all packages in dep order: graph → core → calc → formats
+                           #   → react → grid → video → video-react → editor → cli → site
+npm run build:graph        # Build graph only
 npm run build:core         # Build core only
 npm run build:calc         # Build calc only
 npm run build:formats      # Build formats only
@@ -125,7 +126,7 @@ npm run build:video        # Build video only
 npm run build:video-react  # Build video-react only
 npm run build:editor       # Build editor-react only
 npm run build:cli          # Build cli only
-npm test                   # Run vitest unit tests (75 files, 1000+ tests)
+npm test                   # Run vitest unit tests
 npm run test:cli           # Run cli mocha tests
 npm run test:extended      # Run opt-in extended tests (Stryker mutation testing + corpus tier)
 npm run test:corpus        # Run the real-world data-corpus tier (tests/corpus/; needs
@@ -137,7 +138,7 @@ npm run test:corpus        # Run the real-world data-corpus tier (tests/corpus/;
 npm run test:published     # Run vitest against published-shape outputs
 npm run test:e2e           # Build all + run Playwright E2E tests against Vite preview
 npm run test:e2e:built     # Run Playwright E2E tests when dist/ is already current
-npm run typecheck          # tsc -b across all packages (no emit)
+npm run typecheck          # tsc -b across all packages, tests, e2e and scripts (no emit)
 npm run site               # Alias for npm run dev
 npm run dev                # Build runtime packages, start their watchers, then start the dev site
                            # (Vite, port 5199) after every initial ESM watch build is ready
@@ -165,11 +166,12 @@ For CI / clean reproducible installs, run `npm ci && node scripts/run-install-al
 - Formats package depends on jszip (ZIP archives), pdf-lib, pdfjs-dist, and core's MarkdownDocument as pivot format; `hyparquet` is an **optional peer** reached only via dynamic import (parquet reading degrades to a per-block diagnostic without it)
 - Editor-react depends on @tiptap (regular dependencies); `monaco-editor`, `react`, and `react-dom` are peer dependencies, and `harper.js` an optional peer
 - Video-react depends on `@bendyline/squisq-video` (browser-pure), `mp4-muxer`, and `html2canvas`
-- CLI depends on commander + playwright-core. `cli video` renders headlessly by feeding generated HTML straight to `page.setContent` — there is no dev server and nothing binds a port; the page's routes are blocked except `about:`/`blob:`/`data:`, which is the SSRF guard.
+- CLI depends on commander + playwright-core. `cli video` renders headlessly by writing generated HTML into a blank page, in parts — there is no dev server and nothing binds a port; the page's routes are blocked except `about:`/`blob:`/`data:`, which is the SSRF guard.
 - All block templates are pure functions: `(input, context) => Layer[]`
 - Use `catch (err: unknown)` with `instanceof Error` narrowing, never `catch (err: any)`
 - Use `isTemplateBlock()` type guard instead of `(block as any).template` patterns
 - Discriminated union: `DocBlock = Block | TemplateBlock` — use the guard to narrow
+- **Instance render APIs** — React hosts use `onRenderAPIReady`; standalone hosts use the `mount()` handle / `getHandle(element)`. Never copy render methods onto `window`.
 - **No `console.log` in production code** — remove all debug logging before committing. Use `console.warn` for degraded-but-functional scenarios, `console.error` for failures that affect output.
 - **Test files should maintain type safety** — use typed test helpers instead of `as any` casts. Provide all required fields in test data.
 
@@ -184,23 +186,13 @@ That is the **entire** list: `parse.ts`/`stringify.ts` carry a `let processor: a
 
 If you need an `any` outside these boundaries, find a different solution. Use `as unknown as X` for genuinely necessary runtime-shape casts (not `as any`).
 
-## Type Safety Conventions
-
-- **Zero `any` in published production code** (except the unified processor exception above)
-- **`isTemplateBlock()` guard** — always use this to narrow `DocBlock` to `TemplateBlock`, never cast with `as any`
-- **Instance render APIs** — React hosts use `onRenderAPIReady`; standalone hosts use the `mount()` handle / `getHandle(element)`. Never copy render methods onto `window`.
-- **`catch (err: unknown)`** — always narrow with `instanceof Error`, never use `catch (err: any)`
-- **`as unknown as X`** — when a cast is truly necessary (e.g., runtime data shapes), use double-cast through `unknown`, not `as any`
-
 ## Key Design Decisions
 
-- **Templates are pure functions** — no side effects, no state, just data in → layers out
 - **SVG-based rendering** — blocks render as SVG foreignObject for resolution independence
-- **React, not Preact** — the react package targets standard React; consumers may opt into `preact/compat` aliases
 - **Subpath exports** — consumers import only what they need via granular entry points
 - **No app-specific code** — everything here must be generic and reusable
 - **MarkdownDocument as pivot format** — every format converter (DOCX, PDF, HTML, EPUB, PPTX) uses core's markdown AST as the intermediate representation
-- **`ContentContainer` + `.versions/` sidecar pattern** — document-like assets that need history use the `.versions/<basename>.<timestamp>.<ext>` convention inside their `ContentContainer`. The markdown doc uses `core/versions/`; image-edit state uses `core/imageEdit/versions/` over the same shape. Both maintain `.versions/` in the container-root `.gitignore`, preserving existing rules, and share `PrunePolicy`, `Version`, and `CoalesceOptions` from `versions/types.ts` so hosts can configure pruning once.
+- **`ContentContainer` + `.versions/` sidecar pattern** — document-like assets that need history use the `.versions/<basename>.<timestamp>.<ext>` convention inside their `ContentContainer`. The markdown doc uses `core/versions/`; image-edit state uses `core/imageEdit/versions.ts` over the same shape. Both maintain `.versions/` in the container-root `.gitignore`, preserving existing rules, and share `PrunePolicy`, `Version`, and `CoalesceOptions` from `versions/types.ts` so hosts can configure pruning once.
 - **Editor isolation** — heavy editor dependencies (Monaco, Tiptap) are isolated in editor-react, separate from the lighter react package
 - **Standalone player bundle** — `@bendyline/squisq-react/standalone-source` exports `PLAYER_BUNDLE`, an IIFE-wrapped string that boots a complete player into a host page. `formats/html` and `squisq-cli` inline this to produce single-file HTML exports.
 - **`<JsonView>` and `<JsonEditor>` share `chooseControl()` from core** — read-only viewer and editable form always agree on what each schema field _is_; only their rendering differs.

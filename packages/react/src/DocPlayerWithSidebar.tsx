@@ -83,21 +83,18 @@ export function DocPlayerWithSidebar({
   animationsEnabled = true,
   muted,
   captionsEnabled,
-  isFullscreen,
+  isFullscreen = false,
   onFullscreenToggle,
   forceViewport,
   onPlayingChange,
   theme,
 }: DocPlayerWithSidebarProps) {
-  // Store playback state in a ref to avoid triggering re-renders from DocPlayer callbacks
   const stateRef = useRef<PlaybackState>(DEFAULT_STATE);
   const actionsRef = useRef<PlaybackActions | null>(null);
   const wasPlayingRef = useRef(false);
 
-  // Use a counter to force sidebar re-renders at controlled intervals
   const [, setTick] = useState(0);
 
-  // Update ref without triggering a re-render per timeupdate
   const handleStateChange = useCallback(
     (state: PlaybackState) => {
       stateRef.current = state;
@@ -125,14 +122,8 @@ export function DocPlayerWithSidebar({
     [],
   );
 
-  // Periodically sync the ref to trigger sidebar UI updates while playing.
-  //
-  // `handleStateChange` writes to a ref rather than state, so this interval is
-  // how the moving time/progress display gets painted. Those values only change
-  // while audio is playing: ticking unconditionally cost embedded hosts 4
-  // re-renders/sec of the sidebar forever, on an idle tab, for identical output.
-  // The interval stays mounted (playback can start at any time) and cheap-checks
-  // the ref; paused updates are painted by `handleStateChange` instead.
+  // The interval stays mounted because playback can start at any time; it skips
+  // paused ticks because `handleStateChange` paints those.
   useEffect(() => {
     const interval = setInterval(() => {
       if (!stateRef.current.isPlaying) return;

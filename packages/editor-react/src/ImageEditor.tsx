@@ -31,6 +31,8 @@ import {
   isLinearShapeKind,
 } from './imageEditor/createShapeLayer.js';
 
+const saveProblem = (reason: string) => `Couldn’t save the image: ${reason}`;
+
 const ZOOM_STEPS = [0.0625, 0.083, 0.125, 0.167, 0.25, 0.333, 0.5, 0.667, 1, 1.5, 2, 3, 4, 8, 16];
 
 export interface ImageEditorProps {
@@ -129,17 +131,26 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
 
     const tokens = useImageEditorTokens(theme, surface);
 
-    const { state, dispatch, flush, resolveAssetUrl, uploadAsset, versioning, ready, error } =
-      useImageEditor({
-        container: filesContainer,
-        initialSrc,
-        stateFilename,
-        allowVersioning,
-        versioningAutoSaveIdleMs,
-      });
+    const {
+      state,
+      dispatch,
+      flush,
+      resolveAssetUrl,
+      uploadAsset,
+      versioning,
+      ready,
+      error,
+      persistError,
+    } = useImageEditor({
+      container: filesContainer,
+      initialSrc,
+      stateFilename,
+      allowVersioning,
+      versioningAutoSaveIdleMs,
+    });
 
-    // Bumped after every save/version write so the history popover
-    // re-lists without polling.
+    // Bumped when a Save or a revert here stores a version, so the history
+    // popover re-lists without polling.
     const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
     const surfaceRef = useRef<HTMLDivElement>(null);
@@ -174,7 +185,11 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     // encode, write). Show it, and show failures instead of leaving the user
     // to guess why the picture did not change.
     const [saving, setSaving] = useState(false);
-    const [saveError, setSaveError] = useState<string | null>(null);
+    const [problem, setProblem] = useState<string | null>(null);
+    const [dismissedError, setDismissedError] = useState<Error | null>(null);
+    const shownProblem =
+      problem ??
+      (persistError && persistError !== dismissedError ? saveProblem(persistError.message) : null);
 
     /**
      * Rasterize the layers and hand the blob to the host (`onExport`) or,
@@ -187,11 +202,16 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       ): Promise<boolean> => {
         if (!state) return false;
         const doc = state.doc;
-        setSaveError(null);
+        setProblem(null);
         setSaving(true);
         try {
-          const blob = await exportImageEditDoc(doc, filesContainer, { format });
-          if (onExport && destination === 'host') {
+          const writesBack = onExport !== undefined && destination === 'host';
+          const blob = await exportImageEditDoc(doc, filesContainer, {
+            format,
+            // Saving over a picture must work even when its type cannot be written.
+            pngFallback: writesBack,
+          });
+          if (writesBack) {
             await onExport(blob, format, doc);
           } else {
             // Default behavior: trigger a browser download.
@@ -208,7 +228,7 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : String(err);
           console.warn('[squisq-editor] image export failed:', message);
-          setSaveError(message);
+          setProblem(saveProblem(message));
           return false;
         } finally {
           setSaving(false);
@@ -226,12 +246,8 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     );
 
     /**
-     * Save-and-close pipeline. Critical: we must `await flush()` *before*
-     * triggering the export, otherwise the parent modal may close (via the
-     * `onExport` chain) before the debounced state.json write fires —
-     * losing any layer/edit changes since the last debounce. We also save
-     * a version snapshot so the history dropdown captures the moment of
-     * save and the user can revert later.
+     * Save-and-close pipeline. Flush first: `saveVersion()` reads the sidecar's
+     * state.json, and a failed write must stop the save and show its error.
      */
     const handleSaveAndClose = useCallback(async (): Promise<boolean> => {
       try {
@@ -251,7 +267,7 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         console.warn('[squisq-editor] image-edit save-and-close failed:', message);
-        setSaveError(message);
+        setProblem(saveProblem(message));
         return false;
       }
     }, [flush, versioning, handleExport, saveFormat]);
@@ -266,7 +282,12 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
             try {
               await flush();
               return true;
-            } catch {
+            } catch (err: unknown) {
+              // Shown through `persistError`.
+              console.warn(
+                '[squisq-editor] image-edit save failed:',
+                err instanceof Error ? err.message : err,
+              );
               return false;
             }
           };
@@ -296,26 +317,31 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
      * sidecar write happens through the same code path as direct API
      * use, including a snapshot of the *current* state before overwrite
      * — that way the user can undo a revert via the same dropdown.
+     * Rejects when nothing was reverted; the dropdown shows why.
      */
     const handleRevertToVersion = useCallback(
       async (version: import('@bendyline/squisq/versions').Version) => {
         if (!versioning) return;
-        // Cancel any pending debounced write so it can't clobber the
-        // reverted state.json after we replace it.
-        try {
-          await flush();
-        } catch {
-          /* swallow — best effort */
-        }
-        const result = await versioning.revertToVersion(version);
-        if (!result.reverted) return;
         const doc = await versioning.readVersion(version);
-        if (doc) {
-          dispatch({ type: 'load', doc });
-          // Bump the history list so the just-saved \"pre-revert\"
-          // snapshot shows up in the dropdown.
-          setHistoryRefreshKey((k) => k + 1);
+        if (!doc) throw new Error('this version is no longer stored');
+        // Cancel any pending debounced write so it can't clobber the
+        // reverted state.json after we replace it. Edits this write fails to
+        // store are in the snapshot, which is taken from memory.
+        await flush().catch(() => undefined);
+        const result = await versioning.revertToVersion(version, {
+          doc: docRef.current ?? undefined,
+        });
+        if (!result.reverted) {
+          throw new Error(
+            result.reason === 'missing-snapshot'
+              ? 'this version is no longer stored'
+              : 'the current picture could not be added to the history',
+          );
         }
+        dispatch({ type: 'load', doc });
+        // Bump the history list so the just-saved \"pre-revert\"
+        // snapshot shows up in the dropdown.
+        setHistoryRefreshKey((k) => k + 1);
       },
       [dispatch, flush, versioning],
     );
@@ -343,7 +369,8 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     );
 
     const shapeKind = state?.shapeKind ?? 'rectangle';
-    const shapeDragDraw = isLinearShapeKind(shapeKind);
+    const shapeDragOutline = shapeKind === 'redline-rect' ? 'rect' : 'line';
+    const shapeDragDraw = isLinearShapeKind(shapeKind) ? shapeDragOutline : undefined;
 
     const handleCreateShapeAt = useCallback(
       (x: number, y: number) => {
@@ -388,7 +415,7 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       return (
         <div
           className={['squisq-image-editor', className].filter(Boolean).join(' ')}
-          style={tokens.style}
+          style={tokens}
         >
           <div className="squisq-image-editor-error">
             Failed to load image editor: {error.message}
@@ -401,7 +428,7 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       return (
         <div
           className={['squisq-image-editor', className].filter(Boolean).join(' ')}
-          style={tokens.style}
+          style={tokens}
         >
           <div className="squisq-image-editor-loading">Loading image editor…</div>
         </div>
@@ -411,7 +438,7 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     return (
       <div
         className={['squisq-image-editor', className].filter(Boolean).join(' ')}
-        style={tokens.style}
+        style={tokens}
         data-testid="image-editor"
       >
         <Toolbar
@@ -420,9 +447,10 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
           shapeKind={state.shapeKind}
           dispatch={dispatch}
           uploadAsset={uploadAsset}
+          onImportError={(name, reason) => setProblem(`Couldn’t add ${name}: ${reason}`)}
           imageInputRef={imageInputRef}
           onExport={handleExportMenu}
-          onSave={saveBehavior === 'export' ? () => void runSave() : flush}
+          onSave={() => void runSave()}
           saving={saving}
           saveLabel={saveLabel ?? (saveBehavior === 'export' ? 'Save and close' : 'Save')}
           saveTitle={
@@ -435,6 +463,7 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
             versioning ? (
               <ImageVersionHistoryDropdown
                 versioning={versioning}
+                currentDoc={state.doc}
                 container={filesContainer}
                 onRevert={handleRevertToVersion}
                 refreshKey={historyRefreshKey}
@@ -448,14 +477,17 @@ export const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
           onZoomFit={handleZoomFit}
           onZoom1to1={handleZoom1to1}
         />
-        {saveError && (
+        {shownProblem && (
           <div className="squisq-image-editor-save-error" role="alert">
-            <span>Couldn’t save the image: {saveError}</span>
+            <span>{shownProblem}</span>
             <button
               type="button"
               className="squisq-image-editor-save-error__dismiss"
-              onClick={() => setSaveError(null)}
-              aria-label="Dismiss save error"
+              onClick={() => {
+                setProblem(null);
+                setDismissedError(persistError);
+              }}
+              aria-label="Dismiss"
             >
               ×
             </button>

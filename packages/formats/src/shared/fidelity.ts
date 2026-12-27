@@ -77,13 +77,37 @@ const COMMON_SUPPORTED: readonly ContentNodeType[] = [
   'break',
   'htmlInline',
   'inlineMath',
+  'inlineIcon',
+  'textDirective',
+];
+
+/** What a document that flows like text keeps besides {@link COMMON_SUPPORTED}. */
+const FLOW_SUPPORTED: readonly ContentNodeType[] = [
+  ...COMMON_SUPPORTED,
+  'footnoteDefinition',
+  'footnoteReference',
+  // Keeps its content, though not what the directive's name asks for.
+  'containerDirective',
+  // A reference is resolved to its definition, which prints nothing itself.
+  'linkReference',
+  'imageReference',
+  'definition',
+  'mention',
 ];
 
 const PROFILE_SUPPORT: Record<MarkdownExportProfile, ReadonlySet<ContentNodeType>> = {
-  docx: new Set([...COMMON_SUPPORTED, 'footnoteDefinition', 'footnoteReference']),
-  pdf: new Set([...COMMON_SUPPORTED, 'footnoteDefinition', 'footnoteReference']),
-  pptx: new Set(COMMON_SUPPORTED),
-  epub: new Set(COMMON_SUPPORTED),
+  docx: new Set(FLOW_SUPPORTED),
+  pdf: new Set([...FLOW_SUPPORTED, 'leafDirective']),
+  // Footnotes become speaker notes. Reference links keep their words only.
+  pptx: new Set([
+    ...COMMON_SUPPORTED,
+    'containerDirective',
+    'leafDirective',
+    'mention',
+    'footnoteReference',
+    'footnoteDefinition',
+  ]),
+  epub: new Set(FLOW_SUPPORTED),
 };
 
 const PROFILE_LABELS: Record<MarkdownExportProfile, string> = {
@@ -112,9 +136,12 @@ export function markdownFidelityWarnings(
     const type = node.type as ContentNodeType | undefined;
 
     if (type && Object.prototype.hasOwnProperty.call(CONTENT_NODE_TYPES, type)) {
+      // A `::name` without a label has no words that an exporter could keep.
+      const empty =
+        type === 'leafDirective' && !(Array.isArray(node.children) && node.children.length > 0);
       // Every exporter draws an alert, however it was written; any other
       // directive names something only its own tool knows.
-      if (!supported.has(type) && !readAlert(candidate as MarkdownNode)) {
+      if ((empty || !supported.has(type)) && !readAlert(candidate as MarkdownNode)) {
         // The exporter drops this whole subtree, so report the highest-fidelity
         // boundary once instead of inflating the count with its descendants.
         omitted.set(type, (omitted.get(type) ?? 0) + 1);

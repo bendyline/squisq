@@ -25,11 +25,13 @@ export type ReviewHue = 'spelling' | 'grammar' | 'style' | 'assist';
 
 export interface ReviewProvider {
   /**
-   * Stable namespace, e.g. `harper`. Prefixes decoration keys and groups the
-   * panel, so two providers reporting the same span never collide.
+   * Stable namespace, e.g. `harper`. Prefixes finding ids and groups the panel,
+   * so two providers reporting the same span never collide. It also says which
+   * provider this is when the host passes a new object: findings and schedule
+   * carry over to an entry with the same id.
    */
   readonly id: string;
-  /** Shown as the panel group header and in the status segment. */
+  /** Shown as the panel group header. */
   readonly label: string;
   /** Defaults to `style`. */
   readonly hue?: ReviewHue;
@@ -57,8 +59,9 @@ export interface ReviewProvider {
    */
   review(request: ReviewRequest, signal: AbortSignal): AsyncIterable<ReviewEvent>;
   /**
-   * Persistently dismiss a finding. Optional: a provider with no notion of
-   * "don't tell me again" simply omits it and the editor hides the action.
+   * Persistently dismiss a finding, by the id this provider gave it. Optional:
+   * a provider with no notion of "don't tell me again" simply omits it and the
+   * editor hides the action.
    */
   dismissFinding?(findingId: string): Promise<void>;
   /** Release resources. Further calls may reject. */

@@ -10,10 +10,7 @@
  * squisq-custom-themes: {"my-brand":{"schemaVersion":"1","id":"my-brand",…}}
  * ```
  *
- * Squisq's frontmatter parser is line-based; a JSON object literal
- * round-trips through it verbatim (single line, no leading quote to strip),
- * so the value is written **unquoted** and stays human-readable and diffable
- * — the same mechanism the custom-templates codec relies on.
+ * Written **unquoted** on one line, for the reasons given there.
  *
  * Only one theme is *active* per doc (selected by id via the `squisq-theme`
  * frontmatter key / `Doc.themeId`), but the payload is a keyed map — parallel
@@ -87,9 +84,6 @@ export function writeCustomThemesToFrontmatter(
   if (!themes || themes.length === 0) return undefined;
   const map: Record<string, Theme> = {};
   for (const theme of themes) map[theme.id] = theme;
-  // Pretty output is multi-line, so it serializes as a YAML literal block
-  // scalar (see the markdown stringify frontmatter path) and reads back via
-  // `JSON.parse`. Default stays compact (single line) so existing docs and
-  // snapshots are byte-unchanged.
+  // Pretty output rides in a YAML literal block scalar.
   return JSON.stringify(map, null, options?.pretty ? 2 : undefined);
 }

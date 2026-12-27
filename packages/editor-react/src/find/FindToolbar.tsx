@@ -3,6 +3,7 @@ import type { Editor as TiptapEditor } from '@tiptap/core';
 import type { editor as MonacoEditorNs, IRange } from 'monaco-editor';
 import { useEditorContext } from '../EditorContext';
 import { Icon } from '../Icon';
+import { platformShortcut } from '../platformShortcuts';
 import {
   replaceAllTiptapFindMatches,
   replaceTiptapFindMatch,
@@ -112,10 +113,14 @@ export function FindToolbar({
   useEffect(() => {
     let cleanup = () => {};
     let count = 0;
-    const navigationKey = [activeView, query, matchCase, wholeWord, selectedIndex].join('\u0000');
-    if (navigationKey !== lastNavigationRef.current) {
-      lastNavigationRef.current = navigationKey;
+    const navigationKey = (index: number) =>
+      [activeView, query, matchCase, wholeWord, index].join('\u0000');
+    if (navigationKey(selectedIndex) !== lastNavigationRef.current) {
+      lastNavigationRef.current = navigationKey(selectedIndex);
       pendingRevealRef.current = true;
+    } else if (editorHasFocus(activeView, tiptapEditor, monacoEditor)) {
+      // The author is typing: the word a waiting reveal looks for is theirs.
+      pendingRevealRef.current = false;
     }
     const reveal = pendingRevealRef.current;
     const findOptions: FindOptions = { matchCase, wholeWord };
@@ -167,11 +172,16 @@ export function FindToolbar({
       }
     }
 
-    if (count > 0) pendingRevealRef.current = false;
     setMatchCount(count);
     // With no matches yet (a document still loading), keep a requested
     // occurrence rather than collapsing it to the first match.
-    setSelectedIndex((current) => (count === 0 ? current : normalizeFindIndex(current, count)));
+    if (count > 0) {
+      pendingRevealRef.current = false;
+      // Fewer matches than before is not a navigation.
+      const settled = normalizeFindIndex(selectedIndex, count);
+      lastNavigationRef.current = navigationKey(settled);
+      setSelectedIndex((current) => (current === selectedIndex ? settled : current));
+    }
     return cleanup;
   }, [
     activeView,
@@ -362,7 +372,7 @@ export function FindToolbar({
             type="button"
             className="squisq-find-button"
             aria-label="Replace all"
-            data-tooltip="Replace all (Ctrl+Enter)"
+            data-tooltip={`Replace all (${platformShortcut('Enter')})`}
             disabled={matchCount === 0}
             onClick={replaceAll}
           >
@@ -380,6 +390,20 @@ export function FindToolbar({
         <Icon icon="fa-solid fa-xmark" />
       </button>
     </div>
+  );
+}
+
+function editorHasFocus(
+  activeView: string,
+  tiptapEditor: TiptapEditor | null,
+  monacoEditor: MonacoEditorNs.IStandaloneCodeEditor | null,
+): boolean {
+  if (activeView === 'raw') return monacoEditor?.hasTextFocus() ?? false;
+  return (
+    activeView === 'wysiwyg' &&
+    tiptapEditor !== null &&
+    !tiptapEditor.isDestroyed &&
+    tiptapEditor.view.hasFocus()
   );
 }
 

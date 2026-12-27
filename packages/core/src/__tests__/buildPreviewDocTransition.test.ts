@@ -54,7 +54,6 @@ describe('buildPreviewDoc transition mapping', () => {
       const md = ['# Intro', '', '## Second {[quote transition=vortex]}', '', '> hi'].join('\n');
       const slides = previewSlides(md);
       expect(slides[1].transition).toEqual({ type: 'vortex' });
-      expect(typeof slides[1].transition).toBe('object');
     });
 
     it('preserves direction and duration from the annotation', () => {

@@ -57,6 +57,7 @@ import { resolveValue } from '../utils/layerUtils';
 import { defsIdFor } from '../utils/defsId';
 import { resolveFill, borderDashArray } from '../utils/fillStyle';
 import { paintsForeignObjectLayersUnscaled } from '../utils/foreignObjectPaint';
+import { FINAL_TEXT_ATTRIBUTE, withFinalText } from '../utils/textFit';
 
 interface TextLayerProps {
   layer: TextLayerType;
@@ -160,12 +161,9 @@ function IconTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
   const animStyle = getAnimationStyle(animation, blockTime);
   const html = useMemo(() => iconRunsToHtml(text ?? ''), [text]);
 
+  const baseline = getDominantBaseline(style.verticalAlign, position.anchor);
   const verticalJustify =
-    style.verticalAlign === 'top'
-      ? 'flex-start'
-      : style.verticalAlign === 'bottom'
-        ? 'flex-end'
-        : 'center';
+    baseline === 'middle' ? 'center' : baseline === 'text-after-edge' ? 'flex-end' : 'flex-start';
 
   const boxStyle: CSSProperties = {
     boxSizing: 'border-box',
@@ -183,7 +181,6 @@ function IconTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
     lineHeight,
     textAlign: style.textAlign ?? 'left',
     ...(style.shadow ? { textShadow: '0 2px 3px rgba(0,0,0,0.7)' } : {}),
-    ...animStyle.style,
   };
 
   return (
@@ -251,12 +248,9 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
   // Every tspan that holds text therefore carries the baseline itself.
   const tspanBaseline = dominantBaseline as 'text-before-edge' | 'middle' | 'text-after-edge';
 
-  // Place the text's pivot at the box edge/centre matching the chosen
-  // alignment. This is algebraically identical to the legacy point-anchor
-  // behavior for existing content (where x/y were already the desired
-  // pivot — e.g. templates using x:'50%' + anchor:'center'), and makes
-  // box-relative H/V alignment work for layers anchored at their
-  // top-left (as the template designer creates them).
+  // The pivot is the box edge or centre matching the alignment, so boxed layers
+  // anchored top-left (as the template designer creates them) align inside their
+  // box. A layer without a box pivots on x/y itself (x:'50%' + anchor:'center').
   const anchor = position.anchor ?? 'top-left';
   const x = pivotX(rawX, boxWidth, anchor, textAnchor);
   const y = pivotY(rawY, boxHeight, anchor, dominantBaseline);
@@ -275,7 +269,6 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
         ? Math.max(0, y)
         : Math.max(0, viewport.height - y));
 
-  // Get animation styles
   const animStyle = getAnimationStyle(animation, blockTime);
 
   // `countUp` derives its digits from the block clock — a pure function of
@@ -283,25 +276,27 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
   // same instant. Layout uses the final text so the box never reflows.
   const isCountUp = animation?.type === 'countUp';
   const isWordReveal = animation?.type === 'wordReveal';
+  const finalText =
+    (isCountUp && animation ? formatCountUp(text ?? '', animation, Infinity) : text) ?? '';
   const displayText =
-    isCountUp && animation ? formatCountUp(text ?? '', animation, blockTime) : text;
+    isCountUp && animation ? formatCountUp(text ?? '', animation, blockTime) : finalText;
+  const counting = displayText !== finalText;
 
-  // Split text into lines, and wrap if maxWidth is specified
-  const rawLines = (displayText ?? '').split('\n');
-  let lines = maxWidth
-    ? rawLines.reduce<string[]>(
-        (acc, line) => acc.concat(wrapText(line, style.fontSize, maxWidth)),
-        [],
-      )
-    : rawLines;
-
-  // Truncate to maxLines if specified
-  if (style.maxLines && lines.length > style.maxLines) {
-    lines = lines.slice(0, style.maxLines);
-    // Add ellipsis to last visible line
-    const last = lines[lines.length - 1];
-    lines[lines.length - 1] = last.replace(/\s*$/, '') + '...';
-  }
+  const clampLines = (all: string[]): string[] => {
+    if (!style.maxLines || all.length <= style.maxLines) return all;
+    const kept = all.slice(0, style.maxLines);
+    kept[kept.length - 1] = kept[kept.length - 1].replace(/\s*$/, '') + '...';
+    return kept;
+  };
+  const wrappedFinal = maxWidth
+    ? finalText.split('\n').flatMap((line) => wrapText(line, style.fontSize, maxWidth))
+    : finalText.split('\n');
+  const finalLines = clampLines(wrappedFinal);
+  const lines = !counting
+    ? finalLines
+    : clampLines(
+        maxWidth ? layIntoLines(displayText, finalText, wrappedFinal) : displayText.split('\n'),
+      );
   const lineHeight = style.lineHeight || 1.4;
   const lineHeightPx = style.fontSize * lineHeight;
 
@@ -319,7 +314,7 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
   const baselineShiftPx = (style.baselineShift ?? 0) * style.fontSize;
   const textRef = useRef<SVGTextElement | null>(null);
   const [fit, setFit] = useState<{ scale: number; cx: number; cy: number } | null>(null);
-  const linesKey = lines.join('\n');
+  const linesKey = finalLines.join('\n');
   useLayoutEffect(() => {
     if (!shrinkToFit) {
       setFit(null);
@@ -333,7 +328,7 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
       try {
         // getBBox reports local user space, unaffected by this element's own
         // transform — measuring after a shrink cannot feed back into itself.
-        const bbox = element.getBBox();
+        const bbox = withFinalText(element, () => element.getBBox());
         if (bbox.width <= 0 || bbox.height <= 0) return;
         const maxW = boxWidth ?? viewport.width;
         const maxH = boxHeight ?? viewport.height;
@@ -381,17 +376,14 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
     ? `translate(${fit.cx} ${fit.cy}) scale(${fit.scale}) translate(${-fit.cx} ${-fit.cy})`
     : undefined;
 
-  // Build text styles
   const textStyles: Record<string, string | number> = {
     fontSize: `${style.fontSize}px`,
     fontFamily: style.fontFamily || DEFAULT_DOC_FONT,
     fontWeight: style.fontWeight || 'normal',
     fontStyle: style.fontStyle || 'normal',
     fill: style.color,
-    ...animStyle.style,
   };
 
-  // Add shadow filter if requested
   const filterId = style.shadow ? `shadow-${defsId}` : undefined;
 
   // Word reveal: every word is its own <tspan> with its own start offset
@@ -424,7 +416,6 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
       style={animStyle.style}
       data-layer-id={layer.id}
     >
-      {/* Shadow filter definition */}
       {style.shadow && (
         <defs>
           <filter id={filterId} x="-20%" y="-20%" width="140%" height="140%">
@@ -452,7 +443,7 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
             : {
                 x: x - (style.padding || 16),
                 y: y - style.fontSize - (style.padding || 16),
-                width: getTextBoxWidth(lines, style) + (style.padding || 16) * 2,
+                width: getTextBoxWidth(finalLines, style) + (style.padding || 16) * 2,
                 height: lines.length * lineHeightPx + (style.padding || 16) * 2,
               }
         }
@@ -478,6 +469,7 @@ function PlainTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }:
         <text
           ref={textRef}
           data-squisq-text-content="true"
+          {...(counting ? { [FINAL_TEXT_ATTRIBUTE]: linesKey } : {})}
           x={x}
           y={y}
           textAnchor={textAnchor as 'start' | 'middle' | 'end'}
@@ -552,6 +544,9 @@ function alertCss(cls: string, layer: TextLayerType): string {
  */
 function RichTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: TextLayerProps) {
   const textScale = keptScale(layer, fitScale);
+  // The rules below apply to the whole page, so the class must be this layer's
+  // alone: two slides may hold layers with the same id and different colours.
+  const cls = `squisq-rich-text-${defsIdFor(useId(), layer.id)}`;
   const { content, position, animation } = layer;
   const { html, style } = content;
 
@@ -611,12 +606,10 @@ function RichTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
         }
       : {}),
     ...(style.shadow ? { textShadow: '0 2px 3px rgba(0,0,0,0.7)' } : {}),
-    ...animStyle.style,
   };
 
   // Scoped reset so authored block elements (headings, lists, paragraphs)
   // render tightly inside the box rather than with the UA's large margins.
-  const cls = `squisq-rich-text-${cssId(layer.id)}`;
   const stickyHeader = !paintsForeignObjectLayersUnscaled();
   const listStylePosition =
     style.textAlign === 'center' || style.textAlign === 'right' ? 'inside' : 'outside';
@@ -719,11 +712,6 @@ function RichTextLayer({ layer, viewport, blockTime, textScale: fitScale = 1 }: 
   );
 }
 
-/** Sanitize a layer id into a CSS-class-safe suffix. */
-function cssId(id: string): string {
-  return id.replace(/[^a-zA-Z0-9_-]/g, '-');
-}
-
 /**
  * The text layer's background + border rect. Renders nothing unless a
  * fill (solid or gradient) or a visible border is configured.
@@ -763,9 +751,6 @@ function TextBox({
   );
 }
 
-/**
- * Map text alignment to SVG text-anchor.
- */
 function getTextAnchor(align?: 'left' | 'center' | 'right', anchor?: string): string {
   // Explicit alignment takes precedence
   if (align === 'center') return 'middle';
@@ -846,8 +831,37 @@ function anchorAxis(anchor: string, size: number, axis: 'x' | 'y'): number {
  */
 function getTextBoxWidth(lines: string[], style: { fontSize: number }): number {
   const maxLineLength = Math.max(...lines.map((l) => l.length));
-  // Rough estimate: average character width is ~0.5 * fontSize
+  // Rough estimate: average character width is ~0.55 * fontSize
   return maxLineLength * style.fontSize * 0.55;
+}
+
+/**
+ * Break `text` where `finalText` was broken into `finalLines`, word for word.
+ * The two differ only in the digits of one word, which may itself have been
+ * broken: its pieces then fill up in order.
+ */
+function layIntoLines(text: string, finalText: string, finalLines: string[]): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const finalWords = finalText.split(/\s+/).filter(Boolean);
+  let index = 0;
+  let placed = 0;
+  return finalLines.map((line) =>
+    line
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((piece) => {
+        const start = placed;
+        placed += piece.length;
+        const ends = placed >= (finalWords[index]?.length ?? 0);
+        const shown = (words[index] ?? '').slice(start, ends ? undefined : placed);
+        if (ends) {
+          index += 1;
+          placed = 0;
+        }
+        return shown;
+      })
+      .join(' '),
+  );
 }
 
 /**
@@ -899,5 +913,3 @@ function wrapText(text: string, fontSize: number, maxWidth: number): string[] {
 
   return lines.length > 0 ? lines : [''];
 }
-
-export default TextLayer;

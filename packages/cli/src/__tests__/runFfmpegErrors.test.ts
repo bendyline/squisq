@@ -46,12 +46,10 @@ describe('runFfmpeg failure messages', () => {
       const line = lastMeaningfulFfmpegLine(ODD_DIMENSION_STDERR);
       expect(line).to.not.match(/0x[0-9a-f]{6,}/i);
       expect(line).to.contain('[libx264]');
-    });
-
-    it('drops banner, configuration, and stream-info noise', () => {
-      const line = lastMeaningfulFfmpegLine(ODD_DIMENSION_STDERR)!;
-      expect(line).to.not.contain('ffmpeg version');
-      expect(line).to.not.contain('configuration:');
+      // Windows builds print the address without 0x.
+      expect(
+        lastMeaningfulFfmpegLine('[out#0/mp4 @ 0000008834f96700] Error opening output x.mp4'),
+      ).to.equal('[out#0/mp4] Error opening output x.mp4');
     });
 
     it('falls back to the last real line when nothing looks error-ish', () => {

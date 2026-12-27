@@ -30,7 +30,24 @@ describe('resolveFill', () => {
   it('returns a url() fill and a gradient def when a gradient is set', () => {
     const { fill, def } = resolveFill('x', '#abcdef', { from: '#000', to: '#fff', angle: 90 });
     expect(fill).toBe('url(#squisq-grad-x)');
-    expect(def).not.toBeNull();
+    const { container } = render(<svg>{def}</svg>);
+    const stops = [...container.querySelectorAll('stop')];
+    expect(stops.map((s) => [s.getAttribute('offset'), s.getAttribute('stop-color')])).toEqual([
+      ['0%', '#000'],
+      ['100%', '#fff'],
+    ]);
+  });
+  it.each([
+    [0, [0.5, 0, 0.5, 1]],
+    [45, [0.146, 0.146, 0.854, 0.854]],
+    [90, [0, 0.5, 1, 0.5]],
+  ])('points a %i° gradient the documented way', (angle, expected) => {
+    const { def } = resolveFill('x', undefined, { from: '#000', to: '#fff', angle });
+    const { container } = render(<svg>{def}</svg>);
+    const line = container.querySelector('linearGradient')!;
+    ['x1', 'y1', 'x2', 'y2'].forEach((name, i) =>
+      expect(Number(line.getAttribute(name)), name).toBeCloseTo(expected[i], 3),
+    );
   });
 });
 
@@ -70,6 +87,24 @@ describe('ShapeLayer fill/border', () => {
     const rect = container.querySelector('rect')!;
     expect(rect.getAttribute('fill-opacity')).toBe('0.5');
     expect(rect.getAttribute('stroke-dasharray')).toBe('12 8');
+  });
+
+  it.each([
+    { size: { width: 800, height: 0 }, end: ['900', '500'] },
+    { size: { width: 0, height: 300 }, end: ['100', '800'] },
+    { size: {}, end: ['200', '600'] },
+  ])('draws a line of size $size to its own end point', ({ size, end }) => {
+    const { container } = render(
+      <svg>
+        <ShapeLayer
+          layer={{ ...makeShape({ shape: 'line' }), position: { x: 100, y: 500, ...size } }}
+          viewport={viewport}
+          blockTime={0}
+        />
+      </svg>,
+    );
+    const line = container.querySelector('line')!;
+    expect([line.getAttribute('x2'), line.getAttribute('y2')]).toEqual(end);
   });
 
   it('renders a backdrop-blurred rect as a frosted HTML panel', () => {

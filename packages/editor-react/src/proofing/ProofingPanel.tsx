@@ -62,15 +62,15 @@ export function ProofingPanel(): JSX.Element | null {
       {state.status === 'loading' && (
         <div className="squisq-proof-panel-empty">Loading proofing engine…</div>
       )}
-      {state.status === 'error' && (
+      {state.errorMessage !== null && (
         <div className="squisq-proof-panel-empty">
-          Proofing failed to load.
+          {state.status === 'error' ? 'Proofing failed to load.' : 'The text could not be checked.'}
           <button type="button" className="squisq-proof-panel-retry" onClick={state.retrySetup}>
             Retry
           </button>
         </div>
       )}
-      {state.status === 'ready' && findings.length === 0 && (
+      {state.status === 'ready' && state.errorMessage === null && findings.length === 0 && (
         <div className="squisq-proof-panel-empty">No issues found.</div>
       )}
 

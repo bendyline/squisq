@@ -8,13 +8,10 @@
  *
  * Lifecycle of the `src` URL is the caller's responsibility — when fed a
  * blob URL, the host should `URL.revokeObjectURL` on unmount or src change.
- *
- * Future image-editing actions (rotate, flip, crop) will slot in alongside
- * the existing zoom controls.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 
 export interface ImageViewerProps {
   /** Image source — typically a blob: URL the host owns and revokes. */
@@ -43,7 +40,9 @@ export function ImageViewer({ src, alt = '', className, theme = 'light' }: Image
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Before paint: a blob or data URL can load before a passive effect runs,
+  // and resetting after that would leave the picture without its size.
+  useLayoutEffect(() => {
     setNaturalSize(null);
     setState({ mode: 'fit' });
     setPan({ x: 0, y: 0 });
@@ -86,10 +85,7 @@ export function ImageViewer({ src, alt = '', className, theme = 'light' }: Image
     setState({ mode: 'manual', zoom: clamped });
   }, []);
 
-  const onFit = useCallback(() => {
-    setState({ mode: 'fit' });
-    setPan({ x: 0, y: 0 });
-  }, []);
+  const onFit = useCallback(() => setState({ mode: 'fit' }), []);
   const onActual = useCallback(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
@@ -97,44 +93,46 @@ export function ImageViewer({ src, alt = '', className, theme = 'light' }: Image
   const onZoomIn = useCallback(() => setZoom(effectiveZoom * ZOOM_STEP), [effectiveZoom, setZoom]);
   const onZoomOut = useCallback(() => setZoom(effectiveZoom / ZOOM_STEP), [effectiveZoom, setZoom]);
 
-  const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(
-    null,
-  );
-  const onMouseDown = useCallback(
-    (e: ReactMouseEvent<HTMLDivElement>) => {
-      if (effectiveZoom <= fitZoom) return;
-      dragRef.current = { startX: e.clientX, startY: e.clientY, panX: pan.x, panY: pan.y };
-      e.preventDefault();
-    },
-    [effectiveZoom, fitZoom, pan.x, pan.y],
-  );
+  const isPannable = effectiveZoom > fitZoom + 1e-6;
+  // A picture that fits cannot be dragged back, so it returns to the center.
+  useEffect(() => {
+    if (!isPannable) setPan({ x: 0, y: 0 });
+  }, [isPannable]);
+
+  /** The pointer that moves the picture, and where the picture would be with it at 0, 0. */
+  const [drag, setDrag] = useState<{ pointerId: number; x: number; y: number } | null>(null);
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isPannable || drag || e.button !== 0 || (e.target as Element).closest('button')) return;
+    setDrag({ pointerId: e.pointerId, x: pan.x - e.clientX, y: pan.y - e.clientY });
+    e.preventDefault();
+  };
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      const drag = dragRef.current;
-      if (!drag) return;
-      setPan({
-        x: drag.panX + (e.clientX - drag.startX),
-        y: drag.panY + (e.clientY - drag.startY),
-      });
+    if (!drag) return;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerId === drag.pointerId) setPan({ x: drag.x + e.clientX, y: drag.y + e.clientY });
     };
-    const onUp = () => {
-      dragRef.current = null;
+    const onEnd = (e: PointerEvent) => {
+      if (e.pointerId === drag.pointerId) setDrag(null);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
     };
-  }, []);
-
-  const isPannable = effectiveZoom > fitZoom + 1e-6;
+  }, [drag]);
 
   const imgStyle: CSSProperties = naturalSize
     ? {
         width: `${naturalSize.w * effectiveZoom}px`,
         height: `${naturalSize.h * effectiveZoom}px`,
+        // The stylesheet's limits would squash a zoomed picture into the frame.
+        maxWidth: 'none',
+        maxHeight: 'none',
+        flexShrink: 0,
         transform: `translate(${pan.x}px, ${pan.y}px)`,
       }
     : { maxWidth: '100%', maxHeight: '100%' };
@@ -148,10 +146,9 @@ export function ImageViewer({ src, alt = '', className, theme = 'light' }: Image
       <div
         ref={stageRef}
         className="squisq-image-viewer-stage"
-        onMouseDown={onMouseDown}
-        style={{ cursor: isPannable ? (dragRef.current ? 'grabbing' : 'grab') : 'default' }}
+        onPointerDown={onPointerDown}
+        style={isPannable ? { cursor: drag ? 'grabbing' : 'grab', touchAction: 'none' } : undefined}
       >
-        {/* future: rotate, flip, crop overlays go here */}
         {error ? (
           <div className="squisq-image-viewer-error">{error}</div>
         ) : (
@@ -213,7 +210,7 @@ export function ImageViewer({ src, alt = '', className, theme = 'light' }: Image
             <span>{Math.round(effectiveZoom * 100)}%</span>
           </>
         ) : (
-          <span>Loading…</span>
+          !error && <span>Loading…</span>
         )}
       </div>
     </div>

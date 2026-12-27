@@ -52,19 +52,24 @@ export function imageExportFilename(
   return `${base}-${suffix}.${extension}`;
 }
 
-/** Encode a rendered canvas into the chosen format. */
+/** Encode a rendered canvas into the chosen format; rejects where the browser cannot write it. */
 export function canvasToImageBlob(
   canvas: HTMLCanvasElement,
   format: ImageExportFormat,
   quality: number,
 ): Promise<Blob> {
+  const { mime, label } = IMAGE_FORMAT_DETAILS[format];
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('The browser could not encode the image.'));
+        if (!blob) reject(new Error('The browser could not encode the image.'));
+        // `toBlob` gives a PNG for a type the browser cannot write (WebP in Safari).
+        else if (blob.type && blob.type !== mime) {
+          const name = label.split(' —')[0];
+          reject(new Error(`This browser cannot save ${name} images. Choose PNG or JPEG.`));
+        } else resolve(blob);
       },
-      IMAGE_FORMAT_DETAILS[format].mime,
+      mime,
       format === 'png' ? undefined : quality,
     );
   });

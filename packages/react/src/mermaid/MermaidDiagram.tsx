@@ -33,7 +33,7 @@ export function MermaidDiagram({
     // component can put the measurement pass beneath a scaled slide SVG
     // foreignObject; getBoundingClientRect() then reports transformed label
     // sizes and Mermaid bakes clipped foreignObject dimensions into the SVG.
-    void renderMermaidSvg(id, source, undefined, theme)
+    void renderMermaidSvg(id, source, theme)
       .then((result) => {
         if (!current) return;
         setSvg(result.svg);
