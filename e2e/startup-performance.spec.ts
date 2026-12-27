@@ -57,7 +57,9 @@ test('startup keeps optional encoders and diagrams out of the initial script pay
   // imports from losing content (~70 KB) run as a document is parsed, edited and
   // written back, and small fixes all over the editor and core add ~50 KB. No
   // library joined.
-  expect(total).toBeLessThan(4_300_000);
+  // 4.32 MB since 2026-12-27: the security fix in parse5 8.1.1 comes with a
+  // parser ~9 KB larger, and Markdown with HTML in it is parsed synchronously.
+  expect(total).toBeLessThan(4_320_000);
   expect(
     payload.filter((script) =>
       /\/(?:rnnoise|mermaid|html2canvas|captureVideoCodecs|pdf|jszip)[.-]/.test(script.name),

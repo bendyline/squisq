@@ -32,4 +32,6 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   esbuildPlugins: [bundleLicenseMetadata(import.meta.dirname, 'esm')],
+  // src/markdown/remarkMath.ts says why it must not get in.
+  external: ['katex'],
 });

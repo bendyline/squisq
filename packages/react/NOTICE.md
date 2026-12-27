@@ -8,7 +8,7 @@ Third-party components remain under their respective license terms.
 
 | Package                                   | Version              | License                       | Repository                                  |
 | ----------------------------------------- | -------------------- | ----------------------------- | ------------------------------------------- |
-| mermaid                                   | 11.17.2              | MIT                           | https://github.com/mermaid-js/mermaid       |
+| mermaid                                   | 12.4.1               | MIT                           | https://github.com/mermaid-js/mermaid       |
 | @fortawesome/fontawesome-free _(bundled)_ | 7.3.1                | CC-BY-4.0 AND OFL-1.1 AND MIT | https://github.com/FortAwesome/Font-Awesome |
 | preact _(bundled)_                        | 10.29.8              | MIT                           | https://github.com/preactjs/preact          |
 | react _(peer)_                            | ^18.0.0 \|\| ^19.0.0 | MIT                           | https://github.com/facebook/react           |

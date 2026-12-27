@@ -161,18 +161,19 @@
   "dependencies": {
     "@bendyline/squisq-graph": "2.13.2",
     "genson-js": "0.0.8",
-    "hast-util-from-html": "2.0.3",
+    "hast-util-from-html": "2.1.0",
     "localforage": "1.10.0",
+    "mdast-util-math": "3.0.0",
     "ngeohash": "0.6.4",
     "remark-directive": "3.0.1",
     "remark-frontmatter": "5.0.0",
     "remark-gfm": "4.0.1",
-    "remark-math": "6.0.0",
     "remark-parse": "11.0.0",
     "remark-stringify": "11.0.0",
     "unified": "11.0.5"
   },
   "devDependencies": {
+    "micromark-extension-math": "3.1.0",
     "tsup": "8.5.1",
     "typescript": "5.9.3"
   }

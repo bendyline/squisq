@@ -35,13 +35,13 @@ license terms.
 | ----------------------- | --------- | ---------- | ---------------------------------------------------------------------- |
 | @bendyline/squisq-graph | workspace | MIT        | (internal)                                                             |
 | genson-js               | 0.0.8     | Apache-2.0 | https://github.com/aspecto-io/genson-js                                |
-| hast-util-from-html     | 2.0.3     | MIT        | https://github.com/syntax-tree/hast-util-from-html                     |
+| hast-util-from-html     | 2.1.0     | MIT        | https://github.com/syntax-tree/hast-util-from-html                     |
 | localforage             | 1.10.0    | Apache-2.0 | https://github.com/localForage/localForage                             |
+| mdast-util-math         | 3.0.0     | MIT        | https://github.com/syntax-tree/mdast-util-math                         |
 | ngeohash                | 0.6.4     | MIT        | https://github.com/sunng87/node-geohash                                |
 | remark-directive        | 3.0.1     | MIT        | https://github.com/remarkjs/remark-directive                           |
 | remark-frontmatter      | 5.0.0     | MIT        | https://github.com/remarkjs/remark-frontmatter                         |
 | remark-gfm              | 4.0.1     | MIT        | https://github.com/remarkjs/remark-gfm                                 |
-| remark-math             | 6.0.0     | MIT        | https://github.com/remarkjs/remark-math                                |
 | remark-parse            | 11.0.0    | MIT        | https://github.com/remarkjs/remark/tree/main/packages/remark-parse     |
 | remark-stringify        | 11.0.0    | MIT        | https://github.com/remarkjs/remark/tree/main/packages/remark-stringify |
 | unified                 | 11.0.5    | MIT        | https://unifiedjs.com                                                  |
@@ -69,7 +69,7 @@ IronCalc engine.
 | ----------------------------------------- | --------- | ----------------------------- | ------------------------------------------- |
 | @bendyline/squisq                         | workspace | MIT                           | (internal)                                  |
 | @bendyline/squisq-graph                   | workspace | MIT                           | (internal)                                  |
-| mermaid                                   | 11.17.2   | MIT                           | https://github.com/mermaid-js/mermaid       |
+| mermaid                                   | 12.4.1    | MIT                           | https://github.com/mermaid-js/mermaid       |
 | @fortawesome/fontawesome-free _(bundled)_ | 7.3.1     | CC-BY-4.0 AND OFL-1.1 AND MIT | https://github.com/FortAwesome/Font-Awesome |
 | preact _(bundled)_                        | 10.29.8   | MIT                           | https://github.com/preactjs/preact          |
 | react _(peer)_                            | ^18 / ^19 | MIT                           | https://reactjs.org                         |
@@ -123,7 +123,7 @@ IronCalc engine.
 | @tiptap/starter-kit            | 2.27.3    | MIT                           | https://tiptap.dev                           |
 | @tiptap/suggestion             | 2.27.3    | MIT                           | https://tiptap.dev                           |
 | lucide-react                   | 1.52.0    | ISC                           | https://github.com/lucide-icons/lucide       |
-| mermaid                        | 11.17.2   | MIT                           | https://github.com/mermaid-js/mermaid        |
+| mermaid                        | 12.4.1    | MIT                           | https://github.com/mermaid-js/mermaid        |
 | type-fest                      | 4.41.0    | MIT OR CC0-1.0                | https://github.com/sindresorhus/type-fest    |
 | harper.js _(peer, optional)_   | ^2.7.0    | Apache-2.0                    | https://github.com/automattic/harper         |
 | monaco-editor _(peer)_         | ~0.50.0   | MIT                           | https://github.com/microsoft/monaco-editor   |
@@ -253,38 +253,40 @@ https://openfontlicense.org/open-font-license-official-text/
 
 ## Notable Transitive Dependencies
 
-| Package                 | Version | License               | Used By        |
-| ----------------------- | ------- | --------------------- | -------------- |
-| pako                    | 1.0.11  | MIT AND Zlib          | jszip, pdf-lib |
-| tslib                   | 1.14.1  | 0BSD                  | pdf-lib        |
-| @pdf-lib/standard-fonts | 1.0.0   | MIT                   | pdf-lib        |
-| @chevrotain/types       | 11.1.2  | Apache-2.0            | Mermaid parser |
-| d3                      | 7.9.0   | ISC                   | Mermaid        |
-| d3-sankey               | 0.12.3  | BSD-3-Clause          | Mermaid        |
-| dompurify               | 3.5.1   | MPL-2.0 OR Apache-2.0 | Mermaid        |
-| khroma                  | 2.1.0   | MIT (shipped license) | Mermaid        |
-| robust-predicates       | 3.0.3   | Unlicense             | Mermaid / D3   |
+| Package                 | Version | License                     | Used By                                     |
+| ----------------------- | ------- | --------------------------- | ------------------------------------------- |
+| pako                    | 1.0.11  | MIT AND Zlib                | jszip, pdf-lib                              |
+| tslib                   | 1.14.1  | 0BSD                        | pdf-lib                                     |
+| @pdf-lib/standard-fonts | 1.0.0   | MIT                         | pdf-lib                                     |
+| chevrotain              | 13.2.0  | Apache-2.0                  | Mermaid parser                              |
+| d3                      | 7.9.0   | ISC                         | Mermaid                                     |
+| d3-sankey               | 0.12.3  | BSD-3-Clause                | Mermaid                                     |
+| dompurify               | 3.5.1   | MPL-2.0 OR Apache-2.0       | Mermaid                                     |
+| elkjs                   | 0.12.2  | EPL-2.0 OR GPL-3.0-or-later | Mermaid (optional layout, loaded on demand) |
+| khroma                  | 2.1.0   | MIT (shipped license)       | Mermaid                                     |
+| robust-predicates       | 3.0.3   | Unlicense                   | Mermaid / D3                                |
 
 ---
 
 ## License Summary
 
-| License                       | Packages                                                                                                          |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| MIT                           | Mermaid and the majority of dependencies                                                                          |
-| Apache-2.0                    | genson-js, harper.js, localforage, pdfjs-dist, playwright-core, Roboto, Chevrotain types, @shiguredo/rnnoise-wasm |
-| MPL-2.0 OR Apache-2.0         | DOMPurify (dual-licensed; Apache-2.0 option available)                                                            |
-| MPL-2.0                       | mediabunny (bundled into @bendyline/squisq-video-react)                                                           |
-| ISC                           | D3 and most current D3 modules used by Mermaid                                                                    |
-| BSD-3-Clause                  | d3-sankey and related legacy D3 modules, RNNoise (embedded in @shiguredo/rnnoise-wasm)                            |
-| Unlicense                     | robust-predicates                                                                                                 |
-| OFL-1.1                       | 15 self-hosted Google Fonts (see table above) + FontAwesome font files                                            |
-| CC-BY-4.0                     | FontAwesome icon artwork (attribution required when redistributing icons)                                         |
-| GPL-2.0-or-later              | @ffmpeg/core WebAssembly runtime                                                                                  |
-| MIT OR GPL-3.0-or-later       | jszip (dual-licensed; MIT option used)                                                                            |
-| MIT AND Zlib                  | pako (both permissive)                                                                                            |
-| 0BSD                          | tslib (maximally permissive)                                                                                      |
-| CC-BY-4.0 AND OFL-1.1 AND MIT | @fortawesome/fontawesome-free (composite — see editor-react table note)                                           |
+| License                       | Packages                                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| MIT                           | Mermaid and the majority of dependencies                                                                    |
+| Apache-2.0                    | genson-js, harper.js, localforage, pdfjs-dist, playwright-core, Roboto, Chevrotain, @shiguredo/rnnoise-wasm |
+| MPL-2.0 OR Apache-2.0         | DOMPurify (dual-licensed; Apache-2.0 option available)                                                      |
+| MPL-2.0                       | mediabunny (bundled into @bendyline/squisq-video-react)                                                     |
+| EPL-2.0 OR GPL-3.0-or-later   | elkjs (dual-licensed; EPL-2.0 option used; not in the self-contained player)                                |
+| ISC                           | D3 and most current D3 modules used by Mermaid                                                              |
+| BSD-3-Clause                  | d3-sankey and related legacy D3 modules, RNNoise (embedded in @shiguredo/rnnoise-wasm)                      |
+| Unlicense                     | robust-predicates                                                                                           |
+| OFL-1.1                       | 15 self-hosted Google Fonts (see table above) + FontAwesome font files                                      |
+| CC-BY-4.0                     | FontAwesome icon artwork (attribution required when redistributing icons)                                   |
+| GPL-2.0-or-later              | @ffmpeg/core WebAssembly runtime                                                                            |
+| MIT OR GPL-3.0-or-later       | jszip (dual-licensed; MIT option used)                                                                      |
+| MIT AND Zlib                  | pako (both permissive)                                                                                      |
+| 0BSD                          | tslib (maximally permissive)                                                                                |
+| CC-BY-4.0 AND OFL-1.1 AND MIT | @fortawesome/fontawesome-free (composite — see editor-react table note)                                     |
 
 Most dependencies use permissive licenses compatible with MIT. The jszip
 dual-license allows choosing MIT, and DOMPurify offers an Apache-2.0 option.

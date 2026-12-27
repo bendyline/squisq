@@ -10,7 +10,7 @@ import { remarkTextDirectiveRules } from './textDirectives.js';
 import { remarkWikiLinks } from './remarkWikiLinks.js';
 import remarkStringify from 'remark-stringify';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { remarkMath } from './remarkMath.js';
 import remarkDirective from 'remark-directive';
 import type { MarkdownDocument, StringifyOptions } from './types.js';
 import { matchTrailingPandocAttr } from './attrTokens.js';

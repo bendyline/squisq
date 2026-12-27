@@ -9,7 +9,7 @@ import { unified } from 'unified';
 import { remarkWikiLinks } from './remarkWikiLinks.js';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { remarkMath } from './remarkMath.js';
 import remarkDirective from 'remark-directive';
 import remarkFrontmatter from 'remark-frontmatter';
 import type { MarkdownDocument, ParseOptions } from './types.js';

@@ -58,6 +58,29 @@ describe('Mermaid theme CSS', () => {
   });
 });
 
+describe('Mermaid drawing settings', () => {
+  beforeEach(() => {
+    mocks.initialize.mockClear();
+    mocks.render.mockReset();
+    mocks.render.mockResolvedValue({ svg: '<svg></svg>', diagramType: 'flowchart-v2' });
+  });
+
+  // The editor package holds the same settings, with the same test.
+  it("keeps Mermaid 11's layout and node widths on pages and in exports", async () => {
+    const drawing = expect.objectContaining({
+      layout: 'dagre',
+      look: 'classic',
+      flowchart: { wrappingWidth: 200, minNodeWidth: 0 },
+      state: { wrappingWidth: 200, minNodeWidth: 0 },
+      mindmap: { layout: 'cose-bilkent' },
+    });
+    await renderMermaidSvg('drawing-page', 'flowchart TD\n  A --> B');
+    expect(mocks.initialize).toHaveBeenLastCalledWith(drawing);
+    await renderMermaidSvgForExport('drawing-export', 'flowchart TD\n  A --> B');
+    expect(mocks.initialize).toHaveBeenLastCalledWith(drawing);
+  });
+});
+
 describe('withMermaidLabelWrapping', () => {
   beforeEach(() => {
     mocks.render.mockReset();
