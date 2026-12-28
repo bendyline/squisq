@@ -1,3 +1,10 @@
+## @bendyline/squisq-grid-react [2.11.65](https://github.com/bendyline/squisq/compare/@bendyline/squisq-grid-react@2.11.64...@bendyline/squisq-grid-react@2.11.65) (2026-12-28)
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.4
+
 ## @bendyline/squisq-grid-react [2.11.64](https://github.com/bendyline/squisq/compare/@bendyline/squisq-grid-react@2.11.63...@bendyline/squisq-grid-react@2.11.64) (2026-12-27)
 
 ### Bug Fixes

@@ -1,3 +1,14 @@
+## @bendyline/squisq-formats [2.9.4](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.9.3...@bendyline/squisq-formats@2.9.4) (2026-12-28)
+
+### Bug Fixes
+
+* More bug fixes to Gantt, add highlight support ([#151](https://github.com/bendyline/squisq/issues/151)) ([7a7542c](https://github.com/bendyline/squisq/commit/7a7542cb2b0ca7ba09c194c0485d749b07a2c3a3))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.4
+
 ## @bendyline/squisq-formats [2.9.3](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.9.2...@bendyline/squisq-formats@2.9.3) (2026-12-27)
 
 ### Bug Fixes
