@@ -458,6 +458,59 @@ describe('Mermaid source adapter edits', () => {
     },
   );
 
+  describe('disconnecting a Gantt dependency', () => {
+    const chart = (publish: string, ...calendar: string[]) =>
+      text(
+        'gantt',
+        'dateFormat YYYY-MM-DD',
+        ...calendar,
+        'Draft :draft, 2027-01-01, 2d',
+        'Slow review :review, 2027-01-01, 10d',
+        `Publish :${publish}, 2d`,
+      );
+
+    function disconnectDraft(source: string) {
+      const model = inspect(source);
+      const edge = model.edges.find((edge) => edge.source === 'draft')!;
+      return disconnectAdapterEdge(source, model, edge);
+    }
+
+    async function publishDates(source: string) {
+      const db = await mermaidDb<{
+        getTasks(): { task: string; startTime: Date; endTime: Date }[];
+      }>(source);
+      const publish = db.getTasks().find((task) => task.task.trim() === 'Publish')!;
+      return [localDay(publish.startTime), localDay(publish.endTime)];
+    }
+
+    it.each([
+      ['unnamed', ''],
+      ['named', 'publish, '],
+    ])('preserves the dates of a task (%s) after removing its sole dependency', async (_, id) => {
+      const source = chart(`${id}after draft`);
+      const before = await publishDates(source);
+      expect(before).toEqual(['2027-01-03', '2027-01-05']);
+      const result = disconnectDraft(source);
+      expect(result.ok).toBe(true);
+      expect(await publishDates(result.source)).toEqual(before);
+      expect(result.source).toBe(chart(`${id}2027-01-03`));
+    });
+
+    it('keeps the remaining dependency', () => {
+      const result = disconnectDraft(chart('after draft review'));
+      expect(result.source).toBe(chart('after review'));
+    });
+
+    it('leaves unsupported calendars unchanged and directs the author to Source', () => {
+      const source = chart('after draft', 'excludes weekends');
+      expect(disconnectDraft(source)).toEqual({
+        ok: false,
+        source,
+        reason: expect.stringContaining('Source'),
+      });
+    });
+  });
+
   it('adds, copies, connects, and disconnects Gantt tasks with dates Mermaid accepts', async () => {
     const source = text(
       'gantt',
