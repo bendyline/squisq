@@ -12,8 +12,8 @@
  * All elements use the `squisq-md-*` CSS class prefix for styling.
  */
 
-import { Component, Fragment, useEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import { Component, Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import {
   ALERT_ICONS,
   ALERT_ICON_SIZE,
@@ -32,8 +32,10 @@ import {
   sanitizeHtmlNodes,
   mediaKindForUrl,
   readAlert,
+  resolveReferenceNodes,
   sanitizeUrl,
   videoEmbedFromIframe,
+  type BlockVideoEmbed,
   type HtmlPolicy,
   type HtmlElement,
   type HtmlNode,
@@ -75,8 +77,18 @@ export type CodeBlockCopyHandler = (
   context: CodeBlockCopyContext,
 ) => void | Promise<void>;
 
+/**
+ * Host-owned link handling: `href` as the document has it, and the event of the
+ * click, middle click or Enter. The browser follows the link unless the handler
+ * calls `event.preventDefault()`.
+ */
+export type MarkdownLinkClickHandler = (href: string, event: MouseEvent<HTMLElement>) => void;
+
 export interface MarkdownRendererProps {
-  /** Block-level AST nodes to render */
+  /**
+   * Block-level AST nodes to render. A link or picture by reference
+   * (`[text][id]`) finds its definition among them.
+   */
   nodes: MarkdownBlockNode[];
   /** Optional CSS class for the wrapper element */
   className?: string;
@@ -96,6 +108,18 @@ export interface MarkdownRendererProps {
    * never allowed regardless. See {@link SanitizeUrlOptions}.
    */
   linkSchemes?: readonly string[];
+  /**
+   * Called for every link that the person follows, Markdown or HTML. For a host
+   * that opens links itself, such as an Electron window that must not navigate.
+   */
+  onLinkClick?: MarkdownLinkClickHandler;
+  /**
+   * A paragraph that is only a link to a YouTube/Vimeo/… page, and a
+   * provider's `<iframe>`: `'player'` (default) shows the provider's player,
+   * `'link'` a link to the page. For a host whose content policy or whose
+   * readers' privacy leaves no room for a player.
+   */
+  videoEmbeds?: 'player' | 'link';
   /** Resolved Squisq theme inherited by embedded Mermaid diagrams. */
   theme?: Theme;
   /** Show a subtle Copy button on ordinary fenced code blocks (default: false). */
@@ -121,6 +145,7 @@ interface RenderCtx {
   basePath: string;
   htmlPolicy: HtmlPolicy;
   linkSchemes?: readonly string[];
+  videoEmbeds: 'player' | 'link';
   theme?: Theme;
   showCodeCopyButton?: boolean;
   onCopyCode?: CodeBlockCopyHandler;
@@ -540,7 +565,7 @@ function renderInline(nodes: InlineItem[], keyPrefix: string, ctx: RenderCtx): R
         );
 
       case 'linkReference':
-        // Render as plain text (definition targets not available at render time)
+        // No definition among the nodes, or `resolveReferenceNodes` had made it a link.
         return (
           <span key={key} className="squisq-md-link-ref">
             {renderInline(node.children, key, ctx)}
@@ -586,7 +611,7 @@ function renderInline(nodes: InlineItem[], keyPrefix: string, ctx: RenderCtx): R
 function renderBlock(node: MarkdownBlockNode, key: string, ctx: RenderCtx): React.ReactNode {
   switch (node.type) {
     case 'paragraph': {
-      const video = ctx.nested ? null : findBlockVideoEmbed(node);
+      const video = ctx.nested || ctx.videoEmbeds === 'link' ? null : findBlockVideoEmbed(node);
       if (video) return <VideoEmbedFrame key={key} embed={video.embed} title={video.title} />;
       return (
         <p key={key} className="squisq-md-p">
@@ -682,6 +707,13 @@ function renderBlock(node: MarkdownBlockNode, key: string, ctx: RenderCtx): Reac
       // Pasted provider embed code: the same player a link paragraph gets,
       // not the snippet's fixed-size iframe and wrapper divs.
       const video = findBlockVideoEmbed(node);
+      if (video && ctx.videoEmbeds === 'link') {
+        return (
+          <p key={key} className="squisq-md-p">
+            {videoLink(video, key)}
+          </p>
+        );
+      }
       if (video) return <VideoEmbedFrame key={key} embed={video.embed} title={video.title} />;
       // The structural walker is deliberately the only rendering path: raw
       // HTML strings never bypass the tag, attribute, and URL policy below.
@@ -760,6 +792,24 @@ function renderBlock(node: MarkdownBlockNode, key: string, ctx: RenderCtx): Reac
     default:
       return null;
   }
+}
+
+/** A provider's player as a link to the page that the player is from. */
+function videoLink(
+  { embed, title }: Pick<BlockVideoEmbed, 'embed' | 'title'>,
+  key: string,
+): ReactNode {
+  return (
+    <a
+      key={key}
+      className="squisq-md-link"
+      href={embed.watchUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {title ?? embed.watchUrl}
+    </a>
+  );
 }
 
 /** An alert: its icon and title in its colour, over what it says. */
@@ -1096,6 +1146,7 @@ function renderHtmlElement(
   const tagName = el.tagName.toLowerCase();
   if (tagName === 'iframe') {
     const video = videoEmbedFromIframe(el);
+    if (video && ctx.videoEmbeds === 'link') return videoLink(video, key);
     return video ? (
       <VideoEmbedFrame key={key} embed={video.embed} title={video.title} inline />
     ) : null;
@@ -1217,6 +1268,8 @@ export function MarkdownRenderer({
   basePath = '.',
   htmlPolicy = 'sanitize',
   linkSchemes,
+  onLinkClick,
+  videoEmbeds = 'player',
   theme,
   showCodeCopyButton = false,
   onCopyCode,
@@ -1247,15 +1300,29 @@ export function MarkdownRenderer({
     };
   }, [mediaProvider]);
   // Accessory sections (slide summaries) are side information, never content.
-  const shown = nodes && withoutAccessorySectionNodes(nodes);
+  const shown = useMemo(
+    () => nodes && resolveReferenceNodes(withoutAccessorySectionNodes(nodes)),
+    [nodes],
+  );
   if (!shown || shown.length === 0) return null;
 
+  // Enter on a link is a click on it, and the middle button comes as `auxclick`.
+  const followLink = (event: MouseEvent<HTMLElement>) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!link || event.button > 1 || event.defaultPrevented) return;
+    onLinkClick?.(link.getAttribute('href') ?? '', event);
+  };
+
   return (
-    <div className={`squisq-md ${className || ''}`}>
+    <div
+      className={`squisq-md ${className || ''}`}
+      {...(onLinkClick ? { onClick: followLink, onAuxClick: followLink } : {})}
+    >
       {renderBlocks(shown, '', {
         basePath,
         htmlPolicy,
         linkSchemes,
+        videoEmbeds,
         theme,
         showCodeCopyButton,
         onCopyCode,

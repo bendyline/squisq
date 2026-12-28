@@ -21,6 +21,7 @@ import {
   parseMarkdown,
   inferDocumentTitle,
   rewriteMarkdownReferences,
+  resolveReferences,
 } from '@bendyline/squisq/markdown';
 import type {
   MarkdownDocument,
@@ -33,7 +34,6 @@ import { HEADER_FOOTER_FRONTMATTER_KEYS, markdownToDoc } from '@bendyline/squisq
 import type { Block, Doc, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { collectImagePaths, generateExternalHtml } from './htmlTemplate.js';
 import { shippedImageBytes } from './imageUtils.js';
-import { resolveReferences } from '../shared/references.js';
 import {
   collectImageRefs,
   collectLinkRefs,

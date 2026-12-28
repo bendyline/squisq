@@ -91,6 +91,7 @@ import {
   parseVideoEmbedUrl,
   readAlert,
   readFrontmatterThemeId,
+  resolveReferences,
 } from '@bendyline/squisq/markdown';
 
 import { createPackage } from '../ooxml/writer.js';
@@ -158,7 +159,6 @@ import { inferMimeType } from '../html/imageUtils.js';
 import { containerBlocks, stripHtmlTags, extractPlainText } from '../shared/text.js';
 import { toOoxmlHex } from '../shared/ooxmlColor.js';
 import { sanitizeOfficeHyperlink } from '../shared/officeHyperlinks.js';
-import { resolveReferences } from '../shared/references.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import {
   fontAwesomeFace,

@@ -79,12 +79,12 @@ import {
   readAlert,
   readFrontmatterThemeId,
   sanitizeUrl,
+  resolveReferences,
 } from '@bendyline/squisq/markdown';
 import { alertPanelColor, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex } from '../shared/footnotes.js';
 import { authoredImageSize, fitWithin, readImageDimensions } from '../shared/images.js';
-import { resolveReferences } from '../shared/references.js';
 import { containerBlocks } from '../shared/text.js';
 
 import { WinAnsiTracker } from './winAnsi.js';

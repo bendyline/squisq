@@ -236,11 +236,71 @@ describe('inline elements outside a paragraph', () => {
 
 describe('content written directly inside a list', () => {
   it.each([
-    ['<ul><li>A</li><ul><li>B</li></ul><li>C</li></ul>', '- A\n\n  - B\n\n- C\n'],
-    ['<ol><li>A</li><ol><li>B</li></ol><li>C</li></ol>', '1. A\n\n   1. B\n\n2. C\n'],
+    ['<ul><li>A</li><ul><li>B</li></ul><li>C</li></ul>', '- A\n  - B\n- C\n'],
+    ['<ol><li>A</li><ol><li>B</li></ol><li>C</li></ol>', '1. A\n   1. B\n2. C\n'],
     ['<ul><ul><li>B</li></ul></ul>', '- - B\n'],
     ['<ul>Intro <b>text</b><li>A</li></ul>', '- Intro **text**\n\n- A\n'],
   ])('keeps %s', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+});
+
+describe('space between the items of a list', () => {
+  it.each([
+    ['<ul><li>A</li><li>B<ul><li>C</li></ul></li></ul>', '- A\n- B\n  - C\n'],
+    ['<ol start="3"><li>A</li>\n<li><b>B</b><br>more</li></ol>', '3. A\n4. **B**\\\n   more\n'],
+    ['<ul><li><p>A</p></li><li><p>B</p></li></ul>', '- A\n\n- B\n'],
+    ['<ul><li>A</li><li>B<pre>c</pre></li></ul>', '- A\n\n- B\n\n  ```\n  c\n  ```\n'],
+  ])('keeps %s as written', (html, expected) => {
+    expect(importedText(html)).toBe(expected);
+  });
+});
+
+describe('where a page keeps a picture', () => {
+  const pixel = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+  it.each([
+    [`<img src="${pixel}" data-src="/real.jpg" alt="x">`, '/real.jpg'],
+    ['<img data-lazy-src="/real.jpg" alt="x">', '/real.jpg'],
+    ['<img srcset="/small.jpg 400w, /wide.jpg 1600w, /huge.jpg 4000w" alt="x">', '/wide.jpg'],
+    ['<img srcset="/small.jpg 400w, /wide.jpg 800w" alt="x">', '/wide.jpg'],
+    ['<img srcset="/twice.jpg 2x, /once.jpg" alt="x">', '/once.jpg'],
+    [
+      '<img srcset="/w_400,h_300/a.jpg 400w,/w_1300,h_900/a.jpg 1300w" alt="x">',
+      '/w_1300,h_900/a.jpg',
+    ],
+    [`<picture><source srcset="/one.webp"><img src="${pixel}" alt="x"></picture>`, '/one.webp'],
+    ['<img src="/shown.jpg" data-src="/other.jpg" srcset="/wide.jpg 2x" alt="x">', '/shown.jpg'],
+    [`<img src="${pixel}" alt="x">`, pixel],
+  ])('finds the picture of %s', (html, url) => {
+    expect(importedText(html)).toBe(`![x](${url})\n`);
+  });
+
+  it('gives an executable address no way in', () => {
+    expect(importedText('<p>a<img data-src="javascript:x" alt="x"></p>')).not.toContain('script');
+  });
+
+  it('shows a resolver the address it found', () => {
+    const seen: string[] = [];
+    htmlToMarkdown('<img data-src="a.jpg" alt="x">', {
+      baseUrl: 'https://site.test/p/',
+      images: ({ src }) => {
+        seen.push(src);
+        return { action: 'drop' };
+      },
+    });
+    expect(seen).toEqual(['https://site.test/p/a.jpg']);
+  });
+});
+
+describe('links to a place in the page', () => {
+  it.each([
+    ['<h2>Setup<a href="#setup" aria-label="Permalink"></a></h2>', '## Setup\n'],
+    ['<h2><a href="#setup">#</a> Setup <a href="#setup">\u00b6</a></h2>', '## Setup\n'],
+    ['<h2>Setup<a href="#setup"><svg></svg></a></h2>', '## Setup\n'],
+    ['<h2><a href="#setup">Setup</a></h2>', '## [Setup](#setup)\n'],
+    ['<p>One<a href="#one"></a> two</p>', 'One two\n'],
+    ['<p>See <a href="#one">\u2191</a></p>', 'See [\u2191](#one)\n'],
+  ])('reads %s', (html, expected) => {
     expect(importedText(html)).toBe(expected);
   });
 });
@@ -381,6 +441,45 @@ describe('lines and language of code', () => {
     expect(importedText(html)).toBe(expected);
   });
 
+  it.each([
+    ['<pre class="brush: js notranslate"><code>x</code></pre>', 'js'],
+    ['<pre data-language="ts"><code>x</code></pre>', 'ts'],
+    ['<pre><code data-lang="go">x</code></pre>', 'go'],
+    ['<pre><code class="hljs python">x</code></pre>', 'python'],
+    ['<pre class="sourceCode bash"><code>x</code></pre>', 'bash'],
+    ['<div class="highlight highlight-source-shell"><pre>x</pre></div>', 'shell'],
+    ['<div class="highlight-text-html-basic"><pre>x</pre></div>', 'html'],
+    [
+      '<div class="highlight-python3 notranslate"><div class="highlight"><pre>x</pre></div></div>',
+      'python3',
+    ],
+    [
+      '<div class="language-rb highlighter-rouge"><div><pre class="highlight"><code>x</code></pre></div></div>',
+      'rb',
+    ],
+  ])('finds the language of %s', (html, language) => {
+    expect(importedText(html)).toBe(`\`\`\`${language}\nx\n\`\`\`\n`);
+  });
+
+  it.each([
+    '<div class="lang-en"><p>A page in English that has only one example, and a lot to say about it.</p><pre>x</pre></div>',
+    '<div class="lang-en"><pre>x</pre><pre>x</pre></div>',
+    '<pre><code class="hljs nohighlight">x</code></pre>',
+    '<pre class="highlight code-block"><code>x</code></pre>',
+    '<div class="highlight-default notranslate"><pre>x</pre></div>',
+  ])('takes no language from %s', (html) => {
+    expect(importedText(html)).toMatch(/^```\nx\n```$/mu);
+  });
+
+  it('is quick with a language on many elements around a long page', () => {
+    const page = '<p>words</p>'.repeat(20_000);
+    const began = performance.now();
+    htmlToMarkdown(`${'<div class="lang-x">'.repeat(200)}${page}${'</div>'.repeat(200)}`);
+    const plain = performance.now();
+    htmlToMarkdown(`${'<div>'.repeat(200)}${page}${'</div>'.repeat(200)}`);
+    expect(plain - began).toBeLessThan((performance.now() - plain) * 3 + 200);
+  });
+
   it('reads the language of a fence back from our own export', () => {
     const source = '```mermaid\nflowchart LR\n  A --> B\n```\n';
     expect(htmlToMarkdown(markdownDocToPlainHtml(parseMarkdown(source)))).toContain(source);
@@ -407,6 +506,6 @@ describe('the checklist of a rendered slide', () => {
       importedText(
         '<ul><li data-squisq-task="yes">x</li><li data-squisq-task-state="true">y</li></ul>',
       ),
-    ).toBe('- x\n\n- y\n');
+    ).toBe('- x\n- y\n');
   });
 });

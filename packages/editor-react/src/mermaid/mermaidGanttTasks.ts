@@ -180,7 +180,6 @@ export function disconnectGanttTask(
   const kept = ids.filter((id) => id !== dependency);
   const data = [...task.data];
   if (kept.length > 0) data[data.length - 2] = `after ${kept.join(' ')}`;
-  else if (data.length === 2 && position > 0) data.shift();
   else {
     const date = dayText(taskDates(lines, tasks)[position]?.start);
     if (!date) {

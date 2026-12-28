@@ -1,18 +1,19 @@
 /**
- * Reference-style links and images in the document exporters.
+ * Reference-style links and images.
  *
  * `[text][id]` and `![alt][id]` take their URL from a definition that can sit
- * anywhere in the document, so an exporter that renders node by node has to
- * look them all up before it starts.
+ * anywhere in the document, so whatever renders it node by node has to look
+ * them all up before it starts.
  */
 
 import type {
+  MarkdownBlockNode,
   MarkdownDocument,
   MarkdownImage,
   MarkdownLink,
   MarkdownLinkDefinition,
   MarkdownNode,
-} from '@bendyline/squisq/markdown';
+} from './types.js';
 
 function childrenOf(node: MarkdownNode): MarkdownNode[] | undefined {
   const nested = (node as { children?: unknown }).children;
@@ -20,11 +21,11 @@ function childrenOf(node: MarkdownNode): MarkdownNode[] | undefined {
 }
 
 /**
- * The document with each reference that has a definition written as the plain
- * link or image it stands for. Arrays are copied only on the path to a
- * reference; the input document is not modified.
+ * The blocks with each reference that has a definition among them written as
+ * the plain link or image it stands for. Arrays are copied only on the path to
+ * a reference: without one, the array given is returned.
  */
-export function resolveReferences(doc: MarkdownDocument): MarkdownDocument {
+export function resolveReferenceNodes(blocks: MarkdownBlockNode[]): MarkdownBlockNode[] {
   const definitions = new Map<string, MarkdownLinkDefinition>();
   const collect = (nodes: readonly MarkdownNode[]): void => {
     for (const node of nodes) {
@@ -35,8 +36,8 @@ export function resolveReferences(doc: MarkdownDocument): MarkdownDocument {
       collect(childrenOf(node) ?? []);
     }
   };
-  collect(doc.children);
-  if (definitions.size === 0) return doc;
+  collect(blocks);
+  if (definitions.size === 0) return blocks;
 
   const resolve = <T extends MarkdownNode>(nodes: readonly T[]): T[] => {
     let changed = false;
@@ -68,6 +69,11 @@ export function resolveReferences(doc: MarkdownDocument): MarkdownDocument {
     return changed ? next : (nodes as T[]);
   };
 
-  const children = resolve(doc.children);
+  return resolve(blocks);
+}
+
+/** The document with {@link resolveReferenceNodes} done to its blocks. */
+export function resolveReferences(doc: MarkdownDocument): MarkdownDocument {
+  const children = resolveReferenceNodes(doc.children);
   return children === doc.children ? doc : { ...doc, children };
 }

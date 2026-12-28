@@ -806,4 +806,65 @@ describe('MarkdownRenderer', () => {
     expect(container.querySelector('.squisq-md-alert-tip')?.textContent).toBe('TipUse it.');
     expect(container.querySelector('.squisq-md-directive-aside')?.textContent).toBe('Text.');
   });
+
+  it('draws links and pictures by reference as what they stand for', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        nodes={parseNodes(
+          'See [this][a], ![a lamp][b] and [that][none].\n\n[a]: https://a.example "A"\n[b]: lamp.png\n',
+        )}
+      />,
+    );
+    const link = container.querySelector('a')!;
+    expect([link.getAttribute('href'), link.title, link.textContent]).toEqual([
+      'https://a.example',
+      'A',
+      'this',
+    ]);
+    expect(container.querySelector('img')?.getAttribute('alt')).toBe('a lamp');
+    expect(container.textContent).toContain('and [that][none].');
+  });
+
+  it('hands every link that is followed to the host', () => {
+    const onLinkClick = vi.fn((_href: string, event: { preventDefault(): void }) =>
+      event.preventDefault(),
+    );
+    const { container } = render(
+      <MarkdownRenderer
+        nodes={parseNodes(
+          'A [**bold** link](https://a.example/x) and <a href="/y">another</a>, not this.',
+        )}
+        onLinkClick={onLinkClick}
+      />,
+    );
+    // `fireEvent` returns false for an event whose default was prevented.
+    expect(fireEvent.click(container.querySelector('strong')!)).toBe(false);
+    const [, other] = container.querySelectorAll('a');
+    const middle = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+    expect(fireEvent(other!, middle)).toBe(false);
+    const right = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 2 });
+    expect(fireEvent(other!, right)).toBe(true);
+    expect(fireEvent.click(container.querySelector('p')!)).toBe(true);
+    expect(onLinkClick.mock.calls.map(([href]) => href)).toEqual(['https://a.example/x', '/y']);
+  });
+
+  it('shows videos as links when the host wants no players', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        videoEmbeds="link"
+        nodes={parseNodes(
+          '[A film](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n\n' +
+            '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="Another"></iframe>\n',
+        )}
+      />,
+    );
+    expect(container.querySelector('iframe')).toBeNull();
+    expect([...container.querySelectorAll('p > a')].map((a) => a.textContent)).toEqual([
+      'A film',
+      'Another',
+    ]);
+    expect(container.querySelectorAll('a')[1]?.getAttribute('href')).toContain(
+      'youtube.com/watch?v=dQw4w9WgXcQ',
+    );
+  });
 });

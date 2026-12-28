@@ -358,6 +358,66 @@ function taskAttributes(item: HtmlElement): Record<string, string> {
   return checked === undefined ? attributes : { ...attributes, [TASK_STATE_ATTR]: String(checked) };
 }
 
+/** Attributes that hold the address of a picture until a script loads it. */
+const LAZY_SRC_ATTRS = ['data-src', 'data-lazy-src', 'data-original'] as const;
+
+/** The width a picture is wanted in, when a `srcset` offers several. */
+const SRCSET_WIDTH = 1200;
+
+/**
+ * One address out of a `srcset`: the narrowest picture of at least
+ * {@link SRCSET_WIDTH} pixels, else the widest; without widths, the one for an
+ * ordinary screen. An address may hold commas, so only a comma at its end or
+ * after its descriptor ends a candidate.
+ */
+function srcsetUrl(srcset: string | undefined): string | undefined {
+  const candidates: { url: string; size: number; wide: boolean }[] = [];
+  const text = srcset ?? '';
+  for (let at = 0; at < text.length;) {
+    if (/[\s,]/u.test(text[at]!)) {
+      at++;
+      continue;
+    }
+    const start = at;
+    while (at < text.length && !/\s/u.test(text[at]!)) at++;
+    const url = text.slice(start, at).replace(/,$/u, '');
+    let descriptor = '';
+    if (text[at - 1] !== ',') {
+      const comma = text.indexOf(',', at);
+      const end = comma < 0 ? text.length : comma;
+      descriptor = text.slice(at, end).trim();
+      at = end;
+    }
+    const match = /^(\d+(?:\.\d+)?)([wx])$/u.exec(descriptor);
+    candidates.push({ url, size: match ? Number(match[1]) : 1, wide: match?.[2] === 'w' });
+  }
+  const bySize = candidates.sort((a, b) => a.size - b.size);
+  const wide = bySize.filter((candidate) => candidate.wide);
+  if (wide.length === 0) return bySize[0]?.url;
+  return (wide.find((candidate) => candidate.size >= SRCSET_WIDTH) ?? wide[wide.length - 1])?.url;
+}
+
+/**
+ * An `<img>` with its picture's address in `src`. Without one, or with only a
+ * `data:` stand-in, the picture is in `srcset`, in a `<source>` beside it, or
+ * where a script finds it later.
+ */
+function imageAttributes(
+  img: HtmlElement,
+  sources: readonly HtmlElement[],
+): Record<string, string> {
+  const { attributes } = img;
+  const src = attributes.src?.trim() ?? '';
+  if (src && !/^data:/iu.test(src)) return attributes;
+  const lazy = LAZY_SRC_ATTRS.map((name) => attributes[name]?.trim());
+  const sets = [img, ...sources].flatMap((node) => [
+    srcsetUrl(node.attributes['data-srcset']),
+    srcsetUrl(node.attributes.srcset),
+  ]);
+  const url = [...lazy, ...sets].find((found) => found && !/^data:/iu.test(found));
+  return url ? { ...attributes, src: url } : attributes;
+}
+
 /** `<b style="font-weight: normal">`, which Google Docs wraps a whole clipboard in. */
 function isUnsetMark(node: HtmlElement, tag: string): boolean {
   if (INLINE_STRONG.has(tag)) {
@@ -369,15 +429,19 @@ function isUnsetMark(node: HtmlElement, tag: string): boolean {
 
 /**
  * Read what the sanitizer takes away: each checklist item's state goes on its
- * `<li>`, a mark its style turns off becomes a `<span>`, and a page region
- * such as `<section>` becomes a `<div>`, so that its text stays apart from the
- * next one's.
+ * `<li>`, a picture's address in its `src`, a mark its style turns off becomes
+ * a `<span>`, and a page region such as `<section>` becomes a `<div>`, so that
+ * its text stays apart from the next one's.
  */
-function readWrittenMarkup(nodes: HtmlNode[]): HtmlNode[] {
+function readWrittenMarkup(nodes: HtmlNode[], sources: readonly HtmlElement[] = []): HtmlNode[] {
   return nodes.map((node): HtmlNode => {
     if (!isElement(node)) return node;
     const tag = node.tagName.toLowerCase();
     const marker = slideMarker(node);
+    const own =
+      tag === 'picture'
+        ? node.children.filter(isElement).filter((child) => tagOf(child) === 'source')
+        : sources;
     return {
       ...node,
       // The sanitizer drops a form with its content; that stays its decision.
@@ -387,7 +451,11 @@ function readWrittenMarkup(nodes: HtmlNode[]): HtmlNode[] {
           ? { tagName: 'span' }
           : {}),
       ...(tag === 'li' ? { attributes: taskAttributes(node) } : {}),
-      children: readWrittenMarkup(node.children.filter((child) => child !== marker)),
+      ...(tag === 'img' ? { attributes: imageAttributes(node, own) } : {}),
+      children: readWrittenMarkup(
+        node.children.filter((child) => child !== marker),
+        own,
+      ),
     };
   });
 }
@@ -631,7 +699,7 @@ function normalizeInlineWhitespace(inlines: MarkdownInlineNode[]): MarkdownInlin
         if (trailing) trimRunEnd(children);
         if (children.length > 0) {
           out.push({ ...node, children } as MarkdownInlineNode);
-        } else if (node.type === 'link') {
+        } else if (node.type === 'link' && !isPageLink(node.url)) {
           startContent(out);
           out.push({ ...node, children: [{ type: 'text', value: node.url }] });
           state.spaced = false;
@@ -674,6 +742,9 @@ type InlineWrapper =
   | { type: 'strong' | 'emphasis' | 'delete' | 'superscript' | 'subscript' }
   | { type: 'link'; url: string };
 
+/** Whether a link leads to a place in its own page. */
+const isPageLink = (url: string): boolean => url.startsWith('#');
+
 interface WalkContext {
   /** `'resolved'`: each `<img>` carries its decision's index. */
   images: 'keep' | 'alt' | 'drop' | 'resolved';
@@ -681,6 +752,8 @@ interface WalkContext {
   unwrapLayoutTables: boolean;
   /** The inline elements around the current block, innermost first. */
   wrappers: readonly InlineWrapper[];
+  /** The language that an element around a code block names for it. */
+  codeLanguage?: string;
 }
 
 /** Schemes a resolver's URL may not use, whatever the host returned. */
@@ -800,6 +873,8 @@ function inlinesFromNodes(nodes: HtmlNode[], ctx: WalkContext): MarkdownInlineNo
       }
       // A logo or button that was only a picture leaves nothing to click.
       if (ctx.images !== 'keep' && isBlankInlines(children) && containsImage(node)) continue;
+      // An empty link to a place in the page is an icon that a style draws.
+      if (children.length === 0 && isPageLink(url)) continue;
       out.push({
         type: 'link',
         url,
@@ -879,15 +954,67 @@ function inlineCodeLines(code: string): MarkdownInlineNode[] {
 }
 
 const LANGUAGE_CLASS = /^lang(?:uage)?-([\w+#.-]+)$/u;
+/** GitHub's `highlight-source-shell` and `highlight-text-html-basic`. */
+const SCOPE_CLASS = /^highlight-(?:source|text)-([\w+#.]+)/u;
+/** Sphinx's `highlight-python`, which always comes with `notranslate`. */
+const SPHINX_CLASS = /^highlight-([\w+#.]+)$/u;
+/** SyntaxHighlighter's `brush: js`, spread over two classes. */
+const BRUSH_CLASS = /(?:^|\s)brush:\s*([\w+#.-]+)/u;
+/** Classes whose one neighbor is the language: highlight.js, and Pandoc. */
+const LANGUAGE_NEIGHBORS = new Set(['hljs', 'sourceCode']);
+/** What a highlighter writes for code without a language. */
+const NO_LANGUAGE = new Set(['default', 'none', 'nohighlight', 'plain', 'text', 'undefined']);
 
-/** A code block, with the language its `language-…` class names. */
-function codeFromElement(pre: HtmlElement): MarkdownBlockNode {
+/** The language an element's classes and `data-` attributes name for its code. */
+function codeLanguageOf(node: HtmlElement): string | undefined {
+  const classes = classesOf(node);
+  const first = (pattern: RegExp): string | undefined =>
+    classes.map((name) => pattern.exec(name)?.[1]).find((found) => found !== undefined);
+  const named = first(LANGUAGE_CLASS);
+  if (named) return named;
+  const neighbor =
+    classes.length === 2 && classes.some((name) => LANGUAGE_NEIGHBORS.has(name))
+      ? classes.find((name) => !LANGUAGE_NEIGHBORS.has(name))
+      : undefined;
+  return [
+    node.attributes['data-language']?.trim(),
+    node.attributes['data-lang']?.trim(),
+    BRUSH_CLASS.exec(node.attributes.class ?? '')?.[1],
+    first(SCOPE_CLASS),
+    classes.includes('notranslate') ? first(SPHINX_CLASS) : undefined,
+    neighbor,
+  ].find((found) => found && /^[\w+#.-]+$/u.test(found) && !NO_LANGUAGE.has(found));
+}
+
+/** The most text beside a code block, such as a file name or a copy button. */
+const CODE_LABEL_CHARS = 40;
+
+/**
+ * The language that an element names for the one code block it is there for.
+ * One that holds more than that says something about the page: `lang-en`.
+ */
+function wrappedCodeLanguage(node: HtmlElement): string | undefined {
+  const language = codeLanguageOf(node);
+  if (!language) return undefined;
+  let blocks = 0;
+  let beside = 0;
+  // Stops at the first sign of a page, which can be large and hold many such elements.
+  const isOnlyCode = (nodes: HtmlNode[]): boolean =>
+    nodes.every((child) => {
+      if (isText(child)) beside += child.value.trim().length;
+      else if (tagOf(child) === 'pre') blocks++;
+      else if (isElement(child) && !isOnlyCode(child.children)) return false;
+      return blocks <= 1 && beside <= CODE_LABEL_CHARS;
+    });
+  return isOnlyCode(node.children) && blocks === 1 ? language : undefined;
+}
+
+/** A code block, with the language that it or an element around it names. */
+function codeFromElement(pre: HtmlElement, around: string | undefined): MarkdownBlockNode {
   const code = pre.children
     .filter(isElement)
     .find((child) => child.tagName.toLowerCase() === 'code');
-  const lang = [...(code ? classesOf(code) : []), ...classesOf(pre)]
-    .map((name) => LANGUAGE_CLASS.exec(name)?.[1])
-    .find((found) => found !== undefined);
+  const lang = (code && codeLanguageOf(code)) ?? codeLanguageOf(pre) ?? around;
   return {
     type: 'code',
     ...(lang ? { lang } : {}),
@@ -992,7 +1119,7 @@ function blockForElement(
   ctx: WalkContext,
 ): MarkdownBlockNode[] | 'inline' | null {
   if (tag in HEADINGS) {
-    const children = blockInlines(node.children, ctx);
+    const children = blockInlines(withoutPermalinks(node.children), ctx);
     // A heading whose only content was a picture that is gone is not a heading.
     if (children.length === 0 && ctx.images !== 'keep') return [];
     return [{ type: 'heading', depth: HEADINGS[tag]!, children }];
@@ -1013,7 +1140,7 @@ function blockForElement(
     return [{ type: 'blockquote', children: blocksFromNodes(node.children, ctx) }];
   }
   if (tag === 'pre') {
-    return [codeFromElement(node)];
+    return [codeFromElement(node, ctx.codeLanguage)];
   }
   if (tag === 'ul' || tag === 'ol') {
     return [listFromElement(node, tag === 'ol', ctx)];
@@ -1040,7 +1167,27 @@ function blockForElement(
     return blocks.length === 0 && wrapper?.type === 'link' ? 'inline' : blocks;
   }
   // A container or an unknown element: only its content survives.
-  return blocksFromNodes(node.children, ctx);
+  const codeLanguage = wrappedCodeLanguage(node);
+  return blocksFromNodes(node.children, codeLanguage ? { ...ctx, codeLanguage } : ctx);
+}
+
+/**
+ * A heading's content without the link to the heading itself, which shows as
+ * `#`, `¶` or an icon.
+ */
+function withoutPermalinks(nodes: HtmlNode[]): HtmlNode[] {
+  return nodes.flatMap((node): HtmlNode[] => {
+    if (!isElement(node)) return [node];
+    if (
+      tagOf(node) === 'a' &&
+      isPageLink(node.attributes.href?.trim() ?? '') &&
+      !/[\p{L}\p{N}]/u.test(textContent(node)) &&
+      !containsImage(node)
+    ) {
+      return [];
+    }
+    return [{ ...node, children: withoutPermalinks(node.children) }];
+  });
 }
 
 /** The mark or link an inline element stands for, if it is one. */
@@ -1078,8 +1225,20 @@ function alertFromElement(node: HtmlElement, ctx: WalkContext): MarkdownBlockNod
   return alertBlockquote(kind, title ? textContent(title) : '', children);
 }
 
+/**
+ * Whether a list item is written without paragraphs of its own: a line, and
+ * perhaps a list under it. A list of these has no blank lines in Markdown.
+ */
+function isTightItem(item: HtmlElement, blocks: readonly MarkdownBlockNode[]): boolean {
+  return (
+    !item.children.some((child) => tagOf(child) === 'p') &&
+    blocks.every(({ type }, at) => type === 'list' || (at === 0 && type === 'paragraph'))
+  );
+}
+
 function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext): MarkdownBlockNode {
   const items: MarkdownListItem[] = [];
+  let tight = true;
   // Some editors write a nested list beside the `<li>` it belongs to.
   let outside: HtmlNode[] = [];
   const flushOutside = () => {
@@ -1089,11 +1248,13 @@ function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext):
     const previous = items[items.length - 1];
     if (previous) previous.children.push(...blocks);
     else items.push({ type: 'listItem', children: blocks });
+    if (blocks.some(({ type }) => type !== 'list')) tight = false;
   };
   for (const child of node.children) {
     if (isElement(child) && child.tagName.toLowerCase() === 'li') {
       flushOutside();
       const blocks = blocksFromNodes(child.children, ctx);
+      if (!isTightItem(child, blocks)) tight = false;
       const checked = child.attributes[TASK_STATE_ATTR];
       items.push({
         type: 'listItem',
@@ -1111,7 +1272,8 @@ function listFromElement(node: HtmlElement, ordered: boolean, ctx: WalkContext):
     type: 'list',
     ordered,
     ...(start !== undefined && Number.isFinite(start) ? { start } : {}),
-    children: items,
+    ...(tight ? { spread: false } : {}),
+    children: tight ? items.map((item) => ({ ...item, spread: false })) : items,
   };
 }
 

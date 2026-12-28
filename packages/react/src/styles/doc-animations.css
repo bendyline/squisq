@@ -3503,6 +3503,11 @@
   cursor: wait;
 }
 
+/* Marked passages (useQuoteHighlights). A host can restyle the same name. */
+::highlight(squisq-quote) {
+  background-color: color-mix(in srgb, #ffd400 45%, transparent);
+}
+
 /* Host fence widgets (fenceRenderers) + the built-in JSON-form fence. */
 .squisq-md-fence-widget {
   margin: 0.75rem 0;

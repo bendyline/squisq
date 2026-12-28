@@ -32,6 +32,8 @@ react/                  # @bendyline/squisq-react
                         #   of absolutely-positioned per-cell BlockRenderers; publishes a minimal
                         #   render API (seekTo resolves when assets settle) for image capture
     MarkdownRenderer.tsx # AST-to-React renderer
+    quotes/             # shownText (what an element shows as text, and back to a Range),
+                        #   selectedQuote, useQuoteHighlights (CSS Custom Highlight API)
     CaptionOverlay.tsx
     SocialCaptionOverlay.tsx # Reels-style captions: at most two rows, chunks never span audio segments
     socialCaptionLayout.ts # chunking + measured per-character width estimate behind it

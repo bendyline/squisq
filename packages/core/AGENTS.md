@@ -168,6 +168,10 @@ core/                   # @bendyline/squisq
                         #   svgIsland (svg-fence codec: parse → allowlist-sanitize →
                         #   re-serialize → image data URL; svgIslandLimits = its caps),
                         #   textDirectives (a bare `:word` is text, not a directive),
+                        #   references (`[text][id]` as the link it stands for; the exporters
+                        #   and MarkdownRenderer share it),
+                        #   quotes (marked passages with remarks in a section of a file:
+                        #   source edits, and finding a passage again in a text),
                         #   htmlBlockNesting (Markdown between an opening and a closing HTML
                         #   tag, which a blank line makes siblings, back inside the element);
                         #   stringify masks code, HTML and math before it unescapes tags
