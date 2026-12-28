@@ -15,12 +15,12 @@ import {
   stringifyMarkdown,
   type MarkdownDocument,
   type MarkdownNode,
+  resolveReferences,
 } from '@bendyline/squisq/markdown';
 import type { Block, Doc } from '@bendyline/squisq/schemas';
 import { isDataFilePath } from '@bendyline/squisq/doc';
 import { ConversionError } from './errors.js';
 import { markdownFidelityWarnings } from '../shared/fidelity.js';
-import { resolveReferences } from '../shared/references.js';
 import type {
   ConversionResult,
   BuiltinFormatOptions,

@@ -40,18 +40,26 @@ interface UnsafePattern {
   before?: string;
   after?: string;
   atBreak?: boolean;
+  afterNode?: string | string[];
   inConstruct?: string | string[];
 }
 
 interface WriterState {
-  safe: (value: string, info: unknown) => string;
+  safe: (value: string, config: object) => string;
+  /** Where the writer is in each parent, innermost last. */
+  indexStack: number[];
 }
 
 interface WriterExtension {
   unsafe?: UnsafePattern[];
   handlers?: Record<
     string,
-    (node: { value: string }, parent: unknown, state: WriterState, info: unknown) => string
+    (
+      node: { value: string },
+      parent: { children?: unknown[] } | undefined,
+      state: WriterState,
+      info: object,
+    ) => string
   >;
 }
 
@@ -104,14 +112,33 @@ const COLON_WORD_RE = /:[A-Za-z](?:[A-Za-z0-9-]|\\_)*/g;
  */
 const COLON_WORD_WRITER: WriterExtension = {
   handlers: {
-    text: (node, _parent, state, info) =>
-      state
-        .safe(node.value, info)
-        .replace(COLON_WORD_RE, (word) =>
-          word.replace(/([A-Za-z0-9](?:\\_)+)(?=[A-Za-z0-9])/g, (run) => run.replace(/\\/g, '')),
-        ),
+    text: (node, parent, state, info) => {
+      const at = state.indexStack[state.indexStack.length - 1];
+      return (
+        state
+          // Newer writers have rules for text beside a certain node.
+          .safe(node.value, {
+            ...info,
+            beforeNode: parent?.children?.[at - 1],
+            afterNode: parent?.children?.[at + 1],
+          })
+          .replace(COLON_WORD_RE, (word) =>
+            word.replace(/([A-Za-z0-9](?:\\_)+)(?=[A-Za-z0-9])/g, (run) => run.replace(/\\/g, '')),
+          )
+      );
+    },
   },
 };
+
+/**
+ * Whether a pattern is the directive writer's rule for a colon in running text.
+ * Its `after` differs between releases of `mdast-util-directive` (3.1 has
+ * `[A-Za-z]`, 3.2 any character that is no space or punctuation), so what
+ * counts is where it applies. A colon right before a directive keeps its own
+ * rule (`afterNode`), and so does one that opens a line.
+ */
+const isColonInText = ({ character, atBreak, afterNode, inConstruct }: UnsafePattern): boolean =>
+  character === ':' && !atBreak && !afterNode && [inConstruct].flat().includes('phrasing');
 
 /**
  * unified plugin: a bare `:word` is text, both ways. Use it AFTER
@@ -127,9 +154,10 @@ export function remarkTextDirectiveRules(this: Processor): undefined {
     if (directive) extension.text = { ...extension.text, [COLON]: requireContent(directive) };
   }
   const writers = (data.toMarkdownExtensions ??= []);
-  for (const extension of writers) {
+  for (const extension of writers.flat()) {
+    if (!extension.handlers?.textDirective) continue;
     extension.unsafe = extension.unsafe?.map((pattern) =>
-      pattern.character === ':' && pattern.after === '[A-Za-z]' ? UNSAFE_COLON : pattern,
+      isColonInText(pattern) ? UNSAFE_COLON : pattern,
     );
   }
   writers.push(COLON_WORD_WRITER);

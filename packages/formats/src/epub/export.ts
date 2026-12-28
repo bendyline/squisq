@@ -43,10 +43,10 @@ import {
   readAlert,
   readFrontmatterThemeId,
   sanitizeUrl,
+  resolveReferences,
 } from '@bendyline/squisq/markdown';
 import { alertColorCss, alertHtml, hasAlerts, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
-import { resolveReferences } from '../shared/references.js';
 import { FootnoteIndex, footnoteIds, idSafe } from '../shared/footnotes.js';
 import { exportImageBytes, svgIslandsAsImages } from '../shared/svgIslands.js';
 import { escapeXml } from '../ooxml/xmlUtils.js';

@@ -17,7 +17,7 @@
  */
 
 import JSZip from 'jszip';
-import { parseMarkdown, inferDocumentTitle } from '@bendyline/squisq/markdown';
+import { parseMarkdown, inferDocumentTitle, resolveReferences } from '@bendyline/squisq/markdown';
 import type {
   MarkdownBlockNode,
   MarkdownDocument,
@@ -33,7 +33,6 @@ import {
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { shippedImageBytes } from './imageUtils.js';
 import { markdownDocToPlainHtml, type PlainHtmlIcon } from './plainHtml.js';
-import { resolveReferences } from '../shared/references.js';
 
 // ── Public Types ───────────────────────────────────────────────────
 

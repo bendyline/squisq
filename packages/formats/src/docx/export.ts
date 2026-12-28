@@ -63,6 +63,7 @@ import {
   type BlockVideoEmbed,
   type MarkdownAlert,
   type MarkdownAlertKind,
+  resolveReferences,
 } from '@bendyline/squisq/markdown';
 
 import { createPackage } from '../ooxml/writer.js';
@@ -72,7 +73,6 @@ import { xmlDeclaration, escapeXml } from '../ooxml/xmlUtils.js';
 import { alertPanelColor, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex } from '../shared/footnotes.js';
-import { resolveReferences } from '../shared/references.js';
 import { authoredImageSize, fitWithin, readImageDimensions } from '../shared/images.js';
 import { containerBlocks, stripHtmlTags } from '../shared/text.js';
 import { normalizeOoxmlHex } from '../shared/ooxmlColor.js';

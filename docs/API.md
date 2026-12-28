@@ -1315,7 +1315,68 @@ function parsePandocAttrTokens(inner: string): HeadingAttributes;
 function serializePandocAttributes(attrs: HeadingAttributes): string | null;
 function matchTrailingTemplateAnnotation(text: string): TrailingAnnotationMatch | null;
 function parseTimeSeconds(value: string): number | null; // "02:15", "1500ms", "8"
+
+// Links and pictures by reference (`[text][id]`), written as the plain ones they stand for.
+function resolveReferences(doc: MarkdownDocument): MarkdownDocument;
+function resolveReferenceNodes(blocks: MarkdownBlockNode[]): MarkdownBlockNode[];
 ```
+
+#### Quotes with remarks
+
+Passages that somebody marked in a text, and what they say about them, kept as
+ordinary Markdown in one section of a file:
+
+```markdown
+## Highlights
+
+> A lamp should be no brighter than the room needs.
+
+Ours is far too bright.
+```
+
+```ts
+interface QuoteSection {
+  heading: string; // compared without regard to case
+  depth?: 1 | 2 | 3 | 4 | 5 | 6; // when the section is made; default 2
+}
+interface MarkdownQuote {
+  text: string; // plain text, a blank line between paragraphs
+  remark: string; // Markdown, or ''
+}
+
+function readQuotes(source: string, section: QuoteSection): MarkdownQuote[];
+function addQuote(
+  source: string,
+  section: QuoteSection,
+  quote: { text: string; remark?: string },
+): string;
+function setQuoteRemark(
+  source: string,
+  section: QuoteSection,
+  index: number,
+  remark: string,
+): string;
+function removeQuote(source: string, section: QuoteSection, index: number): string;
+
+// Where each quote stands in a text; null when it is not there exactly once.
+function findQuotes(text: string, quotes: readonly string[]): (TextRange | null)[];
+// The passage to quote for a selection; null when nothing visible is selected.
+function quotableRange(text: string, selection: TextRange): TextRange | null;
+```
+
+Every top-level blockquote of the section is a quote, and what follows it, up to
+the next, is its remark. An alert (`> [!NOTE]`) belongs to the remark. The
+writers return the source with only that section edited, and make the section or
+remove it as needed. A remark that would change what comes after it, such as a
+heading or a fence that is never closed, is written as plain text.
+
+The quoted text itself carries no mark, so it can belong to somebody else, and a
+quote can cross links and paragraphs. `findQuotes` looks past white space, so it
+works on the source as well as on what a page shows. It never guesses: a quote
+that stands there twice is not found. `quotableRange` therefore takes whole words
+and lets a selection grow, a word on each side, until it is the only one like it.
+In a page, `useQuoteHighlights` and `selectedQuote` of
+`@bendyline/squisq-react/markdown` do both.
 
 #### SVG islands
 
@@ -2320,6 +2381,37 @@ interface BlockRendererProps {
 | `InlineAudioPlayer`     | Native `<audio>` wrapper resolving `src` via `MediaContext`; `label` names it. `MarkdownRenderer` uses it for raw `<audio>` and for `![alt](bell.mp3)`.                                                |
 | `AnimatedImageControls` | Play/pause pill + paused still frame over an animated GIF/WebP/APNG `<img>`; driven by `useAnimatedImage`. `MarkdownRenderer` images and the editor's image node use it.                               |
 | `JsonView`              | Read-only viewer for a JSON value bound to a Squisq-annotated schema.                                                                                                                                  |
+
+`MarkdownRenderer` leaves two decisions to its host:
+
+```ts
+interface MarkdownRendererProps {
+  // …
+  onLinkClick?: (href: string, event: MouseEvent<HTMLElement>) => void;
+  videoEmbeds?: 'player' | 'link'; // default 'player'
+}
+```
+
+`onLinkClick` is called for every link that is followed with a click, the middle
+button or Enter, Markdown or HTML. The browser follows it, too, unless the handler
+calls `event.preventDefault()`. `videoEmbeds: 'link'` shows a link where a hosted
+video's player would be.
+
+```ts
+// Quotes painted in what an element shows, whatever drew it.
+function useQuoteHighlights(
+  root: RefObject<Element>,
+  quotes: readonly string[],
+  options?: { name?: string }, // default 'squisq-quote'
+): readonly (Range | null)[]; // where each one is
+
+// The person's selection as a passage to quote, or null.
+function selectedQuote(root: Element, selection?: Selection | null): string | null;
+```
+
+The hook paints through the CSS Custom Highlight API, so the content stays as it
+is. `/styles` has a rule for `::highlight(squisq-quote)`, which a host can
+replace. Without the API nothing is painted, and the ranges are still returned.
 
 ```ts
 interface LinearDocViewProps {
@@ -3551,7 +3643,21 @@ pass `false` where frontmatter is unwanted, such as an email body. Inline
 whitespace is laid out the way a browser shows it — runs collapse across
 element boundaries, block edges are trimmed, and edge spaces sit outside
 emphasis and links — so pretty-printed HTML imports without `&#x20;` escapes
-or `** bold **` runs.
+or `** bold **` runs. A list whose items hold no paragraphs of their own comes
+out without blank lines between them.
+
+Import also reads what a page leaves to its scripts and styles:
+
+- **Pictures.** An `<img>` with no `src`, or with only a `data:` stand-in, takes
+  its address from `data-src`, `data-lazy-src`, `data-original`, its `srcset` or
+  the `<source>` beside it in a `<picture>`. Of several widths it takes the
+  narrowest of at least 1,200 pixels.
+- **Code languages.** Besides `language-…`, a fence gets its language from what
+  highlight.js, Pandoc, SyntaxHighlighter, Sphinx, Jekyll and GitHub write, and
+  from `data-lang` or `data-language`, also when it stands on an element around
+  the one code block.
+- **Permalinks.** A link from a heading to a place in the page is dropped when it
+  shows only a sign such as `#` or `¶`, and so is an empty one anywhere.
 
 ### Subpaths: HTML preparation and icons
 

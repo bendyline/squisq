@@ -101,6 +101,18 @@ export { stringifyMarkdown } from './stringify.js';
 export { plainTextToMarkdown, plainTextToMarkdownDoc } from './plainText.js';
 export type { PlainTextToMarkdownOptions } from './plainText.js';
 export { readRichTableCell, RICH_TABLE_CELL_OPEN } from './richTableCell.js';
+export { resolveReferenceNodes, resolveReferences } from './references.js';
+
+// Quotes with remarks: marked passages in a section of a file, found again in the text.
+export {
+  addQuote,
+  findQuotes,
+  quotableRange,
+  readQuotes,
+  removeQuote,
+  setQuoteRemark,
+} from './quotes.js';
+export type { MarkdownQuote, QuoteSection, TextRange } from './quotes.js';
 
 // Alerts: `> [!NOTE]` quotes and `:::note` directives, read one way.
 export {

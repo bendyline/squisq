@@ -43,7 +43,7 @@ import {
   readAlert,
   readFrontmatterThemeId,
 } from '@bendyline/squisq/markdown';
-import { withoutAccessorySections } from '@bendyline/squisq/markdown';
+import { withoutAccessorySections, resolveReferences } from '@bendyline/squisq/markdown';
 import type { Theme, ThemeRegistry } from '@bendyline/squisq/schemas';
 import {
   ALERT_CSS,
@@ -69,7 +69,6 @@ import { alertColorCss, alertHtml } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex, footnoteIds } from '../shared/footnotes.js';
 import { imageSizeAttributes } from '../shared/images.js';
-import { resolveReferences } from '../shared/references.js';
 import { containerBlocks } from '../shared/text.js';
 
 // ── Public Types ───────────────────────────────────────────────────

@@ -57,6 +57,27 @@ state rather than crashing.
 | `MediaClipLayer`        | The `<audio>`/`<video>` elements of timed media clips               |
 | `JsonView`              | Read-only viewer for JSON values bound to a Squisq-annotated schema |
 
+### Quotes in a text
+
+`useQuoteHighlights` marks passages in any element, and `selectedQuote` turns what
+the person selected there into a passage that is found again. Together with
+`readQuotes` and `addQuote` from `@bendyline/squisq/markdown` they make
+highlights that are kept as Markdown:
+
+```tsx
+const root = useRef<HTMLDivElement>(null);
+const places = useQuoteHighlights(
+  root,
+  quotes.map(({ text }) => text),
+);
+
+return (
+  <div ref={root}>
+    <MarkdownRenderer nodes={nodes} onLinkClick={openInBrowser} />
+  </div>
+);
+```
+
 ### Fenced-code copy control
 
 `MarkdownRenderer` and the linear document surfaces keep code-copy UI off by
