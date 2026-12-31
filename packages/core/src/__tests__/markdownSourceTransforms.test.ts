@@ -210,6 +210,22 @@ describe('wrapMarkdownSource', () => {
     expect(out).toContain('{[audio src=a.mp3 anchor=document]}');
   });
 
+  it.each([
+    ['a quoted bracket', '{[audio src="my ] take.mp3" anchor=document]}'],
+    ['an unbalanced quote', "{[note it's here for the reader]}"],
+    ['an apostrophe and a quoted bracket', `{[audio author=O'Brien title="a ] b"]}`],
+    ['an escaped bracket', '{[note one \\] two three four]}'],
+  ])('never breaks inside an annotation span with %s', (_name, span) => {
+    const source = `before ${span} after\n`;
+    expect(wrapMarkdownSource(source, { width: 20, strict: true })).toContain(span);
+  });
+
+  it('never breaks inside an annotation span that follows an unclosed one', () => {
+    const span = '{[audio src=a.mp3 anchor=document]}';
+    const source = `an open {[ " here, then ${span} after\n`;
+    expect(wrapMarkdownSource(source, { width: 20, strict: true })).toContain(span);
+  });
+
   it('never breaks inside inline code with spaces', () => {
     const out = wrapMarkdownSource('call `fn(a, b)` and then some more words\n', {
       width: 16,
@@ -456,5 +472,30 @@ describe('detectMarkdownWrapState', () => {
       expect(state.kind).toBe('wrapped');
       expect(state.width).toBe(width);
     }
+  });
+});
+
+describe('unclosed annotation spans', () => {
+  // Reported by F1Security Team HLML (@HLMLSAMDO): 44 quotes took seconds, and
+  // every two more multiplied that by 2.6. The long ones took quadratic time.
+  it.each([
+    ['double quotes', `{[${'"'.repeat(44)}`],
+    ['single quotes', `{[${"'".repeat(44)}`],
+    ['quoted words', `{[list ${'"a" '.repeat(22)}`],
+    ['many open spans', '{['.repeat(20_000)],
+    ['many open spans, each with a quote', '{["'.repeat(20_000)],
+    ['many escaped open spans', '\\{['.repeat(20_000)],
+  ])('are read quickly: %s', (_name, line) => {
+    const source = `${line}\n`;
+    parseMarkdown(source); // not what is measured here
+    const start = performance.now();
+    detectMarkdownWrapState(source);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
+  it('leave the source unchanged in unwrap and wrap', () => {
+    const source = `{[${'"'.repeat(44)}\n`;
+    expect(unwrapMarkdownSource(source, STRICT)).toBe(source);
+    expect(wrapMarkdownSource(source, STRICT)).toBe(source);
   });
 });
