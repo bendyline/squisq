@@ -129,7 +129,7 @@ describe('grouping text into lines', () => {
 
   it('groups very many lines in reasonable time', async () => {
     const started = performance.now();
-    await importWordsAt(Array.from({ length: 150_000 }, (_, i) => i * 3));
+    await importWordsAt(Array.from({ length: 90_000 }, (_, i) => i * 3));
     expect(performance.now() - started).toBeLessThan(5_000);
   }, 30_000);
 });

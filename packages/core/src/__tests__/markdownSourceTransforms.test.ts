@@ -8,6 +8,11 @@ import {
   detectMarkdownWrapState,
   parseMarkdown,
 } from '../markdown/index';
+import {
+  GROWTH_TEST_TIMEOUT_MS,
+  LINEAR_GROWTH_LIMIT,
+  growthOnFourfoldInput,
+} from './scalingTestUtils.js';
 
 const STRICT = { strict: true };
 
@@ -477,14 +482,11 @@ describe('detectMarkdownWrapState', () => {
 
 describe('unclosed annotation spans', () => {
   // Reported by F1Security Team HLML (@HLMLSAMDO): 44 quotes took seconds, and
-  // every two more multiplied that by 2.6. The long ones took quadratic time.
+  // every two more multiplied that by 2.6.
   it.each([
     ['double quotes', `{[${'"'.repeat(44)}`],
     ['single quotes', `{[${"'".repeat(44)}`],
     ['quoted words', `{[list ${'"a" '.repeat(22)}`],
-    ['many open spans', '{['.repeat(20_000)],
-    ['many open spans, each with a quote', '{["'.repeat(20_000)],
-    ['many escaped open spans', '\\{['.repeat(20_000)],
   ])('are read quickly: %s', (_name, line) => {
     const source = `${line}\n`;
     parseMarkdown(source); // not what is measured here
@@ -492,6 +494,20 @@ describe('unclosed annotation spans', () => {
     detectMarkdownWrapState(source);
     expect(performance.now() - start).toBeLessThan(1500);
   });
+
+  it.each([
+    ['open spans', '{['],
+    ['open spans, each with a quote', '{["'],
+    ['escaped open spans', '\\{['],
+  ])(
+    'are read in linear time: many %s',
+    (_name, unit) => {
+      expect(
+        growthOnFourfoldInput((n) => detectMarkdownWrapState(`${unit.repeat(n)}\n`), 5_000),
+      ).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS,
+  );
 
   it('leave the source unchanged in unwrap and wrap', () => {
     const source = `{[${'"'.repeat(44)}\n`;

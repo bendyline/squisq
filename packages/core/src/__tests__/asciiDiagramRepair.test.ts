@@ -36,13 +36,11 @@ describe('isRepairableDiagram', () => {
         .join('\n');
       return Array.from({ length: rows }, () => row).join('\n');
     };
-    expect(isRepairableDiagram(brokenBoxes(5, 5))).toBe(true);
-
-    const many = brokenBoxes(40, 44); // 1,760 boxes, inside detection's 400 × 400
-    const started = performance.now();
-    expect(isRepairableDiagram(many)).toBe(false);
-    expect(repairAsciiDiagram(many)).toBeNull();
-    expect(performance.now() - started).toBeLessThan(2_000);
+    // 400 boxes are the most it redraws. The art is the same on both sides of the
+    // limit, so only the limit can turn the larger one down.
+    expect(isRepairableDiagram(brokenBoxes(20, 20))).toBe(true);
+    expect(isRepairableDiagram(brokenBoxes(21, 20))).toBe(false);
+    expect(repairAsciiDiagram(brokenBoxes(21, 20))).toBeNull();
   });
 
   it('is true for broken box art that conservative detection declines', () => {
