@@ -151,4 +151,9 @@ describe('fence language gate', () => {
     // And it is NOT an ascii-diagram fence.
     expect(isAsciiDiagramFence(fence())).toBe(false);
   });
+
+  // Ran for minutes when the check for a table's divider could split the spaces in many ways.
+  it('turns down a very long line of spaces at once', () => {
+    expect(detectTree(`${' '.repeat(6_000)}x\n+--+`).isTree).toBe(false);
+  });
 });

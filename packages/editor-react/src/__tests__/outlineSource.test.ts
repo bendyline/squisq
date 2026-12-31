@@ -214,6 +214,15 @@ describe('moveHeadingSectionInSource', () => {
     expect(moveHeadingSectionInSource(source, parentB, parentA, 'after')).toBeNull();
     expect(moveHeadingSectionInSource(source, 999, parentA, 'before')).toBeNull();
   });
+
+  // Each blank CRLF line used to double the time: 26 of them took over six seconds.
+  it('moves a section with many blank CRLF lines at once', () => {
+    const gap = '\r\n'.repeat(27);
+    const source = `# A\r\n\r\none${gap}two\r\n\r\n# B\r\n\r\nthree`;
+    expect(moveHeadingSectionInSource(source, 1, lineOf(source, '# B'), 'after')).toBe(
+      `# B\r\n\r\nthree\r\n\r\n# A\r\n\r\none${gap}two`,
+    );
+  });
 });
 
 describe('bumpHeadingLevelsInSource', () => {

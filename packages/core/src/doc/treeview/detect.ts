@@ -76,7 +76,7 @@ export function detectTree(text: string, opts: DetectTreeOptions = {}): TreeDete
   // Markdown/GFM table shape → not a tree (even when explicitly tagged; it
   // wouldn't parse into a sensible hierarchy anyway).
   const pipeRows = nonBlank.filter((l) => /^\s*\|.*\|\s*$/.test(l)).length;
-  const hasGfmSeparator = nonBlank.some((l) => /^\s*\|?[\s:|-]+\|?\s*$/.test(l) && l.includes('-'));
+  const hasGfmSeparator = nonBlank.some((l) => /^[\s:|-]+$/.test(l) && l.includes('-'));
   if (pipeRows > nonBlank.length / 2 && hasGfmSeparator) {
     return { isTree: false, reasons: ['markdown-table'] };
   }

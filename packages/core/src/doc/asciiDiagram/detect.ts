@@ -116,7 +116,7 @@ export function detectAsciiDiagram(
   // Markdown/GFM table shape: mostly `| … |` rows plus a separator row.
   const nonBlank = lines.filter((l) => l.trim().length > 0);
   const pipeRows = nonBlank.filter((l) => /^\s*\|.*\|\s*$/.test(l)).length;
-  const hasGfmSeparator = nonBlank.some((l) => /^\s*\|?[\s:|-]+\|?\s*$/.test(l) && l.includes('-'));
+  const hasGfmSeparator = nonBlank.some((l) => /^[\s:|-]+$/.test(l) && l.includes('-'));
   if (pipeRows > nonBlank.length / 2 && hasGfmSeparator) {
     return { isDiagram: false, reasons: ['markdown-table'] };
   }
