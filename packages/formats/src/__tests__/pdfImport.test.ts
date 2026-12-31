@@ -92,6 +92,48 @@ const listsOf = (md: MarkdownDocument): MarkdownList[] =>
 // Basic Import
 // ============================================
 
+describe('grouping text into lines', () => {
+  /** Import one page that holds a word at each of `heights`. */
+  async function importWordsAt(heights: readonly number[]): Promise<MarkdownDocument> {
+    const module = await pdfjs.loadPdfjs();
+    const items = heights.map((y, i) => ({
+      str: `w${i}`,
+      transform: [12, 0, 0, 12, 10 + i * 40, y],
+      width: 20,
+      height: 12,
+      fontName: 'f',
+    }));
+    const page = {
+      view: [0, 0, 612, 792],
+      getTextContent: async () => ({ items, styles: {} }),
+      getAnnotations: async () => [],
+      getOperatorList: async () => ({ fnArray: [], argsArray: [] }),
+      commonObjs: { has: () => false, get: () => undefined },
+      objs: { has: () => false, get: () => undefined },
+      cleanup: () => undefined,
+    };
+    const pdf = { numPages: 1, getPage: async () => page };
+    vi.spyOn(pdfjs, 'loadPdfjs').mockResolvedValue({
+      ...module,
+      OPS: module.OPS,
+      getDocument: () => ({ promise: Promise.resolve(pdf) }) as never,
+    });
+    return pdfToMarkdownDoc(new Uint8Array([1]));
+  }
+
+  it('joins words less than two points apart, with the line that began first', async () => {
+    // 101.5 lies near the lines at 100 and at 103: it belongs to the one begun first.
+    const text = stringifyMarkdown(await importWordsAt([103, 100, 101.5, 104.5]));
+    expect(text.replace(/\s+/g, ' ').trim()).toContain('w0 w2 w3 ');
+  });
+
+  it('groups very many lines in reasonable time', async () => {
+    const started = performance.now();
+    await importWordsAt(Array.from({ length: 150_000 }, (_, i) => i * 3));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  }, 30_000);
+});
+
 describe('pdfToMarkdownDoc', () => {
   // PDF.js cold-loading and fake-worker startup can exceed Vitest's 5s default,
   // and has occasionally crossed 30s when the Windows CI runner is saturated

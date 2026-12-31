@@ -28,6 +28,23 @@ const BROKEN = [
 ].join('\n');
 
 describe('isRepairableDiagram', () => {
+  it('gives up on a fence with very many broken boxes instead of redrawing it', () => {
+    // Each box's right wall is one column short on its middle row.
+    const brokenBoxes = (rows: number, columns: number) => {
+      const row = ['+-----+  ', '| abc|   ', '+-----+  ', '         ', '         ']
+        .map((line) => line.repeat(columns))
+        .join('\n');
+      return Array.from({ length: rows }, () => row).join('\n');
+    };
+    expect(isRepairableDiagram(brokenBoxes(5, 5))).toBe(true);
+
+    const many = brokenBoxes(40, 44); // 1,760 boxes, inside detection's 400 × 400
+    const started = performance.now();
+    expect(isRepairableDiagram(many)).toBe(false);
+    expect(repairAsciiDiagram(many)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it('is true for broken box art that conservative detection declines', () => {
     expect(detectAsciiDiagram(BROKEN).isDiagram).toBe(false);
     expect(isRepairableDiagram(BROKEN)).toBe(true);

@@ -4293,12 +4293,19 @@ text as `data:` URLs.
 ### Bridge & Tiptap extensions
 
 ```ts
-function markdownToTiptap(markdown: string): string; // markdown → Tiptap HTML
+function markdownToTiptap(markdown: string): string; // markdown → Tiptap HTML, NOT sanitized (see below)
 function tiptapToMarkdown(html: string): string; // Tiptap HTML → markdown
 function buildPreviewDoc(doc: Doc): Doc; // shared block-flattening builder (parsed doc → preview slides)
 
 const HeadingWithTemplate: Extension; // recognises `{[tpl key=value]}` in headings, round-trips
 ```
+
+> **Warning:** the HTML from `markdownToTiptap` is not sanitized. It keeps what the
+> author wrote, such as a `javascript:` link or an `onerror` on a `<video>`, so that
+> `tiptapToMarkdown` can turn it back into the same Markdown. Give it only to a Tiptap
+> editor, whose schema and Link extension drop those. Never put it into a page yourself
+> (`innerHTML`, `dangerouslySetInnerHTML`). For a page, use `markdownDocToPlainHtml` from
+> `@bendyline/squisq-formats/html`, which sanitizes by default.
 
 ### Diagram editor
 

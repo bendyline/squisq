@@ -12,6 +12,7 @@ import {
   arrayItemKind,
   chooseControl,
   fieldWidth,
+  getByPointer,
   primaryType,
   resolveRef,
   type ControlKind,
@@ -486,7 +487,8 @@ export function GroupEditor(props: EditorProps) {
       {propEntries.map(([key, propSchema]) => (
         <RenderNode
           key={key}
-          value={obj[key]}
+          // The data's own member: `obj[key]` also finds what every object inherits.
+          value={getByPointer(obj, appendPointer('', key))}
           schema={propSchema}
           pointer={appendPointer(pointer, key)}
           name={key}

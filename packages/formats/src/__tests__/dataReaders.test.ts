@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parquetWriteBuffer } from 'hyparquet-writer';
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import {
@@ -394,6 +395,30 @@ describe('parquetDataReader', () => {
     expect(table.rows).toHaveLength(2);
     expect(table.totalRows).toBe(6);
   });
+
+  it('refuses to read a file whole when it declares too many rows or cells', async () => {
+    // One value per column, stored once and repeated: a tiny file with very many rows.
+    const repeated = (rows: number, columns: number) =>
+      parquetWriteBuffer({
+        columnData: Array.from({ length: columns }, (_, i) => ({
+          name: `c${i}`,
+          data: new Array<number>(rows).fill(7),
+          type: 'INT32' as const,
+        })),
+      });
+    const sort = 'c0:asc';
+    const long = repeated(2_000_001, 1);
+    expect(long.byteLength).toBeLessThan(100_000);
+    await expect(parquetDataReader.read(long, { maxRows: 5, sort })).rejects.toThrow(
+      'Parquet file exceeds the 2000000-row safety limit',
+    );
+    await expect(
+      parquetDataReader.read(repeated(200_001, 100), { maxRows: 5, sort }),
+    ).rejects.toThrow('Parquet file exceeds the 20000000-cell safety limit');
+    // A preview reads only its own rows, so it still works.
+    const preview = await parquetDataReader.read(long, { maxRows: 2 });
+    expect(preview).toMatchObject({ rows: [['7'], ['7']], totalRows: 2_000_001 });
+  }, 30_000);
 
   it('rejects non-parquet bytes with a parse error', async () => {
     await expect(

@@ -64,6 +64,12 @@ export interface RepairResult {
 
 /** Minimum boxes for a repair to be worthwhile. */
 const MIN_REPAIR_BOXES = 2;
+/**
+ * Most boxes worth redrawing. The editor tries a repair on its own for every
+ * broken fence, and pairing the boxes and laying them out grows much faster
+ * than their number.
+ */
+const MAX_REPAIR_BOXES = 400;
 /** Max vertical gap (rows) between two boxes to infer a connecting edge. */
 const MAX_EDGE_ROW_GAP = 8;
 /** Max horizontal gap (cols) between two boxes to infer a connecting edge. */
@@ -88,13 +94,15 @@ export function isRepairableDiagram(text: string): boolean {
 
 /**
  * Reconstruct a clean diagram from broken art. Returns `null` when fewer than
- * two boxes can be recovered, when the boxes are the cells of a table, or when
- * the redrawn art would lose some of the author's words.
+ * two boxes can be recovered, when there are more than `MAX_REPAIR_BOXES`, when
+ * the boxes are the cells of a table, or when the redrawn art would lose some of
+ * the author's words.
  */
 export function repairAsciiDiagram(text: string): RepairResult | null {
   const grid = toGrid(text);
   const rects = dedupeRects(traceBoxes(grid, true));
-  if (rects.length < MIN_REPAIR_BOXES || isTable(rects)) return null;
+  if (rects.length < MIN_REPAIR_BOXES || rects.length > MAX_REPAIR_BOXES) return null;
+  if (isTable(rects)) return null;
 
   const words = readWords(grid, rects);
   if (!words) return null;

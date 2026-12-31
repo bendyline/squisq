@@ -701,20 +701,24 @@ async function extractTextLines(
       });
     }
 
-    // Group into lines (items within 2pt of same y are same line)
+    // Group into lines (items within 2pt of same y are same line). Keys are half
+    // points, so only the seven nearest can match: walking every line for every
+    // item is quadratic on a crafted page. Of several, the line begun first wins.
     const lineMap = new Map<number, TextItem[]>();
+    const begun = new Map<number, number>();
     for (const item of items) {
       const roundedY = Math.round(item.y * 2) / 2;
       let foundKey: number | undefined;
-      for (const key of lineMap.keys()) {
-        if (Math.abs(key - roundedY) < 2) {
-          foundKey = key;
-          break;
-        }
+      for (let step = -3; step <= 3; step++) {
+        const key = roundedY + step / 2;
+        const order = begun.get(key);
+        if (order === undefined) continue;
+        if (foundKey === undefined || order < begun.get(foundKey)!) foundKey = key;
       }
       if (foundKey !== undefined) {
         lineMap.get(foundKey)!.push(item);
       } else {
+        begun.set(roundedY, begun.size);
         lineMap.set(roundedY, [item]);
       }
     }

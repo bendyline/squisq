@@ -238,6 +238,13 @@ export const parquetDataReader: DataSourceReader = {
     // (sorting or grouping a window would see only the window); otherwise
     // read just the preview rows.
     const hasView = hasTableQuery(queryOf(opts));
+    // A small file can declare very many rows, so the whole-file read has the
+    // same limits as a CSV file; a preview reads only `maxRows` of them.
+    const { maxRows, maxCells } = SIDECAR_CSV_LIMITS;
+    if (hasView && totalRows > maxRows)
+      throw new RangeError(`Parquet file exceeds the ${maxRows}-row safety limit`);
+    if (hasView && totalRows * columnNames.length > maxCells)
+      throw new RangeError(`Parquet file exceeds the ${maxCells}-cell safety limit`);
     const rows: string[][] = [];
     await hyparquet.parquetRead({
       file: buffer,

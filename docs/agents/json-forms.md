@@ -19,6 +19,8 @@ Squisq ships a friendly editor + viewer for arbitrary JSON values bound to a JSO
   addLabel?, removeLabel?, step?, enumLabels? }
 ```
 
+`matches` is for short validation-style patterns. It is false for a pattern that could take too many steps on that text (`isSafeConditionRegex`: a repeated group that varies inside, two unbounded quantifiers, or choices that multiply), because a form evaluates it on every render.
+
 **Control kinds:** `text`, `multiline`, `richtext`, `color`, `date`, `time`, `datetime`, `slider`, `stepper`, `segmented`, `radio`, `combobox`, `toggle`, `checkbox`, `card`, `card-stack`, `chip-bin`, `tabs`, `group`.
 
 **Auto-default mapping** (no hints supplied):

@@ -166,6 +166,13 @@ const QUOTE_CONVERTERS: QuoteConverters = {
  * Convert raw markdown source to Tiptap-consumable HTML content.
  * Uses a simple markdown-to-HTML conversion that maps cleanly to
  * Tiptap's ProseMirror schema.
+ *
+ * **The HTML is not sanitized.** It keeps what the author wrote, such as a
+ * `javascript:` link or an `onerror` on a `<video>`, so that it converts back
+ * to the same Markdown. Give it only to a Tiptap editor, whose schema and Link
+ * extension drop those; never put it into a page (`innerHTML`,
+ * `dangerouslySetInnerHTML`). For a page, use `markdownDocToPlainHtml` from
+ * `@bendyline/squisq-formats/html`, which sanitizes by default.
  */
 export function markdownToTiptap(markdown: string): string {
   if (!markdown.trim()) return '<p></p>';
