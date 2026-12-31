@@ -1,3 +1,18 @@
+## @bendyline/squisq-editor-react [2.15.5](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.15.4...@bendyline/squisq-editor-react@2.15.5) (2026-12-31)
+
+### Bug Fixes
+
+* Slow regexes on unclosed `{[` tags ([#152](https://github.com/bendyline/squisq/issues/152)) ([adafb72](https://github.com/bendyline/squisq/commit/adafb728ff3328779c6b592da4c916dd9b4ef5b4))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.5
+* **@bendyline/squisq-formats:** upgraded to 2.9.5
+* **@bendyline/squisq-grid-react:** upgraded to 2.11.66
+* **@bendyline/squisq-react:** upgraded to 2.13.5
+* **@bendyline/squisq-video-react:** upgraded to 2.5.53
+
 ## @bendyline/squisq-editor-react [2.15.4](https://github.com/bendyline/squisq/compare/@bendyline/squisq-editor-react@2.15.3...@bendyline/squisq-editor-react@2.15.4) (2026-12-28)
 
 ### Bug Fixes

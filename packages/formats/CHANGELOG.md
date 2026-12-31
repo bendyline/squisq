@@ -1,3 +1,14 @@
+## @bendyline/squisq-formats [2.9.5](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.9.4...@bendyline/squisq-formats@2.9.5) (2026-12-31)
+
+### Bug Fixes
+
+* Slow regexes on unclosed `{[` tags ([#152](https://github.com/bendyline/squisq/issues/152)) ([adafb72](https://github.com/bendyline/squisq/commit/adafb728ff3328779c6b592da4c916dd9b4ef5b4))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.5
+
 ## @bendyline/squisq-formats [2.9.4](https://github.com/bendyline/squisq/compare/@bendyline/squisq-formats@2.9.3...@bendyline/squisq-formats@2.9.4) (2026-12-28)
 
 ### Bug Fixes

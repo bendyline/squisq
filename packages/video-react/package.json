@@ -1,6 +1,6 @@
 {
   "name": "@bendyline/squisq-video-react",
-  "version": "2.5.52",
+  "version": "2.5.53",
   "description": "React components for browser-based MP4 and animated-GIF export of Squisq documents",
   "license": "MIT",
   "author": "Bendyline",
@@ -81,9 +81,9 @@
     "react-dom": "^18.0.0 || ^19.0.0"
   },
   "dependencies": {
-    "@bendyline/squisq": "2.15.4",
-    "@bendyline/squisq-video": "2.4.42",
-    "@bendyline/squisq-react": "2.13.4",
+    "@bendyline/squisq": "2.15.5",
+    "@bendyline/squisq-video": "2.4.43",
+    "@bendyline/squisq-react": "2.13.5",
     "@ffmpeg/core": "0.12.10",
     "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/util": "0.12.2",

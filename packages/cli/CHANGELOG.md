@@ -1,3 +1,13 @@
+## @bendyline/squisq-cli [2.9.54](https://github.com/bendyline/squisq/compare/@bendyline/squisq-cli@2.9.53...@bendyline/squisq-cli@2.9.54) (2026-12-31)
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.5
+* **@bendyline/squisq-formats:** upgraded to 2.9.5
+* **@bendyline/squisq-video:** upgraded to 2.4.43
+* **@bendyline/squisq-react:** upgraded to 2.13.5
+
 ## @bendyline/squisq-cli [2.9.53](https://github.com/bendyline/squisq/compare/@bendyline/squisq-cli@2.9.52...@bendyline/squisq-cli@2.9.53) (2026-12-28)
 
 

@@ -1,3 +1,16 @@
+## @bendyline/squisq-video-react [2.5.53](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video-react@2.5.52...@bendyline/squisq-video-react@2.5.53) (2026-12-31)
+
+### Bug Fixes
+
+* Slow regexes on unclosed `{[` tags ([#152](https://github.com/bendyline/squisq/issues/152)) ([adafb72](https://github.com/bendyline/squisq/commit/adafb728ff3328779c6b592da4c916dd9b4ef5b4))
+
+
+### Dependencies
+
+* **@bendyline/squisq:** upgraded to 2.15.5
+* **@bendyline/squisq-video:** upgraded to 2.4.43
+* **@bendyline/squisq-react:** upgraded to 2.13.5
+
 ## @bendyline/squisq-video-react [2.5.52](https://github.com/bendyline/squisq/compare/@bendyline/squisq-video-react@2.5.51...@bendyline/squisq-video-react@2.5.52) (2026-12-28)
 
 
