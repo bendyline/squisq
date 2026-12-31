@@ -7,84 +7,120 @@ import type { SquisqWhen } from './types.js';
 import { getByPointer } from './pointer.js';
 
 const MAX_CONDITION_REGEX_LENGTH = 256;
+/** Matching steps one condition may take, about a tenth of a second. */
+const MAX_CONDITION_REGEX_STEPS = 1e8;
+
+/** What a quantifier can repeat, or a group that is still open. */
+interface RegexGroup {
+  /** Ways the text before the group can have matched. */
+  waysIn: number;
+  /** Ways through the alternatives read so far. */
+  waysOut: number;
+  /** Steps counted before the group. */
+  stepsBefore: number;
+  /** Holds a quantifier or an alternation at any depth: repeating it is exponential. */
+  varies: boolean;
+}
 
 /**
- * Reject regex features that cannot be evaluated with a predictable cost in
- * JavaScript's backtracking engine. JSON Form conditions are intended for
- * small validation-style matches, so a conservative false negative is safer
- * than allowing authored schemas to freeze the render thread.
+ * An upper estimate of the steps a backtracking engine takes to find that
+ * `pattern` does not match a text of `length` characters; Infinity for a
+ * pattern that repeats a varying group or has two unbounded quantifiers.
+ *
+ * Each quantifier and each alternation multiplies the ways to reach what
+ * follows it, and the engine tries them all before it gives up.
  */
-export function isSafeConditionRegex(pattern: string): boolean {
-  if (pattern.length === 0 || pattern.length > MAX_CONDITION_REGEX_LENGTH) return false;
-  if (/\\[1-9]|\(\?[=!<]/.test(pattern)) return false;
-
-  const groups: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [];
-  let escaped = false;
-  let inClass = false;
-  let unboundedQuantifiers = 0;
+function regexSteps(pattern: string, length: number): number {
+  const reach = length + 1;
+  const root: RegexGroup = { waysIn: 1, waysOut: 0, stepsBefore: 0, varies: false };
+  const groups: RegexGroup[] = [];
+  let ways = 1;
+  let steps = 0;
+  let unbounded = false;
+  // The atom before a quantifier: the ways to reach it, and its steps for all of them.
+  let atomWays = 1;
+  let atomSteps = 0;
 
   for (let index = 0; index < pattern.length; index++) {
+    if (ways > MAX_CONDITION_REGEX_STEPS) return Infinity;
     const ch = pattern[index]!;
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (ch === '\\') {
-      escaped = true;
-      continue;
-    }
-    if (ch === '[') {
-      inClass = true;
-      continue;
-    }
-    if (ch === ']' && inClass) {
-      inClass = false;
-      continue;
-    }
-    if (inClass) continue;
+    const group = groups[groups.length - 1] ?? root;
 
     if (ch === '(') {
-      groups.push({ hasQuantifier: false, hasAlternation: false });
+      groups.push({ waysIn: ways, waysOut: 0, stepsBefore: steps, varies: false });
       if (pattern.startsWith('?:', index + 1)) index += 2;
       continue;
     }
     if (ch === '|') {
-      const group = groups[groups.length - 1];
-      if (group) group.hasAlternation = true;
+      group.varies = true;
+      group.waysOut += ways;
+      ways = group.waysIn;
       continue;
     }
     if (ch === ')') {
-      const group = groups.pop();
-      if (!group) return false;
+      if (!groups.pop()) return Infinity;
       const next = pattern[index + 1];
-      if (next && '*+?{'.includes(next) && (group.hasQuantifier || group.hasAlternation)) {
-        return false;
-      }
-      if (next && '*+?{'.includes(next)) {
-        const parent = groups[groups.length - 1];
-        if (parent) parent.hasQuantifier = true;
-      }
+      if (group.varies && next && '*+?{'.includes(next)) return Infinity;
+      if (group.varies) (groups[groups.length - 1] ?? root).varies = true;
+      ways += group.waysOut;
+      atomWays = group.waysIn;
+      atomSteps = steps - group.stepsBefore;
       continue;
     }
-    if ('*+?'.includes(ch) || ch === '{') {
-      if (ch === '*' || ch === '+') unboundedQuantifiers += 1;
+    if ('*+?{'.includes(ch)) {
+      let min = ch === '+' ? 1 : 0;
+      let max = ch === '?' ? 1 : Infinity;
       if (ch === '{') {
-        const close = pattern.indexOf('}', index + 1);
-        if (close < 0) return false;
-        const bounds = pattern.slice(index + 1, close);
-        if (!/^\d+(?:,\d*)?$/.test(bounds)) return false;
-        const values = bounds.split(',').filter(Boolean).map(Number);
-        if (values.some((value) => value > 1_000)) return false;
-        if (bounds.endsWith(',')) unboundedQuantifiers += 1;
-        index = close;
+        const bounds = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(index));
+        if (!bounds) return Infinity;
+        min = Number(bounds[1]);
+        max = bounds[2] === undefined ? min : bounds[3] ? Number(bounds[3]) : Infinity;
+        if (min > 1_000 || (max !== Infinity && max > 1_000)) return Infinity;
+        index += bounds[0].length - 1;
       }
-      if (unboundedQuantifiers > 1) return false;
-      const group = groups[groups.length - 1];
-      if (group) group.hasQuantifier = true;
+      if (max === Infinity) {
+        if (unbounded) return Infinity;
+        unbounded = true;
+      }
+      if (pattern[index + 1] === '?') index += 1; // lazy: the same choices, tried in another order
+      group.varies = true;
+      steps += atomSteps * (max === Infinity ? Math.max(min, reach) : max);
+      ways = atomWays * Math.max(1, Math.min(max, reach) - Math.min(min, reach) + 1);
+      continue;
     }
+
+    // One character, class or escape.
+    if (ch === '\\') {
+      index += 1;
+      if (index >= pattern.length) return Infinity;
+    } else if (ch === '[') {
+      for (index += 1; pattern[index] !== ']'; index++) {
+        if (pattern[index] === '\\') index += 1;
+        if (index >= pattern.length) return Infinity;
+      }
+    }
+    atomWays = ways;
+    atomSteps = ways;
+    steps += ways;
   }
 
-  return !escaped && !inClass && groups.length === 0;
+  if (groups.length > 0) return Infinity;
+  // Without an anchor the engine starts again at every character.
+  const anchored = pattern.startsWith('^') && root.waysOut === 0;
+  return steps * (anchored ? 1 : reach);
+}
+
+/**
+ * Reject regex features that cannot be evaluated with a predictable cost in
+ * JavaScript's backtracking engine, and patterns that could take too many steps
+ * on a text of `textLength` characters. JSON Form conditions are intended for
+ * small validation-style matches, so a conservative false negative is safer
+ * than allowing authored schemas to freeze the render thread.
+ */
+export function isSafeConditionRegex(pattern: string, textLength = 1_000): boolean {
+  if (pattern.length === 0 || pattern.length > MAX_CONDITION_REGEX_LENGTH) return false;
+  if (/\\[1-9]|\(\?[=!<]/.test(pattern)) return false;
+  return regexSteps(pattern, textLength) <= MAX_CONDITION_REGEX_STEPS;
 }
 
 export function evaluateWhen(when: SquisqWhen, rootData: unknown): boolean {
@@ -98,7 +134,7 @@ export function evaluateWhen(when: SquisqWhen, rootData: unknown): boolean {
   }
   if (when.matches !== undefined) {
     if (typeof actual !== 'string' || actual.length > 100_000) return false;
-    if (!isSafeConditionRegex(when.matches)) return false;
+    if (!isSafeConditionRegex(when.matches, actual.length)) return false;
     try {
       return new RegExp(when.matches).test(actual);
     } catch {

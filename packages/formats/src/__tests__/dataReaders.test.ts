@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ByteWriter, ParquetWriter, schemaFromColumnData } from 'hyparquet-writer';
 import { describe, expect, it } from 'vitest';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import {
@@ -393,6 +394,36 @@ describe('parquetDataReader', () => {
 
     expect(table.rows).toHaveLength(2);
     expect(table.totalRows).toBe(6);
+  });
+
+  it('refuses to read a file whole when it declares too many rows or cells', async () => {
+    // Three real rows, and a footer that declares more, as a crafted file can.
+    // Writing that many values for real takes too long here.
+    const declaring = (rows: number, columns: number) => {
+      const columnData = Array.from({ length: columns }, (_, i) => ({
+        name: `c${i}`,
+        data: [7, 7, 7],
+        type: 'INT32' as const,
+      }));
+      const writer = new ByteWriter();
+      const file = new ParquetWriter({ writer, schema: schemaFromColumnData({ columnData }) });
+      void file.write({ columnData });
+      file.num_rows = BigInt(rows);
+      void file.finish();
+      return writer.getBuffer();
+    };
+    const sort = 'c0:asc';
+    const long = declaring(2_000_001, 1);
+    expect(long.byteLength).toBeLessThan(100_000);
+    await expect(parquetDataReader.read(long, { maxRows: 5, sort })).rejects.toThrow(
+      'Parquet file exceeds the 2000000-row safety limit',
+    );
+    await expect(
+      parquetDataReader.read(declaring(200_001, 100), { maxRows: 5, sort }),
+    ).rejects.toThrow('Parquet file exceeds the 20000000-cell safety limit');
+    // A preview reads only its own rows, so it still works.
+    const preview = await parquetDataReader.read(long, { maxRows: 2 });
+    expect(preview).toMatchObject({ rows: [['7'], ['7']], totalRows: 2_000_001 });
   });
 
   it('rejects non-parquet bytes with a parse error', async () => {

@@ -196,6 +196,23 @@ describe('insertNarrationPreamble', () => {
     );
   });
 
+  it('reads an unclosed audio tag full of quotes quickly, and keeps it', () => {
+    const line = `{[audio ${'"'.repeat(44)}`;
+    const start = performance.now();
+    const next = insertNarrationPreamble(`${line}\n\n# Title\n`, 'audio/new.webm', null);
+    expect(performance.now() - start).toBeLessThan(1500);
+    expect(next).toBe(`{[audio src=audio/new.webm anchor=document]}\n\n${line}\n\n# Title\n`);
+  });
+
+  it('replaces a take whose tag has an unbalanced quote', () => {
+    const next = insertNarrationPreamble(
+      '{[audio src=old.webm title=5" anchor=document]}\n\n# Title\n',
+      'audio/new.webm',
+      null,
+    );
+    expect(next).toBe('{[audio src=audio/new.webm anchor=document]}\n\n# Title\n');
+  });
+
   it('replaces a line whose brackets were left unquoted', () => {
     const source = '{[audio src=audio/take-[1].webm anchor=document]}\n\n# Title\n';
     expect(insertNarrationPreamble(source, 'audio/narration-2.webm', null)).toBe(

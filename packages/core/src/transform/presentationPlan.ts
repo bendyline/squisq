@@ -9,6 +9,7 @@ import {
   conceptItemsProblem,
   conceptTemplate,
 } from '../doc/templates/conceptSpecs.js';
+import { ownEntry } from '../doc/utils/ownEntry.js';
 
 import {
   PRESENTATION_LAYOUTS,
@@ -218,7 +219,7 @@ const LAYOUT_EXTRAS: Readonly<Record<string, readonly (typeof BEAT_EXTRAS)[numbe
 export function presentationBeatExtras(layout: string, source: unknown): PresentationBeatExtras {
   const extras: PresentationBeatExtras = {};
   if (!record(source)) return extras;
-  for (const key of LAYOUT_EXTRAS[layout] ?? []) {
+  for (const key of ownEntry(LAYOUT_EXTRAS, layout) ?? []) {
     const value = source[key];
     const clean = typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
     if (clean && text(clean, PRESENTATION_LIMITS.extraCharacters)) extras[key] = clean;

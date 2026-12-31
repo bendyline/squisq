@@ -245,7 +245,11 @@ export function parseNarrationTimingJson(
       cursor = block.startSec;
     }
 
-    let builds: readonly BuildAdvance[] = [];
+    // `recordBuildAdvance` searches and copies the log it is given, which is
+    // quadratic over a whole file: repeats are found by key instead, and it gets
+    // only the last entry, which sets the earliest time of the next.
+    const builds: BuildAdvance[] = [];
+    const seenBuilds = new Set<string>();
     if (Array.isArray(raw.builds))
       for (const item of raw.builds) {
         if (!item || typeof item !== 'object') continue;
@@ -257,16 +261,23 @@ export function parseNarrationTimingJson(
           finiteNonNegative(event.time) &&
           event.time <= raw.duration
         ) {
-          builds = recordBuildAdvance(builds, {
+          const key = JSON.stringify([event.blockId, event.step, event.sourceText]);
+          if (seenBuilds.has(key)) continue;
+          const last = builds.slice(-1);
+          const log = recordBuildAdvance(last, {
             blockId: event.blockId,
             sourceText: event.sourceText,
             step: event.step,
             time: event.time,
           });
+          if (log === last) continue;
+          seenBuilds.add(key);
+          builds.push(log[log.length - 1]);
         }
       }
     // One mark per slide (its first showing), in the order they were shown.
     const slides: PresentationSlideMark[] = [];
+    const shown = new Set<number>();
     if (Array.isArray(raw.slides))
       for (const item of raw.slides) {
         if (!item || typeof item !== 'object') continue;
@@ -277,9 +288,11 @@ export function parseNarrationTimingJson(
           mark.charOffset < raw.sourceText.length &&
           finiteNonNegative(mark.time) &&
           mark.time <= raw.duration &&
-          !slides.some((slide) => slide.charOffset === mark.charOffset)
-        )
+          !shown.has(mark.charOffset)
+        ) {
+          shown.add(mark.charOffset);
           slides.push({ charOffset: mark.charOffset, time: mark.time });
+        }
       }
     slides.sort((a, b) => a.time - b.time);
     return {

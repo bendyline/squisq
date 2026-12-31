@@ -43,8 +43,14 @@
 
 import { quoteAttrValue } from '@bendyline/squisq/markdown';
 
-/** Any media annotation for the `audio` kind. A path in it may hold a `]`. */
-const AUDIO_ANNOTATION_LINE = /^\{\[audio\s(?:"(?:\\.|[^"\\])*"|(?!\]\}).)*\]\}\s*$/;
+/**
+ * Any media annotation for the `audio` kind. A path in it may hold a `]`.
+ * Unbalanced quotes get a second reading that ends at the first `]}`. In one
+ * reading, a quote that may be either a quoted run or a plain character takes
+ * exponential time on a line that never closes.
+ */
+const AUDIO_ANNOTATION_LINE =
+  /^\{\[audio\s(?:(?:"(?:\\.|[^"\\])*"|(?!\]\})[^"])*|(?:(?!\]\}).)*)\]\}\s*$/;
 /** `anchor=document`, tolerating quoted forms and any attribute order. */
 const DOCUMENT_ANCHOR = /\banchor=(?:"document"|'document'|document)(?:\s|\]|$)/;
 /** An inline `<video src="…"></video>` line, whatever path it points at. */

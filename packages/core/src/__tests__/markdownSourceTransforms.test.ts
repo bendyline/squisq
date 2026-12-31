@@ -8,6 +8,11 @@ import {
   detectMarkdownWrapState,
   parseMarkdown,
 } from '../markdown/index';
+import {
+  GROWTH_TEST_TIMEOUT_MS,
+  LINEAR_GROWTH_LIMIT,
+  growthOnFourfoldInput,
+} from './scalingTestUtils.js';
 
 const STRICT = { strict: true };
 
@@ -208,6 +213,22 @@ describe('wrapMarkdownSource', () => {
       strict: true,
     });
     expect(out).toContain('{[audio src=a.mp3 anchor=document]}');
+  });
+
+  it.each([
+    ['a quoted bracket', '{[audio src="my ] take.mp3" anchor=document]}'],
+    ['an unbalanced quote', "{[note it's here for the reader]}"],
+    ['an apostrophe and a quoted bracket', `{[audio author=O'Brien title="a ] b"]}`],
+    ['an escaped bracket', '{[note one \\] two three four]}'],
+  ])('never breaks inside an annotation span with %s', (_name, span) => {
+    const source = `before ${span} after\n`;
+    expect(wrapMarkdownSource(source, { width: 20, strict: true })).toContain(span);
+  });
+
+  it('never breaks inside an annotation span that follows an unclosed one', () => {
+    const span = '{[audio src=a.mp3 anchor=document]}';
+    const source = `an open {[ " here, then ${span} after\n`;
+    expect(wrapMarkdownSource(source, { width: 20, strict: true })).toContain(span);
   });
 
   it('never breaks inside inline code with spaces', () => {
@@ -456,5 +477,41 @@ describe('detectMarkdownWrapState', () => {
       expect(state.kind).toBe('wrapped');
       expect(state.width).toBe(width);
     }
+  });
+});
+
+describe('unclosed annotation spans', () => {
+  // Reported by F1Security Team HLML (@HLMLSAMDO): 44 quotes took seconds, and
+  // every two more multiplied that by 2.6.
+  it.each([
+    ['double quotes', `{[${'"'.repeat(44)}`],
+    ['single quotes', `{[${"'".repeat(44)}`],
+    ['quoted words', `{[list ${'"a" '.repeat(22)}`],
+  ])('are read quickly: %s', (_name, line) => {
+    const source = `${line}\n`;
+    parseMarkdown(source); // not what is measured here
+    const start = performance.now();
+    detectMarkdownWrapState(source);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
+  it.each([
+    ['open spans', '{['],
+    ['open spans, each with a quote', '{["'],
+    ['escaped open spans', '\\{['],
+  ])(
+    'are read in linear time: many %s',
+    (_name, unit) => {
+      expect(
+        growthOnFourfoldInput((n) => detectMarkdownWrapState(`${unit.repeat(n)}\n`), 5_000),
+      ).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS,
+  );
+
+  it('leave the source unchanged in unwrap and wrap', () => {
+    const source = `{[${'"'.repeat(44)}\n`;
+    expect(unwrapMarkdownSource(source, STRICT)).toBe(source);
+    expect(wrapMarkdownSource(source, STRICT)).toBe(source);
   });
 });

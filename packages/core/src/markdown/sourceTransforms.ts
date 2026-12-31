@@ -167,9 +167,25 @@ const CONTINUATION_PREFIX_RE = /^[ \t]*(?:>[ \t]*)*/;
  * the quoted-run-aware grammar in stringify.ts (a quoted `]` does not end
  * the span). Kept single-line: a span already broken across lines is
  * something unwrap should be allowed to heal.
+ *
+ * Two readings, tried in order: one where a quote opens a quoted run whenever
+ * something closes it (`O'Brien` alone does not), then, for quotes that pair up
+ * wrongly, everything up to the first `]`. Within a reading a quote has one
+ * meaning. If it could be either a run or a plain character, an unclosed
+ * `{[""""…` would take exponential time. Neither reading crosses another
+ * unquoted `{[`, which keeps the search linear when many are left open.
  */
-const ANNOTATION_SPAN_RE =
-  /\{\[(?:"(?:[^"\\\n]|\\[^\n])*"|'(?:[^'\\\n]|\\[^\n])*'|\\[^\n]|[^\]\\\n])*\]\}/g;
+const ANNOTATION_DQ_RUN = String.raw`"(?:[^"\\\n]|\\[^\n])*"`;
+const ANNOTATION_SQ_RUN = String.raw`'(?:[^'\\\n]|\\[^\n])*'`;
+const ANNOTATION_PLAIN = String.raw`(?!\\?\{\[)(?:\\[^\n]|[^\]\\\n])`;
+const ANNOTATION_SPAN_RE = new RegExp(
+  String.raw`\{\[(?:` +
+    `(?:${ANNOTATION_DQ_RUN}|${ANNOTATION_SQ_RUN}|` +
+    `(?!${ANNOTATION_DQ_RUN}|${ANNOTATION_SQ_RUN})${ANNOTATION_PLAIN})*` +
+    `|(?:${ANNOTATION_PLAIN})*` +
+    String.raw`)\]\}`,
+  'g',
+);
 
 function nodeSpan(node: MarkdownNode): Span | null {
   const position = node.position;

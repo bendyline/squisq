@@ -58,6 +58,13 @@ export interface OpenMediaAudioOptions {
 export const MEDIA_INPUT_FORMATS = [MP4, QTFF, WEBM, MATROSKA, WAVE, MP3, OGG, FLAC, ADTS];
 
 /**
+ * The sample rates a file may declare, as for the audio files we write. The
+ * resampler's table grows with the rate, and its output with one over the rate.
+ */
+const MIN_SOURCE_RATE = 3_000;
+const MAX_SOURCE_RATE = 768_000;
+
+/**
  * Length of a media file in seconds, read from its packets. A recorder's WebM
  * states no duration, so a media element reports `Infinity` for it; this is
  * the way to learn how long such a file runs — with or without an audio track.
@@ -91,6 +98,10 @@ export async function openMediaAudio(
     return null;
   }
   const sourceRate = track.sampleRate;
+  if (!(sourceRate >= MIN_SOURCE_RATE && sourceRate <= MAX_SOURCE_RATE)) {
+    input.dispose();
+    throw new RangeError(`Unsupported sample rate: ${sourceRate}`);
+  }
   const channels = Math.min(2, Math.max(1, track.numberOfChannels));
   const startSec = Math.max(0, options.startSec ?? 0);
   const endSec = Math.max(startSec, Math.min(options.endSec ?? trackDurationSec, trackDurationSec));
@@ -115,6 +126,17 @@ export async function openMediaAudio(
       return out.map((ch) => (ch.length === take ? ch : ch.subarray(0, take)));
     };
 
+    // The file states where a sample lies, so a tiny one can ask for hours of
+    // silence: a second at a time, never as one array.
+    function* silence(count: number): Generator<Float32Array[]> {
+      const most = Math.ceil(sourceRate);
+      for (let left = count; left > 0; left -= most) {
+        const length = Math.min(left, most);
+        const out = feed(Array.from({ length: channels }, () => new Float32Array(length)));
+        if (out) yield out;
+      }
+    }
+
     for await (const sample of sink.samples(startSec, endSec)) {
       try {
         const at = Math.round((sample.timestamp - startSec) * sourceRate);
@@ -129,9 +151,8 @@ export async function openMediaAudio(
         if (at > placed) {
           const gap = Math.min(at - placed, sourceFrames - placed);
           if (gap > 0) {
-            const out = feed(Array.from({ length: channels }, () => new Float32Array(gap)));
+            yield* silence(gap);
             placed += gap;
-            if (out) yield out;
           }
         }
         const overlap = placed - at;
@@ -148,12 +169,7 @@ export async function openMediaAudio(
       }
     }
     // Pad a short track to the window, then drain the resamplers.
-    if (placed < sourceFrames) {
-      const out = feed(
-        Array.from({ length: channels }, () => new Float32Array(sourceFrames - placed)),
-      );
-      if (out) yield out;
-    }
+    if (placed < sourceFrames) yield* silence(sourceFrames - placed);
     const tail = resamplers.map((r) => r.flush());
     const room = frames - emitted;
     if (room > 0) {

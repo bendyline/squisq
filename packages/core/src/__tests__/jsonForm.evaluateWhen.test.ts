@@ -45,6 +45,46 @@ describe('evaluateWhen', () => {
     ).toBe(false);
   });
 
+  it('rejects a varying group that is repeated through another group', () => {
+    expect(isSafeConditionRegex('^((a|a))+$')).toBe(false);
+    expect(isSafeConditionRegex('^((a{1,9}))+$')).toBe(false);
+    expect(isSafeConditionRegex('^(?:x(?:a|b)y)*$')).toBe(false);
+  });
+
+  it('rejects bounded quantifiers and alternations that multiply into too many steps', () => {
+    expect(isSafeConditionRegex('a{1,1000}a{1,1000}a{1,1000}b')).toBe(false);
+    expect(isSafeConditionRegex(`^${'(a|a)'.repeat(30)}$`)).toBe(false);
+    expect(isSafeConditionRegex(`^${'a?'.repeat(30)}b`)).toBe(false);
+    // The same pattern is cheap on a short text and slow on a long one.
+    expect(isSafeConditionRegex('a{1,1000}a{1,1000}b', 100)).toBe(true);
+    expect(isSafeConditionRegex('a{1,1000}a{1,1000}b', 2_000)).toBe(false);
+    expect(isSafeConditionRegex('a+b', 100)).toBe(true);
+    expect(isSafeConditionRegex('a+b', 100_000)).toBe(false);
+
+    const started = performance.now();
+    expect(
+      evaluateWhen(
+        { field: 'text', matches: 'a{1,1000}a{1,1000}a{1,1000}b' },
+        { text: 'a'.repeat(300) },
+      ),
+    ).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('keeps ordinary validation patterns', () => {
+    const holds = (matches: string, text: string) =>
+      evaluateWhen({ field: 'text', matches }, { text });
+    expect(holds('^[^@\\s]{1,64}@[^@\\s]{1,253}$', 'someone@example.com')).toBe(true);
+    expect(holds('^(?:red|green|blue)$', 'green')).toBe(true);
+    expect(holds('https?://\\S+', 'see https://example.com/a')).toBe(true);
+    expect(holds('^[A-Z]{2}\\d{4}$', 'AB1234')).toBe(true);
+    expect(holds('^a.*?b$', 'a to b')).toBe(true);
+    expect(holds('^[+*?{(|)]$', '|')).toBe(true);
+    expect(holds('^.{0,500}$', 'x'.repeat(500))).toBe(true);
+    expect(holds('^.{0,500}$', 'x'.repeat(501))).toBe(false);
+    expect(holds('^\\w', 'x'.repeat(100_000))).toBe(true);
+  });
+
   it('matches: returns false for non-string targets', () => {
     expect(evaluateWhen({ field: 'count', matches: '\\d' }, data)).toBe(false);
   });

@@ -105,11 +105,13 @@ const DEFAULT_MAX_CSV_FIELD_CHARS = 1024 * 1024;
  * and virtualized, so the ceiling here is the columnar store's ~20M-cell
  * design wall, not the editor debounce. Every sidecar-path caller passes
  * these; without them a 20 MB upload silently dead-ends at the parser cap.
+ * A Parquet file that is read whole has the same limits.
  */
-export const SIDECAR_CSV_LIMITS: CsvSafetyLimits = Object.freeze({
-  maxCells: 20_000_000,
-  maxRows: 2_000_000,
-});
+export const SIDECAR_CSV_LIMITS: Readonly<Required<Pick<CsvSafetyLimits, 'maxCells' | 'maxRows'>>> =
+  Object.freeze({
+    maxCells: 20_000_000,
+    maxRows: 2_000_000,
+  });
 
 async function toText(data: ArrayBuffer | Blob | string): Promise<string> {
   if (typeof data === 'string') return data;

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { TextLayer as TextLayerType } from '@bendyline/squisq/schemas';
 import { TextLayer } from '../layers/TextLayer';
 import { iconMarker } from '@bendyline/squisq/icon-marker';
+import { ALERT_COLORS_DARK, validateCustomTemplateDefinition } from '@bendyline/squisq/schemas';
 
 const viewport = { width: 1920, height: 1080 };
 
@@ -386,6 +388,58 @@ describe('TextLayer rich text styles', () => {
       expect(box.previousElementSibling!.textContent).toContain(`.${box.className} `);
     }
   });
+});
+
+describe('TextLayer with text from an untrusted document', () => {
+  it('lets no alert colour write rules of its own into the page', () => {
+    const attack = 'red}body{background:url(https://evil.example/x)}a{color:red';
+    const alertColors = { note: attack, tip: '#abcdef' };
+    // A template in a document's frontmatter reaches the layer as it was written.
+    const { template } = validateCustomTemplateDefinition({
+      name: 'mine',
+      label: 'Mine',
+      viewport,
+      layers: [
+        {
+          id: 'body',
+          type: 'text',
+          content: {
+            text: 'Note',
+            html: '<div data-squisq-alert="note"><p data-squisq-alert-title>Note</p></div>',
+            style: { fontSize: 40, color: '#fff' },
+            alertColors,
+          },
+          position: { x: 0, y: 0, width: 800, height: 500 },
+        },
+      ],
+    });
+    const layer = template!.layers[0] as TextLayerType;
+    expect(layer.content.alertColors).toEqual(alertColors);
+
+    const { container } = renderText(layer);
+    const css = container.querySelector('style')!.textContent!;
+    expect(css).not.toContain('evil.example');
+    expect(css).toContain(`[data-squisq-alert="note"]{border-color:${ALERT_COLORS_DARK.note}`);
+    expect(css).toContain('[data-squisq-alert="tip"]{border-color:#abcdef');
+  });
+
+  it('draws a box around text with very many lines', () => {
+    const layer: TextLayerType = {
+      id: 'long',
+      type: 'text',
+      content: {
+        text: 'a\n'.repeat(130_000),
+        style: { fontSize: 20, color: '#000', background: '#fff' },
+      },
+      position: { x: 0, y: 0 },
+    };
+    const markup = renderToStaticMarkup(
+      <svg>
+        <TextLayer layer={layer} viewport={viewport} blockTime={0} />
+      </svg>,
+    );
+    expect(markup).toContain('<rect');
+  }, 30_000);
 });
 
 describe('TextLayer motion', () => {

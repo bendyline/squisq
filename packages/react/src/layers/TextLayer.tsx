@@ -519,7 +519,10 @@ function alertCss(cls: string, layer: TextLayerType): string {
     `${at}>[data-squisq-alert-title]{display:flex;align-items:center;gap:.4em;margin:0 0 .15em;font-weight:700;line-height:1.3}` +
     `${at}>[data-squisq-alert-title]::before{content:'';flex:none;width:1.05em;height:1.05em;background:center/contain no-repeat}` +
     MARKDOWN_ALERT_KINDS.map((kind) => {
-      const color = layer.content.alertColors?.[kind] ?? standard[kind];
+      // A document's own template can set these, and the rules below reach the
+      // whole page: only a hex colour, which is all a theme gives, may enter.
+      const given = layer.content.alertColors?.[kind];
+      const color = typeof given === 'string' && isHex(given) ? given : standard[kind];
       const { shape, mark } = ALERT_ICONS[kind];
       const svg =
         `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ALERT_ICON_SIZE} ${ALERT_ICON_SIZE}">` +
@@ -830,7 +833,9 @@ function anchorAxis(anchor: string, size: number, axis: 'x' | 'y'): number {
  * Estimate text box width based on content (rough approximation).
  */
 function getTextBoxWidth(lines: string[], style: { fontSize: number }): number {
-  const maxLineLength = Math.max(...lines.map((l) => l.length));
+  // A loop: spreading one argument per line overflows the stack on a very long text.
+  let maxLineLength = 0;
+  for (const line of lines) maxLineLength = Math.max(maxLineLength, line.length);
   // Rough estimate: average character width is ~0.55 * fontSize
   return maxLineLength * style.fontSize * 0.55;
 }

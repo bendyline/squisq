@@ -52,6 +52,8 @@ export interface SquisqWhen {
    * ECMAScript regex source; matched against the string value. A pattern that could backtrack
    * without limit never holds: more than one unbounded quantifier, a quantified group that holds
    * a quantifier or `|`, a lookaround, a named group, a backreference, or over 256 characters.
+   * Nor does one whose choices multiply into too many steps for the text at hand: `a{1,1000}`
+   * twice in a row, or an unanchored `a+b` on a text of many thousand characters.
    */
   matches?: string;
   /** When true, condition holds if value is truthy; when false, if falsy. */

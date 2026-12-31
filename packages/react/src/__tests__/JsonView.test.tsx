@@ -273,6 +273,20 @@ describe('JsonView', () => {
     expect(container.textContent).toBe(text);
   });
 
+  it('does not take what every object inherits for a value', () => {
+    // `constructor.constructor` never ends, so this schema recursed without end.
+    const schema: SquisqAnnotatedSchema = {
+      type: 'object',
+      properties: { constructor: { $ref: '#', title: 'Built by' } },
+    };
+    const { container } = render(<JsonView schema={schema} value={{}} />);
+    expect(container.textContent).toContain('Built by');
+    const nested = render(
+      <JsonView schema={schema} value={{ constructor: { constructor: {} } }} />,
+    );
+    expect(nested.container.querySelectorAll('.squisq-jv-group')).toHaveLength(3);
+  });
+
   it('stops at an absent value of a schema that refers to itself', () => {
     const schema: SquisqAnnotatedSchema = {
       type: 'object',

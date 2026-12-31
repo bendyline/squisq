@@ -40,6 +40,15 @@ describe('JsonEditor', () => {
     expect(onChange).toHaveBeenLastCalledWith({ title: 'Hello' });
   });
 
+  it('does not take what every object inherits for a value', () => {
+    const schema: SquisqAnnotatedSchema = {
+      type: 'object',
+      properties: { constructor: { $ref: '#', title: 'Built by' } },
+    };
+    render(<Controlled schema={schema} initial={{}} />);
+    expect(screen.getByRole('button', { name: 'Add Built by' })).toBeTruthy();
+  });
+
   it('toggles a boolean via the toggle control', () => {
     const schema: SquisqAnnotatedSchema = {
       type: 'object',

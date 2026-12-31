@@ -6,8 +6,10 @@
 
 import { useMemo } from 'react';
 import {
+  appendPointer,
   chooseControl,
   fieldWidth,
+  getByPointer,
   resolveFlag,
   resolveRef,
   type ControlKind,
@@ -228,7 +230,7 @@ export function GroupViewer(props: ViewerProps & { suppressTitle?: boolean }) {
             </div>
             <div>
               <RenderNode
-                value={obj[key]}
+                value={ownMember(obj, key)}
                 schema={propSchema}
                 rootSchema={rootSchema}
                 rootData={rootData}
@@ -240,6 +242,14 @@ export function GroupViewer(props: ViewerProps & { suppressTitle?: boolean }) {
       })}
     </section>
   );
+}
+
+/**
+ * A member of the data itself. `obj[key]` also finds what every object inherits:
+ * in a schema that refers to itself, a property named `constructor` never ends.
+ */
+function ownMember(obj: Record<string, unknown>, key: string): unknown {
+  return getByPointer(obj, appendPointer('', key));
 }
 
 function labelOf(schema: SquisqAnnotatedSchema): string | undefined {

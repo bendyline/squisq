@@ -28,6 +28,21 @@ const BROKEN = [
 ].join('\n');
 
 describe('isRepairableDiagram', () => {
+  it('gives up on a fence with very many broken boxes instead of redrawing it', () => {
+    // Each box's right wall is one column short on its middle row.
+    const brokenBoxes = (rows: number, columns: number) => {
+      const row = ['+-----+  ', '| abc|   ', '+-----+  ', '         ', '         ']
+        .map((line) => line.repeat(columns))
+        .join('\n');
+      return Array.from({ length: rows }, () => row).join('\n');
+    };
+    // 400 boxes are the most it redraws. The art is the same on both sides of the
+    // limit, so only the limit can turn the larger one down.
+    expect(isRepairableDiagram(brokenBoxes(20, 20))).toBe(true);
+    expect(isRepairableDiagram(brokenBoxes(21, 20))).toBe(false);
+    expect(repairAsciiDiagram(brokenBoxes(21, 20))).toBeNull();
+  });
+
   it('is true for broken box art that conservative detection declines', () => {
     expect(detectAsciiDiagram(BROKEN).isDiagram).toBe(false);
     expect(isRepairableDiagram(BROKEN)).toBe(true);

@@ -196,6 +196,20 @@ describe('source-preserving presentations', () => {
     const invalid = buildPreviewDoc({ ...doc, frontmatter: { [PRESENTATION_KEY]: '{}' } });
     expect(invalid.diagnostics?.some((item) => item.code === 'presentation-invalid')).toBe(true);
   });
+  it.each(['constructor', 'toString', '__proto__'])(
+    'refuses a plan whose layout is %s instead of throwing',
+    (layout) => {
+      const doc = parse();
+      const plan = createPresentationPlan(doc);
+      const named = { ...plan, beats: plan.beats.map((beat) => ({ ...beat, layout })) };
+      expect(parsePresentationPlan(named)).toBeNull();
+      const preview = buildPreviewDoc({
+        ...doc,
+        frontmatter: { [PRESENTATION_KEY]: JSON.stringify(named) },
+      });
+      expect(preview.diagnostics?.some((item) => item.code === 'presentation-invalid')).toBe(true);
+    },
+  );
   it('keeps following a take after small edits, but not after a rewrite', async () => {
     const recorded = `Opening words before any heading.\n\n${source}`;
     const { container } = await narrated(recorded, [0, 10, 20, 40, 60]);

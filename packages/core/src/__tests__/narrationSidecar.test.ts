@@ -24,6 +24,59 @@ describe('narration sidecar v3', () => {
     expect(parsed!.generator?.method).toBe('dsp-align');
   });
 
+  it('keeps the first of repeated slide marks and build steps, in order', () => {
+    const build = (blockId: string, step: number, time: number) => ({
+      blockId,
+      sourceText: 'a b',
+      step,
+      time,
+    });
+    const parsed = parseNarrationTimingJson(
+      JSON.stringify({
+        sourceText: 'a b c',
+        duration: 10,
+        slides: [
+          { charOffset: 2, time: 4 },
+          { charOffset: 0, time: 1 },
+          { charOffset: 2, time: 2 },
+        ],
+        builds: [
+          build('one', 0, 3),
+          build('one', 1, 2), // before the step it follows: moved up to it
+          build('one', 0, 5),
+          build('two', 0, 6),
+          build('two', -1, 7),
+          build('one', 1, 8),
+        ],
+      }),
+    );
+    expect(parsed!.slides).toEqual([
+      { charOffset: 0, time: 1 },
+      { charOffset: 2, time: 4 },
+    ]);
+    expect(parsed!.builds).toEqual([build('one', 0, 3), build('one', 1, 3), build('two', 0, 6)]);
+  });
+
+  it('reads very many slide marks and build steps in reasonable time', () => {
+    const count = 100_000;
+    const json = JSON.stringify({
+      sourceText: 'a'.repeat(count),
+      duration: count,
+      slides: Array.from({ length: count }, (_, i) => ({ charOffset: i, time: i })),
+      builds: Array.from({ length: count }, (_, i) => ({
+        blockId: 'one',
+        sourceText: 'a',
+        step: i,
+        time: i,
+      })),
+    });
+    const started = performance.now();
+    const parsed = parseNarrationTimingJson(json);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(parsed!.slides).toHaveLength(count);
+    expect(parsed!.builds).toHaveLength(count);
+  });
+
   it('defaults the generator to the teleprompter aligner', () => {
     expect(sidecar.generator).toEqual({
       name: 'squisq-teleprompter',
