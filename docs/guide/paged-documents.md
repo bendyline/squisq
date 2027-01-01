@@ -31,9 +31,9 @@ squisq-paper-styles:
 This plan says where the harbor is measured, and how often.
 ```
 
-A document is paged when it has `squisq-page-setup`, `squisq-paper-styles`, or both. Every other
-document exports as it always did. These settings shape paper only: slides, web pages and videos keep
-to the [theme](themes.md).
+A document is paged when it has `squisq-page-setup`, `squisq-paper-styles` or
+[`squisq-numbering`](#numbering). Every other document exports as it always did. These settings shape
+paper only: slides, web pages and videos keep to the [theme](themes.md).
 
 To see a full example, choose **Paged document (Word & PDF)** in the demo editor's **Sample** list,
 then **Use › Document**. The status bar shows how many pages there are.
@@ -62,20 +62,20 @@ Lengths are in `in`, `cm`, `mm` or `pt`. A bare number is points.
 Each style names a kind of paragraph and says how it is set. Give only what differs; the rest comes
 from `body`, or from a sensible look of its own.
 
-| Setting                                     | Values                                                                                    |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `font`                                      | `serif`, `sans`, `mono`, or a typeface's name                                             |
-| `size`                                      | A length, to half a point                                                                 |
-| `line`                                      | `24pt` for exactly that, `single`, `double`, or a multiple such as `1.5`                  |
-| `first-line`, `left`, `right`               | Indents. A negative `first-line` hangs the first line out                                 |
-| `before`, `after`                           | Space above and below a paragraph. Between two paragraphs the larger one counts           |
-| `align`                                     | `left`, `center`, `right`, `justify`                                                      |
-| `bold`, `italic`, `underline`, `caps`       | `true`, `false`                                                                           |
-| `color`                                     | `"#333333"`                                                                               |
-| `keep-with-next`, `keep-together`, `widows` | `true`, `false`. `widows` keeps at least two lines of a paragraph on each side of a break |
-| `page-break-before`                         | `true`, `false`                                                                           |
-| `number` (headings)                         | `decimal`, `upper-roman`, `lower-roman`, `upper-alpha`, `lower-alpha`, `none`             |
-| `number-text` (headings)                    | How the number is written: `"#."`, or `"#1.#2"` for the first and second levels together  |
+| Setting                                     | Values                                                                                                                   |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `font`                                      | `serif`, `sans`, `mono`, or a typeface's name                                                                            |
+| `size`                                      | A length, to half a point                                                                                                |
+| `line`                                      | `24pt` for exactly that, `single`, `double`, or a multiple such as `1.5`                                                 |
+| `first-line`, `left`, `right`               | Indents. A negative `first-line` hangs the first line out                                                                |
+| `before`, `after`                           | Space above and below a paragraph. Between two paragraphs the larger one counts                                          |
+| `align`                                     | `left`, `center`, `right`, `justify`                                                                                     |
+| `bold`, `italic`, `underline`, `caps`       | `true`, `false`                                                                                                          |
+| `color`                                     | `"#333333"`                                                                                                              |
+| `keep-with-next`, `keep-together`, `widows` | `true`, `false`. `widows` keeps at least two lines of a paragraph on each side of a break                                |
+| `page-break-before`                         | `true`, `false`                                                                                                          |
+| `number` (headings, lists)                  | `decimal`, `upper-roman`, `lower-roman`, `upper-alpha`, `lower-alpha`, `none`                                            |
+| `number-text` (headings, lists)             | How the number is written: `"#."`, or `"#1.#2"` for the first and second levels together. `none` counts without printing |
 
 The styles are `body`, `heading-1` to `heading-6`, `quote`, `list`, `code`, `table`, `box`,
 `signature`, `footnote`, `header`, `footer`, `line-number`, `link`, `toc-1` to `toc-6`, `citations`
@@ -97,6 +97,81 @@ New, so lines break in the same places in Word. With any other typeface the PDF 
 three and a warning says so, because Squiggly Square doesn't have that typeface's file. Apps can
 [supply one](../developers/guides/conversion.md#paged-documents).
 
+## Numbering
+
+`squisq-numbering` numbers every level at once, so that you don't have to write a style for each:
+
+```markdown
+---
+squisq-numbering: outline
+---
+```
+
+| Scheme    | Headings                      | Lists inside lists      |
+| --------- | ----------------------------- | ----------------------- |
+| `outline` | I., A., 1., a., i.            | I., A., 1., a., i.      |
+| `decimal` | 1., 1.1, 1.1.1                | Not for lists           |
+| `steps`   | 1., a., i., then 1. once more | 1., a., i., then 1. too |
+
+The word alone numbers the headings. Write the settings out to say more:
+
+```markdown
+---
+squisq-numbering:
+  headings: { scheme: outline, from: 2 }
+  lists: steps
+---
+
+# Argument
+
+## The permit covers the whole harbor
+
+### It names both piers
+```
+
+| Setting           | What it does                                                                                                                                                              | Default   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `headings.scheme` | How headings are numbered, or `none`                                                                                                                                      | `none`    |
+| `headings.from`   | The first level that prints a number. Levels above it print none, and the numbers begin again under each of their headings                                                | `1`       |
+| `headings.typed`  | What happens to a number somebody typed in front of a numbered heading: `replace` prints only the real one, `keep` prints both                                            | `replace` |
+| `lists`           | How numbered lists count: a scheme, by how deep they stand in other lists, or one of `decimal`, `upper-roman`, `lower-roman`, `upper-alpha`, `lower-alpha` at every depth | `decimal` |
+
+Above, the pages show "Argument", "I. The permit covers the whole harbor" and "A. It names both
+piers". Move a heading and the numbers follow.
+
+Typed numbers give way in every paged document whose headings are numbered, by a scheme or by a style.
+They must count: two or more headings side by side, such as "A." and "B.", or one that begins at "I." or
+"1.". "A. Smith's account" stays as it is. So does the number of a heading marked `{.unnumbered}`. Your
+file isn't changed, and links to the heading still work.
+
+A `number` or `number-text` in a style comes before the scheme, for its own level.
+
+### One list of its own
+
+What the frontmatter says holds for the whole document. A list that should count differently stands in a
+`:::style` block that says so:
+
+```markdown
+---
+squisq-numbering: { lists: steps }
+squisq-paper-styles:
+  points: { number: lower-alpha, number-text: '(#)' }
+---
+
+1. Every other list counts 1., a., i.
+
+:::style{numbering=outline}
+1. This one counts I., A., 1.
+:::
+
+:::style{name=points}
+1. And this one (a), (b), (c).
+:::
+```
+
+`numbering` takes what `lists` takes. A style of your own with a `number` is for a form that no scheme
+has, such as (a). The lists of a Word file come back the same way.
+
 ## Parts of a document
 
 | You write                                                                     | It makes                                                                                                                                                                 |
@@ -105,14 +180,15 @@ three and a warning says so, because Squiggly Square doesn't have that typeface'
 | `::toc{depth=2}`                                                              | A contents table with page numbers. `from=2` leaves out the first level. The heading above it is its title and isn't listed. `::toc[Contents]` has its title in brackets |
 | `:::columns-box{border="right bottom" widths="3 2"}` … `+++` … `:::`          | Columns side by side, parted by a line of `+++`. `border` rules the first column: any of `top`, `right`, `bottom`, `left`, or `all`                                      |
 | `:::signature{name="Ines Moreau" title="Editor" date="Issued March 4"}` `:::` | A line to sign on                                                                                                                                                        |
-| `:::style{name=notice}` … `:::`                                               | Paragraphs in a style of your own                                                                                                                                        |
+| `:::style{name=notice}` … `:::`                                               | Paragraphs in a style of your own. `numbering=steps` [numbers the lists in it](#one-list-of-its-own)                                                                     |
 | `::page-break`                                                                | A new page                                                                                                                                                               |
 | `:ref{to=purpose show=page}`                                                  | The page of a heading. `show=number` is its number, `show=text` its words                                                                                                |
 
 A block that holds other blocks needs more colons than they have: `::::section` around `:::signature`.
 
 A heading marked `{.unnumbered}` has no number, and one marked `{.unlisted}` stays out of contents
-tables. Footnotes stand at the foot of the page that calls for them.
+tables. Footnotes stand at the foot of the page that calls for them. A line never ends between "§" or
+"¶" and its number.
 
 ## Sources
 

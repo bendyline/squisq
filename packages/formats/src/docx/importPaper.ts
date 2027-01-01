@@ -10,7 +10,9 @@
 import {
   CITATION_KINDS_FRONTMATTER_KEY,
   HEADER_FOOTER_FRONTMATTER_KEYS,
+  PAPER_LIST_NUMBERINGS,
   citationId,
+  listLevelNumber,
   outlinePaperHeadings,
   paperFrontmatter,
   paperSectionAttributes,
@@ -18,6 +20,8 @@ import {
   resolvePaperStyles,
   usefulPage,
   type PageSetupInput,
+  type PaperLevelNumber,
+  type PaperStyle,
   type PaperStyleInput,
 } from '@bendyline/squisq/doc';
 import {
@@ -571,8 +575,18 @@ export class PaperImport {
         }
         case 'list': {
           const run = this.stretch(pieces, index, regions);
-          const { node, consumed } = await this.list(run);
-          add(piece, node);
+          const { node, consumed, numbering } = await this.list(run);
+          add(
+            piece,
+            numbering
+              ? {
+                  type: 'containerDirective',
+                  name: 'style',
+                  attributes: numbering,
+                  children: [node],
+                }
+              : node,
+          );
           for (const each of run.slice(0, consumed)) this.tools.note(each.origin, node);
           index += Math.max(1, consumed) - 1;
           break;
@@ -711,19 +725,54 @@ export class PaperImport {
     return node;
   }
 
-  private async list(run: readonly Piece[]): Promise<{ node: MarkdownList; consumed: number }> {
+  private async list(run: readonly Piece[]): Promise<{
+    node: MarkdownList;
+    consumed: number;
+    /** For a `:::style` around it, when it isn't numbered as the document's lists are. */
+    numbering: Record<string, string> | null;
+  }> {
     const { node, consumed } = await this.tools.list(run.map(({ element }) => element));
     const items = run.slice(0, consumed).flatMap(({ element }) => {
       const sorted = this.sorted.get(element);
       return sorted?.kind === 'list' ? [sorted] : [];
     });
-    for (const { found } of items) this.looks.check('list', found);
+    for (const { found } of items) {
+      // How it counts is said for the whole list below.
+      const loose = new Set<keyof PaperStyle>([...found.loose, 'number', 'numberText']);
+      this.looks.check('list', { ...found, loose });
+    }
     const inner = items.slice(0, -1);
     // Space between its items is what blank lines between them stand for.
     node.spread =
-      inner.length > 0 && inner.every(({ found }) => found.look.after > 0 && !isContextual(found));
+      inner.length > 0 && inner.every(({ found }) => found.space > 0 && !isContextual(found));
     for (const item of node.children) item.spread = node.spread;
-    return { node, consumed };
+    return { node, consumed, numbering: this.listNumbering(items) };
+  }
+
+  private listNumbering(
+    items: ReadonlyArray<{ depth: number; found: ParagraphLook }>,
+  ): Record<string, string> | null {
+    const levels = new Map<number, PaperLevelNumber>();
+    for (const { depth, found } of items) {
+      const { number, numberText } = found.look;
+      if (number && !levels.has(depth)) levels.set(depth, { number, numberText });
+    }
+    const isAs = (numberAt: (depth: number) => PaperLevelNumber): boolean =>
+      [...levels].every(([depth, own]) => {
+        const { number, numberText } = numberAt(depth);
+        return own.number === number && own.numberText === numberText;
+      });
+    const usual = this.looks.main('list');
+    const all: PaperLevelNumber = usual?.number ? usual : { number: 'decimal', numberText: '#.' };
+    if (isAs(() => all)) return null;
+    const known = PAPER_LIST_NUMBERINGS.find((each) =>
+      isAs((depth) => listLevelNumber(each, depth)),
+    );
+    if (known) return { numbering: known };
+    // A form of its own, such as (a), needs a style. One is all that a list can name.
+    const first = levels.get(Math.min(...levels.keys()))!;
+    if (!isAs(() => first)) this.looks.lost++;
+    return { name: this.looks.numberStyle(first) };
   }
 
   private async table(table: Element): Promise<MarkdownBlockNode | null> {

@@ -66,7 +66,7 @@ const container = await docxToContainer(docxBuffer);
 
 ### Paged documents
 
-A document with `squisq-page-setup` or `squisq-paper-styles` frontmatter says exactly how its pages look: margins, line spacing, numbered lines, notes at the foot of the page, contents tables and lists of sources. Its DOCX and its PDF then have the same pages.
+A document with `squisq-page-setup`, `squisq-paper-styles` or `squisq-numbering` frontmatter says exactly how its pages look: margins, line spacing, numbered lines, notes at the foot of the page, contents tables and lists of sources. Its DOCX and its PDF then have the same pages.
 
 ```ts
 import { measureDocument } from '@bendyline/squisq-formats/layout';

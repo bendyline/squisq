@@ -75,6 +75,7 @@ import { filterVisibleMediaEntries } from './mediaEntries';
 import { MEDIA_FILE_ACCEPT } from './mediaDragMime';
 import { addFileToDocument } from './mediaInsertion';
 import { useVideoEmbedDialog } from './videoEmbed/useVideoEmbedDialog';
+import { insertFootnote } from './footnotes/insertFootnote';
 import { useHeaderFooterDialog } from './headerFooter/useHeaderFooterDialog';
 import {
   selectionToTable,
@@ -188,6 +189,7 @@ import {
   MERMAID_TYPE_MENU_WIDTH,
   buttonIcon,
 } from './toolbar/toolbarButtons';
+import type { EditingTool } from './toolbar/editingTools';
 import { useToolbarCollapse } from './toolbar/useToolbarCollapse';
 import { DocumentActionButton, DocumentActionsGroup } from './toolbar/DocumentActions';
 import { UndoRedoButtons } from './toolbar/UndoRedoButtons';
@@ -222,6 +224,7 @@ import {
   insertFenceBlock,
   insertLayoutBlock,
   insertMermaidDiagramBlock,
+  insertPageBreak,
   insertTemplateHeading,
   insertTimelineBlock,
   insertTreeBlock,
@@ -319,6 +322,9 @@ export function Toolbar({
     mediaRevision,
     bumpMediaRevision,
     workspaceContainer,
+    allowBlockTools,
+    allowDocumentSettings,
+    editingTools,
     insertAtCursor,
     themeInheritance,
     setThemeInheritance,
@@ -335,7 +341,13 @@ export function Toolbar({
   const showDocumentChrome = !isCodeMode && hostMode !== 'chat';
   /** Commands that rewrite the document's source: no use in a read-only one. */
   const showDocumentEditing = showDocumentChrome && !readOnly;
-  const views = viewChoices({ editorMode, hostMode, showPlayTab, showViewTabs });
+  const views = viewChoices({
+    editorMode,
+    hostMode,
+    showPlayTab,
+    hasHostViews: !!previewSettings?.hostViews.length,
+    showViewTabs,
+  });
   const [scannedFileCount, setScannedFileCount] = useState(0);
   const resolvedFileCount = fileCount ?? scannedFileCount;
 
@@ -824,6 +836,12 @@ export function Toolbar({
         }
         case 'table':
           insertEmptyTable(tiptapEditor);
+          break;
+        case 'footnote':
+          insertFootnote(tiptapEditor);
+          break;
+        case 'pageBreak':
+          insertPageBreak(tiptapEditor);
           break;
         case 'tasklist':
           insertTaskList(tiptapEditor);
@@ -1387,10 +1405,11 @@ export function Toolbar({
     if (sceneTextLevel === 'block') return BLOCK_SCENE_BUTTONS.has(id);
     return INLINE_BUTTONS.has(id);
   };
+  const convertButtons = CONVERT_BUTTONS.filter((button) => editingTools.includes(button.id));
   const showConvertActions =
     insertMenuAnchor !== null &&
     readSelectedText().trim().length > 0 &&
-    CONVERT_BUTTONS.some((button) => buttonAllowed(button.id));
+    convertButtons.some((button) => buttonAllowed(button.id));
 
   // ── Progressive heading disclosure ───────────────────
   // H1–H3 are always visible. H4 appears once the document already
@@ -1413,7 +1432,8 @@ export function Toolbar({
   }, [markdownSource]);
   // Show H(n+1) when the document already contains H(n), starting from H3.
   const visibleHeadingMax = Math.min(6, Math.max(3, maxHeadingLevelInDoc + 1));
-  const isButtonVisible = (id: string): boolean => {
+  const isButtonVisible = (id: EditingTool): boolean => {
+    if (!editingTools.includes(id)) return false;
     if (inlineFormattingOnly && !INLINE_BUTTONS.has(id)) return false;
     const m = /^h([1-6])$/.exec(id);
     if (!m) return true;
@@ -1431,8 +1451,12 @@ export function Toolbar({
   // The Attachments toggle is the one piece of chrome that moves into ···;
   // the document actions fold into a menu of their own.
   const attachmentsCollapsed = Boolean(onToggleFiles) && collapsed.has('files');
+  const showDocumentSettings = showDocumentEditing && allowDocumentSettings;
   const hasDocumentActions =
-    showDocumentEditing || (Boolean(versioning) && !isCodeMode) || Boolean(slotDocumentActions);
+    showDocumentSettings ||
+    (showDocumentEditing && allowBlockTools) ||
+    (Boolean(versioning) && !isCodeMode) ||
+    Boolean(slotDocumentActions);
   // Formatting groups with at least one inline button; each one after the
   // first opens with a separator.
   const shownFormatGroups: readonly string[] = showFormattingControls
@@ -1542,7 +1566,8 @@ export function Toolbar({
   // A summary (an accessory block) is side information, never a slide, so
   // the caret on its heading offers no block type to change it to.
   const headingTemplate = isWysiwyg ? wysiwygTemplate : isRawView ? rawTemplate : null;
-  const currentTemplate = isAccessoryBlockType(headingTemplate) ? null : headingTemplate;
+  const currentTemplate =
+    !allowBlockTools || isAccessoryBlockType(headingTemplate) ? null : headingTemplate;
 
   // Compute recommended templates for the active block. The heading slice
   // comes from the context's debounced `markdownDoc`, never a fresh parse of
@@ -2416,7 +2441,7 @@ export function Toolbar({
           (toolbar/DocumentActions.tsx). */}
       {hasDocumentActions && (
         <DocumentActionsGroup folded={documentActionsFolded} colorScheme={colorScheme}>
-          {showDocumentEditing && (
+          {showDocumentSettings && (
             <DocumentActionButton
               id="docSettings"
               label="Document settings"
@@ -2424,7 +2449,7 @@ export function Toolbar({
               onSelect={() => setShowDocSettings(true)}
             />
           )}
-          {showDocumentEditing && (
+          {showDocumentSettings && (
             <DocumentActionButton
               id="headerFooter"
               label="Header and footer"
@@ -2432,7 +2457,7 @@ export function Toolbar({
               onSelect={openHeaderFooter}
             />
           )}
-          {showDocumentEditing && (
+          {showDocumentEditing && allowBlockTools && (
             <DocumentActionButton
               id="layouts"
               label="Custom layouts"
@@ -2510,7 +2535,7 @@ export function Toolbar({
             {showConvertActions && (
               <>
                 <div className="squisq-insert-menu-header">Convert</div>
-                {CONVERT_BUTTONS.map((btn) => {
+                {convertButtons.map((btn) => {
                   const label = btn.id === 'table' ? 'Table' : 'Task List';
                   return (
                     <button
@@ -2621,7 +2646,7 @@ export function Toolbar({
               </button>
             )}
             {/* A code snippet is a fenced block: not in a one-line field. */}
-            {!inlineFormattingOnly && (
+            {!inlineFormattingOnly && editingTools.includes('codeblock') && (
               <button
                 className="squisq-toolbar-overflow-item"
                 onClick={(event) => {

@@ -3,10 +3,12 @@ export {
   formatPaperLength,
   formatPaperNumber,
   parsePaperLength,
+  parsePaperNumber,
   type PaperNumberFormat,
 } from './values.js';
 export * from './pageSetup.js';
 export * from './paperStyles.js';
+export * from './numbering.js';
 export * from './outline.js';
 export * from './directives.js';
 export * from './settings.js';

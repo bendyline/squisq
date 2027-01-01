@@ -63,6 +63,60 @@ describe('a document that went out to Word and came back', () => {
   );
 });
 
+describe('numbers', () => {
+  it('of a level that only counts stay unseen', async () => {
+    const source =
+      '---\nsquisq-numbering:\n  headings: { scheme: outline, from: 2 }\n---\n\n' +
+      '# One\n\n## I. Two\n\n### Three\n\n## II. Four\n\n# Five\n\n## Six\n';
+    const bytes = await markdownDocToDocx(parseMarkdown(source));
+    const { doc, losses } = await readDocxDocument(bytes, { keepPaper: true });
+    expect(losses).toEqual([]);
+    const back = stringifyMarkdown(doc);
+    expect(back).toContain('number-text: none');
+    expect(await linesOf(back)).toEqual(await linesOf(source));
+    expect((await linesOf(back)).map((line) => line.replace(/^\S+ \S+ \S+ /, ''))).toEqual([
+      'One',
+      'I. Two',
+      'A. Three',
+      'II. Four',
+      'Five',
+      'I. Six',
+    ]);
+  });
+});
+
+describe('numbered lists', () => {
+  const list = '1. one\n   1. two\n      1. three\n2. four';
+  const back = async (source: string): Promise<{ text: string; losses: unknown[] }> => {
+    const bytes = await markdownDocToDocx(parseMarkdown(source));
+    const { doc, losses } = await readDocxDocument(bytes, { keepPaper: true });
+    return { text: stringifyMarkdown(doc), losses };
+  };
+
+  it('keep the numbers each of them has', async () => {
+    const source =
+      "---\nsquisq-paper-styles:\n  points: { number: lower-alpha, number-text: '(#)' }\n---\n\n" +
+      `${list}\n\nText.\n\n:::style{numbering=steps}\n${list}\n:::\n\nText.\n\n` +
+      `:::style{name=points}\n1. one\n2. two\n:::\n\nText.\n\n- bullet\n`;
+    const { text, losses } = await back(source);
+    expect(losses).toEqual([]);
+    expect(text.match(/^:::style.*$/gm)).toEqual([
+      ':::style{numbering="steps"}',
+      ':::style{name="list-lower-alpha"}',
+    ]);
+    expect(text).toMatch(/list-lower-alpha:\s*\n?\s*\{?\s*number: lower-alpha/);
+    expect(await linesOf(text)).toEqual(await linesOf(source));
+  });
+
+  it('need no block where all are alike', async () => {
+    const { text, losses } = await back(
+      `---\nsquisq-page-setup:\n  size: letter\n---\n\n${list}\n\nText.\n\n- bullet\n`,
+    );
+    expect(losses).toEqual([]);
+    expect(text).not.toContain(':::style');
+  });
+});
+
 describe('styles', () => {
   it('takes the look most of the text has for the body, and names what differs', async () => {
     const double = '<w:spacing w:line="480" w:lineRule="exact"/><w:ind w:firstLine="720"/>';

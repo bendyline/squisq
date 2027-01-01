@@ -2,9 +2,10 @@
 import type { ReactNode } from 'react';
 import { Icon } from '../Icon';
 import { platformShortcut } from '../platformShortcuts';
+import type { EditingTool } from './editingTools';
 
 export interface ToolbarButton {
-  id: string;
+  id: EditingTool;
   /** Text glyph shown when the button has no Font Awesome icon (headings). */
   icon?: string;
   title: string;
@@ -108,6 +109,18 @@ export const BUTTONS: ToolbarButton[] = [
     title: 'Insert table',
     group: 'media',
     faIcon: 'fa-solid fa-table',
+  },
+  {
+    id: 'footnote',
+    title: 'Insert footnote',
+    group: 'media',
+    faIcon: 'asterisk',
+  },
+  {
+    id: 'pageBreak',
+    title: 'Insert page break',
+    group: 'media',
+    faIcon: 'separator-horizontal',
   },
   {
     id: 'tasklist',

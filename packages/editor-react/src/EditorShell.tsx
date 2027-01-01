@@ -53,7 +53,7 @@ import { TimelineToolbar } from './TimelineToolbar';
 import { useTimelineClock } from './useTimelineClock';
 import { usePreviewProjection } from './usePreviewProjection';
 import { collectEmbeddedVideoSchedule } from './embeddedMedia';
-import { PreviewPanel, type FlashcardStudyCallbacks } from './PreviewPanel';
+import type { FlashcardStudyCallbacks } from './PreviewPanel';
 import type { PaperPreviewOptions } from './paper/paperPages';
 import { SummarizeView } from './summarize/SummarizeView';
 import { StudyView, type StudyAssistant } from './study/StudyView';
@@ -61,18 +61,8 @@ import type { SummarizationAssistant } from './summarize/summarizationAssistant'
 import { ImageEditModal } from './imageEditor/ImageEditModal';
 import type { ImageWriteBack } from './imageEditor/ImageFileEditor';
 import { ImageModeHeader, ImageModeSurface } from './imageEditor/ImageModeSurface';
-import {
-  PreviewSettingsProvider,
-  PreviewToolbarControls,
-  ThemeDesignerDock,
-} from './PreviewControls';
-import { PresentationModeControl, PresentationModeProvider } from './presentation/PresentationMode';
-import {
-  PrintModeControl,
-  PrintModeProvider,
-  PrintPreviewToolbar,
-  usePrintMode,
-} from './print/PrintMode';
+import { PreviewSettingsProvider, ThemeDesignerDock } from './PreviewControls';
+import { UseModeProviders, UseModeToolbarControls, UseView } from './UseMode';
 import { CustomTemplateProvider, useDocCustomTemplates } from './customTemplates';
 import { CustomThemeProvider, useDocCustomThemes } from './customThemes';
 import { PageTemplateContext, type PageTemplateSettings } from './pageTemplates';
@@ -112,7 +102,7 @@ import { getDocPlaybackDuration, resolveMediaSchedule } from '@bendyline/squisq/
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import type { PrunePolicy, SaveVersionResult } from '@bendyline/squisq/versions';
-import type { CSSProperties, DragEvent, ReactNode, RefObject } from 'react';
+import type { CSSProperties, DragEvent, ReactNode } from 'react';
 import { MediaContext, useMediaClipDurations } from '@bendyline/squisq-react';
 import {
   createMediaEditRenderManager,
@@ -123,10 +113,14 @@ import type { CodeBlockCopyHandler } from '@bendyline/squisq-react';
 import { writeCanvasSettingsStyle, type WriteCanvasSettings } from './writeCanvasSettings';
 import { usePortaledUxFont } from './usePortaledUxFont';
 import type { ViewMenuToggleItem } from './ViewMenu';
+import type { HostView } from './hostViews';
+import type { EditingTool } from './toolbar/editingTools';
 import type { EditorHostMode, EditorToolbarPosition } from './editorHostMode';
 import type { FindRequest } from './find/findModel';
 
 export type { EditorColorScheme } from './EditorContext';
+
+const NO_HOST_VIEWS: readonly HostView[] = [];
 
 export interface EditorShellProps {
   /** Accessible name for the editing surface, separate from its empty placeholder. */
@@ -337,6 +331,8 @@ export interface EditorShellProps {
   studyAssistant?: StudyAssistant;
   /** Host-supplied content rendered at the right edge of the bottom status bar. */
   statusBarSlotRight?: ReactNode;
+  /** What the status bar says of the document, in place of its word, char, line and block counts. */
+  statusBarSlotDocument?: ReactNode;
   /**
    * Host-supplied panel docked beside the editor, as a flex sibling of the
    * preview — so opening it reflows the editor narrower rather than covering
@@ -378,6 +374,7 @@ export interface EditorShellProps {
    * tab and its preview panel are hidden, and Ctrl/Cmd+Shift+3 does nothing. Use this
    * when embedding the editor somewhere the slideshow preview doesn't make
    * sense (e.g. editing free-form prompt documents). Defaults to true.
+   * The host's own {@link hostViews} stay.
    */
   showPlayTab?: boolean;
   /**
@@ -400,6 +397,12 @@ export interface EditorShellProps {
    * and flip it in `onToggle`. Omit it and the column holds only the Outline.
    */
   viewMenuNavigation?: readonly ViewMenuToggleItem[];
+  /**
+   * Views of the host's own, listed under **Use** in the View menu after
+   * squisq's, or alone when `showPlayTab` is false. `initialView="preview"`
+   * then opens the first one. Keep the array stable between renders.
+   */
+  hostViews?: readonly HostView[];
   /**
    * Whether Use mode may open its audience view in a separate browser window.
    * Defaults to true. Disable this in embedded hosts that block popups.
@@ -648,6 +651,21 @@ export interface EditorShellProps {
    */
   allowNarratePopOut?: boolean;
   /**
+   * Whether the editor offers what works on a document as blocks or slides.
+   * Defaults to true. When false, the View menu lists only Write and Source
+   * for editing, without block previews and block tags; Custom layouts, the
+   * block type and transition pickers and the block count are left out too.
+   * For a host whose documents are only ever read as text. A document that
+   * already has block tags keeps them.
+   */
+  allowBlockTools?: boolean;
+  /** Whether the View menu can show and hide the status bar, or only `showStatusBar`. Default true. */
+  allowStatusBarToggle?: boolean;
+  /** Whether the toolbar has Document settings and Header and footer. Defaults to true. */
+  allowDocumentSettings?: boolean;
+  /** The formatting buttons and Insert entries to offer; see `EditorProviderProps`. */
+  editingTools?: readonly EditingTool[];
+  /**
    * Whether the Write view transparently unwraps hard-wrapped paragraph
    * prose for editing and re-applies the document's detected wrap
    * convention when serializing. Defaults to true — without it, a
@@ -881,6 +899,7 @@ export function EditorShell({
   paperPreview,
   studyAssistant,
   statusBarSlotRight,
+  statusBarSlotDocument,
   sidePanelSlot,
   documentHeaderSlot,
   hostFrontmatterKeys,
@@ -888,6 +907,7 @@ export function EditorShell({
   showPlayTab = true,
   showViewTabs = true,
   viewMenuNavigation,
+  hostViews = NO_HOST_VIEWS,
   allowPresentationWindow = true,
   allowPresentationFullscreen = true,
   allowPrint = true,
@@ -923,6 +943,10 @@ export function EditorShell({
   allowRecording = true,
   allowNarrate = true,
   allowNarratePopOut = true,
+  allowBlockTools = true,
+  allowStatusBarToggle = true,
+  allowDocumentSettings = true,
+  editingTools,
   preserveSourceWrapping = true,
   placeholder,
   readOnly = false,
@@ -978,10 +1002,11 @@ export function EditorShell({
   const filesToggleEnabled = showFilesToggle ?? effectiveMediaProvider !== undefined;
 
   // Chat is a single-surface composer: always boot into Write. Otherwise,
-  // if the host hides the Play tab but asked for it as the initial view,
+  // if the host offers no Use view but asked for one as the initial view,
   // fall back to Write so we don't boot into a tab the user can't leave.
+  const offersUse = showPlayTab || hostViews.length > 0;
   const effectiveInitialView: EditorView =
-    hostMode === 'chat' || (!showPlayTab && initialView === 'preview') ? 'wysiwyg' : initialView;
+    hostMode === 'chat' || (!offersUse && initialView === 'preview') ? 'wysiwyg' : initialView;
 
   // Built here so the image props need not thread through EditorShellInner.
   const imageSurface = imageSrc ? (
@@ -1033,6 +1058,10 @@ export function EditorShell({
         allowRecording={allowRecording && !readOnly}
         allowNarrate={allowNarrate}
         allowNarratePopOut={allowNarratePopOut}
+        allowBlockTools={allowBlockTools}
+        allowStatusBarToggle={allowStatusBarToggle}
+        allowDocumentSettings={allowDocumentSettings}
+        editingTools={editingTools}
         preserveSourceWrapping={preserveSourceWrapping}
         fileName={fileName}
         saveCoverImageOutput={saveCoverImageOutput}
@@ -1093,11 +1122,13 @@ export function EditorShell({
                 paperPreview={paperPreview}
                 studyAssistant={studyAssistant}
                 statusBarSlotRight={statusBarSlotRight}
+                statusBarSlotDocument={statusBarSlotDocument}
                 sidePanelSlot={sidePanelSlot}
                 documentHeaderSlot={documentHeaderSlot}
                 showPlayTab={showPlayTab}
                 showViewTabs={showViewTabs}
                 viewMenuNavigation={viewMenuNavigation}
+                hostViews={hostViews}
                 hostMode={hostMode}
                 allowPresentationWindow={allowPresentationWindow}
                 allowPresentationFullscreen={allowPresentationFullscreen}
@@ -1163,11 +1194,13 @@ interface EditorShellInnerProps {
   paperPreview?: PaperPreviewOptions;
   studyAssistant?: StudyAssistant;
   statusBarSlotRight?: ReactNode;
+  statusBarSlotDocument?: ReactNode;
   sidePanelSlot?: ReactNode;
   documentHeaderSlot?: ReactNode;
   showPlayTab: boolean;
   showViewTabs: boolean;
   viewMenuNavigation?: readonly ViewMenuToggleItem[];
+  hostViews: readonly HostView[];
   hostMode: EditorHostMode;
   allowPresentationWindow: boolean;
   allowPresentationFullscreen: boolean;
@@ -1192,40 +1225,6 @@ interface EditorShellInnerProps {
   themeOverride: Theme | null;
   defaultThemeId?: string;
   defaultThemeLabel?: string;
-}
-
-function UseModeToolbarControls({ allowPrint }: { allowPrint: boolean }) {
-  const printMode = usePrintMode();
-  if (printMode.active) return <PrintPreviewToolbar />;
-  return (
-    <>
-      <PreviewToolbarControls />
-      <PresentationModeControl />
-      {allowPrint && <PrintModeControl />}
-    </>
-  );
-}
-
-function UseModeProviders({
-  rootRef,
-  children,
-  allowPresentationWindow,
-  allowPresentationFullscreen,
-}: {
-  rootRef: RefObject<HTMLElement>;
-  children: ReactNode;
-  allowPresentationWindow: boolean;
-  allowPresentationFullscreen: boolean;
-}) {
-  return (
-    <PresentationModeProvider
-      rootRef={rootRef}
-      allowWindow={allowPresentationWindow}
-      allowFullscreen={allowPresentationFullscreen}
-    >
-      <PrintModeProvider rootRef={rootRef}>{children}</PrintModeProvider>
-    </PresentationModeProvider>
-  );
 }
 
 function EditorShellInner({
@@ -1260,11 +1259,13 @@ function EditorShellInner({
   paperPreview,
   studyAssistant,
   statusBarSlotRight,
+  statusBarSlotDocument,
   sidePanelSlot,
   documentHeaderSlot,
   showPlayTab,
   showViewTabs,
   viewMenuNavigation,
+  hostViews,
   hostMode,
   allowPresentationWindow,
   allowPresentationFullscreen,
@@ -1634,6 +1635,7 @@ function EditorShellInner({
     editorMode,
     hostMode,
     showPlayTab,
+    hasHostViews: hostViews.length > 0,
     showViewTabs,
     setActiveView,
   });
@@ -1724,6 +1726,8 @@ function EditorShellInner({
           themeOverride={themeOverride}
           defaultThemeId={defaultThemeId}
           defaultThemeLabel={defaultThemeLabel}
+          hostViews={hostViews}
+          showBuiltInViews={showPlayTab}
         >
           <UseModeProviders
             rootRef={shellRef}
@@ -1897,7 +1901,7 @@ function EditorShellInner({
                   <StudyView assistant={studyAssistant} readOnly={readOnly} hidden={isPreview} />
                 )}
                 {isMarkdownMode && isPreview && (
-                  <PreviewPanel
+                  <UseView
                     basePath={basePath}
                     workspaceContainer={workspaceContainer}
                     onLinkClick={onLinkClick}
@@ -2004,7 +2008,9 @@ function EditorShellInner({
             suppress via `showStatusBar={false}` for embedded chat-style
             composers where the stats are noise. The image viewer has its
             own dimension/zoom status row, so suppress here too. */}
-            {statusBarVisible && !isImageMode && <StatusBar slotRight={statusBarSlotRight} />}
+            {statusBarVisible && !isImageMode && (
+              <StatusBar slotRight={statusBarSlotRight} slotDocument={statusBarSlotDocument} />
+            )}
 
             {/* Media-bin-triggered recorder. Mounted INSIDE the preview
             settings provider so narration mode picks up the live activeTheme

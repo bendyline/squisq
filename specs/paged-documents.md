@@ -167,6 +167,10 @@ Each step is useful without the next, and can be released alone.
 - `:cite[…]{full="…"}` says how the list names a source. `::citations{passim=6}` prints "passim" for a
   source on six or more pages, and `squisq-citation-kinds` gives the kinds their headings and order.
 - `first-header` and `first-footer` are for the first page alone.
+- `squisq-numbering: outline` numbers headings I., A., 1. without a style for each level, and `decimal`
+  1., 1.1, 1.1.1. `from` is the first level that prints a number, and a number typed by hand gives way
+  to the printed one. `lists` numbers lists by how deep they stand, and `:::style{numbering=steps}` or a
+  style with a `number` does so for the lists in one block.
 - A heading marked `{.unnumbered}` has no number, and one marked `{.unlisted}` stays out of contents
   tables. The heading above a contents table is its title, and is both.
 

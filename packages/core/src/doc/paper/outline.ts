@@ -23,6 +23,8 @@ export interface PaperHeading {
   text: string;
   /** As it is printed: `II.`, `1.2`, `Part 3:`. Null for a heading without one. */
   number: string | null;
+  /** Whether it counts. One that does may still print no number (`number-text: none`). */
+  counted: boolean;
   /** Whether contents tables leave it out. */
   unlisted: boolean;
 }
@@ -68,15 +70,17 @@ export function outlinePaperHeadings(
     const text = extractPlainText(node).replace(/\s+/g, ' ').trim();
     const classes = node.attributes?.classes ?? [];
     const style = styles.get(`heading-${node.depth}`);
+    const counted = style.number !== null && !classes.includes('unnumbered') && !titles.has(node);
     let number: string | null = null;
-    if (style.number && !classes.includes('unnumbered') && !titles.has(node)) {
+    if (counted) {
       counts[node.depth]!++;
       counts.fill(0, node.depth + 1);
-      number = style.numberText.replace(/#([1-6])?/g, (_, level?: string) => {
-        const depth = level ? Number(level) : node.depth;
-        const format = styles.get(`heading-${depth}`).number ?? 'decimal';
-        return formatPaperNumber(counts[depth]!, format);
-      });
+      number =
+        style.numberText.replace(/#([1-6])?/g, (_, level?: string) => {
+          const depth = level ? Number(level) : node.depth;
+          const format = styles.get(`heading-${depth}`).number ?? 'decimal';
+          return formatPaperNumber(counts[depth]!, format);
+        }) || null;
     }
     return {
       node,
@@ -84,6 +88,7 @@ export function outlinePaperHeadings(
       id: node.attributes?.id ?? uniqueId(slugify(text), used),
       text,
       number,
+      counted,
       unlisted: classes.includes('unlisted') || titles.has(node),
     };
   });

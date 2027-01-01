@@ -28,6 +28,8 @@ export interface StatusBarProps {
   className?: string;
   /** Host-supplied status content rendered at the right edge. */
   slotRight?: ReactNode;
+  /** What the bar says of the document, in place of its counts. */
+  slotDocument?: ReactNode;
 }
 
 /** Whether `region` has content, by the same rule as CSS `:empty` (comments don't count). */
@@ -45,8 +47,8 @@ function countLabel(count: number, noun: string): string {
  * Status bar: document statistics, the active view's status and controls,
  * parse errors, and optional host status.
  */
-export function StatusBar({ className, slotRight }: StatusBarProps) {
-  const { markdownSource, doc, parseError, activeView } = useEditorContext();
+export function StatusBar({ className, slotRight, slotDocument }: StatusBarProps) {
+  const { markdownSource, doc, parseError, activeView, allowBlockTools } = useEditorContext();
   const proofingState = useProofingState();
   const proofingFailed = proofingState != null && proofingState.errorMessage !== null;
   const shareViewRegion = useStatusBarViewRegionRef();
@@ -103,18 +105,24 @@ export function StatusBar({ className, slotRight }: StatusBarProps) {
       data-view-kind={activeView === 'preview' ? 'use' : 'edit'}
     >
       <div className="squisq-status-group squisq-status-doc">
-        <span className="squisq-status-item squisq-status-words">
-          {countLabel(stats.words, 'word')}
-        </span>
-        <span className="squisq-status-item squisq-status-chars">
-          {countLabel(stats.chars, 'char')}
-        </span>
-        <span className="squisq-status-item squisq-status-lines">
-          {countLabel(stats.lines, 'line')}
-        </span>
-        <span className="squisq-status-item squisq-status-blocks">
-          {countLabel(blocks, 'block')}
-        </span>
+        {slotDocument ?? (
+          <>
+            <span className="squisq-status-item squisq-status-words">
+              {countLabel(stats.words, 'word')}
+            </span>
+            <span className="squisq-status-item squisq-status-chars">
+              {countLabel(stats.chars, 'char')}
+            </span>
+            <span className="squisq-status-item squisq-status-lines">
+              {countLabel(stats.lines, 'line')}
+            </span>
+            {allowBlockTools && (
+              <span className="squisq-status-item squisq-status-blocks">
+                {countLabel(blocks, 'block')}
+              </span>
+            )}
+          </>
+        )}
         {proofingState && proofingState.enabled && (
           <button
             type="button"

@@ -1,6 +1,12 @@
 import type { MarkdownBlockNode, MarkdownDocument } from '../../markdown/types.js';
 import { columnsOf, isPaperContainer } from './directives.js';
 import {
+  NUMBERING_FRONTMATTER_KEY,
+  headingNumberStyles,
+  readPaperNumbering,
+  type PaperNumbering,
+} from './numbering.js';
+import {
   PAGE_SETUP_FRONTMATTER_KEY,
   pageSetupSource,
   readPageSetupInput,
@@ -20,6 +26,7 @@ import {
 export interface PaperSettings {
   setup: PageSetup;
   styles: PaperStyleSheet;
+  numbering: PaperNumbering;
   /** What could not be understood, in words for the author. */
   problems: string[];
 }
@@ -52,15 +59,17 @@ export function mergePaperDefaults(
 }
 
 /**
- * Whether a document asks for exact pages: it has `squisq-page-setup` or
- * `squisq-paper-styles`. Every other document is exported as it always was.
+ * Whether a document asks for exact pages: it has `squisq-page-setup`,
+ * `squisq-paper-styles` or `squisq-numbering`. Every other document is exported
+ * as it always was.
  */
 export function hasPaperSettings(doc: Pick<MarkdownDocument, 'frontmatter'>): boolean {
   const frontmatter = doc.frontmatter;
   return Boolean(
     frontmatter &&
     (frontmatter[PAGE_SETUP_FRONTMATTER_KEY] !== undefined ||
-      frontmatter[PAPER_STYLES_FRONTMATTER_KEY] !== undefined),
+      frontmatter[PAPER_STYLES_FRONTMATTER_KEY] !== undefined ||
+      frontmatter[NUMBERING_FRONTMATTER_KEY] !== undefined),
   );
 }
 
@@ -71,15 +80,12 @@ export function readPaperSettings(
 ): PaperSettings {
   const problems: string[] = [];
   const own = readPaperStyleInputs(doc.frontmatter, problems);
-  const styles = resolvePaperStyles(
-    defaults?.styles
-      ? new Map(
-          Object.entries(
-            mergePaperDefaults(defaults, { styles: Object.fromEntries(own ?? []) }).styles!,
-          ),
-        )
-      : own,
-  );
+  const numbering = readPaperNumbering(doc.frontmatter, problems);
+  const scheme = mergePaperDefaults(defaults, { styles: headingNumberStyles(numbering.headings) });
+  const { styles: inputs } = mergePaperDefaults(scheme, {
+    styles: Object.fromEntries(own ?? []),
+  });
+  const styles = resolvePaperStyles(new Map(Object.entries(inputs!)), numbering.lists);
   const source = pageSetupSource(doc.frontmatter);
   if (!source && doc.frontmatter?.[PAGE_SETUP_FRONTMATTER_KEY] !== undefined) {
     problems.push(`${PAGE_SETUP_FRONTMATTER_KEY} was left out; it needs settings such as size.`);
@@ -87,7 +93,7 @@ export function readPaperSettings(
   const input = source ? readPageSetupInput(source, PAGE_SETUP_FRONTMATTER_KEY, problems) : {};
   const line = styles.get('body').line;
   const base = defaults?.page && resolvePageSetup(defaults.page, line);
-  return { setup: resolvePageSetup(input, line, base), styles, problems };
+  return { setup: resolvePageSetup(input, line, base), styles, numbering, problems };
 }
 
 /** A run of pages that share a setup. */

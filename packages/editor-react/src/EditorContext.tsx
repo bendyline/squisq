@@ -8,6 +8,7 @@
  */
 
 import { EditorInsertMenuProvider } from './InsertMenuItems';
+import { DEFAULT_EDITING_TOOLS, type EditingTool } from './toolbar/editingTools';
 import { StatusBarViewSlotProvider } from './statusBar/StatusBarViewSlot';
 import { BackgroundMarkdownParser } from './backgroundMarkdownParser';
 import {
@@ -327,6 +328,17 @@ export interface EditorState {
    * itself, such as native mobile apps, turn it off.
    */
   allowNarratePopOut: boolean;
+  /**
+   * Whether the editor offers what works on the document as blocks or slides.
+   * See {@link EditorProviderProps.allowBlockTools}.
+   */
+  allowBlockTools: boolean;
+  /** Whether the View menu lets the person show and hide the status bar. */
+  allowStatusBarToggle: boolean;
+  /** Whether the toolbar has Document settings and Header and footer. */
+  allowDocumentSettings: boolean;
+  /** The formatting buttons and Insert entries that are offered. */
+  editingTools: readonly EditingTool[];
   /**
    * Whether the Write view transparently unwraps hard-wrapped paragraph
    * prose for editing and re-applies the document's detected wrap
@@ -848,6 +860,34 @@ export interface EditorProviderProps {
    */
   allowNarratePopOut?: boolean;
   /**
+   * Whether the editor offers what works on a document as blocks or slides.
+   * Defaults to true. When false, the View menu lists only Write and Source
+   * for editing, without block previews and block tags; Custom layouts, the
+   * block type and transition pickers and the block count are left out too.
+   * For a host whose documents are only ever read as text. A document that
+   * already has block tags keeps them.
+   */
+  allowBlockTools?: boolean;
+  /**
+   * Whether the View menu lets the person show and hide the status bar.
+   * Defaults to true. When false it stays as `showStatusBar` sets it.
+   */
+  allowStatusBarToggle?: boolean;
+  /**
+   * Whether the toolbar has Document settings and Header and footer.
+   * Defaults to true. Turn it off in a host that sets the page, the theme and
+   * what stands above and below the text itself.
+   */
+  allowDocumentSettings?: boolean;
+  /**
+   * The formatting buttons and Insert entries to offer, for a host whose
+   * documents need only some. Defaults to `DEFAULT_EDITING_TOOLS`: all of
+   * them but `footnote` and `pageBreak`, which a host asks for by name. What
+   * a document already has stays as it is, and so do keyboard shortcuts.
+   * Keep the array stable between renders.
+   */
+  editingTools?: readonly EditingTool[];
+  /**
    * Whether the Write view transparently unwraps hard-wrapped prose and
    * re-applies the detected wrap convention on save. Defaults to true;
    * pass false for literal behavior (Tiptap sees the wrapped source).
@@ -1004,6 +1044,10 @@ export function EditorProvider({
   allowRecording = true,
   allowNarrate = true,
   allowNarratePopOut = true,
+  allowBlockTools = true,
+  allowStatusBarToggle = true,
+  allowDocumentSettings = true,
+  editingTools = DEFAULT_EDITING_TOOLS,
   preserveSourceWrapping = true,
   fileName,
   saveCoverImageOutput,
@@ -1144,8 +1188,11 @@ export function EditorProvider({
   const [parseError, setParseError] = useState<string | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [colorScheme, setColorScheme] = useState<EditorColorScheme>(initialColorScheme);
-  const [inlinePreviewVisible, setInlinePreviewVisibleRaw] =
+  const [inlinePreviewChosen, setInlinePreviewVisibleRaw] =
     useState<boolean>(effectiveInlinePreview);
+  // Without block tools the document is one text, whatever a stored preference
+  // says. The preference is kept, for a host that shares it with another editor.
+  const inlinePreviewVisible = allowBlockTools && inlinePreviewChosen;
   // Sync visibility when the host changes the prop (e.g., toggle from outside).
   useEffect(() => {
     if (viewPreferences?.inlinePreview === undefined) setInlinePreviewVisibleRaw(inlinePreview);
@@ -1158,9 +1205,10 @@ export function EditorProvider({
   useEffect(() => {
     if (viewPreferences?.outline === undefined) setOutlineVisibleRaw(outline);
   }, [outline, viewPreferences?.outline]);
-  const [blockTagVisibilityState, setBlockTagVisibilityRaw] = useState<BlockTagVisibility>(
+  const [blockTagVisibilityChosen, setBlockTagVisibilityRaw] = useState<BlockTagVisibility>(
     effectiveBlockTagVisibility,
   );
+  const blockTagVisibilityState = allowBlockTools ? blockTagVisibilityChosen : 'none';
   const blockTagsVisible = blockTagVisibilityState !== 'none';
   useEffect(() => {
     if (
@@ -1182,7 +1230,8 @@ export function EditorProvider({
       setThemeInheritanceRaw(themeInheritance);
     }
   }, [themeInheritance, viewPreferences?.themeInheritance]);
-  const [layoutModeState, setLayoutModeRaw] = useState<LayoutMode>(effectiveLayoutMode);
+  const [layoutModeChosen, setLayoutModeRaw] = useState<LayoutMode>(effectiveLayoutMode);
+  const layoutModeState = allowBlockTools ? layoutModeChosen : 'document';
   useEffect(() => {
     if (viewPreferences?.layoutMode === undefined) setLayoutModeRaw(layoutMode);
   }, [layoutMode, viewPreferences?.layoutMode]);
@@ -1239,12 +1288,12 @@ export function EditorProvider({
   const onViewPreferencesChangeRef = useRef(onViewPreferencesChange);
   onViewPreferencesChangeRef.current = onViewPreferencesChange;
   const viewState = {
-    inlinePreview: inlinePreviewVisible,
+    inlinePreview: inlinePreviewChosen,
     showStatusBar: statusBarVisible,
     outline: outlineVisible,
-    blockTagVisibility: blockTagVisibilityState,
+    blockTagVisibility: blockTagVisibilityChosen,
     themeInheritance: themeInheritanceState,
-    layoutMode: layoutModeState,
+    layoutMode: layoutModeChosen,
   };
   const viewStateRef = useRef(viewState);
   viewStateRef.current = viewState;
@@ -2004,6 +2053,10 @@ export function EditorProvider({
       allowRecording,
       allowNarrate,
       allowNarratePopOut,
+      allowBlockTools,
+      allowStatusBarToggle,
+      allowDocumentSettings,
+      editingTools,
       preserveSourceWrapping,
       tiptapEditor,
       monacoEditor,
@@ -2161,6 +2214,10 @@ export function EditorProvider({
       allowRecording,
       allowNarrate,
       allowNarratePopOut,
+      allowBlockTools,
+      allowStatusBarToggle,
+      allowDocumentSettings,
+      editingTools,
       preserveSourceWrapping,
       openImageEdit,
       closeImageEdit,

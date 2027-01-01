@@ -26,6 +26,7 @@ describe('isLightSurface', () => {
     expect(LIGHT.map((theme) => theme.id).sort()).toEqual([
       'minimalist',
       'morning-light',
+      'official',
       'standard',
     ]);
   });

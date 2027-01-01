@@ -256,14 +256,15 @@ not show them.
 ## Paged documents
 
 These keys say exactly how pages look in Word, PDF and the editor's Document view. A document with
-neither of the first two exports as it always did. See [Paged documents](paged-documents.md) for their
+none of the first three exports as it always did. See [Paged documents](paged-documents.md) for their
 settings.
 
-| Key                     | What it does                                                      | Values                                     | Default              | Applies               |
-| ----------------------- | ----------------------------------------------------------------- | ------------------------------------------ | -------------------- | --------------------- |
-| `squisq-page-setup`     | Paper size, margins, page numbers, numbered lines and rules       | [Settings](paged-documents.md#page-setup)  | None                 | Word, PDF, the editor |
-| `squisq-paper-styles`   | Type, spacing, indents and numbering for each kind of paragraph   | [Styles](paged-documents.md#paper-styles)  | None                 | Word, PDF, the editor |
-| `squisq-citation-kinds` | The headings a list of sources has for each kind, and their order | `{ standard: Standards, report: Reports }` | The kinds' own names | Everywhere            |
+| Key                     | What it does                                                           | Values                                     | Default              | Applies               |
+| ----------------------- | ---------------------------------------------------------------------- | ------------------------------------------ | -------------------- | --------------------- |
+| `squisq-page-setup`     | Paper size, margins, page numbers, numbered lines and rules            | [Settings](paged-documents.md#page-setup)  | None                 | Word, PDF, the editor |
+| `squisq-paper-styles`   | Type, spacing, indents and numbering for each kind of paragraph        | [Styles](paged-documents.md#paper-styles)  | None                 | Word, PDF, the editor |
+| `squisq-numbering`      | Numbers every level of headings or lists: I., A., 1. or 1., 1.1, 1.1.1 | [Schemes](paged-documents.md#numbering)    | None                 | Word, PDF, the editor |
+| `squisq-citation-kinds` | The headings a list of sources has for each kind, and their order      | `{ standard: Standards, report: Reports }` | The kinds' own names | Everywhere            |
 
 ## Video and presentation
 

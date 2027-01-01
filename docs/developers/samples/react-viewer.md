@@ -5,7 +5,7 @@ description: A Vite and React app that previews Markdown as a slideshow, a page,
 
 # React viewer
 
-Type Markdown on the left and watch it render on the right. A row of buttons switches between the three renditions of the same document: the **slideshow** (`DocPlayer`), the scrolling **page** (`LinearDocView`), and the one-canvas **dashboard**. A menu built from `getThemeSummaries()` restyles it in any of the 11 built-in themes.
+Type Markdown on the left and watch it render on the right. A row of buttons switches between the three renditions of the same document: the **slideshow** (`DocPlayer`), the scrolling **page** (`LinearDocView`), and the one-canvas **dashboard**. A menu built from `getThemeSummaries()` restyles it in any of the 12 built-in themes.
 
 What it demonstrates:
 
@@ -138,7 +138,7 @@ const RENDITIONS: { id: Rendition; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
 ];
 
-// The 11 built-in themes: { id, name, description }.
+// The 12 built-in themes: { id, name, description }.
 const THEMES = getThemeSummaries();
 
 export function App() {

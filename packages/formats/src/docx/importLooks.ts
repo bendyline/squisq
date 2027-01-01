@@ -32,6 +32,8 @@ type LookKey = keyof PaperStyle;
 export interface ParagraphLook {
   style: TemplateStyle | undefined;
   look: PaperStyle;
+  /** The space that is really under it, whatever `loose` says of its look. */
+  space: number;
   /** Settings that say nothing about the style, such as space that a table above asked for. */
   loose: ReadonlySet<LookKey>;
   /** Whether its words differ among themselves in size, typeface or colour. */
@@ -95,10 +97,11 @@ export class ImportLooks {
       // A break before one paragraph is no part of its style.
       ...(wordChild(props, 'pageBreakBefore') ? { pageBreakBefore: false } : {}),
     });
+    const space = look.after;
     // What only follows from where it stands is as its style has it.
     const usual = style ? this.ofStyle(style) : look;
     for (const key of loose) Object.assign(look, { [key]: usual[key] });
-    return { style, look, loose: new Set(loose), isMixed };
+    return { style, look, space, loose: new Set(loose), isMixed };
   }
 
   /** What a style of the file looks like by itself. */
@@ -162,6 +165,20 @@ export class ImportLooks {
     if (!look) return;
     const { font, size, bold, italic, underline, caps, color } = look;
     this.partial.set(kind, { font, size, bold, italic, underline, caps, color });
+  }
+
+  /** The name of a style that only says how lists count. */
+  numberStyle({ number, numberText }: Pick<PaperStyle, 'number' | 'numberText'>): string {
+    for (const [name, known] of this.partial) {
+      if (name.startsWith('list-') && known.number === number && known.numberText === numberText) {
+        return name;
+      }
+    }
+    const stem = `list-${number}`;
+    let name = stem;
+    for (let at = 2; this.partial.has(name) || this.used.has(name); at++) name = `${stem}-${at}`;
+    this.partial.set(name, { number, numberText });
+    return name;
   }
 
   /** Say that text is set in a style, whose look a style of the file gives. */

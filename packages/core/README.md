@@ -147,7 +147,7 @@ import {
   resolveTheme,
 } from '@bendyline/squisq/schemas';
 
-const themes = getAvailableThemes(); // 11 built-in themes
+const themes = getAvailableThemes(); // 12 built-in themes
 const theme = resolveTheme('cinematic');
 
 // Host-level custom themes live in an explicit caller-owned registry.

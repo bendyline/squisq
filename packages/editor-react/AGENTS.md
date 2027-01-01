@@ -27,7 +27,16 @@ editor-react/           # @bendyline/squisq-editor-react
                         #   Navigation (host `viewMenuNavigation`, then Outline), every Edit
                         #   and Use view, and Panes (block previews / status bar / block
                         #   tags / proofing). toolbar/viewChoices.ts gates what it lists
-                        #   and the Mod+Shift+1/2/3 shortcuts alike
+                        #   and the Mod+Shift+1/2/3 shortcuts alike. hostViews.ts = the
+                        #   host's own Use views (drawn by UseMode.tsx's UseView); which
+                        #   one shows is PreviewSettings'
+                        #   `activeHostView`. `allowBlockTools={false}` (EditorContext)
+                        #   leaves out every view and control about blocks or slides:
+                        #   a new one has to ask for it too
+    toolbar/editingTools.ts # Ids of the formatting buttons and Insert entries; a host
+                        #   can name the ones to offer (`editingTools`). A new one that
+                        #   few documents need goes into ON_REQUEST
+    pageBreak/          # `::page-break` in the Write view: a line across the page
     TransformMenu.tsx   # Toolbar popover applying core's markdown source transforms
                         #   (unwrap/wrap/cleanup/condense) + detected wrap-state readout; Source view
                         #   applies via minimal Monaco executeEdits between undo stops

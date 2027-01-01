@@ -1,7 +1,8 @@
 import { extractPlainText, findNodesByType } from '../../markdown/utils.js';
 import type { MarkdownDocument } from '../../markdown/types.js';
 import type { DocDiagnostic } from '../../schemas/Doc.js';
-import { collectPaperSources, isPaperMark } from './directives.js';
+import { collectPaperSources, isPaperContainer, isPaperMark } from './directives.js';
+import { listNumberingProblem } from './numbering.js';
 import { outlinePaperHeadings, referenceTarget } from './outline.js';
 import { readPaperSettings, splitPaperSections } from './settings.js';
 
@@ -15,6 +16,12 @@ export function checkPaperDocument(doc: MarkdownDocument): DocDiagnostic[] {
     message,
   }));
 
+  for (const block of findNodesByType(doc, 'containerDirective')) {
+    const message = isPaperContainer(block, 'style') ? listNumberingProblem(block) : null;
+    if (message) {
+      found.push({ severity: 'warning', code: 'paper-setting', message, ...lineOf(block) });
+    }
+  }
   const marks = findNodesByType(doc, 'textDirective');
   const references = marks.filter((mark) => isPaperMark(mark, 'ref'));
   if (references.length > 0) {

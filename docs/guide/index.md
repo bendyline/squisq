@@ -59,7 +59,7 @@ untouched. Leave tags off and a table, list, quote, or picture still gets a fitt
 ### Themes dress the whole document
 
 A **theme** sets the colors, fonts, motion, and page design for everything at once. Choose one of
-the eleven built-in themes, adjust it, or design your own and keep it inside the document. See
+the twelve built-in themes, adjust it, or design your own and keep it inside the document. See
 [Themes](themes.md).
 
 ### One document, every rendition

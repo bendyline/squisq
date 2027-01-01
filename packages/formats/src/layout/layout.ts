@@ -16,6 +16,8 @@ import {
   formatHeaderFooterDate,
   formatPaperNumber,
   groupPaperSources,
+  isPaperContainer,
+  listNumberingProblem,
   outlinePaperHeadings,
   parseHeaderFooter,
   isPaperLeaf,
@@ -27,6 +29,7 @@ import {
   splitHeaderFooterPlaceholders,
   splitPaperSections,
   withoutHeaderFooterDirectives,
+  withoutTypedNumbers,
   type HeaderFooterContent,
   type PageSetup,
   type PaperDefaults,
@@ -36,6 +39,7 @@ import {
   type PaperSource,
 } from '@bendyline/squisq/doc';
 import {
+  findNodesByType,
   readFrontmatterThemeId,
   resolveReferences,
   type MarkdownBlockNode,
@@ -117,11 +121,19 @@ export function preparePaper(
 ): PreparedPaper {
   const tagged = withoutBlockTags(resolveReferences(source));
   const running = resolveDocHeaderFooter(tagged);
-  const doc = {
+  const typed = {
     ...tagged,
     children: withPicturesApart(withoutHeaderFooterDirectives(tagged.children), hasPicture),
   };
-  const settings = readPaperSettings(doc, options.paper);
+  const settings = readPaperSettings(typed, options.paper);
+  for (const block of findNodesByType(typed, 'containerDirective')) {
+    const problem = isPaperContainer(block, 'style') ? listNumberingProblem(block) : null;
+    if (problem) settings.problems.push(problem);
+  }
+  const doc =
+    settings.numbering.headings.typed === 'keep'
+      ? typed
+      : withoutTypedNumbers(typed, outlinePaperHeadings(typed, settings.styles));
   const themeId = options.themeId ?? readFrontmatterThemeId(doc.frontmatter);
   const theme = themeId ? resolveThemeForDoc(doc, themeId, options.themeRegistry) : undefined;
   const palette = theme?.colors ? paperPalette(theme.colors) : undefined;

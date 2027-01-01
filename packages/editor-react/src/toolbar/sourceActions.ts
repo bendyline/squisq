@@ -28,6 +28,8 @@ import {
   TREE_STARTER_MARKDOWN,
 } from './sceneBlockInserts';
 import { TASK_LIST_MARKDOWN } from './toolbarButtons';
+import { insertSourceFootnote } from '../footnotes/insertFootnote';
+import { PAGE_BREAK_MARKDOWN } from '../pageBreak/PageBreakExtension';
 import { blockInsertionPoint, joinBlockAt } from '../sourceEdits';
 
 /** What the link dialog opens with when Link is chosen in the Source view. */
@@ -343,7 +345,11 @@ export function applySourceAction(
     case 'timeline':
     case 'drawing':
     case 'layout':
+    case 'pageBreak':
       insertSourceBlock(monacoEditor, appendedSourceMarkdown(id));
+      return null;
+    case 'footnote':
+      insertSourceFootnote(monacoEditor);
       return null;
   }
 
@@ -412,6 +418,10 @@ export function appendedSourceMarkdown(id: string): string {
       return '\n## Drawing {[drawing]}\n';
     case 'layout':
       return LAYOUT_STARTER_MARKDOWN;
+    case 'footnote':
+      return '[^1]\n\n[^1]: Note\n';
+    case 'pageBreak':
+      return `\n${PAGE_BREAK_MARKDOWN}\n`;
     default:
       return '';
   }

@@ -66,6 +66,9 @@ export interface InlineSink {
   icon(node: MarkdownInlineIcon, look: Look): void;
 }
 
+/** A section or paragraph sign stays on the line of its number, as printers keep them. */
+const withItsNumber = (text: string): string => text.replace(/([§¶])[ \t]+/g, '$1\u00a0');
+
 /** Tags that change how the text after them looks, until they are closed. */
 const TAG_LOOKS: Readonly<Record<string, Partial<Look>>> = {
   u: { underline: true },
@@ -90,7 +93,7 @@ export function walkInline(
   for (const node of nodes) {
     switch (node.type) {
       case 'text':
-        sink.text(softBreaksAsSpaces(node.value), current);
+        sink.text(withItsNumber(softBreaksAsSpaces(node.value)), current);
         break;
       case 'strong':
         walkInline(node.children, { ...current, bold: true }, sink);

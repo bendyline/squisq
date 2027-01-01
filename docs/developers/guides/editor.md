@@ -354,24 +354,54 @@ measures that (for example from `visualViewport`), publish it on the root as
 
 ## Read-only and compact embeds
 
-| Prop                                                                   | What it does                                                                                                                                                               |
-| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `readOnly`                                                             | No edits or uploads in either view; a setting picked in Use view lasts for the session. The toolbar still renders, without editing commands; hide it for a pure viewer.    |
-| `showPlayTab`                                                          | `false` hides the Use view.                                                                                                                                                |
-| `showViewTabs={false}`                                                 | Hides the view button and keeps the editor in `initialView`; formatting stays.                                                                                             |
-| `hostMode="chat"`                                                      | A message composer: stays in Write view, hides the view button and document-level controls.                                                                                |
-| `submitOnEnter`                                                        | Enter calls this instead of inserting a line break; Cmd/Ctrl+Enter inserts one.                                                                                            |
-| `minHeight`, `maxHeight`                                               | Grow with the content between these heights instead of using `height`. A grid or diagram that ends the document keeps its natural height here instead of filling the page. |
-| `placeholder`, `thinMargins`, `fullWidth`                              | Empty-state text, tighter padding, and an edge-to-edge Write view instead of a centered page.                                                                              |
-| `showFormattingControls`, `showInsertControls`                         | Hide the formatting buttons or the Insert menu.                                                                                                                            |
-| `showFormattingControls="inline"`                                      | For one line of inline text (a header, a caption): only inline formatting and inline inserts — no headings, lists, quotes, or block inserts.                               |
-| `allowPresentationWindow`, `allowPresentationFullscreen`, `allowPrint` | Turn off the audience window, full screen, or printing where your host can't support them.                                                                                 |
-| `writeCanvasSettings`, `uxFont`                                        | Text size and line spacing for the Write view; the font for the editor's chrome.                                                                                           |
+| Prop                                                                   | What it does                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `readOnly`                                                             | No edits or uploads in either view; a setting picked in Use view lasts for the session. The toolbar still renders, without editing commands; hide it for a pure viewer.                                                  |
+| `showPlayTab`                                                          | `false` hides the Use view.                                                                                                                                                                                              |
+| `hostViews`                                                            | Views of your own, listed under Use; see [Add your own views](#add-your-own-views).                                                                                                                                      |
+| `allowBlockTools={false}`                                              | For documents that are only read as text: no Blocks, Timeline, Summaries or Study cards view, and no block previews, block tags, block types, transitions or Custom layouts.                                             |
+| `allowStatusBarToggle={false}`                                         | The View menu can't show or hide the status bar; `showStatusBar` decides.                                                                                                                                                |
+| `allowDocumentSettings={false}`                                        | No Document settings and no Header and footer in the toolbar, for a host that sets the page and the theme itself.                                                                                                        |
+| `editingTools`                                                         | The formatting buttons and Insert entries to offer, by id, such as `['bold', 'italic', 'link', 'footnote']`. By default all of `EDITING_TOOLS` but `footnote` and `pageBreak`, which are for documents that are printed. |
+| `showViewTabs={false}`                                                 | Hides the view button and keeps the editor in `initialView`; formatting stays.                                                                                                                                           |
+| `hostMode="chat"`                                                      | A message composer: stays in Write view, hides the view button and document-level controls.                                                                                                                              |
+| `submitOnEnter`                                                        | Enter calls this instead of inserting a line break; Cmd/Ctrl+Enter inserts one.                                                                                                                                          |
+| `minHeight`, `maxHeight`                                               | Grow with the content between these heights instead of using `height`. A grid or diagram that ends the document keeps its natural height here instead of filling the page.                                               |
+| `placeholder`, `thinMargins`, `fullWidth`                              | Empty-state text, tighter padding, and an edge-to-edge Write view instead of a centered page.                                                                                                                            |
+| `showFormattingControls`, `showInsertControls`                         | Hide the formatting buttons or the Insert menu.                                                                                                                                                                          |
+| `showFormattingControls="inline"`                                      | For one line of inline text (a header, a caption): only inline formatting and inline inserts — no headings, lists, quotes, or block inserts.                                                                             |
+| `allowPresentationWindow`, `allowPresentationFullscreen`, `allowPrint` | Turn off the audience window, full screen, or printing where your host can't support them.                                                                                                                               |
+| `writeCanvasSettings`, `uxFont`                                        | Text size and line spacing for the Write view; the font for the editor's chrome.                                                                                                                                         |
+
+## Add your own views
+
+`hostViews` lists your own views in the View menu, under **Use**: the document as your app will
+publish it, say. Choosing one draws it in place of the editing surface, which stays mounted behind it
+with its undo steps and its scroll position. `render` runs inside the editor's context.
+
+```tsx
+const VIEWS: readonly HostView[] = [
+  {
+    key: 'proof',
+    label: 'Proof',
+    icon: 'fa-solid fa-file-lines',
+    summary: 'See the sheets as the press sets them.',
+    render: () => <ProofSheets />,
+  },
+];
+
+<EditorShell hostViews={VIEWS} showPlayTab={false} />;
+```
+
+With `showPlayTab={false}` the menu lists only your views, and Ctrl/Cmd+Shift+3 and
+`initialView="preview"` open the first one. Keep the array stable between renders. To leave a view
+from your own code, call `setActiveView(editingView)` from `useEditorContext()`.
 
 ## Extend the chrome
 
 Five toolbar slots (`toolbarSlotLeft`, `toolbarSlotAfterActions`, `toolbarSlotQuickTools`,
-`toolbarSlotDocumentActions`, `toolbarSlotRight`), `statusBarSlotRight`, and `sidePanelSlot` (a
+`toolbarSlotDocumentActions`, `toolbarSlotRight`), two in the status bar (`statusBarSlotRight`, and
+`statusBarSlotDocument` in place of the word, char, line and block counts), and `sidePanelSlot` (a
 panel docked beside the editor that reflows it) all render inside the editor's context, so your
 components there can call `useEditorContext()`.
 

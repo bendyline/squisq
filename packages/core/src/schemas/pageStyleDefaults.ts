@@ -28,6 +28,7 @@ import type {
 const FAMILY_BY_RENDER_STYLE = new Map<string, PageDesignFamily>([
   ['standard', 'clean'],
   ['minimalist', 'clean'],
+  ['official', 'clean'],
   ['documentary', 'documentary'],
   ['magazine', 'editorial'],
   ['bold', 'brutalist'],

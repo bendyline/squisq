@@ -5,13 +5,17 @@
  */
 
 import {
+  blockListNumbering,
   columnsOf,
   formatPaperNumber,
   isPaperContainer,
   isPaperLeaf,
+  listLevelNumber,
   readColumnsBox,
   withoutNotesAndLinks,
   type PaperHeading,
+  type PaperLevelNumber,
+  type PaperListNumbering,
   type PaperSourceGroup,
   type PaperStyle,
   type PaperStyleSheet,
@@ -107,6 +111,8 @@ export interface Place {
   left: number;
   right: number;
   style: PaperStyle;
+  /** How lists are numbered here, where a block around them says so. */
+  lists?: PaperListNumbering | PaperLevelNumber;
   /** Ink for text that is set apart, such as a quotation in a theme's muted colour. */
   depth: number;
 }
@@ -154,7 +160,7 @@ function lineBox(line: SetLine, height: number, x: number, above?: SetLine): Flo
               y: baseline,
               top: 0,
               height,
-              text: line.text.trim(),
+              text: line.text.replace(/\u00a0/g, ' ').trim(),
               words: countWords(line.text, above?.text),
             },
           ],
@@ -398,7 +404,8 @@ function flowContainer(
   if (isPaperContainer(node, 'style')) {
     const name = node.attributes?.name ?? '';
     const style = context.styles.has(name) ? context.styles.get(name) : place.style;
-    return flowBlocks(node.children, context, { ...place, style });
+    const lists = blockListNumbering(node, context.styles) ?? place.lists;
+    return flowBlocks(node.children, context, { ...place, style, ...(lists ? { lists } : {}) });
   }
   return flowBlocks(containerBlocks(node), context, place);
 }
@@ -549,9 +556,6 @@ function flowSource(
   boxes[0]!.before = style.before;
   boxes[boxes.length - 1]!.after = place.style.after;
   boxes[0]!.block = block;
-  for (const box of boxes) {
-    for (const line of box.lines) line.text = line.text.replace(/\u00a0/g, ' ').trim();
-  }
   return boxes;
 }
 
@@ -562,18 +566,18 @@ export const BULLETS = ['•', '◦', '▪'];
 /** How far a nested list stands in from the list around it. */
 export const LIST_STEP = 36;
 
-/** What stands before an item: its number as the `list` style writes it, or a bullet. */
+/** What stands before an item: its number as the document writes it, or a bullet. */
 export function listMarker(
   list: MarkdownList,
   index: number,
   depth: number,
-  style: PaperStyle,
+  styles: PaperStyleSheet,
+  own?: Place['lists'],
 ): string {
   if (!list.ordered) return BULLETS[depth % BULLETS.length]!;
   const value = (list.start ?? 1) + index;
-  return style.numberText.replace(/#[1-6]?/g, () =>
-    formatPaperNumber(value, style.number ?? 'decimal'),
-  );
+  const { number, numberText } = own ? listLevelNumber(own, depth) : styles.listNumber(depth);
+  return numberText.replace(/#[1-6]?/g, () => formatPaperNumber(value, number ?? 'decimal'));
 }
 
 /** Whether the items of a list stand apart, as paragraphs do. */
@@ -595,7 +599,11 @@ function flowList(
   list.children.forEach((item, index) => {
     const isLast = index === list.children.length - 1;
     const task = typeof item.checked === 'boolean';
-    const marker = task ? (item.checked ? '☑' : '☐') : listMarker(list, index, depth, style);
+    const marker = task
+      ? item.checked
+        ? '☑'
+        : '☐'
+      : listMarker(list, index, depth, context.styles, place.lists);
     let labelled = false;
     const added = item.children.flatMap((child) => {
       const inner: Place = { ...place, left, style: { ...style, firstLine: 0 } };

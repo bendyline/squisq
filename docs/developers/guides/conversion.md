@@ -300,8 +300,8 @@ Three things to know when you call these directly:
 
 ## Paged documents
 
-A document with `squisq-page-setup` or `squisq-paper-styles` in its frontmatter is laid out line by line
-before it is written, so its Word file, its PDF and the editor's preview have the same pages.
+A document with `squisq-page-setup`, `squisq-paper-styles` or `squisq-numbering` in its frontmatter is
+laid out line by line before it is written, so its Word file, its PDF and the editor's preview have the same pages.
 [Paged documents](../../guide/paged-documents.md) describes the settings. Every other document takes the
 ordinary path, and loads none of this code.
 

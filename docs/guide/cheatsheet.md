@@ -119,6 +119,7 @@ squisq-auto-templates: false
 | `squisq-footer`           | Text at the bottom; `{[page]}`, `{[pages]}`, `{[date]}` fill in                                   |
 | `squisq-page-setup`       | Paper, margins and page numbers for Word and PDF: [Paged documents](paged-documents.md)           |
 | `squisq-paper-styles`     | Type and spacing on paper                                                                         |
+| `squisq-numbering`        | Numbers headings and lists on paper: `outline`, `decimal`, `steps`                                |
 | `squisq-auto-templates`   | `false` turns off automatic templates                                                             |
 | `squisq-dashboard-layout` | `auto` or a layout id such as `grid-2x2`                                                          |
 | `squisq-proof-dialect`    | `American`, `British`, `Australian`, `Canadian`, `Indian`                                         |

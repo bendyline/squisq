@@ -188,3 +188,21 @@ export function formatPaperNumber(value: number, format: PaperNumberFormat): str
   const text = format.endsWith('roman') ? roman(value) : letters(value);
   return format.startsWith('upper') ? text.toUpperCase() : text;
 }
+
+/** The value of a number written in a format: `IV` is 4. Null for what isn't one. */
+export function parsePaperNumber(text: string, format: PaperNumberFormat): number | null {
+  let value = 0;
+  if (format === 'decimal') value = /^\d+$/.test(text) ? Number(text) : 0;
+  else if (format.endsWith('alpha')) {
+    value = text ? (text.length - 1) * 26 + text.toLowerCase().charCodeAt(0) - 96 : 0;
+  } else {
+    let rest = text.toLowerCase();
+    for (const [size, letters] of ROMAN) {
+      while (rest.startsWith(letters)) {
+        value += size;
+        rest = rest.slice(letters.length);
+      }
+    }
+  }
+  return value > 0 && formatPaperNumber(value, format) === text ? value : null;
+}

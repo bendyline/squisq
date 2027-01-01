@@ -1,0 +1,21 @@
+/* `::page-break` in the Write view (pageBreak/PageBreakExtension.ts): the words
+   stay in the text and are covered by a line that says what they do. */
+.squisq-page-break {
+  position: relative;
+  margin-block: 1.25em;
+  color: transparent;
+  font-size: 0.8em;
+  text-align: center;
+  background: linear-gradient(var(--squisq-border), var(--squisq-border)) center / 100% 1px
+    no-repeat;
+}
+
+.squisq-page-break::before {
+  content: 'Page break';
+  position: absolute;
+  left: 50%;
+  padding: 0 0.75em;
+  transform: translateX(-50%);
+  color: var(--squisq-theme-text-muted, var(--squisq-text-muted));
+  background: var(--squisq-theme-bg, var(--squisq-surface));
+}

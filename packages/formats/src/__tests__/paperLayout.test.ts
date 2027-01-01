@@ -231,6 +231,91 @@ describe('numbers and references', () => {
     expect(linked.length).toBeGreaterThan(0);
   });
 
+  it('numbers headings by a scheme, in place of numbers typed by hand', async () => {
+    const layout = await layoutOf(
+      '::toc\n\n# Facts\n\n# Claims\n\n## I. First\n\n### A. Part\n\n## II. Second\n\nSee :ref{to=ii-second}.',
+      {
+        page: `${PAGE}\nsquisq-numbering:\n  headings: { scheme: outline, from: 2 }`,
+        styles: [1, 2, 3]
+          .map(
+            (depth) =>
+              `  heading-${depth}: { font: mono, size: 10pt, line: 12pt, before: 0pt, after: 0pt }\n` +
+              `  toc-${depth}: { font: mono, line: 12pt, left: 0pt, right: 0pt, after: 0pt }`,
+          )
+          .join('\n'),
+      },
+    );
+    const printed = layout.pages.flatMap(bodyOf);
+    expect(printed.slice(5)).toEqual([
+      'Facts',
+      'Claims',
+      'I. First',
+      'A. Part',
+      'II. Second',
+      'See II.',
+    ]);
+    expect(printed[0]).toMatch(/^Facts\W+\d$/);
+    expect(printed[2]).toMatch(/^I\. First\W+\d$/);
+    expect(layout.headings.map(({ id }) => id)).toContain('ii-second');
+    expect(layout.warnings).toEqual([]);
+  });
+
+  it('numbers lists inside lists as the document says', async () => {
+    const list = '1. a\n   1. b\n      1. c\n   2. d\n2. e';
+    const markers = async (numbering: string): Promise<string[]> =>
+      (await layoutOf(list, { page: `${PAGE}${numbering}` })).pages
+        .flatMap(bodyOf)
+        .map((text) => text.split(/\s/)[0]!);
+    expect(await markers('')).toEqual(['1.', '1.', '1.', '2.', '2.']);
+    expect(await markers('\nsquisq-numbering: { lists: steps }')).toEqual([
+      '1.',
+      'a.',
+      'i.',
+      'b.',
+      '2.',
+    ]);
+  });
+
+  it('numbers one list by what the block around it says', async () => {
+    const list = '1. a\n   1. b\n2. c';
+    const layout = await layoutOf(
+      [
+        list,
+        `:::style{numbering=outline}\n${list}\n:::`,
+        `:::style{name=points}\n${list}\n:::`,
+        `:::style{name=points numbering=upper-alpha}\n${list}\n:::`,
+        `:::style{numbering=fancy}\n${list}\n:::`,
+      ].join('\n\n'),
+      {
+        page: `${PAGE}\nsquisq-numbering: { lists: steps }`,
+        styles: "  points: { number: lower-alpha, number-text: '(#)' }",
+      },
+    );
+    const markers = layout.pages.flatMap(bodyOf).map((text) => text.split(' ')[0]);
+    const usual = ['1.', 'a.', '2.'];
+    expect(markers).toEqual([
+      ...usual,
+      ...['I.', 'A.', 'II.'],
+      ...['(a)', '(a)', '(b)'],
+      ...['A.', 'A.', 'B.'],
+      ...usual,
+    ]);
+    expect(layout.warnings).toEqual([
+      expect.stringMatching(/^:::style: numbering "fancy" was left out; it needs one of outline,/),
+    ]);
+  });
+
+  it('keeps a section or paragraph sign on the line of its number', async () => {
+    // 20 letters fit, and "see para. 12, at ¶ 9" would be cut before its last.
+    const layout = await layoutOf('see page 12 and at ¶ 9.\n\nsee page 12 under § \n123 *now*.');
+    expect(bodyOf(layout.pages[0]!)).toEqual([
+      'see page 12 and at',
+      '¶ 9.',
+      'see page 12 under',
+      '§ 123 now.',
+    ]);
+  });
+
   it('keeps the words of a reference that leads nowhere, and says so', async () => {
     const layout = await layoutOf('See :ref[part 9]{to=gone}.');
     expect(bodyOf(layout.pages[0]!)).toEqual(['See part 9.']);

@@ -148,6 +148,7 @@ The built-in themes each have their own:
 | Cinematic      | cinematic   | full-bleed     | kicker, display size, uppercase | flat          | primary only  | letterboxed    |
 | Warm Earth     | organic     | stacked        | kicker, accent underline        | tinted panels | alternate two | polaroid       |
 | Gezellig       | soft        | stacked        | kicker                          | tinted panels | alternate two | round-cornered |
+| Official       | clean       | stacked        | no label                        | flat          | primary only  | bordered       |
 
 Some themes add touches of their own: Magazine gives the first prose section a drop cap and
 alternates the sides of its feature images, Documentary sets quotes in an editorial style, and Tech

@@ -176,6 +176,68 @@ describe('styles', () => {
     expect(words(await paragraphOf(docx, 'One'))).toBe('One');
   });
 
+  it('let Word count a level that prints no number', async () => {
+    const docx = await exported(
+      '---\nsquisq-numbering:\n  headings: { scheme: decimal, from: 2 }\n  lists: steps\n---\n\n' +
+        '# One\n\n## 1. Two\n\n### Three\n\n# Loose {.unnumbered}\n\n1. item\n   1. inner\n',
+    );
+    expect(await docxProblems(docx)).toEqual([]);
+    const numbering = await docx.xml('word/numbering.xml');
+    const shown = elements(numbering, 'lvl').map((level) => [
+      value(child(level, 'numFmt')),
+      value(child(level, 'lvlText')),
+      value(child(level, 'suff')),
+    ]);
+    expect(shown.slice(0, 3)).toEqual([
+      ['decimal', '', 'nothing'],
+      ['decimal', '%2.', 'space'],
+      ['decimal', '%2.%3', 'space'],
+    ]);
+    // The ordered lists come after the nine levels of headings.
+    expect(shown.slice(9, 12).map(([format, text]) => [format, text])).toEqual([
+      ['decimal', '%1.'],
+      ['lowerLetter', '%2.'],
+      ['lowerRoman', '%3.'],
+    ]);
+    expect(words(await paragraphOf(docx, 'Two'))).toBe('Two');
+    const own = async (start: string): Promise<Element | undefined> =>
+      child(child(await paragraphOf(docx, start), 'pPr'), 'numPr');
+    expect(await own('One')).toBeUndefined();
+    expect(value(child(await own('Loose'), 'numId'))).toBe('0');
+  });
+
+  it('define the numbers of single lists once each', async () => {
+    const list = (marker: string): string => `1. ${marker}\n   1. ${marker} inner\n`;
+    const docx = await exported(
+      "---\nsquisq-paper-styles:\n  points: { number: lower-alpha, number-text: '(#)' }\n---\n\n" +
+        `${list('plain')}\n:::style{name=points}\n${list('one')}\n:::\n\n` +
+        `:::style{numbering=outline}\n${list('two')}\n:::\n\nSee § 12.\n\n` +
+        `:::style{name=points}\n${list('three')}\n:::\n`,
+    );
+    expect(await docxProblems(docx)).toEqual([]);
+    const numbering = await docx.xml('word/numbering.xml');
+    // Headings, ordered lists, bullets, and the two that lists have of their own.
+    const definitions = elements(numbering, 'abstractNum');
+    expect(definitions).toHaveLength(5);
+    const shownBy = async (start: string): Promise<string | null> => {
+      const numbers = child(child(await paragraphOf(docx, start), 'pPr'), 'numPr');
+      const use = elements(numbering, 'num').find(
+        (each) => value(each, 'numId') === value(child(numbers, 'numId')),
+      )!;
+      const definition = definitions.find(
+        (each) => value(each, 'abstractNumId') === value(child(use, 'abstractNumId')),
+      )!;
+      const level = Number(value(child(numbers, 'ilvl')));
+      return value(child(elements(definition, 'lvl')[level]!, 'lvlText'));
+    };
+    expect(await shownBy('plain')).toBe('%1.');
+    expect(await shownBy('one')).toBe('(%1)');
+    expect(await shownBy('three inner')).toBe('(%2)');
+    expect(await shownBy('two inner')).toBe('%2.');
+    // Word, too, keeps the sign with its number.
+    expect(await docx.text('word/document.xml')).toContain('See §\u00a012.');
+  });
+
   it('name the Microsoft face that is as wide as ours', async () => {
     const docx = await exported(source);
     expect(await docx.text('word/styles.xml')).toContain('w:ascii="Times New Roman"');

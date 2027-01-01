@@ -6,7 +6,7 @@
  */
 
 import type { PaperStyle, PaperStyleSheet, PaperNumberFormat } from '@bendyline/squisq/doc';
-import { BUILT_IN_PAPER_STYLES } from '@bendyline/squisq/doc';
+import { BUILT_IN_PAPER_STYLES, listLevelNumber } from '@bendyline/squisq/doc';
 import {
   MARKDOWN_ALERT_LABELS,
   type MarkdownAlertKind,
@@ -14,7 +14,7 @@ import {
 } from '@bendyline/squisq/markdown';
 import { NS_WML } from '../../ooxml/namespaces.js';
 import { escapeXml, xmlDeclaration } from '../../ooxml/xmlUtils.js';
-import { BULLETS, LIST_STEP, hangsNumber } from '../../layout/flow.js';
+import { BULLETS, LIST_STEP, hangsNumber, type Place } from '../../layout/flow.js';
 import { lookOf, type Look } from '../../layout/inline.js';
 import { ALERT_STYLE_IDS } from '../styles.js';
 import { paragraphProps, runProps, type ParagraphProps } from './wordml.js';
@@ -274,6 +274,11 @@ export function runningTabs(width: number): string {
 // ── Numbering ────────────────────────────────────────────────────────────
 
 const LEVELS = 9;
+/** The definitions in a file: these three, then those of single lists. */
+const HEADINGS = 0;
+const ORDERED = 1;
+const BULLETED = 2;
+const FIRST_OWN = 3;
 
 const NUMBER_FORMATS: Readonly<Record<PaperNumberFormat, string>> = {
   decimal: 'decimal',
@@ -289,6 +294,8 @@ export function wordNumberFormat(format: PaperNumberFormat): string {
 
 interface ListNumbering {
   id: number;
+  /** The definition it uses. */
+  abstract: number;
   ordered: boolean;
   level: number;
   start: number;
@@ -297,6 +304,8 @@ interface ListNumbering {
 /** Lists and their numbers. The first list numbers headings; the others follow it. */
 export class WordNumbering {
   private readonly lists: ListNumbering[] = [];
+  /** The numberings of single lists, each defined once. */
+  private readonly own = new Map<string, NonNullable<Place['lists']>>();
   private next: number;
 
   constructor(
@@ -311,9 +320,16 @@ export class WordNumbering {
   }
 
   /** The numbering of one list, whose items stand at `level`. */
-  add(list: MarkdownList, level: number): number {
+  add(list: MarkdownList, level: number, own?: Place['lists']): number {
     const id = this.next++;
-    this.lists.push({ id, ordered: Boolean(list.ordered), level, start: list.start ?? 1 });
+    const ordered = Boolean(list.ordered);
+    let abstract = ordered ? ORDERED : BULLETED;
+    if (ordered && own) {
+      const key = JSON.stringify(own);
+      if (!this.own.has(key)) this.own.set(key, own);
+      abstract = FIRST_OWN + [...this.own.keys()].indexOf(key);
+    }
+    this.lists.push({ id, abstract, ordered, level, start: list.start ?? 1 });
     return id;
   }
 
@@ -329,13 +345,17 @@ export class WordNumbering {
       `</w:lvl>`;
     const levels = (make: (index: number) => string): string =>
       Array.from({ length: LEVELS }, (_, index) => make(index)).join('');
-    const ordered = levels((index) =>
-      level(
-        index,
-        `<w:start w:val="1"/><w:numFmt w:val="${NUMBER_FORMATS[style.number ?? 'decimal']}"/>` +
-          `<w:lvlText w:val="${escapeXml(style.numberText.replace(/#[1-6]?/g, `%${index + 1}`))}"/>`,
-      ),
-    );
+    const ordered = (own?: Place['lists']): string =>
+      levels((index) => {
+        const { number, numberText } = own
+          ? listLevelNumber(own, index)
+          : this.styles.listNumber(index);
+        return level(
+          index,
+          `<w:start w:val="1"/><w:numFmt w:val="${NUMBER_FORMATS[number ?? 'decimal']}"/>` +
+            `<w:lvlText w:val="${escapeXml(numberText.replace(/#[1-6]?/g, `%${index + 1}`))}"/>`,
+        );
+      });
     const bullets = levels((index) =>
       level(
         index,
@@ -349,14 +369,20 @@ export class WordNumbering {
     const use = (id: number, abstract: number, override = ''): string =>
       `<w:num w:numId="${id}"><w:abstractNumId w:val="${offset + abstract}"/>${override}</w:num>`;
     return {
-      abstract: define(0, this.headingLevels()) + define(1, ordered) + define(2, bullets),
+      abstract:
+        define(HEADINGS, this.headingLevels()) +
+        define(ORDERED, ordered()) +
+        define(BULLETED, bullets) +
+        [...this.own.values()]
+          .map((own, index) => define(FIRST_OWN + index, ordered(own)))
+          .join(''),
       lists:
-        use(this.headings, 0) +
+        use(this.headings, HEADINGS) +
         this.lists
           .map((list) =>
             use(
               list.id,
-              list.ordered ? 1 : 2,
+              list.abstract,
               // Each list counts for itself, from where its author began.
               list.ordered
                 ? `<w:lvlOverride w:ilvl="${list.level}"><w:startOverride w:val="${list.start}"/></w:lvlOverride>`
@@ -385,7 +411,12 @@ export class WordNumbering {
         `<w:lvl w:ilvl="${index}"><w:start w:val="1"/>` +
         `<w:numFmt w:val="${NUMBER_FORMATS[style.number]}"/>` +
         (this.isSupplied(`heading-${depth}`) ? '' : `<w:pStyle w:val="Heading${depth}"/>`) +
-        (hangsNumber(style) ? '' : '<w:suff w:val="space"/>') +
+        // One that only counts takes no room either.
+        (text === ''
+          ? '<w:suff w:val="nothing"/>'
+          : hangsNumber(style)
+            ? ''
+            : '<w:suff w:val="space"/>') +
         `<w:lvlText w:val="${escapeXml(text)}"/><w:lvlJc w:val="left"/>` +
         paragraphProps({ indent: { left: style.left, firstLine: style.firstLine } }) +
         `</w:lvl>`

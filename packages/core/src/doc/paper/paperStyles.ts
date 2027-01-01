@@ -5,6 +5,7 @@
  */
 
 import type { MarkdownDocument } from '../../markdown/types.js';
+import { listLevelNumber, type PaperLevelNumber, type PaperNumbering } from './numbering.js';
 import {
   PAPER_NUMBER_FORMATS,
   isRecord,
@@ -39,7 +40,7 @@ export interface PaperStyle {
   /** Six hex digits, or null for the document's own ink. */
   color: string | null;
   number: PaperNumberFormat | null;
-  /** `#` is the number, `#1` … `#6` those of the headings above it. */
+  /** `#` is the number, `#1` … `#6` those of the headings above it. Empty counts unseen. */
   numberText: string;
   keepWithNext: boolean;
   keepTogether: boolean;
@@ -160,8 +161,9 @@ function readStyle(
       } else refuse(key, value, `none or one of ${PAPER_NUMBER_FORMATS.join(', ')}`);
     } else if (key === 'number-text') {
       const text = String(value);
-      if (/#/.test(text) && text.length <= 40) style.numberText = text;
-      else refuse(key, value, 'text with a # where the number goes, such as "#."');
+      if (value === 'none') style.numberText = '';
+      else if (/#/.test(text) && text.length <= 40) style.numberText = text;
+      else refuse(key, value, 'text with a # where the number goes, such as "#.", or none');
     } else {
       problems.push(`${PAPER_STYLES_FRONTMATTER_KEY}: ${name} has no setting called "${key}".`);
     }
@@ -194,6 +196,8 @@ export function readPaperStyleInputs(
 export interface PaperStyleSheet {
   /** A style by name. One the document doesn't define looks like the body. */
   get(name: string): PaperStyle;
+  /** How a list is numbered that stands `depth` lists deep and says nothing itself. */
+  listNumber(depth: number): PaperLevelNumber;
   /** The names an author made up, in the order they were written. */
   readonly custom: readonly string[];
   has(name: string): boolean;
@@ -310,9 +314,14 @@ function applied(base: PaperStyle, input: PaperStyleInput | undefined): PaperSty
   return style;
 }
 
-/** Work out every style: an author's settings, over squisq's own, over the body. */
+/**
+ * Work out every style: an author's settings, over squisq's own, over the body.
+ * `lists` is what numbered lists follow where the `list` style has no number of
+ * its own.
+ */
 export function resolvePaperStyles(
   inputs: ReadonlyMap<string, PaperStyleInput> | null,
+  lists: PaperNumbering['lists'] = null,
 ): PaperStyleSheet {
   const plain = applied(BASE, inputs?.get('body'));
   const open = plain.line > plain.size * 1.5 * SINGLE_SPACING;
@@ -344,6 +353,11 @@ export function resolvePaperStyles(
   };
   return {
     get,
+    listNumber: (depth) => {
+      if (lists && !inputs?.get('list')?.number) return listLevelNumber(lists, depth);
+      const { number, numberText } = get('list');
+      return { number, numberText };
+    },
     custom: [...(inputs?.keys() ?? [])].filter((name) => !BUILT_IN_PAPER_STYLES.includes(name)),
     has: (name) => BUILT_IN_PAPER_STYLES.includes(name) || Boolean(inputs?.has(name)),
   };

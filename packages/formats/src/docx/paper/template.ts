@@ -195,8 +195,11 @@ function numberLook(level: Element | undefined, index: number): PaperStyleInput 
   const number = PAPER_NUMBER_FORMATS.find(
     (known: PaperNumberFormat) => wordNumberFormat(known) === format,
   );
-  const text = wordValue(wordChild(level, 'lvlText'));
-  if (!number || !text || !text.includes(`%${index + 1}`)) return {};
+  const written = wordChild(level, 'lvlText');
+  const text = wordValue(written);
+  // A level may count, for those under it, and show nothing.
+  if (number && written && text === null) return { number, numberText: '' };
+  if (!number || !text?.includes(`%${index + 1}`)) return {};
   return {
     number,
     numberText: text.replace(/%([1-9])/g, (_, at: string) =>

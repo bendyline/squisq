@@ -596,7 +596,7 @@ function validateTheme(theme: unknown): ValidationResult;
 
 > Built-in theme ids: `standard` (default), `standard-dark`, `documentary`,
 > `minimalist`, `bold`, `morning-light`, `tech-dark`, `magazine`, `cinematic`,
-> `warm-earth`, `gezellig`. Custom themes do not mutate process-global state:
+> `warm-earth`, `gezellig`, `official`. Custom themes do not mutate process-global state:
 > keep host themes in a caller-owned
 > `ThemeRegistry`, or put portable themes on `Doc.customThemes`. For doc-scoped
 > resolution, use `resolveThemeForDoc(doc, id?, registry?)` from
@@ -794,11 +794,13 @@ PPTX can write live fields.
 ```ts
 const PAGE_SETUP_FRONTMATTER_KEY: 'squisq-page-setup';
 const PAPER_STYLES_FRONTMATTER_KEY: 'squisq-paper-styles';
+const NUMBERING_FRONTMATTER_KEY: 'squisq-numbering';
 
 function hasPaperSettings(doc: Pick<MarkdownDocument, 'frontmatter'>): boolean;
-function readPaperSettings(doc, defaults?: PaperDefaults): PaperSettings; // { setup, styles, problems }
+function readPaperSettings(doc, defaults?: PaperDefaults): PaperSettings; // { setup, styles, numbering, problems }
 function splitPaperSections(blocks: MarkdownBlockNode[], settings: PaperSettings): PaperSection[];
 function outlinePaperHeadings(doc, styles: PaperStyleSheet): PaperHeading[]; // numbers and ids
+function withoutTypedNumbers(doc, headings: PaperHeading[]): MarkdownDocument; // "I." typed in front of a numbered heading
 function collectPaperSources(doc): PaperSource[]; // every `:cite`, each source once
 function checkPaperDocument(doc: MarkdownDocument): DocDiagnostic[];
 function paperFrontmatter(…): Record<string, string>; // settings as an author would write them
@@ -4045,9 +4047,15 @@ interface EditorShellProps {
   onNavigationSheetChange?: (panel: NavigationSheetPanel | null) => void;
   showStatusBar?: boolean; // default true
   showPlayTab?: boolean; // default true
+  hostViews?: readonly HostView[]; // your own views under Use: { key, label, shortLabel?, icon, summary, render }
   showViewTabs?: boolean; // default true; false keeps the editor in initialView
   blockTags?: boolean; // default true
   blockTagVisibility?: BlockTagVisibility; // 'none' | 'active' | 'always'; overrides blockTags
+  allowBlockTools?: boolean; // default true; false for documents that are only read as text
+  allowStatusBarToggle?: boolean; // default true
+  allowDocumentSettings?: boolean; // default true; false drops Document settings and Header and footer from the toolbar
+  editingTools?: readonly EditingTool[]; // formatting buttons and Insert entries; default DEFAULT_EDITING_TOOLS: all but 'footnote' and 'pageBreak'
+  statusBarSlotDocument?: ReactNode; // in place of the status bar's word, char, line and block counts
   imageDisplayMode?: ImageDisplayMode; // 'inline' (default) | 'thumbnail'
   thinMargins?: boolean;
   fullWidth?: boolean;

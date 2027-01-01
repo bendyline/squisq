@@ -8,6 +8,7 @@
  */
 
 import {
+  blockListNumbering,
   citationId,
   contentsLevels,
   groupPaperSources,
@@ -360,7 +361,8 @@ export class WordBlocks {
     if (isPaperContainer(node, 'style')) {
       const name = node.attributes?.name ?? '';
       const own = context.styles.has(name) ? { name, style: context.styles.get(name) } : {};
-      return this.blocks(node.children, context, { ...place, ...own });
+      const lists = blockListNumbering(node, context.styles) ?? place.lists;
+      return this.blocks(node.children, context, { ...place, ...own, ...(lists ? { lists } : {}) });
     }
     return this.blocks(containerBlocks(node), context, place);
   }
@@ -401,10 +403,10 @@ export class WordBlocks {
     }
     const written = this.written(name);
     const isNumbered = written.number === style.number && written.numberText === style.numberText;
-    if (heading?.number && !isNumbered) {
+    if (heading?.counted && !isNumbered) {
       more.numbering = { level: node.depth - 1, id: this.numbering.headings };
     }
-    if (written.number && !heading?.number) {
+    if (written.number && !heading?.counted) {
       more.numbering = { level: 0, id: 0 };
       // Without its number a style's indent goes too, unless it is said again.
       more.indent = {
@@ -466,23 +468,30 @@ export class WordBlocks {
     context: FlowContext,
     place: WordPlace,
     depth: number,
+    /** Where this list stands in an item of a closer one, which leaves no space there. */
+    isClose = { before: false, after: false },
   ): WordBlock[] {
     const style = nestedListStyle(context.styles.get('list'), place);
     const level = Math.min(depth, DEEPEST_LEVEL);
-    const id = this.numbering.add(list, level);
+    const id = this.numbering.add(list, level, place.lists);
     const left = place.left + depth * LIST_STEP;
     const loose = isLoose(list);
     return list.children.flatMap((item, itemIndex) => {
       const isLast = itemIndex === list.children.length - 1;
-      const tight = (base: PaperStyle): PaperStyle =>
-        loose
-          ? base
-          : {
-              ...base,
-              before: itemIndex > 0 ? 0 : base.before,
-              after: isLast ? base.after : 0,
-            };
-      const own: WordPlace = { ...place, name: 'list', left, style: tight(style) };
+      const close = {
+        before: isClose.before || (!loose && itemIndex > 0),
+        after: isClose.after || (!loose && !isLast),
+      };
+      const own: WordPlace = {
+        ...place,
+        name: 'list',
+        left,
+        style: {
+          ...style,
+          before: close.before ? 0 : style.before,
+          after: close.after ? 0 : style.after,
+        },
+      };
       const task = typeof item.checked === 'boolean';
       const box = task ? run(`${item.checked ? '☑' : '☐'}\t`) : '';
       // The level's own indent stands in for the style's, so it is always written out.
@@ -503,7 +512,7 @@ export class WordBlocks {
             ? this.words(child, context, own, marker, box)
             : this.words(child, context, { ...own, style: { ...own.style, firstLine: 0 } });
         }
-        if (child.type === 'list') return this.list(child, context, place, depth + 1);
+        if (child.type === 'list') return this.list(child, context, place, depth + 1, close);
         return this.block(child, context, { ...place, left: left + style.left });
       });
       if (!labelled) added.unshift(this.paragraph(own, box, { node: item, more: marker }));

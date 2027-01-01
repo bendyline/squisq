@@ -110,6 +110,11 @@ and block-at-a-time / timeline editing primitives (`useBlockNavigator`,
   left to right), every Edit and Use view, and the
   editor's other panes, block-tag visibility, and spelling check. With
   `showViewTabs={false}` it is an icon button listing only the panes.
+  `hostViews` adds views of your own under Use. `allowBlockTools={false}`
+  leaves only Write and Source to edit in, without block previews, block tags,
+  block types or Custom layouts, for documents that are only read as text.
+  `allowDocumentSettings={false}` drops Document settings and Header and footer,
+  and `editingTools` names the formatting buttons and Insert entries to offer.
 - **Code & image modes** — pass `fileName` / `language` to get a Monaco-only
   code editor, or `imageSrc` (+ `imageMode: 'edit'`) for the image surface.
   `.jsonc` files, `language="jsonc"`, and fenced `jsonc` snippets use JSON

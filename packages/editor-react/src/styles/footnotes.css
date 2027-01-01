@@ -10,7 +10,9 @@
   border-radius: 3px;
   color: var(--squisq-accent);
   background: var(--squisq-accent-subtle);
-  white-space: nowrap;
+  /* Not `nowrap`: where spaces collapse, the browser turns one typed right
+     after the marker into a no-break space, and that would be saved. */
+  white-space: pre;
 }
 
 /* A marker with no definition yet: quieter, and its tooltip says why. No

@@ -32,7 +32,8 @@ describe('matchFontFamily', () => {
 
   it('maps web-safe faces onto the system stacks that already anchor them', () => {
     expect(matchFontFamily('Georgia')).toEqual({ stackId: 'system-serif' });
-    expect(matchFontFamily('Times New Roman')).toEqual({ stackId: 'system-serif' });
+    expect(matchFontFamily('Times New Roman')).toEqual({ stackId: 'times' });
+    expect(matchFontFamily('Liberation Serif')).toEqual({ stackId: 'times' });
     expect(matchFontFamily('Consolas')).toEqual({ stackId: 'system-mono' });
     expect(matchFontFamily('Courier New')).toEqual({ stackId: 'system-mono' });
     expect(matchFontFamily('Segoe UI')).toEqual({ stackId: 'system-sans' });

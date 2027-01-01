@@ -125,7 +125,7 @@ export function writePaperStyle(style: PaperStyleInput): Record<string, PaperSet
   add('caps', style.caps);
   add('color', typeof style.color === 'string' ? `#${style.color}` : undefined);
   if (style.number !== undefined) add('number', style.number ?? 'none');
-  add('number-text', style.numberText);
+  if (style.numberText !== undefined) add('number-text', style.numberText || 'none');
   add('keep-with-next', style.keepWithNext);
   add('keep-together', style.keepTogether);
   add('widows', style.widows);
