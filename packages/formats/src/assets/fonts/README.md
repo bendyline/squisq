@@ -43,8 +43,16 @@ Google's builds of these fonts leave glyph data unpadded, which
 `@pdf-lib/fontkit`'s subsetter mishandles; `../../pdf/fontkitSubset.ts` pads
 each subset glyph so they embed intact.
 
+## Tinos (the serif of paged documents)
+
+`Tinos-Regular.ttf`, `Tinos-Bold.ttf`, `Tinos-Italic.ttf` and `Tinos-BoldItalic.ttf` are the `serif` of a
+document with paper settings, because their letters are as wide as those of Times New Roman: lines
+break in the same places as in Word. They come unmodified from the pinned
+`@expo-google-fonts/tinos` devDependency, under the SIL Open Font License 1.1, which the formats
+build copies into the generated notices. They load only for such a document, about 0.55 MB each.
+
 ## Updating
 
-After changing a pinned DejaVu or Noto version, run
+After changing a pinned DejaVu, Noto or Tinos version, run
 `node scripts/sync-bundled-fonts.mjs` from the repository root to copy the new
 files here. Replace the Font Awesome files by hand, keeping their names.

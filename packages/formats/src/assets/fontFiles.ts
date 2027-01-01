@@ -23,6 +23,10 @@ export type BundledFont =
   | 'noto-emoji'
   | 'noto-sans-sc'
   | 'noto-sans-kr'
+  | 'tinos'
+  | 'tinos-bold'
+  | 'tinos-italic'
+  | 'tinos-bold-italic'
   | 'fa-brands'
   | 'fa-regular'
   | 'fa-solid';
@@ -34,6 +38,10 @@ const FONT_URLS: Record<BundledFont, () => URL> = {
   'noto-emoji': () => new URL('./fonts/NotoEmoji-Regular.ttf', import.meta.url),
   'noto-sans-sc': () => new URL('./fonts/NotoSansSC-Regular.ttf', import.meta.url),
   'noto-sans-kr': () => new URL('./fonts/NotoSansKR-Regular.ttf', import.meta.url),
+  tinos: () => new URL('./fonts/Tinos-Regular.ttf', import.meta.url),
+  'tinos-bold': () => new URL('./fonts/Tinos-Bold.ttf', import.meta.url),
+  'tinos-italic': () => new URL('./fonts/Tinos-Italic.ttf', import.meta.url),
+  'tinos-bold-italic': () => new URL('./fonts/Tinos-BoldItalic.ttf', import.meta.url),
   'fa-brands': () => new URL('./fonts/fa-brands-400.otf', import.meta.url),
   'fa-regular': () => new URL('./fonts/fa-regular-400.otf', import.meta.url),
   'fa-solid': () => new URL('./fonts/fa-solid-900.otf', import.meta.url),

@@ -18,7 +18,13 @@ import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { mediaKindForUrl, parseMarkdown, stringifyMarkdown } from '@bendyline/squisq/markdown';
 import type { MarkdownDocument } from '@bendyline/squisq/markdown';
-import { markdownToDoc, resolveAudioMapping, resolveDataReferences } from '@bendyline/squisq/doc';
+import {
+  hasPaperDirectives,
+  markdownToDoc,
+  resolveAudioMapping,
+  resolveDataReferences,
+  withoutPaperDirectives,
+} from '@bendyline/squisq/doc';
 import { resolveMediaSchedule, validateDocSchema } from '@bendyline/squisq/schemas';
 import type { Doc, DocDiagnostic, DocSchemaIssue } from '@bendyline/squisq/schemas';
 import type { ContentContainer } from '@bendyline/squisq/storage';
@@ -26,7 +32,8 @@ import { MemoryContentContainer } from '@bendyline/squisq/storage';
 import { zipToContainer } from '@bendyline/squisq-formats/container';
 import { collectImagePaths } from '@bendyline/squisq-formats/html';
 import { defaultRegistry } from '@bendyline/squisq-formats';
-import type { FormatId } from '@bendyline/squisq-formats';
+import type { ConvertOptions, FormatId } from '@bendyline/squisq-formats';
+import type { DocxTrackedChanges } from '@bendyline/squisq-formats/docx';
 import { mediaPathCandidates, stripUrlSuffix } from './containerMedia.js';
 import { MAX_RENDER_MEDIA_FILES, MAX_RENDER_MEDIA_TOTAL_BYTES, mib } from './mediaBudget.js';
 
@@ -43,7 +50,10 @@ export interface ReadInputResult {
   markdownDoc?: MarkdownDocument;
   /** Detected source format id (registry id, or `md`/`json`/`dbk`/`folder`). */
   sourceFormat: FormatId;
-  /** What was wrong with the files beside the document: data tables, recordings, skipped audio. */
+  /**
+   * What was wrong with the files beside the document (data tables, recordings,
+   * skipped audio), and what reading an office file left out.
+   */
   diagnostics: DocDiagnostic[];
 }
 
@@ -64,7 +74,14 @@ export interface ReadInputOptions {
   xlsxRegions?: boolean;
   /** Emit the companion formulas table for XLSX regions that have one. Default true. */
   xlsxFormulas?: boolean;
+  /** Read a Word file's page setup, styles, sections and contents tables too. Default false. */
+  keepPaper?: boolean;
+  /** What to do with a Word file's tracked changes. Default `accept`. */
+  trackedChanges?: DocxTrackedChanges;
 }
+
+/** The code of a note about something an office file holds that its Markdown doesn't. */
+export const IMPORT_LOSS = 'import-loss';
 
 /** Schema failure carrying diagnostics suitable for `squisq validate --json`. */
 export class DocInputValidationError extends Error {
@@ -197,15 +214,20 @@ async function resolveContainerContent(
 /**
  * The Doc a rendered output (video, GIF, image) draws: `readInput`'s own, or
  * one read again from the Markdown when the author turned automatic templates
- * off. Both hold the narration and data tables of the container.
+ * off, or wrote what only pages can show. Both hold the narration and data
+ * tables of the container.
  */
 export async function docForRender(
   input: ReadInputResult,
   options: { autoTemplates?: boolean },
 ): Promise<Doc> {
-  if (!input.markdownDoc || options.autoTemplates !== false) return input.doc;
+  const { markdownDoc } = input;
+  if (!markdownDoc) return input.doc;
+  if (options.autoTemplates !== false && !hasPaperDirectives(markdownDoc)) return input.doc;
   // The cover's title may come from the file name, which only `readInput` knows.
-  const source = markdownToDoc(input.markdownDoc, { autoTemplates: false });
+  const source = markdownToDoc(withoutPaperDirectives(markdownDoc), {
+    autoTemplates: options.autoTemplates,
+  });
   const { startBlock } = input.doc;
   const { doc } = await resolveContainerContent(
     startBlock ? { ...source, startBlock } : source,
@@ -508,14 +530,18 @@ async function readViaImporter(
   const signal = options?.signal;
   throwIfAborted(signal);
   const buffer = await readArrayBuffer(filePath, signal);
-  const convertOptions = {
+  const diagnostics: DocDiagnostic[] = [];
+  const convertOptions: ConvertOptions = {
     signal,
+    onWarning: (message) => diagnostics.push({ severity: 'info', code: IMPORT_LOSS, message }),
     formatOptions: {
       [def.id]: {
         inferTheme: options?.inferTheme !== false,
         inferLayouts: options?.inferLayouts !== false,
         regions: options?.xlsxRegions !== false,
         formulas: options?.xlsxFormulas !== false,
+        keepPaper: options?.keepPaper,
+        trackedChanges: options?.trackedChanges,
       },
     },
   };
@@ -545,7 +571,7 @@ async function readViaImporter(
     container,
     markdownDoc,
     sourceFormat: def.id,
-    diagnostics: [],
+    diagnostics,
   };
 }
 

@@ -234,6 +234,7 @@ export {
   findNodesByType,
   extractPlainText,
   isHtmlLineBreak,
+  softBreaksAsSpaces,
   countNodes,
   createDocument,
   parseFrontmatter,

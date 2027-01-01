@@ -15,11 +15,12 @@
  *   squisq convert <input> --formats <id>     # single format to the default output dir
  */
 
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { Option, type Command } from 'commander';
 import { BUILTIN_FORMAT_IDS, ConversionError } from '@bendyline/squisq-formats';
-import type { ConvertSource, FormatId } from '@bendyline/squisq-formats';
+import type { ConvertOptions, ConvertSource, FormatId } from '@bendyline/squisq-formats';
+import type { DocxTrackedChanges } from '@bendyline/squisq-formats/docx';
 import { fileWarnings } from '../util/inputDiagnostics.js';
 import { docForRender, inputBaseName, readInput } from '../util/readInput.js';
 import type { ReadInputResult } from '../util/readInput.js';
@@ -46,6 +47,8 @@ const DEFAULT_FORMATS: readonly FormatId[] = [
   'epub',
   'dbk',
 ];
+
+const TRACKED_CHANGES: readonly DocxTrackedChanges[] = ['accept', 'reject', 'mark'];
 
 /** Formats drawn from the Doc in a browser rather than written from Markdown. */
 const RENDERED_FORMATS: ReadonlySet<FormatId> = new Set<FormatId>(['mp4', 'gif', 'png']);
@@ -124,6 +127,12 @@ interface ConvertOpts {
   xlsxFormulas?: boolean;
   /** Commander `--no-infer-layouts` negation: defaults true, false when passed. */
   inferLayouts?: boolean;
+  /** Read a Word file's pages and styles, not just its text. */
+  keepPaper?: boolean;
+  /** What to do with a Word file's tracked changes. */
+  trackedChanges?: DocxTrackedChanges;
+  /** A Word file whose styles, headers and sections the output takes. */
+  template?: string;
   /** Explicit rendered-media animation preference; undefined uses format defaults. */
   animations?: boolean;
 }
@@ -175,6 +184,22 @@ export function registerConvertCommand(program: Command): void {
     .option(
       '--no-xlsx-formulas',
       'Do not emit the companion formulas table for XLSX regions that contain formulas',
+    )
+    .option(
+      '--keep-paper',
+      'Read the page setup, styles, sections and contents tables of a Word input file too',
+    )
+    .addOption(
+      new Option(
+        '--tracked-changes <how>',
+        'What to do with the tracked changes of a Word input file',
+      )
+        .choices(TRACKED_CHANGES)
+        .default('accept'),
+    )
+    .option(
+      '--template <file>',
+      'Word file (.docx or .dotx) to take styles, headers and sections from, for DOCX and PDF output',
     )
     .option('--animations', 'Enable slide animations/transitions in rendered media')
     .option('--no-animations', 'Disable slide animations/transitions in rendered media')
@@ -243,6 +268,24 @@ export async function conversionSource(
     : { kind: 'doc', doc: await docForRender(input, opts), container, baseName };
 }
 
+function animationOptions(format: FormatId, opts: ConvertOpts): ConvertOptions['formatOptions'] {
+  return (format === 'mp4' || format === 'gif') && opts.animations !== undefined
+    ? { [format]: { animationsEnabled: opts.animations } }
+    : undefined;
+}
+
+/** A Word template is filled for DOCX; a PDF is set with the same pages and styles. */
+async function optionsForTemplate(
+  path: string,
+): Promise<Partial<Record<FormatId, ConvertOptions['formatOptions']>>> {
+  const template = new Uint8Array(await readFile(path));
+  const { readDocxPaper } = await import('@bendyline/squisq-formats/docx');
+  return {
+    docx: { docx: { template } },
+    pdf: { pdf: { paper: await readDocxPaper(template) } },
+  };
+}
+
 async function runConvert(inputPath: string, opts: ConvertOpts): Promise<void> {
   const resolvedInput = resolve(inputPath);
 
@@ -271,6 +314,8 @@ async function runConvert(inputPath: string, opts: ConvertOpts): Promise<void> {
     inferLayouts: opts.inferLayouts,
     xlsxRegions: opts.xlsxRegions,
     xlsxFormulas: opts.xlsxFormulas,
+    keepPaper: opts.keepPaper,
+    trackedChanges: opts.trackedChanges,
   });
 
   if (opts.theme) {
@@ -287,14 +332,13 @@ async function runConvert(inputPath: string, opts: ConvertOpts): Promise<void> {
     console.error(`  ⚠ ${warning}`);
   }
 
+  const templateOptions = opts.template ? await optionsForTemplate(resolve(opts.template)) : {};
+
   const ownTitle = (result.markdownDoc ?? result.doc).frontmatter?.title;
   const title = typeof ownTitle === 'string' && ownTitle.trim() ? ownTitle.trim() : baseName;
 
   for (const format of formats) {
-    const formatOptions =
-      (format === 'mp4' || format === 'gif') && opts.animations !== undefined
-        ? { [format]: { animationsEnabled: opts.animations } }
-        : undefined;
+    const formatOptions = templateOptions[format] ?? animationOptions(format, opts);
     const source = await conversionSource(format, result, opts, baseName);
     const conversion = await convert(source, format, {
       themeId: opts.theme,

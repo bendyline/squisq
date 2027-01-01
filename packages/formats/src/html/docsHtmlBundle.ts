@@ -30,7 +30,11 @@ import type {
   MarkdownInlineNode,
   HtmlNode,
 } from '@bendyline/squisq/markdown';
-import { HEADER_FOOTER_FRONTMATTER_KEYS, markdownToDoc } from '@bendyline/squisq/doc';
+import {
+  HEADER_FOOTER_FRONTMATTER_KEYS,
+  markdownToDoc,
+  withoutPaperDirectives,
+} from '@bendyline/squisq/doc';
 import type { Block, Doc, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { collectImagePaths, generateExternalHtml } from './htmlTemplate.js';
 import { shippedImageBytes } from './imageUtils.js';
@@ -167,7 +171,7 @@ export async function markdownDocsToHtmlBundle(options: HtmlBundleOptions): Prom
       linkMap.set(raw, relHref);
     }
 
-    let doc = markdownToDoc(mdDoc);
+    let doc = markdownToDoc(withoutPaperDirectives(mdDoc));
 
     // Gather and stash images and clips per doc. Same convention as the
     // plain bundle: keep authored relative paths so `<img src>` paths inside

@@ -37,6 +37,8 @@ import { documentTitleFromFileName } from './buildPreviewDoc';
 import { frontmatterText } from './frontmatterSettings';
 import { buildDocumentPreviewMarkdown } from './buildDocumentPreviewMarkdown';
 import { PlainHtmlPreview } from './PlainHtmlPreview';
+import { PaperPreview } from './paper/PaperPreview';
+import { hasPages, type PaperPreviewOptions } from './paper/paperPages';
 import { TeleprompterView } from './teleprompter/TeleprompterView';
 import { usePresentationModeOptional } from './presentation/PresentationMode';
 import { usePrintModeOptional } from './print/PrintMode';
@@ -50,6 +52,8 @@ import { StatusBarViewContent } from './statusBar/StatusBarViewSlot';
 import { useStatusBarViewTarget } from './statusBar/statusBarViewTarget';
 import { SlideshowStatusControls } from './statusBar/SlideshowStatusControls';
 import { FlashcardStatusControls } from './statusBar/FlashcardStatusControls';
+import { PageCountStatus } from './statusBar/PageCountStatus';
+import type { PaperLayout } from '@bendyline/squisq-formats/layout';
 import { useProcessedAudio } from '@bendyline/squisq-video-react/media-edit';
 
 export interface PreviewPanelProps {
@@ -71,6 +75,11 @@ export interface PreviewPanelProps {
   onCopyCode?: CodeBlockCopyHandler;
   /** Told how each card went in the Flashcards view (see `EditorShell`'s `flashcardStudy`). */
   flashcardStudy?: FlashcardStudyCallbacks;
+  /**
+   * The paper settings and typefaces the host gives its exports, so that the
+   * Document view has the same pages.
+   */
+  paperPreview?: PaperPreviewOptions;
 }
 
 /** What a host is told as a person studies (see `FlashcardView`). */
@@ -119,6 +128,7 @@ export function PreviewPanel({
   showCodeCopyButton = false,
   onCopyCode,
   flashcardStudy,
+  paperPreview,
 }: PreviewPanelProps) {
   const {
     doc,
@@ -164,6 +174,7 @@ export function PreviewPanel({
   const mainSurfaceRef = useRef<HTMLDivElement>(null);
   const popupSurfaceRef = useRef<HTMLDivElement>(null);
   const [playbackState, setPlaybackState] = useState<PlaybackState | null>(null);
+  const [pages, setPages] = useState<PaperLayout | null>(null);
   const reportActiveSlide = useReportActiveSlide();
   // Slideshow's, Video's and Flashcards' controls, and Narrate's toolbar, live
   // in the status bar while one is showing. A canvas or fullscreen
@@ -270,6 +281,9 @@ export function PreviewPanel({
   // is the plain Document preview, while raw `linear` is the styled Page view.
   const isDocumentMode = activeDisplayMode === 'page';
   const isPageMode = activeDisplayMode === 'linear';
+  // A document with page setup or paper styles is shown on its real pages. A
+  // summary style writes another document, which has none.
+  const isPaged = !activeTransformStyle && hasPages(doc?.frontmatter ? doc : null, paperPreview);
   const isNarrateMode = activeDisplayMode === 'narrate';
   const isDashboardMode = activeDisplayMode === 'dashboard';
   const isFlashcardsMode = activeDisplayMode === 'flashcards';
@@ -301,9 +315,10 @@ export function PreviewPanel({
     const followerRoot = popupSurfaceRef.current;
     if (!mainRoot || !followerRoot) return;
 
-    if (isPageMode) {
-      const source = mainRoot.querySelector<HTMLElement>('.squisq-linear');
-      const follower = followerRoot.querySelector<HTMLElement>('.squisq-linear');
+    if (isPageMode || (isDocumentMode && isPaged)) {
+      const scroller = isPageMode ? '.squisq-linear' : '.squisq-paper-preview';
+      const source = mainRoot.querySelector<HTMLElement>(scroller);
+      const follower = followerRoot.querySelector<HTMLElement>(scroller);
       if (!source || !follower) return;
       const sync = () => {
         const sourceRange = Math.max(1, source.scrollHeight - source.clientHeight);
@@ -359,6 +374,7 @@ export function PreviewPanel({
     documentMarkdown,
     isDocumentMode,
     isPageMode,
+    isPaged,
     presentation?.activeTarget,
     presentation?.popupRoot,
   ]);
@@ -418,6 +434,23 @@ export function PreviewPanel({
           transformStyle={activeTransformStyle}
           mediaRevision={mediaRevision}
           container={workspaceContainer ?? null}
+          paper={isPaged ? (paperPreview ?? {}) : null}
+        />
+      );
+    }
+
+    if (isDocumentMode && isPaged) {
+      return (
+        <PaperPreview
+          {...paperPreview}
+          markdown={documentMarkdown}
+          wikiLinks={wikiLinks}
+          mediaProvider={mediaProvider}
+          mediaRevision={mediaRevision}
+          container={workspaceContainer ?? null}
+          globalKeyboardShortcuts={!audience}
+          onLinkClick={onLinkClick}
+          onPages={audience ? undefined : setPages}
         />
       );
     }
@@ -613,6 +646,11 @@ export function PreviewPanel({
           background: 'var(--squisq-bg)',
         }}
       >
+        {isDocumentMode && isPaged && pages && viewControlsInStatusBar && (
+          <StatusBarViewContent>
+            <PageCountStatus layout={pages} />
+          </StatusBarViewContent>
+        )}
         {presentationProblem && (
           <p className="squisq-preview-notice" role="status">
             Showing the sections as written. {presentationProblem}

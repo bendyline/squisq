@@ -54,6 +54,7 @@ import { useTimelineClock } from './useTimelineClock';
 import { usePreviewProjection } from './usePreviewProjection';
 import { collectEmbeddedVideoSchedule } from './embeddedMedia';
 import { PreviewPanel, type FlashcardStudyCallbacks } from './PreviewPanel';
+import type { PaperPreviewOptions } from './paper/paperPages';
 import { SummarizeView } from './summarize/SummarizeView';
 import { StudyView, type StudyAssistant } from './study/StudyView';
 import type { SummarizationAssistant } from './summarize/summarizationAssistant';
@@ -330,6 +331,8 @@ export interface EditorShellProps {
   summarizationDesigner?: ReactNode;
   /** Told how each card went in Use › Flashcards, so a host can keep progress (`FlashcardView`). */
   flashcardStudy?: FlashcardStudyCallbacks;
+  /** The `paper` and `fonts` the host's exports get, for Use › Document to show the same pages. */
+  paperPreview?: PaperPreviewOptions;
   /** AI for Edit › Study cards' Generate (the host makes the calls); the view works without it. */
   studyAssistant?: StudyAssistant;
   /** Host-supplied content rendered at the right edge of the bottom status bar. */
@@ -875,6 +878,7 @@ export function EditorShell({
   summarizationAssistant,
   summarizationDesigner,
   flashcardStudy,
+  paperPreview,
   studyAssistant,
   statusBarSlotRight,
   sidePanelSlot,
@@ -1086,6 +1090,7 @@ export function EditorShell({
                 summarizationAssistant={summarizationAssistant}
                 summarizationDesigner={summarizationDesigner}
                 flashcardStudy={flashcardStudy}
+                paperPreview={paperPreview}
                 studyAssistant={studyAssistant}
                 statusBarSlotRight={statusBarSlotRight}
                 sidePanelSlot={sidePanelSlot}
@@ -1155,6 +1160,7 @@ interface EditorShellInnerProps {
   summarizationAssistant?: SummarizationAssistant;
   summarizationDesigner?: ReactNode;
   flashcardStudy?: FlashcardStudyCallbacks;
+  paperPreview?: PaperPreviewOptions;
   studyAssistant?: StudyAssistant;
   statusBarSlotRight?: ReactNode;
   sidePanelSlot?: ReactNode;
@@ -1251,6 +1257,7 @@ function EditorShellInner({
   summarizationAssistant,
   summarizationDesigner,
   flashcardStudy,
+  paperPreview,
   studyAssistant,
   statusBarSlotRight,
   sidePanelSlot,
@@ -1897,6 +1904,7 @@ function EditorShellInner({
                     showCodeCopyButton={showCodeCopyButton}
                     onCopyCode={onCopyCode}
                     flashcardStudy={flashcardStudy}
+                    paperPreview={paperPreview}
                   />
                 )}
               </div>

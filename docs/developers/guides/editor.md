@@ -168,6 +168,17 @@ container, so two separate stores lose files without any error.
 Containers come in several kinds — in memory, `localStorage`, IndexedDB, a zip — described on the
 [storage concept page](../concepts/storage.md).
 
+## Paged documents
+
+**Use › Document** shows a [paged document](../../guide/paged-documents.md) as the pages it exports to.
+If your exports pass `paper` or `fonts`, give the editor the same, or the two will differ:
+
+```tsx
+<EditorShell paperPreview={{ paper, fonts }} … />
+```
+
+With `paper`, every document is shown as pages. `PaperPreview` is the same view on its own.
+
 ## Version history
 
 `allowVersioning` stores snapshots at `.versions/<basename>.<timestamp>.md` inside the

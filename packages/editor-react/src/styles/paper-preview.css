@@ -1,0 +1,75 @@
+/* Real pages: the Document view and print preview of a document with page setup. */
+
+.squisq-paper-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 24px;
+  overflow: auto;
+  box-sizing: border-box;
+  background: var(--squisq-desk-bg);
+}
+
+.squisq-paper-sheet {
+  flex: none;
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: var(--squisq-paper-bg);
+  box-shadow: 0 2px 12px rgb(var(--squisq-shadow-rgb) / 22%);
+  /* Word sets text without either unless a document asks for them. */
+  font-kerning: none;
+  font-variant-ligatures: none;
+  /* A long document draws only the pages near the one on screen. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 816px auto 1056px;
+}
+
+.squisq-paper-sheet a:focus-visible {
+  outline: 2px solid var(--squisq-accent);
+}
+
+.squisq-paper-notes {
+  align-self: stretch;
+  max-width: 816px;
+  margin: 0 auto;
+}
+
+.squisq-paper-notes ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.squisq-print-preview--pages {
+  padding: 0;
+}
+
+@media print {
+  body.squisq-printing .squisq-paper-preview {
+    display: block !important;
+    height: auto !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: none !important;
+  }
+
+  body.squisq-printing .squisq-paper-notes {
+    display: none !important;
+  }
+
+  body.squisq-printing .squisq-paper-sheet {
+    max-width: none;
+    box-shadow: none;
+    content-visibility: visible;
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  body.squisq-printing .squisq-paper-sheet:last-child {
+    break-after: auto;
+  }
+}

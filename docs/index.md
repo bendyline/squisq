@@ -41,6 +41,7 @@ theme, or open the example in the editor and change it.
   narration from the same document.
 - [Themes](guide/themes.md), [Page view](guide/page-mode.md), and
   [HTML page templates](guide/page-templates.md) — the look of everything around your words.
+- [Paged documents](guide/paged-documents.md) — exact pages in Word and PDF.
 - [Import and export](guide/import-export.md) — Word, PowerPoint, PDF, HTML, EPUB, Excel, CSV,
   video, and images.
 

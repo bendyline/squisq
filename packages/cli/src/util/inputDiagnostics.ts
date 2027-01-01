@@ -2,7 +2,7 @@
 
 import type { DocDiagnostic } from '@bendyline/squisq/schemas';
 import { validateMarkdownDoc } from '@bendyline/squisq/doc';
-import type { ReadInputResult } from './readInput.js';
+import { IMPORT_LOSS, type ReadInputResult } from './readInput.js';
 
 /** Every finding `squisq validate` reports, except those about a saved presentation. */
 export async function inputDiagnostics(input: ReadInputResult): Promise<DocDiagnostic[]> {
@@ -17,15 +17,19 @@ export async function inputDiagnostics(input: ReadInputResult): Promise<DocDiagn
 }
 
 /**
- * The findings an export should name, each once: files it cannot show, and with
- * `data` what else is wrong with the files beside the document.
+ * The findings an export should name, each once: files it cannot show, what
+ * reading the input left out, and with `data` what else is wrong with the files
+ * beside the document.
  */
 export async function fileWarnings(
   input: ReadInputResult,
   { data }: { data: boolean },
 ): Promise<string[]> {
   const found = (await inputDiagnostics(input)).filter(
-    (item) => item.code === 'missing-asset' || (data && input.diagnostics.includes(item)),
+    (item) =>
+      item.code === 'missing-asset' ||
+      item.code === IMPORT_LOSS ||
+      (data && input.diagnostics.includes(item)),
   );
   return [...new Set(found.map((item) => item.message))];
 }

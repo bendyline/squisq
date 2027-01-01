@@ -71,8 +71,20 @@ const subsetSafeFontkit: Fontkit = {
  * has drawn something: `pdfDoc.embedFont` would add it in any case, and
  * fontkit cannot encode a CFF subset without a glyph. It throws from a stream
  * callback, where no caller can catch it.
+ *
+ * `features` turns features of the font off or on, such as ligatures for text
+ * that was measured letter by letter.
  */
-export async function subsetFont(pdfDoc: PDFDocument, bytes: Uint8Array): Promise<PDFFont> {
-  const embedder = await CustomFontSubsetEmbedder.for(subsetSafeFontkit, bytes);
+export async function subsetFont(
+  pdfDoc: PDFDocument,
+  bytes: Uint8Array,
+  features?: Readonly<Record<string, boolean>>,
+): Promise<PDFFont> {
+  const embedder = await CustomFontSubsetEmbedder.for(
+    subsetSafeFontkit,
+    bytes,
+    undefined,
+    features,
+  );
   return PDFFont.of(pdfDoc.context.nextRef(), pdfDoc, embedder);
 }

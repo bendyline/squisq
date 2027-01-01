@@ -1,6 +1,6 @@
 ---
 title: Frontmatter
-description: Every frontmatter key Squiggly Square reads — document basics, themes, templates, covers, video, dashboards, proofing, and page templates — with values, defaults, and examples.
+description: Every frontmatter key Squiggly Square reads — document basics, themes, templates, covers, paged documents, video, dashboards, proofing, and page templates — with values, defaults, and examples.
 ---
 
 # Frontmatter
@@ -245,13 +245,25 @@ Where it shows:
   `{[content useHeaderFooter=false]}`.
 - **Page view and HTML**: once above the document and once below it, as page 1 of 1.
 - **Word and PDF**: the page header and footer. In Word the page number, page count, and date are
-  live fields.
+  live fields. [Paged documents](paged-documents.md) can change them from section to section.
 - **PowerPoint**: the band on every slide but the cover, with a live slide number and date. The
   deck numbers its slides from the cover as 0, so the slide number matches the slideshow's.
 
 Importing a Word document, a PDF with a running header or footer, or a PowerPoint deck that uses
 its footer, date, and slide-number boxes writes these keys for you. EPUB books and dashboards do
 not show them.
+
+## Paged documents
+
+These keys say exactly how pages look in Word, PDF and the editor's Document view. A document with
+neither of the first two exports as it always did. See [Paged documents](paged-documents.md) for their
+settings.
+
+| Key                     | What it does                                                      | Values                                     | Default              | Applies               |
+| ----------------------- | ----------------------------------------------------------------- | ------------------------------------------ | -------------------- | --------------------- |
+| `squisq-page-setup`     | Paper size, margins, page numbers, numbered lines and rules       | [Settings](paged-documents.md#page-setup)  | None                 | Word, PDF, the editor |
+| `squisq-paper-styles`   | Type, spacing, indents and numbering for each kind of paragraph   | [Styles](paged-documents.md#paper-styles)  | None                 | Word, PDF, the editor |
+| `squisq-citation-kinds` | The headings a list of sources has for each kind, and their order | `{ standard: Standards, report: Reports }` | The kinds' own names | Everywhere            |
 
 ## Video and presentation
 

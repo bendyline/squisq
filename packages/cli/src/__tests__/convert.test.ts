@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import JSZip from 'jszip';
 import { containerToZip } from '@bendyline/squisq-formats/container';
+import { markdownDocToDocx } from '@bendyline/squisq-formats/docx';
 import { markdownDocToPptx } from '@bendyline/squisq-formats/pptx';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
 import { MemoryContentContainer } from '@bendyline/squisq/storage';
@@ -220,6 +221,64 @@ describe('convert command', () => {
     const md = await readFile(outFile, 'utf-8');
     expect(md).to.include('Deck Title');
     expect(md).to.include('Slide body.');
+  });
+
+  it('sets a document in the styles of a Word file, and reads them back', async () => {
+    const house = join(tempDir, 'house.docx');
+    const letter = join(tempDir, 'letter.md');
+    await fsWriteFile(
+      house,
+      new Uint8Array(
+        await markdownDocToDocx(
+          parseMarkdown(
+            '---\nsquisq-page-setup: { size: a5 }\nsquisq-paper-styles: { body: { size: 13pt } }\n---\n\nOld.\n',
+          ),
+        ),
+      ),
+    );
+    await fsWriteFile(letter, '# Contents\n\n::toc\n\n# Scope\n\nNew words.\n');
+    await runCli('convert', letter, '-f', 'docx,pdf', '--template', house);
+
+    const zip = await JSZip.loadAsync(await readFile(join(tempDir, 'letter.docx')));
+    const body = await zip.file('word/document.xml')!.async('string');
+    expect(body).to.contain('New words.').and.to.contain('w:w="8391"');
+    expect(body).not.to.contain('Old.');
+    const pdf = (await readFile(join(tempDir, 'letter.pdf'))).toString('latin1');
+    expect(pdf.startsWith('%PDF-')).to.equal(true);
+
+    const back = join(tempDir, 'back.md');
+    await runCli('convert', join(tempDir, 'letter.docx'), '-o', back, '--keep-paper');
+    const text = await readFile(back, 'utf8');
+    expect(text).to.contain('size: a5').and.to.contain('::toc');
+  });
+
+  it('says what reading a Word file did with its tracked changes', async () => {
+    const zip = await JSZip.loadAsync(await markdownDocToDocx(parseMarkdown('Kept text.\n')));
+    const body = await zip.file('word/document.xml')!.async('string');
+    const added =
+      '<w:ins w:id="9" w:author="A" w:date="2026-01-02T03:04:05Z"><w:r><w:t>Added.</w:t></w:r></w:ins>';
+    zip.file('word/document.xml', body.replace('</w:p>', `${added}</w:p>`));
+    const draft = join(tempDir, 'draft.docx');
+    await fsWriteFile(draft, await zip.generateAsync({ type: 'uint8array' }));
+
+    const accepted = await runCli('convert', draft, '-o', join(tempDir, 'accepted.md'));
+    expect(accepted.stderr).to.match(/1 tracked change/);
+    expect(await readFile(join(tempDir, 'accepted.md'), 'utf8')).to.equal('Kept text.Added.\n');
+
+    const rejected = join(tempDir, 'rejected.md');
+    await runCli('convert', draft, '-o', rejected, '--tracked-changes', 'reject');
+    expect(await readFile(rejected, 'utf8')).to.equal('Kept text.\n');
+
+    const { exitCode, stderr } = await runCliAllowError(
+      'convert',
+      draft,
+      '-o',
+      join(tempDir, 'x.md'),
+      '--tracked-changes',
+      'maybe',
+    );
+    expect(exitCode).to.equal(1);
+    expect(stderr).to.contain('accept, reject, mark');
   });
 
   describe('output validation', () => {

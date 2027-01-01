@@ -123,6 +123,11 @@ export interface ConvertOptions {
   autoTemplates?: boolean;
   /** Title hint for exporters that expose document metadata. */
   title?: string;
+  /**
+   * Receives each note about what reading the source left out, as it is read.
+   * The same notes lead the result's `warnings`.
+   */
+  onWarning?: (message: string) => void;
   /** Lazily resolve the standalone player IIFE bundle (required for HTML export). */
   resolvePlayerScript?: () => Promise<string>;
   /** Typed per-format options for built-ins; custom format ids remain extensible. */

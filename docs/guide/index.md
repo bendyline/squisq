@@ -90,8 +90,8 @@ video, and images. See [Display modes](display-modes.md) and
 **Presenting**
 
 - [Display modes](display-modes.md), [Themes](themes.md), [Page view](page-mode.md),
-  [HTML page templates](page-templates.md), [Dashboards](dashboards.md), and
-  [Custom templates](custom-templates.md).
+  [HTML page templates](page-templates.md), [Dashboards](dashboards.md),
+  [Custom templates](custom-templates.md), and [Paged documents](paged-documents.md).
 
 **Rich content**
 

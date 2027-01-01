@@ -24,6 +24,9 @@ export class RelIdAllocator {
   /** part path → next free numeric suffix */
   private readonly next = new Map<string, number>();
 
+  /** `prefix` sets ids apart from those a part has already. */
+  constructor(private readonly prefix = 'rId') {}
+
   /**
    * Allocate the next free relationship id for `part`'s rels file.
    *
@@ -34,6 +37,6 @@ export class RelIdAllocator {
   alloc(part: string = ''): string {
     const n = this.next.get(part) ?? 1;
     this.next.set(part, n + 1);
-    return `rId${n}`;
+    return `${this.prefix}${n}`;
   }
 }

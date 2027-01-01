@@ -13,6 +13,7 @@ import {
   stringifyMarkdown,
   type MarkdownDocument,
 } from '@bendyline/squisq/markdown';
+import { hasPaperDirectives, withoutPaperDirectives } from '@bendyline/squisq/doc';
 import { MemoryContentContainer, type ContentContainer } from '@bendyline/squisq/storage';
 import type { TransformStyleInput, TransformStyleRegistry } from '@bendyline/squisq/transform';
 import { ConversionError } from './errors.js';
@@ -365,9 +366,14 @@ async function prepareConversionInternal(
   throwIfAborted(options.signal);
   const registry = options.registry ?? defaultRegistry();
 
+  const importWarnings: string[] = [];
   let input: NormalizedInput;
   try {
-    input = await normalize(source, options, registry);
+    const onWarning = (message: string): void => {
+      importWarnings.push(message);
+      options.onWarning?.(message);
+    };
+    input = await normalize(source, { ...options, onWarning }, registry);
     throwIfAborted(options.signal);
   } catch (err: unknown) {
     throwIfAborted(options.signal);
@@ -384,37 +390,28 @@ async function prepareConversionInternal(
     input.doc = { ...input.doc, themeId: options.themeId };
   }
 
-  let warnings: string[] = [];
-  try {
-    if (options.transformStyle) {
-      warnings = await applyTransformStyle(
-        input,
-        options.transformStyle,
-        options.themeId ?? input.doc.themeId,
-        options.transformRegistry,
-      );
-      throwIfAborted(options.signal);
-    }
-  } catch (err: unknown) {
-    throwIfAborted(options.signal);
-    if (err instanceof ConversionError) throw err;
-    const message = err instanceof Error ? err.message : String(err);
-    throw new ConversionError('conversion-failed', message, {
-      format: failureFormat,
-      cause: err,
-    });
-  }
+  const paged = await transformed(input, options, failureFormat);
+  let unpaged: Promise<TransformedInput> | undefined;
+  /** What a target exports: the document, or for one drawn without pages, what stands in for them. */
+  const inputFor = async (target: FormatDefinition): Promise<TransformedInput> => {
+    if (target.templateAnnotationHandling !== 'rendered') return paged;
+    const { markdownDoc } = input;
+    if (!markdownDoc || !hasPaperDirectives(markdownDoc)) return paged;
+    unpaged ??= withoutPages(input, markdownDoc, options).then((plain) =>
+      transformed(plain, options, target.id),
+    );
+    return unpaged;
+  };
 
-  const preparedWarnings = Object.freeze([...warnings]);
-  const preparedInput = { ...input };
   return Object.freeze({
     async convert(to: FormatId, targetOptions: PreparedExportOptions = {}) {
       const target = requireExportTarget(registry, to);
       const exportOptions = mergePreparedExportOptions(options, targetOptions);
       throwIfAborted(exportOptions.signal);
       let result: ConversionResult;
+      const prepared = await inputFor(target);
       try {
-        result = await target.exportDoc!({ ...preparedInput }, exportOptions);
+        result = await target.exportDoc!({ ...prepared.input }, exportOptions);
         throwIfAborted(exportOptions.signal);
       } catch (err: unknown) {
         throwIfAborted(exportOptions.signal);
@@ -426,11 +423,60 @@ async function prepareConversionInternal(
       const ext = target.extensions[0]?.replace(/^\.+/, '') ?? to;
       return {
         ...result,
-        suggestedFilename: `${preparedInput.baseName}.${ext}`,
-        warnings: [...preparedWarnings, ...result.warnings],
+        suggestedFilename: `${input.baseName}.${ext}`,
+        warnings: [...importWarnings, ...prepared.warnings, ...result.warnings],
       };
     },
   });
+}
+
+interface TransformedInput {
+  input: Readonly<NormalizedInput>;
+  warnings: readonly string[];
+}
+
+/** A copy of the input with the transform style applied to it, if there is one. */
+async function transformed(
+  source: NormalizedInput,
+  options: ConvertOptions,
+  failureFormat?: FormatId,
+): Promise<TransformedInput> {
+  const input = { ...source };
+  if (!options.transformStyle) return { input, warnings: [] };
+  try {
+    const warnings = await applyTransformStyle(
+      input,
+      options.transformStyle,
+      options.themeId ?? input.doc.themeId,
+      options.transformRegistry,
+    );
+    throwIfAborted(options.signal);
+    return { input, warnings };
+  } catch (err: unknown) {
+    throwIfAborted(options.signal);
+    if (err instanceof ConversionError) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    throw new ConversionError('conversion-failed', message, {
+      format: failureFormat,
+      cause: err,
+    });
+  }
+}
+
+/**
+ * The input for a format that draws the Doc and has no pages. The Doc is made
+ * again, because a heading inside a `:::section` is a block of its own there.
+ */
+async function withoutPages(
+  input: NormalizedInput,
+  paged: MarkdownDocument,
+  options: ConvertOptions,
+): Promise<NormalizedInput> {
+  const { markdownToDoc } = await import('@bendyline/squisq/doc');
+  const markdownDoc = withoutPaperDirectives(paged);
+  const doc = markdownToDoc(markdownDoc, { autoTemplates: options.autoTemplates });
+  const { themeId } = input.doc;
+  return { ...input, markdownDoc, doc: themeId ? { ...doc, themeId } : doc };
 }
 
 function requireExportTarget(registry: FormatRegistry, to: FormatId): FormatDefinition {

@@ -81,6 +81,10 @@
      this value, not pick an unrelated color. */
   --squisq-desk-bg: #dcd8d0;
 
+  /* A page of a paged document, as it comes out of the printer: white in
+     both themes, because its ink was chosen for white paper. */
+  --squisq-paper-bg: #ffffff;
+
   /* ── Lines ────────────────────────────────────────────
      `-subtle` is a hairline that separates without drawing attention
      (menu dividers, table rules); `--squisq-border` is the default
@@ -253,6 +257,7 @@
   --squisq-input-bg: #374151;
   --squisq-row-hover: #374151;
   --squisq-desk-bg: #0f1219;
+  --squisq-paper-bg: #ffffff;
 
   --squisq-border-subtle: #374151;
   --squisq-border: #4b5563;

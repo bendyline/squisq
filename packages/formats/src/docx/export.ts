@@ -22,11 +22,14 @@ import {
   HEADER_FOOTER_ALIGNS,
   docToMarkdown,
   formatHeaderFooterDate,
+  hasPaperSettings,
+  type PaperDefaults,
   legacyHeaderFooterDirectives,
   readDocHeaderFooter,
   resolveThemeForDoc,
   splitHeaderFooterPlaceholders,
   withoutHeaderFooterDirectives,
+  withoutPaperDirectives,
   type HeaderFooterContent,
   type HeaderFooterDateFormat,
   type HeaderFooterKind,
@@ -80,6 +83,8 @@ import { paperPalette } from '../shared/paperPalette.js';
 import { sanitizeOfficeHyperlink } from '../shared/officeHyperlinks.js';
 import { officeTypeface } from '../pptx/drawingXml.js';
 import { buildWordVideoRun, wordVideoSize } from './videoEmbed.js';
+import type { PaperFontFiles } from '../layout/faces.js';
+import { pictureRun } from './picture.js';
 import { buildWordSvgIslandRun } from './svgIsland.js';
 import {
   docHasSvgIslands,
@@ -197,6 +202,27 @@ export interface DocxExportOptions {
    * field shows until Word updates it. Default: the time of export.
    */
   now?: Date;
+  /**
+   * Typefaces for a document with paper settings, by the name its
+   * `squisq-paper-styles` uses. They measure its lines and are not put into
+   * the file: Word draws with the reader's own.
+   */
+  fonts?: Readonly<Record<string, PaperFontFiles>>;
+  /**
+   * Paper settings for what the document's own `squisq-page-setup` and
+   * `squisq-paper-styles` leave open. With them, a document without settings
+   * of its own gets exact pages too.
+   */
+  paper?: PaperDefaults;
+  /**
+   * A Word file (`.docx` or `.dotx`) to start from. Its styles, headers,
+   * footers and sections stay, and the document is set in them. It takes the
+   * place of a paragraph that says `{[content]}`, or else of all the text.
+   * `{[title]}` and other frontmatter names are filled in wherever they stand.
+   */
+  template?: ArrayBuffer | Uint8Array;
+  /** Receives notes about a document with paper settings. Default: `console.warn`. */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -207,8 +233,13 @@ export async function markdownDocToDocx(
   options: DocxExportOptions = {},
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
+  if (options.paper || options.template || hasPaperSettings(source)) {
+    const { paperDocToDocx } = await import('./paper/index.js');
+    return paperDocToDocx(source, options);
+  }
   // `{[…]}` block tags type content for the player; in Word they would print.
-  const doc = withoutBlockTags(resolveReferences(source));
+  const unpaged = withoutPaperDirectives(source);
+  const doc = withoutBlockTags(resolveReferences(unpaged));
   // Mirror the PPTX export: fall back to the doc's frontmatter themeId
   // when the caller didn't pass one explicitly. Lets the editor's
   // `squisq-theme: …` frontmatter flow straight through without each
@@ -218,6 +249,8 @@ export async function markdownDocToDocx(
       ? options
       : { ...options, themeId: readFrontmatterThemeId(doc.frontmatter) };
   const ctx = new ExportContext(resolvedOptions, doc);
+  // Its contents table is a list of links, which have to lead somewhere.
+  if (unpaged !== source) ctx.bookmarkHeadings(doc.children);
   const stories = {
     body: withoutHeaderFooterDirectives(doc.children),
     header: legacyStory(doc.children, 'header'),
@@ -419,6 +452,9 @@ class ExportContext {
   /** The theme's text color (CSS), which an island's `currentColor` becomes. */
   readonly islandColor: string | undefined;
 
+  /** The bookmark of each heading that links in the document lead to, by heading id. */
+  readonly headingBookmarks = new Map<string, { id: number; name: string }>();
+
   private nextDocPrId = 1;
 
   constructor(options: DocxExportOptions, doc: MarkdownDocument) {
@@ -493,6 +529,18 @@ class ExportContext {
   /** Whether the document's own text is being converted, not a header, footer or note. */
   get inBody(): boolean {
     return this.relationshipSource === 'document';
+  }
+
+  /** Give each heading with an id a bookmark, for links within the document. */
+  bookmarkHeadings(blocks: readonly MarkdownBlockNode[]): void {
+    for (const block of blocks) {
+      const id = block.type === 'heading' ? block.attributes?.id : undefined;
+      if (id && !this.headingBookmarks.has(id)) {
+        // Notes have the low numbers for their own bookmarks.
+        const number = 100000001 + this.headingBookmarks.size;
+        this.headingBookmarks.set(id, { id: number, name: `_Toc${number}` });
+      }
+    }
   }
 
   /** Add a hyperlink relationship and return the rId */
@@ -666,7 +714,11 @@ function convertBlock(node: MarkdownBlockNode, ctx: ExportContext, listDepth: nu
 function convertHeading(node: MarkdownHeading, ctx: ExportContext): string {
   const styleId = DEPTH_TO_STYLE_ID[node.depth] ?? 'Heading1';
   const runs = convertInlines(node.children, ctx);
-  return `<w:p>` + `<w:pPr><w:pStyle w:val="${styleId}"/></w:pPr>` + runs + `</w:p>`;
+  const bookmark = ctx.headingBookmarks.get(node.attributes?.id ?? '');
+  const marked = bookmark
+    ? `<w:bookmarkStart w:id="${bookmark.id}" w:name="${bookmark.name}"/>${runs}<w:bookmarkEnd w:id="${bookmark.id}"/>`
+    : runs;
+  return `<w:p>` + `<w:pPr><w:pStyle w:val="${styleId}"/></w:pPr>` + marked + `</w:p>`;
 }
 
 function convertParagraph(node: MarkdownParagraph, ctx: ExportContext): string {
@@ -1138,8 +1190,9 @@ function makeIconRun(
 }
 
 function convertLink(node: MarkdownLink, ctx: ExportContext, format: InlineRunFormat): string {
-  const rId = ctx.addHyperlink(node.url);
-  if (!rId) return convertInlines(node.children, ctx, format);
+  const bookmark = ctx.headingBookmarks.get(node.url.startsWith('#') ? node.url.slice(1) : '');
+  const rId = bookmark ? null : ctx.addHyperlink(node.url);
+  if (!rId && !bookmark) return convertInlines(node.children, ctx, format);
   const handlers: InlineRunHandlers = {
     ...docxRunHandlers(ctx),
     run: (text, runFormat) => makeRun(text, runFormat, true),
@@ -1149,7 +1202,8 @@ function convertLink(node: MarkdownLink, ctx: ExportContext, format: InlineRunFo
     color: HYPERLINK_COLOR,
   });
 
-  return `<w:hyperlink r:id="${rId}">${styledRuns}</w:hyperlink>`;
+  const target = bookmark ? `w:anchor="${bookmark.name}"` : `r:id="${rId}"`;
+  return `<w:hyperlink ${target}>${styledRuns}</w:hyperlink>`;
 }
 
 function convertImage(node: MarkdownImage, ctx: ExportContext): string {
@@ -1208,44 +1262,7 @@ function convertImage(node: MarkdownImage, ctx: ExportContext): string {
     cy = 3 * EMU_PER_INCH;
   }
 
-  const name = escapeXml(node.alt || filename);
-  // `descr` is the picture's alt text in Word; `name` is only an object name.
-  const description = node.alt ? ` descr="${escapeXml(node.alt)}"` : '';
-  const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-  const NS_PIC = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
-
-  return (
-    `<w:r><w:drawing>` +
-    `<wp:inline distT="0" distB="0" distL="0" distR="0">` +
-    `<wp:extent cx="${cx}" cy="${cy}"/>` +
-    `<wp:docPr id="${docPrId}" name="${name}"${description}/>` +
-    `<wp:cNvGraphicFramePr>` +
-    `<a:graphicFrameLocks xmlns:a="${NS_A}" noChangeAspect="1"/>` +
-    `</wp:cNvGraphicFramePr>` +
-    `<a:graphic xmlns:a="${NS_A}">` +
-    `<a:graphicData uri="${NS_PIC}">` +
-    `<pic:pic xmlns:pic="${NS_PIC}">` +
-    `<pic:nvPicPr>` +
-    `<pic:cNvPr id="0" name="${name}"/>` +
-    `<pic:cNvPicPr/>` +
-    `</pic:nvPicPr>` +
-    `<pic:blipFill>` +
-    `<a:blip r:embed="${relId}"/>` +
-    `<a:stretch><a:fillRect/></a:stretch>` +
-    `</pic:blipFill>` +
-    `<pic:spPr>` +
-    `<a:xfrm>` +
-    `<a:off x="0" y="0"/>` +
-    `<a:ext cx="${cx}" cy="${cy}"/>` +
-    `</a:xfrm>` +
-    `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
-    `</pic:spPr>` +
-    `</pic:pic>` +
-    `</a:graphicData>` +
-    `</a:graphic>` +
-    `</wp:inline>` +
-    `</w:drawing></w:r>`
-  );
+  return pictureRun({ relId, docPrId, cx, cy, name: node.alt || filename, alt: node.alt });
 }
 
 function convertFootnoteRef(node: MarkdownFootnoteReference, ctx: ExportContext): string {

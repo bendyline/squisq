@@ -78,6 +78,11 @@
       "import": "./dist/pdf/index.js",
       "default": "./dist/pdf/index.js"
     },
+    "./layout": {
+      "types": "./dist/layout/index.d.ts",
+      "import": "./dist/layout/index.js",
+      "default": "./dist/layout/index.js"
+    },
     "./html": {
       "types": "./dist/html/index.d.ts",
       "import": "./dist/html/index.js",
@@ -135,7 +140,7 @@
     }
   },
   "scripts": {
-    "build": "tsup && node ../../scripts/generate-bundle-licenses.mjs . @fortawesome/fontawesome-free dejavu-fonts-ttf @expo-google-fonts/noto-emoji @expo-google-fonts/noto-sans-sc @expo-google-fonts/noto-sans-kr && node ../../scripts/remove-empty-chunks.mjs dist && node ../../scripts/dist-fonts.mjs . --check",
+    "build": "tsup && node ../../scripts/generate-bundle-licenses.mjs . @fortawesome/fontawesome-free dejavu-fonts-ttf @expo-google-fonts/noto-emoji @expo-google-fonts/noto-sans-sc @expo-google-fonts/noto-sans-kr @expo-google-fonts/tinos && node ../../scripts/remove-empty-chunks.mjs dist && node ../../scripts/dist-fonts.mjs . --check",
     "dev": "concurrently -n js,dts -c blue,gray -r \"tsup --watch --no-dts --no-clean\" \"tsup --watch --dts-only --no-clean\"",
     "typecheck": "tsc --noEmit"
   },
@@ -160,6 +165,7 @@
     "@expo-google-fonts/noto-emoji": "0.4.8",
     "@expo-google-fonts/noto-sans-kr": "0.4.4",
     "@expo-google-fonts/noto-sans-sc": "0.4.4",
+    "@expo-google-fonts/tinos": "0.4.2",
     "@fortawesome/fontawesome-free": "7.3.1",
     "dejavu-fonts-ttf": "2.37.3",
     "hyparquet": "1.31.2",

@@ -789,6 +789,34 @@ Layers are `keepSize` text layers with ids starting `header-footer-`
 (`SLIDE_CHROME_LAYER_PREFIX`); paragraphs carry `TextParagraph.fields` ranges so
 PPTX can write live fields.
 
+#### Paged Documents
+
+```ts
+const PAGE_SETUP_FRONTMATTER_KEY: 'squisq-page-setup';
+const PAPER_STYLES_FRONTMATTER_KEY: 'squisq-paper-styles';
+
+function hasPaperSettings(doc: Pick<MarkdownDocument, 'frontmatter'>): boolean;
+function readPaperSettings(doc, defaults?: PaperDefaults): PaperSettings; // { setup, styles, problems }
+function splitPaperSections(blocks: MarkdownBlockNode[], settings: PaperSettings): PaperSection[];
+function outlinePaperHeadings(doc, styles: PaperStyleSheet): PaperHeading[]; // numbers and ids
+function collectPaperSources(doc): PaperSource[]; // every `:cite`, each source once
+function checkPaperDocument(doc: MarkdownDocument): DocDiagnostic[];
+function paperFrontmatter(…): Record<string, string>; // settings as an author would write them
+
+// For an output without pages: contents tables as lists of links, columns one below the other
+function withoutPaperDirectives(doc: MarkdownDocument): MarkdownDocument;
+
+interface PaperDefaults {
+  page?: PageSetupInput; // lengths in points
+  styles?: Record<string, PaperStyleInput>; // by the names `squisq-paper-styles` uses
+}
+```
+
+[Paged documents](guide/paged-documents.md) describes the frontmatter and the directives. All
+lengths are in points. Settings are read leniently: one that can't be understood is left out and
+named in `problems`. A renderer without pages runs `withoutPaperDirectives` first; it returns the same
+object when the document uses none.
+
 #### Page Section Resolution
 
 ```ts
@@ -3084,10 +3112,63 @@ interface DocxExportOptions {
   themeId?: string;
   themeRegistry?: ThemeRegistry;
   images?: Map<string, { data: ArrayBuffer | Uint8Array; contentType: string }>;
+  now?: Date; // "today" for `{[date]}`
+  // Paged documents (see docs/guide/paged-documents.md)
+  paper?: PaperDefaults; // settings for what the document leaves open; also turns paging on
+  fonts?: Record<string, PaperFontFiles>; // typefaces by name, to measure lines with
+  template?: ArrayBuffer | Uint8Array; // a .docx or .dotx whose styles, headers and sections stay
+  onWarning?: (message: string) => void; // default console.warn
 }
-interface DocxImportOptions {
+interface DocxImportOptions extends OoxmlOpenOptions {
   // default false: an image becomes the text `[Image: alt]` (`[Image]` without alt text)
   extractImages?: boolean;
+  trackedChanges?: 'accept' | 'reject' | 'mark'; // default 'accept'; 'mark' writes <ins> and <del>
+  keepPaper?: boolean; // default false: page setup, styles, sections, contents tables and sources too
+  onWarning?: (message: string) => void; // once for each kind of thing left out or changed
+}
+```
+
+```ts
+// The document with its tracked changes, its comments and a list of what it lacks
+function readDocxDocument(
+  data: ArrayBuffer | Blob,
+  options?: DocxImportOptions,
+): Promise<DocxReading>;
+// A Word file's pages and styles, as the `paper` option of a PDF export
+function readDocxPaper(
+  bytes: ArrayBuffer | Uint8Array,
+  options?: { signal?: AbortSignal },
+): Promise<PaperDefaults>;
+
+interface DocxReading {
+  doc: MarkdownDocument;
+  changes: DocxChange[];
+  comments: DocxComment[];
+  losses: DocxLoss[];
+  images: ReadonlyMap<string, { data: ArrayBuffer; mimeType: string }>;
+}
+interface DocxChange {
+  kind: 'insertion' | 'deletion' | 'move' | 'formatting';
+  author: string | null;
+  date: string | null;
+  text: string;
+  block: number | null; // index into doc.children
+}
+interface DocxComment {
+  id: string;
+  author: string | null;
+  initials: string | null;
+  date: string | null;
+  text: string;
+  quote: string; // the words it is about
+  replyTo: string | null;
+  resolved: boolean;
+  block: number | null;
+}
+interface DocxLoss {
+  what: DocxLossKind; // 'comments' | 'charts' | 'merged-cells' | …
+  count: number;
+  message: string; // "2 comments were left out."
 }
 ```
 
@@ -3138,6 +3219,10 @@ interface PdfExportOptions {
   themeId?: string; // colours only (pdf-lib standard fonts)
   themeRegistry?: ThemeRegistry;
   onWarning?: (message: string) => void; // default console.warn
+  now?: Date; // "today" for `{[date]}`
+  // Paged documents (see docs/guide/paged-documents.md)
+  paper?: PaperDefaults; // settings for what the document leaves open; also turns paging on
+  fonts?: Record<string, PaperFontFiles>; // typefaces by name, embedded as subsets
   // Faces for text the standard fonts cannot encode. Default: bundled DejaVu
   // Sans (regular, bold, mono), plus Noto Emoji, Noto Sans SC and Noto Sans KR
   // for text in their scripts; `false` keeps the standard fonts alone.
@@ -3157,6 +3242,49 @@ interface PdfImportOptions {
   detectCodeBlocks?: boolean; // default true
   detectBlockquotes?: boolean; // default true
   detectLinks?: boolean; // default true
+}
+```
+
+### Subpath: Layout
+
+**Import:** `@bendyline/squisq-formats/layout`
+
+Documents as pages: how long they are, where things are in them, and what stands on each page. The PDF
+and DOCX exporters and the editor's page preview read the same pages.
+
+```ts
+// Takes the options of a PDF export; counts any document, paged or not
+function measureDocument(
+  doc: MarkdownDocument,
+  options?: PdfExportOptions,
+): Promise<DocumentMeasure>;
+
+interface TextAmount { lines: number; words: number; noteLines: number; noteWords: number }
+interface MeasuredPage { index: number; label: string } // from 1; as printed, such as 'iv'
+interface DocumentMeasure extends TextAmount {
+  pages: number;
+  sections: Array<TextAmount & { pages: number; first: MeasuredPage; last: MeasuredPage }>;
+  headings: Array<{ id: string; text: string; depth: number; number: string | null; page: MeasuredPage }>;
+  sources: Array<{ id: string; kind: string | null; text: string; pages: MeasuredPage[] }>;
+  warnings: string[];
+}
+
+// Every line, rule, fill and picture with its place, in points from the page's top left corner
+function layoutPaper(doc: MarkdownDocument, options?: PaperLayoutOptions): Promise<PaperLayout>;
+
+interface PaperLayout {
+  pages: PaperPage[]; // { width, height, label, items, lines, … }
+  sections: PaperSectionPlace[];
+  headings: PaperHeadingPlace[];
+  sources: PaperSourcePlace[];
+  blocks: ReadonlyMap<MarkdownNode, PaperBlockPlace>;
+  warnings: string[];
+}
+interface PaperFontFiles {
+  regular: Uint8Array | ArrayBuffer; // TrueType or OpenType
+  bold?: Uint8Array | ArrayBuffer;
+  italic?: Uint8Array | ArrayBuffer;
+  boldItalic?: Uint8Array | ArrayBuffer;
 }
 ```
 
@@ -3771,6 +3899,7 @@ interface ConvertOptions {
   title?: string; // title hint for exporters that support one (epub, html)
   resolvePlayerScript?: () => Promise<string>; // required for player-embedding HTML export
   formatOptions?: Record<FormatId, Record<string, unknown>>; // per-format escape hatch
+  onWarning?: (message: string) => void; // what reading the source left out; `warnings` has it too
 }
 
 interface ConversionResult {
@@ -3944,6 +4073,8 @@ interface EditorShellProps {
     format: 'png' | 'jpeg' | 'webp',
     context: { reason: 'save' | 'leave' }, // report 'leave' failures yourself
   ) => Promise<void>;
+  // Paged documents: the `paper` and `fonts` the host's exports get
+  paperPreview?: PaperPreviewOptions;
   // Theming & view preferences
   themeInheritance?: ThemeInheritance; // default 'fonts'
   themeOverride?: Theme | null;
@@ -4196,7 +4327,7 @@ whole file in every layout.
 
 ### Individual editors & panels
 
-`RawEditor` (Monaco), `WysiwygEditor` (Tiptap), `PreviewPanel`,
+`RawEditor` (Monaco), `WysiwygEditor` (Tiptap), `PreviewPanel`, `PaperPreview`,
 `PlainHtmlPreview`, `Toolbar`, `StatusBar`, `ViewSwitcher`, `ViewMenu`,
 `OutlinePanel`, `MediaBin`, `TooltipLayer`, `FolderView`, plus:
 
@@ -4892,6 +5023,9 @@ document as well as markdown: `.md`, `.docx`, `.pptx`, `.pdf`, `.xlsx`, `.csv`,
 | `-t, --theme`         | Squisq theme id (built-in or in-doc custom)                                                | none          |
 | `--transform`         | Transform style before export (documentary, magazine, …)                                   | none          |
 | `--no-auto-templates` | Disable content-aware auto template picking                                                | (auto on)     |
+| `--keep-paper`        | DOCX input: read page setup, styles and sections too                                       | text only     |
+| `--tracked-changes`   | DOCX input: `accept`, `reject` or `mark`                                                   | `accept`      |
+| `--template <file>`   | DOCX and PDF output: take styles, headers and sections from a `.docx` or `.dotx`           | none          |
 
 > **v1.5 breaking flag change:** `-o` is now the **single-file** output
 > (`squisq convert in.md -o out.docx`, format inferred from the extension). The

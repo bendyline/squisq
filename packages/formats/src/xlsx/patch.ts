@@ -46,8 +46,8 @@
  */
 
 import JSZip from 'jszip';
-import { DOMParser as XmldomDOMParser, XMLSerializer as XmldomXMLSerializer } from '@xmldom/xmldom';
-import { getPartBinary, openPackage, requireMainPartPath } from '../ooxml/reader.js';
+import { openPackage, requireMainPartPath } from '../ooxml/reader.js';
+import { readRawPart, serializePart, type RawPart } from '../ooxml/rawParts.js';
 import type { OoxmlOpenOptions } from '../ooxml/reader.js';
 import { NS_CONTENT_TYPES, NS_RELATIONSHIPS, NS_SML } from '../ooxml/namespaces.js';
 import { baseDirOf, resolveTarget } from '../ooxml/readUtils.js';
@@ -119,45 +119,9 @@ export class XlsxPatchRefusal extends Error {
 
 export type XlsxPatchOptions = OoxmlOpenOptions;
 
-// ── xmldom plumbing ──────────────────────────────────────────────────
-
-interface RawPart {
-  text: string;
-  doc: Document;
-}
-
 interface WorksheetPart extends RawPart {
   /** Array formulas and data tables that fill more than their own cell. */
   arrays: ArrayRange[];
-}
-
-function parsePart(text: string): Document {
-  const doc = new XmldomDOMParser().parseFromString(text, 'application/xml') as unknown as Document;
-  const errors = doc.getElementsByTagName('parsererror');
-  if (errors.length > 0) {
-    throw new Error(`Invalid XLSX XML part: ${errors[0]?.textContent ?? 'parse error'}`);
-  }
-  return doc;
-}
-
-/** Serialize, re-prefixing the ORIGINAL XML declaration (serializers drop it). */
-function serializePart(doc: Document, originalText: string): string {
-  const serialized = new XmldomXMLSerializer().serializeToString(
-    doc as unknown as Parameters<InstanceType<typeof XmldomXMLSerializer>['serializeToString']>[0],
-  );
-  if (serialized.startsWith('<?xml')) return serialized;
-  const decl = /^\uFEFF?<\?xml[^>]*\?>\s*/.exec(originalText);
-  return decl ? decl[0] + serialized : serialized;
-}
-
-async function readRawPart(
-  pkg: Awaited<ReturnType<typeof openPackage>>,
-  path: string,
-): Promise<RawPart> {
-  const bytes = await getPartBinary(pkg, path);
-  if (!bytes) throw new Error(`Invalid XLSX package: part "${path}" is missing.`);
-  const text = new TextDecoder().decode(bytes);
-  return { text, doc: parsePart(text) };
 }
 
 // ── worksheet DOM helpers ────────────────────────────────────────────
@@ -420,7 +384,7 @@ async function dropCalcChain(
   touched: Map<string, RawPart>,
 ): Promise<string | null> {
   const relsPath = mainPart.replace(/[^/]*$/, '_rels/$&.rels');
-  const rels = await readRawPart(pkg, relsPath);
+  const rels = await readRawPart(pkg, relsPath, 'XLSX');
   const relationship = Array.from(
     rels.doc.getElementsByTagNameNS(NS_RELATIONSHIPS, 'Relationship'),
   ).find((el) => el.getAttribute('Type')?.endsWith('/calcChain'));
@@ -429,7 +393,7 @@ async function dropCalcChain(
   relationship.parentNode?.removeChild(relationship);
   touched.set(relsPath, rels);
 
-  const types = await readRawPart(pkg, '[Content_Types].xml');
+  const types = await readRawPart(pkg, '[Content_Types].xml', 'XLSX');
   const override = Array.from(types.doc.getElementsByTagNameNS(NS_CONTENT_TYPES, 'Override')).find(
     (el) => el.getAttribute('PartName')?.toLowerCase() === `/${path}`.toLowerCase(),
   );
@@ -516,7 +480,7 @@ export async function patchXlsxCellValues(
     const path = sheetByName.get(patch.sheet)!;
     let part = worksheets.get(path);
     if (!part) {
-      const raw = await readRawPart(pkg, path);
+      const raw = await readRawPart(pkg, path, 'XLSX');
       const formulas = Array.from(raw.doc.getElementsByTagNameNS(NS_SML, 'f'));
       part = { ...raw, arrays: formulas.flatMap((f) => arrayRangeOf(f) ?? []) };
       worksheets.set(path, part);
@@ -555,7 +519,7 @@ export async function patchXlsxCellValues(
   // A workbook whose inputs changed must not present stale formula caches.
   const touched = new Map<string, RawPart>(worksheets);
   if (touched.size > 0) {
-    const workbook = await readRawPart(pkg, mainPart);
+    const workbook = await readRawPart(pkg, mainPart, 'XLSX');
     setFullCalcOnLoad(workbook.doc);
     touched.set(mainPart, workbook);
   }
@@ -566,7 +530,7 @@ export async function patchXlsxCellValues(
   const zip = await JSZip.loadAsync(bytes);
   if (calcChainPath) zip.remove(calcChainPath);
   for (const [path, part] of touched) {
-    zip.file(path, serializePart(part.doc, part.text));
+    zip.file(path, serializePart(part));
   }
   return zip.generateAsync({
     type: 'arraybuffer',

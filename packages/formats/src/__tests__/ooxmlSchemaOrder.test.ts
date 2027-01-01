@@ -14,7 +14,9 @@
 
 import { describe, it, expect } from 'vitest';
 import JSZip from 'jszip';
-import type { MarkdownDocument } from '@bendyline/squisq/markdown';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseMarkdown, type MarkdownDocument } from '@bendyline/squisq/markdown';
 import { markdownDocToDocx } from '../docx/export';
 import { markdownDocToPptx } from '../pptx/export';
 
@@ -277,6 +279,27 @@ describe('DOCX w:rPr child order (ECMA-376 EG_RPrBase)', () => {
       }
     }
   });
+
+  it.each(['numbered-pages', 'agreement', 'article'])(
+    'orders every part of a paged document by the schema: %s',
+    async (name) => {
+      const source = readFileSync(join(__dirname, `fixtures/paper/${name}.md`), 'utf8');
+      const zip = await JSZip.loadAsync(await markdownDocToDocx(parseMarkdown(source)));
+      const parts = Object.keys(zip.files).filter((part) =>
+        /^word\/(document|styles|numbering|footnotes|header\d+|footer\d+)\.xml$/.test(part),
+      );
+      expect(parts.length).toBeGreaterThan(3);
+      for (const part of parts) {
+        const xml = await zip.file(part)!.async('text');
+        if (xml.includes('<w:pPr>')) {
+          expect(collectViolations(xml, ['w:pPr'], W_PPR_SEQUENCE), part).toEqual([]);
+        }
+        if (xml.includes('<w:rPr>')) {
+          expect(collectViolations(xml, ['w:rPr'], W_RPR_SEQUENCE), part).toEqual([]);
+        }
+      }
+    },
+  );
 
   it('puts w:rFonts before w:b/w:i/w:color on a bold inline-code run', async () => {
     const buffer = await markdownDocToDocx(RICH_DOC);

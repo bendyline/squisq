@@ -90,23 +90,31 @@ squisq convert board-deck.pptx -o board-deck.md               # a deck into Mark
 squisq convert board-deck.pptx -o board-deck.dbk              # ...keeping its slide pictures
 squisq convert fees.xlsx -o fees.md --no-xlsx-formulas        # a workbook, without formulas tables
 squisq convert field-trip/ -f html,epub -d site               # a folder of Markdown and images
+squisq convert plan.md -o plan.docx --template house.dotx     # in the styles of a Word file
+squisq convert plan.docx -o plan.md --keep-paper              # a Word file with its page setup
 ```
 
-| Option                   | What it does                                                                                   | Default                 |
-| ------------------------ | ---------------------------------------------------------------------------------------------- | ----------------------- |
-| `-o, --output <file>`    | Write one file. The format comes from its extension (`.html.zip` means `htmlzip`).             | —                       |
-| `-f, --formats <list>`   | Comma-separated format ids to write (see below).                                               | The standard set        |
-| `-d, --output-dir <dir>` | Folder for the outputs, named `<input name>.<extension>`.                                      | The input's folder      |
-| `--overwrite`            | Replace files that already exist.                                                              | Off                     |
-| `-t, --theme <id>`       | Render in a [theme](themes.md): a built-in id or a custom theme in the document's frontmatter. | The document's theme    |
-| `--transform <style>`    | Restyle the document with a transform style before exporting (see below).                      | None                    |
-| `--no-auto-templates`    | Don't pick [blocks automatically](markup.md#automatic-templates) for headings without a tag.   | Automatic               |
-| `--no-infer-theme`       | Importing a `.pptx`: don't turn the deck's colors and fonts into a custom theme.               | Inferred                |
-| `--no-infer-layouts`     | Importing a `.pptx`: don't tag slides with matching blocks or make custom templates.           | Inferred                |
-| `--no-xlsx-regions`      | Importing a `.xlsx`: one table per sheet, instead of one per block of cells.                   | Split                   |
-| `--no-xlsx-formulas`     | Importing a `.xlsx`: leave out the companion formulas tables.                                  | Included                |
-| `--animations`           | MP4 and GIF: turn slide animations and transitions on.                                         | On for MP4, off for GIF |
-| `--no-animations`        | MP4 and GIF: turn them off.                                                                    |                         |
+| Option                    | What it does                                                                                                                         | Default                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| `-o, --output <file>`     | Write one file. The format comes from its extension (`.html.zip` means `htmlzip`).                                                   | —                       |
+| `-f, --formats <list>`    | Comma-separated format ids to write (see below).                                                                                     | The standard set        |
+| `-d, --output-dir <dir>`  | Folder for the outputs, named `<input name>.<extension>`.                                                                            | The input's folder      |
+| `--overwrite`             | Replace files that already exist.                                                                                                    | Off                     |
+| `-t, --theme <id>`        | Render in a [theme](themes.md): a built-in id or a custom theme in the document's frontmatter.                                       | The document's theme    |
+| `--transform <style>`     | Restyle the document with a transform style before exporting (see below).                                                            | None                    |
+| `--no-auto-templates`     | Don't pick [blocks automatically](markup.md#automatic-templates) for headings without a tag.                                         | Automatic               |
+| `--no-infer-theme`        | Importing a `.pptx`: don't turn the deck's colors and fonts into a custom theme.                                                     | Inferred                |
+| `--no-infer-layouts`      | Importing a `.pptx`: don't tag slides with matching blocks or make custom templates.                                                 | Inferred                |
+| `--no-xlsx-regions`       | Importing a `.xlsx`: one table per sheet, instead of one per block of cells.                                                         | Split                   |
+| `--no-xlsx-formulas`      | Importing a `.xlsx`: leave out the companion formulas tables.                                                                        | Included                |
+| `--keep-paper`            | Importing a `.docx`: read its page setup, styles, sections and contents tables too, as a [paged document](paged-documents.md).       | Text only               |
+| `--tracked-changes <how>` | Importing a `.docx`: `accept` or `reject` its tracked changes, or `mark` them as `<ins>` and `<del>`.                                | `accept`                |
+| `--template <file>`       | Word and PDF: take styles, headers and sections from this `.docx` or `.dotx` ([details](paged-documents.md#start-from-a-word-file)). | None                    |
+| `--animations`            | MP4 and GIF: turn slide animations and transitions on.                                                                               | On for MP4, off for GIF |
+| `--no-animations`         | MP4 and GIF: turn them off.                                                                                                          |                         |
+
+When a Word file holds something the Markdown can't, such as comments, charts or merged cells, the
+command says how many were left out or changed.
 
 `-o` can't be combined with `-f` or `-d`. An unknown or repeated format id stops the run before
 anything is written — `-f docx,pfd` fails with `Unknown format: "pfd" (did you mean "pdf"?)`.
@@ -299,7 +307,8 @@ Check a document for mistakes without opening a browser: misspelled block tags (
 block parameters that are unknown, invalid or missing, tags that didn't parse, malformed heading
 attributes, connections to blocks that don't exist, duplicate block ids, data fences that won't
 parse, data and narration timing files that can't be read, pictures, video or audio missing from the
-document's folder, and a saved presentation that no longer works.
+document's folder, a saved presentation that no longer works, and
+[page settings](paged-documents.md#check-your-settings) that can't be understood.
 
 ```bash
 squisq validate harbor-survey.md

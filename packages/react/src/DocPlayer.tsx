@@ -68,6 +68,7 @@ import {
   expandCoverBlock,
   createTemplateContext,
   markdownToDoc,
+  withoutPaperDirectives,
   VIEWPORT_PRESETS,
 } from '@bendyline/squisq/doc';
 import { parseMarkdown } from '@bendyline/squisq/markdown';
@@ -161,7 +162,7 @@ function waitForVisualUpdate(): Promise<void> {
  * slide; the other renditions read the nested block tree.
  */
 function docFromMarkdown(markdown: string, displayMode: DocPlayerProps['displayMode']): Doc {
-  const doc = markdownToDoc(parseMarkdown(markdown));
+  const doc = markdownToDoc(withoutPaperDirectives(parseMarkdown(markdown)));
   if (displayMode && displayMode !== 'video' && displayMode !== 'slideshow') return doc;
   // The projection's source-less clock segment would load as missing audio.
   return { ...buildPreviewDoc(doc), audio: doc.audio };
