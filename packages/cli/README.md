@@ -44,11 +44,15 @@ squisq convert input.md --theme cinematic --transform magazine --formats pptx
 | `-t, --theme`         | Squisq theme id — built-in or a custom theme inlined in the doc's frontmatter                                      | none          |
 | `--transform`         | Transform style applied before export (e.g. `documentary`, `magazine`, `minimal`)                                  | none          |
 | `--no-auto-templates` | Disable content-aware template auto-picking for unannotated headings                                               | (auto on)     |
+| `--keep-paper`        | DOCX input: read its page setup, styles, sections and contents tables too                                          | text only     |
+| `--tracked-changes`   | DOCX input: `accept` or `reject` tracked changes, or `mark` them as `<ins>` and `<del>`                            | `accept`      |
+| `--template <file>`   | DOCX and PDF output: take styles, headers and sections from this `.docx` or `.dotx`                                | none          |
 
 Notes:
 
 - **A bare `convert <input>`** (no `-o` or `--formats`) writes a default set that excludes `md`, `xlsx`, `csv`, `mp4`, `gif` and `png`.
 - **Existing files are never overwritten by default.** A bare `convert report.md` writes several files next to the input; if any already exists the run refuses up front (before converting anything) and exits 1. Pass `--overwrite` to replace them. The flag is `--overwrite`, not `-f`, because `-f` is `--formats`. There is no prompt — this stays scriptable.
+- **A Word file's losses are listed.** When a `.docx` input holds something Markdown can't, such as comments, charts or merged cells, the run says how many were left out or changed.
 - **An unknown `--formats` id is a hard error.** `-f docx,pfd` fails with `Unknown format: "pfd" (did you mean "pdf"?)` and produces nothing, rather than warning and exiting 0 with the PDF silently missing.
 - `html` produces a single self-contained file with the standalone player inlined (static mode); `htmlzip` produces a `<name>.html.zip` archive with external assets and optional audio.
 - `epub` embeds images from the input container and, when the doc has narration segments, generates EPUB 3 Media Overlays.

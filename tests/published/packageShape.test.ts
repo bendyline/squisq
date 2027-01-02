@@ -56,8 +56,9 @@ const PACKED_SIZE_BUDGETS: Record<string, number> = {
   // DOCX/PDF/PPTX/EPUB inline-icon export (~477 KB packed), plus the PDF
   // writer's DejaVu Sans regular/bold/mono Unicode fallback (~1.16 MB packed),
   // and its Noto Emoji, Noto Sans SC and Noto Sans KR emoji/CJK fallback
-  // (~11.8 MB packed), each its own dynamically imported chunk. Packs to
-  // ~13.6 MB in total; leave roughly 15% headroom.
+  // (~11.8 MB packed), and the four Tinos faces of paged documents (~1.3 MB
+  // packed), each loaded only when a document needs it. Packs to ~12.8 MB in
+  // total; leave roughly 15% headroom.
   '@bendyline/squisq-formats': 15_600_000,
   // Ships the ESM entries plus the light and full standalone players, and each
   // again as an embeddable string (`standalone-source`, and the Mermaid-bearing

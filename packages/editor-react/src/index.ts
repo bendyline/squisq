@@ -152,6 +152,9 @@ export { PreviewPanel } from './PreviewPanel.js';
 export type { PreviewPanelProps, FlashcardStudyCallbacks } from './PreviewPanel.js';
 export { PlainHtmlPreview } from './PlainHtmlPreview.js';
 export type { PlainHtmlPreviewProps } from './PlainHtmlPreview.js';
+export { PaperPreview } from './paper/PaperPreview.js';
+export type { PaperPreviewProps } from './paper/PaperPreview.js';
+export type { PaperPreviewOptions } from './paper/paperPages.js';
 export { EmojiPicker } from './EmojiPicker.js';
 export type { EmojiPickerProps } from './EmojiPicker.js';
 export { DocumentSettingsDialog } from './DocumentSettingsDialog.js';
@@ -201,6 +204,8 @@ export type { ToolbarProps } from './Toolbar.js';
 export { VersionHistoryPanel } from './VersionHistoryPanel.js';
 export { ViewMenu } from './ViewMenu.js';
 export type { ViewMenuProps, ViewMenuToggleItem } from './ViewMenu.js';
+export type { HostView } from './hostViews.js';
+export { DEFAULT_EDITING_TOOLS, EDITING_TOOLS, type EditingTool } from './toolbar/editingTools.js';
 // Edit › Summaries: the AI a host lends the Custom summary designer.
 export type {
   SummarizationAssistant,
@@ -921,6 +926,8 @@ export type {
 } from './speech/index.js';
 
 export { useEditorInsertMenuItems } from './InsertMenuItems';
+// The chrome's glyphs, for a host's own toolbar and menu entries.
+export { Icon as EditorIcon } from './Icon';
 export type { EditorInsertMenuItem } from './InsertMenuItems';
 export { useToolbarDocumentAction } from './toolbar/DocumentActions';
 export type { ToolbarDocumentAction, ToolbarDocumentActionState } from './toolbar/DocumentActions';

@@ -61,6 +61,7 @@ import {
   resolveDocHeaderFooter,
   resolveThemeForDoc,
   withoutHeaderFooterDirectives,
+  withoutPaperDirectives,
   type HeaderFooterContent,
   type HeaderFooterKind,
   type HeaderFooterValues,
@@ -313,7 +314,7 @@ function renderPlainHtml(
 ): RenderedPlainHtml {
   // Accessory sections (slide summaries) are side information, not the page;
   // left in, their footnote references would number notes too.
-  const doc = resolveReferences(withoutAccessorySections(source));
+  const doc = resolveReferences(withoutPaperDirectives(withoutAccessorySections(source)));
   const {
     title = 'Document',
     images,

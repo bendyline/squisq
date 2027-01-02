@@ -332,6 +332,18 @@ function ok(bytes: Uint8Array, mimeType: string, warnings: string[] = []): Conve
   return { bytes, mimeType, suggestedFilename: '', warnings };
 }
 
+/** What a Word file holds that its Markdown can't goes to the conversion's own warnings. */
+function docxImportOptions(options: ConvertOptions): BuiltinFormatOptions['docx'] {
+  const raw = optionsFor(options, 'docx');
+  return {
+    ...raw,
+    onWarning: (message) => {
+      options.onWarning?.(message);
+      raw.onWarning?.(message);
+    },
+  };
+}
+
 /**
  * Narrow the untyped per-format escape hatch (`options.formatOptions.pptx`)
  * into the PPTX importer's options. Theme + layout inference default ON;
@@ -382,11 +394,11 @@ export function defaultFormats(): FormatDefinition[] {
     extensions: ['.docx'],
     async importContainer(data, options): Promise<ContentContainer> {
       const { docxToContainer } = await import('../docx/index.js');
-      return docxToContainer(data, optionsFor(options, 'docx'));
+      return docxToContainer(data, docxImportOptions(options));
     },
     async importDoc(data, options): Promise<MarkdownDocument> {
       const { docxToMarkdownDoc } = await import('../docx/index.js');
-      return docxToMarkdownDoc(data, optionsFor(options, 'docx'));
+      return docxToMarkdownDoc(data, docxImportOptions(options));
     },
     async exportDoc(input, options): Promise<ConversionResult> {
       const { markdownDocToDocx } = await import('../docx/index.js');
@@ -401,6 +413,10 @@ export function defaultFormats(): FormatDefinition[] {
         themeId: resolveThemeId(input, options),
         themeRegistry: options.themeRegistry ?? raw.themeRegistry,
         images,
+        onWarning: (message) => {
+          warnings.push(message);
+          raw.onWarning?.(message);
+        },
       });
       return ok(await toBytes(buf), MIME.docx, [
         ...markdownFidelityWarnings(markdownDoc, 'docx'),

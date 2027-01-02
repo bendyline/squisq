@@ -68,6 +68,7 @@ import type { MediaClip } from '../schemas/Media.js';
 import { blockVideoLength, type VideoDurationLookup } from './videoTiming.js';
 import { ACCESSORY_BLOCK_OWNER_PARAM, isAccessoryBlockType } from './accessoryBlockTypes.js';
 import { flattenContentBlocks, isAccessoryBlock, realChildren } from './accessoryBlocks.js';
+import { slugify } from './slug.js';
 import { uniqueId } from './uniqueId.js';
 import { withoutAccessorySections } from '../markdown/accessorySections.js';
 
@@ -139,27 +140,6 @@ export interface MarkdownToDocOptions {
 // ============================================
 // ID Generation
 // ============================================
-
-const SLUG_NON_WORD_RE = /[^\w\s-]/g;
-const SLUG_SPACES_RE = /[\s_]+/g;
-const SLUG_MULTI_HYPHEN_RE = /-+/g;
-const SLUG_TRIM_HYPHEN_RE = /^-|-$/g;
-
-/**
- * Convert text to a URL-friendly slug.
- * "Getting Started & More" → "getting-started-more"
- */
-function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .replace(SLUG_NON_WORD_RE, '') // Remove non-word chars (except spaces and hyphens)
-      .replace(SLUG_SPACES_RE, '-') // Replace spaces/underscores with hyphens
-      .replace(SLUG_MULTI_HYPHEN_RE, '-') // Collapse multiple hyphens
-      .replace(SLUG_TRIM_HYPHEN_RE, '') || // Trim leading/trailing hyphens
-    'block'
-  ); // Fallback for empty result
-}
 
 /**
  * Creates a generator of unique slugified IDs from heading (or standalone

@@ -731,3 +731,60 @@ describe('superscript', () => {
     }
   });
 });
+
+describe('page directives', () => {
+  const markdown = [
+    '::::section{pages=lower-roman start=1}',
+    '',
+    ':::columns-box{border="right bottom" widths="3 2"}',
+    '**Harbor Commission**\\',
+    '18 Quay Street',
+    '',
+    '+++',
+    '',
+    'Plan 7',
+    ':::',
+    '',
+    '# Contents {.unnumbered}',
+    '',
+    '::toc{depth=2}',
+    '',
+    '::citations{group=kind}',
+    '',
+    '::::',
+    '',
+    '::page-break',
+    '',
+    '# Purpose {#purpose}',
+    '',
+    'It follows :cite[*Tidal Waters*]{#tidal kind=standard full="*Sampling in Tidal Waters*, 2nd ed."}.',
+    '',
+    'See section :ref{to=purpose show=number} on page :ref{to=purpose show=page}.',
+    '',
+    ':::signature{name="Ines Moreau" title="Head of Water Quality" date="Issued March 4"}',
+    ':::',
+  ].join('\n');
+
+  const directivesOf = (source: string) => {
+    const found: unknown[] = [];
+    const visit = (node: MarkdownNode) => {
+      if ('name' in node && node.type !== 'inlineIcon')
+        found.push([node.type, node.name, node.attributes]);
+      if ('children' in node) (node.children as MarkdownNode[]).forEach(visit);
+    };
+    visit(parseMarkdown(source));
+    return found;
+  };
+
+  it('mean the same when every block is written back out', () => {
+    expect(directivesOf(markdown)).toHaveLength(9);
+    expect(directivesOf(save(markdown))).toEqual(directivesOf(markdown));
+    expect(shape(save(markdown))).toBe(shape(markdown));
+  });
+
+  it('keep their source when the text inside them is edited', () => {
+    expect(edit(markdown, typeAfter('18 Quay Street', ' West'))).toBe(
+      markdown.replace('18 Quay Street', '18 Quay Street West'),
+    );
+  });
+});

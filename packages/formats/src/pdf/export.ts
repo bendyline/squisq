@@ -20,16 +20,7 @@
  * ```
  */
 
-import {
-  BlendMode,
-  PDFDocument,
-  StandardFonts,
-  rgb,
-  PDFFont,
-  PDFImage,
-  PDFPage,
-  PDFString,
-} from 'pdf-lib';
+import { BlendMode, PDFDocument, StandardFonts, rgb, PDFFont, PDFPage, PDFString } from 'pdf-lib';
 
 import type { Doc, ThemeRegistry } from '@bendyline/squisq/schemas';
 import { paperPalette } from '../shared/paperPalette.js';
@@ -37,9 +28,12 @@ import {
   HEADER_FOOTER_ALIGNS,
   docToMarkdown,
   fillHeaderFooterPlaceholders,
+  hasPaperSettings,
+  type PaperDefaults,
   resolveDocHeaderFooter,
   resolveThemeForDoc,
   withoutHeaderFooterDirectives,
+  withoutPaperDirectives,
   type DocHeaderFooter,
 } from '@bendyline/squisq/doc';
 import type {
@@ -71,7 +65,6 @@ import type {
   MarkdownInlineMath,
   MarkdownFootnoteReference,
   MarkdownInlineIcon,
-  MarkdownNode,
 } from '@bendyline/squisq/markdown';
 import type { MarkdownAlert, MarkdownAlertKind } from '@bendyline/squisq/markdown';
 import {
@@ -84,10 +77,12 @@ import {
 import { alertPanelColor, paperAlertColors } from '../shared/alerts.js';
 import { withoutBlockTags } from '../shared/blockTags.js';
 import { FootnoteIndex } from '../shared/footnotes.js';
-import { authoredImageSize, fitWithin, readImageDimensions } from '../shared/images.js';
+import { authoredImageSize, fitWithin } from '../shared/images.js';
 import { containerBlocks } from '../shared/text.js';
 
+import type { PaperFontFiles } from '../layout/faces.js';
 import { WinAnsiTracker } from './winAnsi.js';
+import { embedDocumentImages, type EmbeddedPdfImage } from './documentImages.js';
 import { subsetFont } from './fontkitSubset.js';
 import { breakBetweenCjk } from './lineBreaks.js';
 import {
@@ -157,7 +152,10 @@ export interface PdfExportOptions {
   title?: string;
   /** Document author (PDF metadata). */
   author?: string;
-  /** Page size preset. Default: "letter". */
+  /**
+   * Page size preset. Default: "letter". In a document with
+   * `squisq-page-setup`, this and `margin` are only for what it leaves open.
+   */
   pageSize?: PdfPageSize;
   /** Page margins in points. Default: 72 (1 inch). */
   margin?: number;
@@ -209,6 +207,18 @@ export interface PdfExportOptions {
    * time of export.
    */
   now?: Date;
+  /**
+   * Typefaces for a document with paper settings, by the name its
+   * `squisq-paper-styles` uses. Without a file for it, a named typeface is
+   * replaced by a bundled one and `onWarning` says so.
+   */
+  fonts?: Readonly<Record<string, PaperFontFiles>>;
+  /**
+   * Paper settings for what the document's own `squisq-page-setup` and
+   * `squisq-paper-styles` leave open. With them, a document without settings
+   * of its own gets exact pages too.
+   */
+  paper?: PaperDefaults;
 }
 
 /**
@@ -219,8 +229,41 @@ export async function markdownDocToPdf(
   options: PdfExportOptions = {},
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
+  if (options.paper || hasPaperSettings(source)) {
+    const { paperDocToPdf } = await import('./paper.js');
+    return paperDocToPdf(source, options);
+  }
+  return drawPdf(source, options);
+}
+
+/** What was drawn where, for a document without paper settings. */
+export interface DrawnPdf {
+  /** The document without what paper never shows. */
+  doc: MarkdownDocument;
+  pages: number;
+  /** Lines of text, and `y` from the foot of their page. */
+  lines: Array<{ page: number; y: number; text: string; isNote: boolean }>;
+  /** The page each heading begins on, from 0. */
+  headings: Map<MarkdownHeading, number>;
+}
+
+/** Draw a PDF only to see what comes where. */
+export async function drawnPdf(
+  source: MarkdownDocument,
+  options: PdfExportOptions = {},
+): Promise<DrawnPdf> {
+  const drawn: DrawnPdf = { doc: source, pages: 0, lines: [], headings: new Map() };
+  await drawPdf(source, options, drawn);
+  return drawn;
+}
+
+async function drawPdf(
+  source: MarkdownDocument,
+  options: PdfExportOptions,
+  drawn?: DrawnPdf,
+): Promise<ArrayBuffer> {
   // `{[…]}` block tags type content for the player; on a page they would print.
-  const tagged = withoutBlockTags(resolveReferences(source));
+  const tagged = withoutBlockTags(resolveReferences(withoutPaperDirectives(source)));
   // The header and footer are drawn on every page in a last pass; the legacy
   // `:::docx-*` blocks they may come from are not body text.
   const running = resolveDocHeaderFooter(tagged);
@@ -241,12 +284,16 @@ export async function markdownDocToPdf(
   const scanned: MarkdownDocument = { ...doc, children: [...doc.children, ...runningRows] };
   const ctx = await createExportContext(pdfDoc, options, scanned);
   ctx.footnotes = new FootnoteIndex(doc);
+  ctx.drawn = drawn;
   // Embedding is async and drawing is not, so every image is embedded first.
   ctx.images = await embedDocumentImages(pdfDoc, doc, options.images);
 
   renderBlocks(doc.children, ctx, 0);
+  ctx.isInNotes = true;
   renderFootnotesSection(ctx);
+  ctx.drawn = undefined;
   drawRunningHeaderFooter(ctx, running, now);
+  if (drawn) Object.assign(drawn, { doc, pages: pdfDoc.getPageCount() });
 
   // Report unencodable-character substitution ONCE for the whole export,
   // rather than per character (a CJK document would emit thousands).
@@ -333,58 +380,15 @@ interface ExportContext {
   /** Whether a Unicode font is embedded for this document. */
   unicodeFont: boolean;
   signal?: AbortSignal;
+  /** Set when the caller wants to know what is drawn where. */
+  drawn?: DrawnPdf;
+  isInNotes?: boolean;
   /** Embedded images by markdown URL, with their display size in CSS pixels. */
   images: Map<string, EmbeddedPdfImage>;
 }
 
-interface EmbeddedPdfImage {
-  image: PDFImage;
-  width: number;
-  height: number;
-}
-
 /** CSS pixels are 1/96 in; PDF points are 1/72 in. */
 const POINTS_PER_CSS_PIXEL = 0.75;
-
-function collectImageUrls(nodes: readonly MarkdownNode[], into: Set<string>): Set<string> {
-  for (const node of nodes) {
-    if (node.type === 'image') into.add((node as MarkdownImage).url);
-    const children = (node as { children?: unknown }).children;
-    if (Array.isArray(children)) collectImageUrls(children as MarkdownNode[], into);
-  }
-  return into;
-}
-
-/** Embed every supplied PNG or JPEG the document references. */
-async function embedDocumentImages(
-  pdfDoc: PDFDocument,
-  doc: MarkdownDocument,
-  images: PdfExportOptions['images'],
-): Promise<Map<string, EmbeddedPdfImage>> {
-  const embedded = new Map<string, EmbeddedPdfImage>();
-  if (!images || images.size === 0) return embedded;
-  for (const url of collectImageUrls(doc.children, new Set())) {
-    const entry = images.get(url);
-    if (!entry) continue;
-    const bytes = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data);
-    const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
-    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
-    if (!isPng && !isJpeg) continue;
-    try {
-      const image = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
-      const pixels = readImageDimensions(bytes) ?? { width: image.width, height: image.height };
-      const sized = Boolean(entry.width && entry.height);
-      embedded.set(url, {
-        image,
-        width: sized ? (entry.width as number) : pixels.width,
-        height: sized ? (entry.height as number) : pixels.height,
-      });
-    } catch {
-      // A damaged image keeps its text note rather than failing the export.
-    }
-  }
-  return embedded;
-}
 
 async function createExportContext(
   pdfDoc: PDFDocument,
@@ -847,6 +851,12 @@ function drawSpans(
 function drawLineAt(ctx: ExportContext, line: TextSpan[], x0: number): void {
   let x = x0;
   const lineBaseline = ctx.y - Math.max(...line.map((span) => span.fontSize));
+  ctx.drawn?.lines.push({
+    page: ctx.pdfDoc.getPageCount() - 1,
+    y: lineBaseline,
+    text: line.map((span) => span.text).join(''),
+    isNote: Boolean(ctx.isInNotes),
+  });
   for (const span of line) {
     const spanBaseline = lineBaseline + (span.baselineShift ?? 0);
     ctx.drawnFonts.add(span.font);
@@ -1214,7 +1224,9 @@ function renderHeading(
   if (!atTop && ctx.y - block - following < ctx.bottomY) newPage(ctx);
   else ctx.y -= HEADING_SPACE_BEFORE;
 
+  const first = ctx.drawn?.lines.length ?? 0;
   drawSpans(spans, ctx, w, x0);
+  ctx.drawn?.headings.set(node, ctx.drawn.lines[first]?.page ?? ctx.pdfDoc.getPageCount() - 1);
 
   ctx.y -= HEADING_SPACE_AFTER;
   ctx.fontSize = origFontSize;

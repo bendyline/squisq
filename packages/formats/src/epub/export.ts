@@ -27,7 +27,7 @@ import {
   resolveFontFamily,
   taskMarker,
 } from '@bendyline/squisq/schemas';
-import { docToMarkdown, resolveThemeForDoc } from '@bendyline/squisq/doc';
+import { docToMarkdown, resolveThemeForDoc, withoutPaperDirectives } from '@bendyline/squisq/doc';
 import type {
   MarkdownDocument,
   MarkdownBlockNode,
@@ -112,7 +112,7 @@ export async function markdownDocToEpub(
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
   // `{[…]}` block tags type content for the player; in a book they would print.
-  const sourceDoc = withoutBlockTags(resolveReferences(authoredDoc));
+  const sourceDoc = withoutBlockTags(resolveReferences(withoutPaperDirectives(authoredDoc)));
   // SVG islands ship as image files like any other picture: each usable
   // ```svg fence becomes an image of core's sanitized re-serialization.
   const themeId = options.themeId ?? readFrontmatterThemeId(sourceDoc.frontmatter);

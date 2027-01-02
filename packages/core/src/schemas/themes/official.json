@@ -1,0 +1,110 @@
+{
+  "schemaVersion": "1",
+  "id": "official",
+  "name": "Official",
+  "description": "Black Times New Roman on white, without motion or ornament. For formal papers.",
+  "colors": {
+    "primary": "#1f3a5f",
+    "secondary": "#4b5563",
+    "background": "#ffffff",
+    "backgroundLight": "#f3f4f6",
+    "text": "#000000",
+    "textMuted": "#4b5563",
+    "highlight": "#1f3a5f",
+    "warning": "#9b1c1c"
+  },
+  "typography": {
+    "bodyFont": {
+      "stackId": "times"
+    },
+    "titleFont": {
+      "stackId": "times"
+    },
+    "monoFont": {
+      "stackId": "system-mono"
+    },
+    "titleWeight": "bold"
+  },
+  "style": {
+    "textShadow": false,
+    "overlayOpacity": 0.35,
+    "animationSpeed": 1.0,
+    "borderRadius": 0,
+    "caption": {
+      "backdrop": "label",
+      "fill": "background",
+      "align": "left",
+      "cornerRadius": 0
+    }
+  },
+  "renderStyle": {
+    "name": "official",
+    "defaultTextAnimation": "none",
+    "ambientMotion": false,
+    "defaultTransition": {
+      "type": "cut",
+      "duration": 0
+    },
+    "templateHints": {
+      "title": {
+        "showAccentLine": false
+      }
+    }
+  },
+  "colorSchemes": {
+    "blue": {
+      "bg": "#e8edf4",
+      "text": "#1f3a5f",
+      "accent": "#1f3a5f"
+    },
+    "green": {
+      "bg": "#e9f0ea",
+      "text": "#24502f",
+      "accent": "#2f6b3f"
+    },
+    "purple": {
+      "bg": "#efecf4",
+      "text": "#453063",
+      "accent": "#5b4282"
+    },
+    "red": {
+      "bg": "#f6eaea",
+      "text": "#7f1d1d",
+      "accent": "#9b1c1c"
+    },
+    "orange": {
+      "bg": "#f6efe4",
+      "text": "#6f4310",
+      "accent": "#8a5414"
+    },
+    "teal": {
+      "bg": "#e6f0f0",
+      "text": "#1d4d52",
+      "accent": "#28666c"
+    }
+  },
+  "pageStyle": {
+    "family": "clean",
+    "tokens": {
+      "contentMaxWidth": 680,
+      "wideMaxWidth": 960,
+      "sectionSpacing": "comfortable",
+      "cornerRadius": 0,
+      "divider": "hairline",
+      "backgroundRhythm": "flat",
+      "heroStyle": "stacked",
+      "headingTreatment": {
+        "eyebrow": "none",
+        "scale": "regular",
+        "underline": "none"
+      },
+      "imageFraming": "bordered",
+      "shadow": "none",
+      "quoteMark": "none",
+      "numeralStyle": "plain"
+    },
+    "accentRotation": {
+      "strategy": "primary-only"
+    }
+  }
+}

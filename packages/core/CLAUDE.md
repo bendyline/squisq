@@ -55,6 +55,12 @@ core/                   # @bendyline/squisq
       utils/            # animationUtils, themeUtils, svgPath (scale/offset path data) +
                         #   ownEntry (look an authored name up in a plain-object table:
                         #   `constructor` and friends are not entries)
+      paper/            # Paged documents: `squisq-page-setup`, `squisq-paper-styles` and
+                        #   `squisq-numbering` read into points
+                        #   (pageSetup.ts, paperStyles.ts, numbering.ts, settings.ts) and written back
+                        #   (write.ts), the directives (directives.ts), heading numbers and ids
+                        #   (outline.ts), what `validate` says (check.ts), and the same document
+                        #   for outputs without pages (unpaged.ts). Laying out is in formats/layout
       asciiDiagram/     # ASCII diagram codec: detect/parse/render box-and-line art in code
                         #   fences (boxes=nodes, lines/arrows=edges, box-in-box=containers,
                         #   `── label ──`/`│ label` edge labels) + grid↔canvas mapping.

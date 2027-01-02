@@ -322,6 +322,9 @@ plain HTML, without slide designs. Use it to proofread and to see what a plain H
 looks like. It is also the version an [HTML page template](page-templates.md) wraps in your own
 site.
 
+A [paged document](paged-documents.md) shows here as its real pages instead, the same as in its PDF.
+The status bar counts them, and **Print** prints them.
+
 ## Narrate
 
 Narrate turns the editor into a teleprompter for reading the document aloud. The script scrolls

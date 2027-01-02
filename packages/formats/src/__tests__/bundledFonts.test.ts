@@ -19,6 +19,10 @@ const FILES: Record<BundledFont, string> = {
   'fa-brands': 'fa-brands-400.otf',
   'fa-regular': 'fa-regular-400.otf',
   'fa-solid': 'fa-solid-900.otf',
+  tinos: 'Tinos-Regular.ttf',
+  'tinos-bold': 'Tinos-Bold.ttf',
+  'tinos-italic': 'Tinos-Italic.ttf',
+  'tinos-bold-italic': 'Tinos-BoldItalic.ttf',
 };
 
 /** The first four bytes of a TrueType (0x00010000) or CFF OpenType ('OTTO') font. */

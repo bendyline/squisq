@@ -58,7 +58,9 @@ theme-list
 ```
 
 **Standard Light** is the default: system fonts only, black on white, and deliberately calm motion.
-**Standard Dark** is the same design on a dark ground.
+**Standard Dark** is the same design on a dark ground. **Official** is for formal papers: black Times
+New Roman on white, without motion or ornament. In the editor's Write view it gives the text the
+typeface of a printed letter or contract.
 
 ## What a theme controls
 
@@ -148,17 +150,18 @@ sections (a block with its own `colorScheme` keeps it), and the accent
 
 Themes decide how a slideshow moves:
 
-- **Text entrances.** Most themes fade text in; Bold zooms it in, and Tech Dark types it out.
+- **Text entrances.** Most themes fade text in; Bold zooms it in, Tech Dark types it out, and in
+  Official it is simply there.
   The theme's animation speed makes every entrance faster or slower.
-- **Transitions.** Each theme has a default transition between slides — a fade, a dissolve, or,
-  in Magazine, a slide to the left. The first slide never transitions in. A heading's own
+- **Transitions.** Each theme has a default transition between slides — a fade, a dissolve, a slide
+  to the left in Magazine, or a plain cut in Official. The first slide never transitions in. A heading's own
   `transition=` [setting](tags.md#block-settings) overrides the theme's.
 - **Counting numbers.** In Bold, Cinematic, Documentary, Tech Dark, and Warm Earth, the number of a
   [statistic](../blocks/statHighlight.md) counts up from zero when its slide appears.
 - **Ambient motion.** Bold, Cinematic, Documentary, Magazine, Tech Dark, and Warm Earth give
   full-bleed background images a slow, gentle drift (a Ken Burns move) when the image has no
-  animation of its own. Standard Light, Standard Dark, Minimalist, Morning Light, and Gezellig keep
-  images still.
+  animation of its own. Standard Light, Standard Dark, Minimalist, Morning Light, Gezellig, and Official
+  keep images still.
 
 When a viewer's device is set to reduce motion, the player stops the slow drifts, zooms, and
 pans in the background, and a slideshow shows its numbers in full at once. Exported videos keep

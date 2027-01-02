@@ -116,6 +116,7 @@ The third argument is `ConvertOptions`. Every field is optional.
 | `formatOptions`       | object keyed by format id              | Per-format import and export options (below)                                                            |
 | `limits`              | `Partial<ConversionLimits>` or `false` | Safety limits; `false` turns them off for trusted input                                                 |
 | `signal`              | `AbortSignal`                          | Cancels normalization, transformation, or export                                                        |
+| `onWarning`           | `(message: string) => void`            | Called with each note about what reading the source left out; the result's `warnings` has them too      |
 
 With a `transformStyle`, document formats such as DOCX and PDF write each slide as a heading with
 its text and picture.
@@ -128,8 +129,8 @@ exporter, so one bag serves both directions. The ones you'll reach for most:
 | Key       | Options worth knowing                                                                                                                                                                                                                   |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `md`      | `parse`, `stringify` — Markdown parser and serializer options                                                                                                                                                                           |
-| `docx`    | `author`, `description`, `defaultFont`, `defaultFontSize`, `images` (extra image bytes), `extractImages`                                                                                                                                |
-| `pdf`     | `pageSize` (`'letter'` or `'a4'`), `margin`, `images`, `unicodeFonts`; import `detectTables` and friends                                                                                                                                |
+| `docx`    | `author`, `description`, `defaultFont`, `defaultFontSize`, `images` (extra image bytes), `paper`, `fonts`, `template`; import `extractImages`, `trackedChanges`, `keepPaper`                                                            |
+| `pdf`     | `pageSize` (`'letter'` or `'a4'`), `margin`, `images`, `unicodeFonts`, `paper`, `fonts`; import `detectTables` and friends                                                                                                              |
 | `pptx`    | `inferTheme`, `inferLayouts` (both default on for import), `includeCoverSlide`, `diagramImages`, `images`                                                                                                                               |
 | `xlsx`    | Import `regions`, `formulas`, `sheet`, `sidecar`, `maxInlineRows`, `maxInlineCells`, `sourceName`; export `inferNumericCells`                                                                                                           |
 | `csv`     | `delimiter`, `hasHeader`, `sidecar`, `sourceName`; export `tableIndex`, `formulaHandling`                                                                                                                                               |
@@ -256,16 +257,16 @@ is reported in the result's `warnings`.
 Each format also has its own subpath with direct functions. They work on core's `MarkdownDocument`
 (from `parseMarkdown` in `@bendyline/squisq/markdown`) or on a `Doc`.
 
-| Subpath                               | Import                                                                            | Export                                                                 |
-| ------------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `@bendyline/squisq-formats/docx`      | `docxToMarkdownDoc`, `docxToDoc`, `docxToContainer`                               | `markdownDocToDocx`, `docToDocx`                                       |
-| `@bendyline/squisq-formats/pdf`       | `pdfToMarkdownDoc`, `pdfToDoc`, `pdfToContainer`                                  | `markdownDocToPdf`, `docToPdf`                                         |
-| `@bendyline/squisq-formats/pptx`      | `pptxToMarkdownDoc`, `pptxToDoc`, `pptxToContainer`                               | `docToPptx`, `markdownDocToPptx`                                       |
-| `@bendyline/squisq-formats/xlsx`      | `xlsxToMarkdownDoc`, `xlsxToDoc`, `xlsxToContainer`, `xlsxToCellGrids`            | `markdownDocToXlsx`, `docToXlsx`                                       |
-| `@bendyline/squisq-formats/csv`       | `csvToMarkdownDoc`, `csvToDoc`, `csvToContainer`, `parseCsv`                      | `markdownDocToCsv`                                                     |
-| `@bendyline/squisq-formats/html`      | `htmlToMarkdownDoc`, `htmlToMarkdownDocSync`, `htmlToMarkdown`, `htmlToPlainText` | `docToHtml`, `docToHtmlZip`, `markdownDocToPlainHtml`, and the bundles |
-| `@bendyline/squisq-formats/epub`      | —                                                                                 | `markdownDocToEpub`, `docToEpub`                                       |
-| `@bendyline/squisq-formats/container` | `zipToContainer`                                                                  | `containerToZip`                                                       |
+| Subpath                               | Import                                                                                   | Export                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `@bendyline/squisq-formats/docx`      | `docxToMarkdownDoc`, `docxToDoc`, `docxToContainer`, `readDocxDocument`, `readDocxPaper` | `markdownDocToDocx`, `docToDocx`                                       |
+| `@bendyline/squisq-formats/pdf`       | `pdfToMarkdownDoc`, `pdfToDoc`, `pdfToContainer`                                         | `markdownDocToPdf`, `docToPdf`                                         |
+| `@bendyline/squisq-formats/pptx`      | `pptxToMarkdownDoc`, `pptxToDoc`, `pptxToContainer`                                      | `docToPptx`, `markdownDocToPptx`                                       |
+| `@bendyline/squisq-formats/xlsx`      | `xlsxToMarkdownDoc`, `xlsxToDoc`, `xlsxToContainer`, `xlsxToCellGrids`                   | `markdownDocToXlsx`, `docToXlsx`                                       |
+| `@bendyline/squisq-formats/csv`       | `csvToMarkdownDoc`, `csvToDoc`, `csvToContainer`, `parseCsv`                             | `markdownDocToCsv`                                                     |
+| `@bendyline/squisq-formats/html`      | `htmlToMarkdownDoc`, `htmlToMarkdownDocSync`, `htmlToMarkdown`, `htmlToPlainText`        | `docToHtml`, `docToHtmlZip`, `markdownDocToPlainHtml`, and the bundles |
+| `@bendyline/squisq-formats/epub`      | —                                                                                        | `markdownDocToEpub`, `docToEpub`                                       |
+| `@bendyline/squisq-formats/container` | `zipToContainer`                                                                         | `containerToZip`                                                       |
 
 ```ts
 import { parseMarkdown } from '@bendyline/squisq/markdown';
@@ -296,6 +297,76 @@ Three things to know when you call these directly:
 - **Use `docToPptx` for decks.** It runs the same slideshow projection as the player, so the deck
   has one slide per block, matching the browser. `markdownDocToPptx` is a simpler fallback that
   splits slides at headings only.
+
+## Paged documents
+
+A document with `squisq-page-setup`, `squisq-paper-styles` or `squisq-numbering` in its frontmatter is
+laid out line by line before it is written, so its Word file, its PDF and the editor's preview have the same pages.
+[Paged documents](../../guide/paged-documents.md) describes the settings. Every other document takes the
+ordinary path, and loads none of this code.
+
+An app can supply settings for what a document leaves open, and typefaces for what it names:
+
+```ts
+import { markdownDocToDocx } from '@bendyline/squisq-formats/docx';
+import { markdownDocToPdf } from '@bendyline/squisq-formats/pdf';
+
+const options = {
+  paper: {
+    page: { margins: { left: 108 } }, // points
+    styles: { body: { font: 'Garamond', size: 12, line: { points: 18 } } },
+  },
+  fonts: { Garamond: { regular, bold, italic, boldItalic } }, // TrueType or OpenType bytes
+};
+const docx = await markdownDocToDocx(markdownDoc, options);
+const pdf = await markdownDocToPdf(markdownDoc, options);
+```
+
+With `paper`, a document without settings of its own is paged too. The PDF embeds the typefaces. A Word
+file only names them, and uses the files to measure where lines break.
+
+### Count pages and find headings
+
+`measureDocument` takes a PDF export's options and returns what that PDF has:
+
+```ts
+import { measureDocument } from '@bendyline/squisq-formats/layout';
+
+const { pages, words, sections, headings } = await measureDocument(markdownDoc, options);
+headings[0]; // { id: 'purpose', text: 'Purpose', depth: 1, number: '1.', page: { index: 2, label: '1' } }
+```
+
+It counts any document, paged or not. `layoutPaper`, from the same subpath, returns every line and
+picture with its position, for an app that draws pages itself.
+
+### Start from a Word file
+
+`template` takes the bytes of a `.docx` or `.dotx`. `readDocxPaper` reads that file's pages and styles
+as `paper` settings, so that a PDF can match:
+
+```ts
+import { markdownDocToDocx, readDocxPaper } from '@bendyline/squisq-formats/docx';
+
+const docx = await markdownDocToDocx(markdownDoc, { template });
+const pdf = await markdownDocToPdf(markdownDoc, { paper: await readDocxPaper(template) });
+```
+
+### Read a Word file in full
+
+`readDocxDocument` returns the document together with what stands beside its text:
+
+```ts
+import { readDocxDocument } from '@bendyline/squisq-formats/docx';
+
+const { doc, changes, comments, losses, images } = await readDocxDocument(bytes, {
+  trackedChanges: 'mark', // or 'accept' (default), 'reject'
+  keepPaper: true, // page setup, styles and sections too
+});
+```
+
+`changes` and `comments` name their author, their date, their words and the block of `doc` they are in.
+`losses` lists everything the file has that `doc` doesn't, each with a count and a sentence for the
+reader. `convert()` puts those sentences in its `warnings`.
 
 ## Diagrams in document formats
 

@@ -64,6 +64,7 @@ import {
   resolveThemeForDoc,
   shapePath,
   withoutHeaderFooterDirectives,
+  withoutPaperDirectives,
 } from '@bendyline/squisq/doc';
 import { splitIconMarkers } from '@bendyline/squisq/icon-marker';
 import type {
@@ -298,7 +299,7 @@ export async function markdownDocToPptx(
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
   // This also takes out accessory sections (slide summaries), never slides.
-  const doc = withoutBlockTags(resolveReferences(source));
+  const doc = withoutBlockTags(resolveReferences(withoutPaperDirectives(source)));
   // Resolve theme from options or frontmatter. The frontmatter lookup
   // accepts the editor's canonical `squisq-theme` key as well as the
   // shorter legacy `themeId` / `theme` aliases — see

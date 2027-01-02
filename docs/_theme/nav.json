@@ -32,7 +32,8 @@
             "guide/page-mode.md",
             "guide/page-templates.md",
             "guide/dashboards.md",
-            "guide/custom-templates.md"
+            "guide/custom-templates.md",
+            "guide/paged-documents.md"
           ]
         },
         {

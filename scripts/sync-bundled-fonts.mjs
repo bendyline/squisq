@@ -7,7 +7,10 @@
  * - Noto Emoji (monochrome) — emoji, including ZWJ sequences, flags and
  *   keycaps;
  * - Noto Sans SC — Chinese, plus the kana and kanji Japanese needs;
- * - Noto Sans KR — Korean.
+ * - Noto Sans KR — Korean;
+ *
+ * and Tinos, the serif that documents with paper styles are set in. Its letters
+ * are as wide as those of Times New Roman, so lines break where Word breaks them.
  *
  * The fonts come unmodified from pinned devDependencies, whose licenses the
  * formats build copies into THIRD_PARTY_LICENSES.txt. Never turn them into
@@ -50,6 +53,18 @@ const fonts = [
     'NotoSansKR-Regular.ttf',
     '@expo-google-fonts/noto-sans-kr',
     ['400Regular', 'NotoSansKR_400Regular.ttf'],
+  ],
+  ['Tinos-Regular.ttf', '@expo-google-fonts/tinos', ['400Regular', 'Tinos_400Regular.ttf']],
+  ['Tinos-Bold.ttf', '@expo-google-fonts/tinos', ['700Bold', 'Tinos_700Bold.ttf']],
+  [
+    'Tinos-Italic.ttf',
+    '@expo-google-fonts/tinos',
+    ['400Regular_Italic', 'Tinos_400Regular_Italic.ttf'],
+  ],
+  [
+    'Tinos-BoldItalic.ttf',
+    '@expo-google-fonts/tinos',
+    ['700Bold_Italic', 'Tinos_700Bold_Italic.ttf'],
   ],
 ];
 

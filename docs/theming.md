@@ -102,6 +102,7 @@ for free.
 | `--squisq-input-bg`        | Text inputs and selects                                                                           |
 | `--squisq-row-hover`       | List and table row hover                                                                          |
 | `--squisq-desk-bg`         | The "desk" the editing page floats on — WYSIWYG backing, block card, preview gutter, outline pane |
+| `--squisq-paper-bg`        | A page of a paged document — white in both themes, because its ink is chosen for white paper      |
 | `--squisq-desk-rail`       | The timeline rail, which sits _back_ from the desk                                                |
 | `--squisq-desk-border`     | Edges between desk surfaces                                                                       |
 

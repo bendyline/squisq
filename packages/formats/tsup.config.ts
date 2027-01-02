@@ -12,6 +12,7 @@ export default defineConfig({
     'data/index': 'src/data/index.ts',
     'ooxml/index': 'src/ooxml/index.ts',
     'pdf/index': 'src/pdf/index.ts',
+    'layout/index': 'src/layout/index.ts',
     'html/index': 'src/html/index.ts',
     'html/icons': 'src/html/plainHtmlIcons.ts',
     'html/prepare': 'src/html/plainHtmlPrepare.ts',

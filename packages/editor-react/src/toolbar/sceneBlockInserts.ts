@@ -8,6 +8,7 @@ import {
 import { CODE_SNIPPET_FOCUS_INSERTED_META } from '../codeSnippet/codeSnippetFocus';
 import { tiptapBlockInsertion } from '../blockInsertion';
 import { headingDepthForInsertion } from '../sourceEdits';
+import { PAGE_BREAK_MARKDOWN } from '../pageBreak/PageBreakExtension';
 import { createTrailingParagraph } from '../trailingParagraph';
 import { tableContent } from './tiptapToolbar';
 
@@ -136,6 +137,27 @@ export function insertFenceBlock(
           // caret on the line below it so typing carries on after the block.
           placeCaretAfterBlock(tr, blockPos + block.nodeSize);
         }
+      }
+      return true;
+    })
+    .run();
+}
+
+/** Start a new page after the current top-level block, with the caret on the line below. */
+export function insertPageBreak(editor: TiptapEditor): void {
+  editor
+    .chain()
+    .focus()
+    .command(({ tr, state, dispatch }) => {
+      const { paragraph } = state.schema.nodes;
+      if (!paragraph) return false;
+      const block = paragraph.create(null, state.schema.text(PAGE_BREAK_MARKDOWN));
+      const insertPos = tiptapBlockInsertion(state, 'afterBlock').pos;
+      const empty = emptyLineBefore(state, insertPos);
+      if (dispatch) {
+        const from = empty?.from ?? insertPos;
+        tr.replaceWith(from, insertPos, block);
+        placeCaretAfterBlock(tr, from + block.nodeSize);
       }
       return true;
     })

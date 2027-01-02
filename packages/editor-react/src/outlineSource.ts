@@ -214,10 +214,11 @@ function sourceLineStarts(source: string): number[] {
  * before the first newline (which may be an authored Markdown hard break).
  */
 function splitTrailingLineGap(value: string): { content: string; gap: string } {
-  const match = value.match(/(?:\r\n|\r|\n)(?:[ \t]*(?:\r\n|\r|\n))*[ \t]*$/);
-  if (!match || match.index == null) return { content: value, gap: '' };
-  return {
-    content: value.slice(0, match.index),
-    gap: value.slice(match.index),
-  };
+  // Walked by hand. A pattern that accepts `\r\n`, `\r` and `\n` can read each
+  // CRLF in two ways, and then takes twice as long for every blank line.
+  let tail = value.length;
+  while (tail > 0 && ' \t\r\n'.includes(value[tail - 1])) tail--;
+  const newline = value.slice(tail).search(/[\r\n]/);
+  if (newline < 0) return { content: value, gap: '' };
+  return { content: value.slice(0, tail + newline), gap: value.slice(tail + newline) };
 }

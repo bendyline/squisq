@@ -433,8 +433,8 @@ const PHOTO_EXTREMES = [
 describe('coverBlock hero scrim contrast', () => {
   const allThemes = Object.values(THEMES);
 
-  it('covers all 11 built-in themes', () => {
-    expect(allThemes.length).toBe(11);
+  it('covers all 12 built-in themes', () => {
+    expect(allThemes.length).toBe(12);
   });
 
   it('scrim is tinted from the theme background, never hard-coded black', () => {

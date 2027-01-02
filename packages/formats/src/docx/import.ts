@@ -72,7 +72,33 @@ import { renumberFootnotes } from '../shared/footnotes.js';
 import type { OoxmlOpenOptions } from '../ooxml/reader.js';
 import type { OoxmlPackage, Relationship } from '../ooxml/types.js';
 import { NS_WML, NS_R } from '../ooxml/namespaces.js';
+import { readComments, type DocxComment } from './comments.js';
+import { equationText } from './equations.js';
+import { takeMarginMarks, type MarginPage } from './importMargins.js';
+import { PaperImport, type PaperTools, type RunningStory } from './importPaper.js';
+import { DocxLosses, counted, findLosses, isUnderlined, type DocxLoss } from './losses.js';
+import { BlockPlaces } from './places.js';
+import {
+  findChanges,
+  hasChanges,
+  settleChanges,
+  type DocxChange,
+  type DocxTrackedChanges,
+  type FoundChange,
+} from './revisions.js';
+import {
+  childInt,
+  findDescendants,
+  getAllChildElements,
+  getAllElements,
+  getAttr,
+  getElementTextContent,
+  getFirstChildElement,
+  getFirstElement,
+  getParagraphStyleId,
+} from './dom.js';
 import { baseDirOf, resolveTarget } from '../ooxml/readUtils.js';
+import { escapeXml } from '../ooxml/xmlUtils.js';
 import type { ContentContainer } from '@bendyline/squisq/storage';
 import { buildContainer } from '../shared/container.js';
 import { extToMime } from '../shared/images.js';
@@ -105,6 +131,118 @@ export interface DocxImportOptions extends OoxmlOpenOptions {
    * `docxToContainer` always extracts them, as files. Default: false
    */
   extractImages?: boolean;
+  /**
+   * What to do with tracked changes. `accept` and `reject` read the text as it
+   * would be after doing so in Word. `mark` keeps both, in `<ins>` and `<del>`
+   * with the author as their title. Default: `accept`
+   */
+  trackedChanges?: DocxTrackedChanges;
+  /**
+   * Read the pages too: their size, margins, headers and footers, the styles
+   * the text is in, sections, page breaks, tables of contents, sources and
+   * references. They become the `squisq-page-setup` and `squisq-paper-styles`
+   * frontmatter and the directives of a paged document. Default: false
+   */
+  keepPaper?: boolean;
+  /** Called once for each kind of thing the imported document leaves out or changes. */
+  onWarning?: (message: string) => void;
+}
+
+/** A Word file read in full: its text, and what stands beside the text. */
+export interface DocxReading {
+  doc: MarkdownDocument;
+  /** Every tracked change, whatever became of it. */
+  changes: DocxChange[];
+  comments: DocxComment[];
+  /** What the file has that `doc` doesn't. Changes and comments are counted here too. */
+  losses: DocxLoss[];
+  /** The pictures `doc` names, by path. Empty with `extractImages`, which puts them in `doc`. */
+  images: ReadonlyMap<string, { data: ArrayBuffer; mimeType: string }>;
+}
+
+/**
+ * Read a .docx file with its comments, its tracked changes and a list of what
+ * the document could not keep. Pictures become files, `images/image1.png` and
+ * so on, unless `extractImages` asks for data URIs.
+ *
+ * @param data - The raw .docx file as ArrayBuffer or Blob
+ * @param options - Import options
+ */
+export async function readDocxDocument(
+  data: ArrayBuffer | Blob,
+  options: DocxImportOptions = {},
+): Promise<DocxReading> {
+  return readDocument(data, options, !options.extractImages);
+}
+
+async function readDocument(
+  data: ArrayBuffer | Blob,
+  options: DocxImportOptions,
+  imagesAsFiles: boolean,
+): Promise<DocxReading> {
+  const pkg = await openPackage(data, options);
+  const mainPart = requireMainPartPath(pkg, DOCX_MAIN_PART, 'DOCX');
+  const ctx = await buildImportContext(pkg, options, mainPart);
+  ctx.imagesAsFiles = imagesAsFiles;
+
+  const documentXml = await getPartXml(pkg, mainPart);
+  if (!documentXml) {
+    throw new Error(`Invalid DOCX package: main document part "${mainPart}" could not be parsed.`);
+  }
+
+  const body = getFirstElement(documentXml, 'body');
+  if (!body) {
+    const doc: MarkdownDocument = { type: 'document', children: [] };
+    return { doc, changes: [], comments: [], losses: [], images: ctx.extractedImages };
+  }
+
+  for (const story of [body, ...ctx.footnotes.values(), ...ctx.endnotes.values()]) {
+    ctx.places.add(story);
+    settleStory(story, ctx);
+    findLosses(story, ctx.losses, options.keepPaper);
+  }
+  const comments = await readComments(pkg, mainPart, body);
+  const doc = options.keepPaper
+    ? await convertPaper(data, body, ctx)
+    : await convertDocumentStories(body, ctx);
+
+  const blockOf = ctx.places.resolve(doc.children);
+  const changes = ctx.changes.map(({ change, paragraph }) => ({
+    ...change,
+    block: blockOf(paragraph),
+  }));
+  noteSettled(changes, comments.length, ctx);
+  const losses = ctx.losses.list();
+  for (const { message } of losses) options.onWarning?.(message);
+  return {
+    doc,
+    changes,
+    comments: comments.map(({ comment, paragraph }) => ({ ...comment, block: blockOf(paragraph) })),
+    losses,
+    images: ctx.extractedImages,
+  };
+}
+
+/** List a story's tracked changes, and settle them as the options say. */
+function settleStory(story: Element, ctx: ImportContext, how = ctx.trackedChanges): void {
+  if (!hasChanges(story)) return;
+  ctx.changes.push(...findChanges(story));
+  settleChanges(story, how);
+}
+
+/** Say what became of tracked changes, comments and endnotes. */
+function noteSettled(changes: readonly DocxChange[], comments: number, ctx: ImportContext): void {
+  const how = ctx.trackedChanges;
+  const looks = changes.filter(({ kind }) => kind === 'formatting').length;
+  ctx.losses.add('tracked-changes', how === 'mark' ? looks : changes.length, (count) =>
+    how === 'mark'
+      ? `${counted(count, 'tracked change')} of formatting alone and got no mark.`
+      : `${counted(count, 'tracked change')} ${how}ed.`,
+  );
+  ctx.losses.add('comments', comments, (count) => `${counted(count, 'comment')} left out.`);
+  ctx.losses.add('endnotes', ctx.endnotes.size, (count) =>
+    count === 1 ? '1 endnote became a footnote.' : `${count} endnotes became footnotes.`,
+  );
 }
 
 /**
@@ -118,21 +256,7 @@ export async function docxToMarkdownDoc(
   data: ArrayBuffer | Blob,
   options: DocxImportOptions = {},
 ): Promise<MarkdownDocument> {
-  const pkg = await openPackage(data, options);
-  const mainPart = requireMainPartPath(pkg, DOCX_MAIN_PART, 'DOCX');
-  const ctx = await buildImportContext(pkg, options, mainPart);
-
-  const documentXml = await getPartXml(pkg, mainPart);
-  if (!documentXml) {
-    throw new Error(`Invalid DOCX package: main document part "${mainPart}" could not be parsed.`);
-  }
-
-  const body = getFirstElement(documentXml, 'body');
-  if (!body) {
-    return { type: 'document', children: [] };
-  }
-
-  return convertDocumentStories(body, ctx);
+  return (await readDocument(data, options, false)).doc;
 }
 
 /**
@@ -167,22 +291,8 @@ export async function docxToContainer(
   data: ArrayBuffer | Blob,
   options: DocxImportOptions = {},
 ): Promise<ContentContainer> {
-  const pkg = await openPackage(data, options);
-  const mainPart = requireMainPartPath(pkg, DOCX_MAIN_PART, 'DOCX');
-  const ctx = await buildImportContext(pkg, options, mainPart);
-  ctx.imagesAsFiles = true;
-
-  const documentXml = await getPartXml(pkg, mainPart);
-  if (!documentXml) {
-    throw new Error(`Invalid DOCX package: main document part "${mainPart}" could not be parsed.`);
-  }
-
-  const body = getFirstElement(documentXml, 'body');
-  if (!body) return buildContainer('', []);
-
-  const markdownDoc = await convertDocumentStories(body, ctx);
-
-  return buildContainer(stringifyMarkdown(markdownDoc), ctx.extractedImages);
+  const { doc, images } = await readDocument(data, options, true);
+  return buildContainer(stringifyMarkdown(doc), images);
 }
 
 // ============================================
@@ -225,6 +335,12 @@ interface ImportContext {
   pkg: OoxmlPackage;
   /** Import options */
   options: DocxImportOptions;
+  trackedChanges: DocxTrackedChanges;
+  changes: FoundChange[];
+  losses: DocxLosses;
+  places: BlockPlaces;
+  /** Reads what only a paged document has, when that is asked for. */
+  paper?: PaperImport;
   /** Pictures become files of a container, collected in `extractedImages`. */
   imagesAsFiles?: boolean;
   /** Collected image files: relative path → { data, mimeType } */
@@ -278,6 +394,10 @@ async function buildImportContext(
     mainPartPath,
     pkg,
     options,
+    trackedChanges: options.trackedChanges ?? 'accept',
+    changes: [],
+    losses: new DocxLosses(),
+    places: new BlockPlaces(),
     extractedImages: new Map(),
     imageCounter: 0,
     videoDrawings: 0,
@@ -543,6 +663,54 @@ async function convertDocumentStories(
   return doc;
 }
 
+/** Convert the main story together with its pages. See `importPaper.ts`. */
+async function convertPaper(
+  data: ArrayBuffer | Blob,
+  body: Element,
+  ctx: ImportContext,
+): Promise<MarkdownDocument> {
+  const { WordTemplate } = await import('./paper/template.js');
+  const bytes = data instanceof Blob ? await data.arrayBuffer() : data;
+  const template = await WordTemplate.open(bytes, ctx.options.signal);
+  const stories = new Map<string, RunningStory | null>();
+  const tools: PaperTools = {
+    runs: (paragraph) => convertRuns(paragraph, ctx),
+    listDepth: (paragraph) => getNumPr(paragraph, ctx)?.depth ?? null,
+    list: (elements) => collectList(elements, 0, ctx),
+    table: (table) => convertTable(table, ctx),
+    alert: (table) => convertAlertTable(table, ctx),
+    isQuote: (styleId) => ctx.quoteStyles.has(styleId),
+    isCode: (styleId) => ctx.codeStyles.has(styleId),
+    running: async (relationship, page) => {
+      const target = ctx.documentRels.get(relationship)?.target;
+      if (!target) return null;
+      const path = resolveTarget(baseDirOf(ctx.mainPartPath), target);
+      if (!stories.has(path)) stories.set(path, await readRunningPart(path, ctx, page));
+      return stories.get(path)!;
+    },
+    formatted: (text, rPr) => formattedText(text, parseRunFormat(rPr, ctx)),
+    note: (element, node) => ctx.places.note(element, node),
+    losses: ctx.losses,
+  };
+  const paper = new PaperImport(template, tools);
+  ctx.paper = paper;
+  ctx.noteBookmarks = readNoteBookmarks(body);
+  const { blocks, frontmatter } = await paper.read(body, [
+    ...ctx.footnotes.values(),
+    ...ctx.endnotes.values(),
+  ]);
+  const properties = await getPartXml(ctx.pkg, 'docProps/core.xml');
+  const title = properties?.getElementsByTagName('dc:title')[0]?.textContent?.trim();
+  const doc: MarkdownDocument = {
+    type: 'document',
+    children: [...blocks, ...(await convertNoteDefinitions(ctx))],
+    frontmatter: { ...(title ? { title } : {}), ...frontmatter },
+  };
+  paper.finish(doc);
+  renumberFootnotes(doc);
+  return doc;
+}
+
 /** The identifier of the note an element marks, or null when it marks none. */
 function noteIdentifier(el: Element): string | null {
   const prefix = { footnoteReference: 'fn', endnoteReference: 'endnote' }[el.localName];
@@ -656,27 +824,56 @@ async function readHeaderFooterStory(
     .filter((rel) => rel.type.endsWith(`/${kind}`))
     .sort((a, b) => rank(a.id) - rank(b.id));
 
-  const documentRelationships = ctx.documentRels;
-  const previousPartPath = ctx.currentPartPath;
+  let chosen: string | null = null;
+  let others = 0;
   for (const relationship of candidates) {
     const partPath = resolveTarget(baseDirOf(ctx.mainPartPath), relationship.target);
-    const part = await getPartXml(ctx.pkg, partPath);
-    if (!part?.documentElement) continue;
-    const partRelationships = await getPartRelationships(ctx.pkg, partPath);
-    ctx.documentRels = new Map(partRelationships.map((rel) => [rel.id, rel]));
-    ctx.currentPartPath = partPath;
-    ctx.headerFooterStory = true;
-    try {
-      const source = formatHeaderFooterSource(await storyRows(part.documentElement, ctx));
-      if (source) return source;
-    } finally {
-      ctx.documentRels = documentRelationships;
-      ctx.currentPartPath = previousPartPath;
-      ctx.headerFooterStory = false;
-    }
+    const source = (await readRunningPart(partPath, ctx))?.source;
+    if (!source) continue;
+    chosen ??= source;
+    // One for some pages only, such as the first. Parts no section uses are left over.
+    if (source !== chosen && referenceTypes.has(relationship.id)) others++;
   }
-  return null;
+  ctx.losses.add('headers', others, (count) =>
+    count === 1
+      ? '1 header or footer that only some pages have was left out.'
+      : `${count} headers or footers that only some pages have were left out.`,
+  );
+  return chosen;
 }
+
+/** A header or footer part: its words as source, and the numbers and rules it draws. */
+async function readRunningPart(
+  partPath: string,
+  ctx: ImportContext,
+  page: MarginPage = LETTER,
+): Promise<RunningStory | null> {
+  const root = (await getPartXml(ctx.pkg, partPath))?.documentElement;
+  if (!root) return null;
+  settleStory(root, ctx, ctx.trackedChanges === 'reject' ? 'reject' : 'accept');
+  // Numbers down the margin are no words of a header.
+  const marks = takeMarginMarks(root, page);
+  const documentRelationships = ctx.documentRels;
+  const previousPartPath = ctx.currentPartPath;
+  const partRelationships = await getPartRelationships(ctx.pkg, partPath);
+  ctx.documentRels = new Map(partRelationships.map((rel) => [rel.id, rel]));
+  ctx.currentPartPath = partPath;
+  ctx.headerFooterStory = true;
+  try {
+    return { root, marks, source: formatHeaderFooterSource(await storyRows(root, ctx)) };
+  } finally {
+    ctx.documentRels = documentRelationships;
+    ctx.currentPartPath = previousPartPath;
+    ctx.headerFooterStory = false;
+  }
+}
+
+/** The page shapes are placed on when nobody asks what they are. */
+const LETTER: MarginPage = {
+  width: 612,
+  height: 792,
+  margins: { top: 72, right: 72, bottom: 72, left: 72 },
+};
 
 type ZoneRow = Partial<Record<HeaderFooterAlign, string>>;
 
@@ -784,6 +981,7 @@ async function convertBlockElements(
       if (numPr) {
         const { node, consumed } = await collectList(children, i, ctx);
         result.push(node);
+        for (const item of children.slice(i, i + consumed)) ctx.places.note(item, node);
         i += consumed;
         continue;
       }
@@ -798,10 +996,14 @@ async function convertBlockElements(
         if (block && !absorbVideoCaption(result, block, ctx)) result.push(block);
         openCode = block?.type === 'code' ? block : null;
       }
+      if (block) ctx.places.note(el, result[result.length - 1]!);
       i++;
     } else if (localName === 'tbl') {
       const table = (await convertAlertTable(el, ctx)) ?? (await convertTable(el, ctx));
-      if (table) result.push(table);
+      if (table) {
+        result.push(table);
+        ctx.places.note(el, table);
+      }
       i++;
     } else if (localName === 'sdt') {
       const content = getFirstChildElement(el, 'sdtContent');
@@ -820,6 +1022,10 @@ async function convertBlockElements(
       const selected = getFirstChildElement(el, 'Choice') ?? getFirstChildElement(el, 'Fallback');
       if (selected)
         result.push(...(await convertBlockElements(Array.from(selected.children), ctx)));
+      i++;
+    } else if (localName === 'oMath' || localName === 'oMathPara') {
+      const value = equationText(el).trim();
+      if (value) result.push({ type: 'paragraph', children: [{ type: 'text', value }] });
       i++;
     } else {
       // Skip unknown elements (sectPr, bookmarkStart, etc.)
@@ -918,9 +1124,8 @@ async function convertRuns(
   paragraphEl: Element,
   ctx: ImportContext,
 ): Promise<MarkdownInlineNode[]> {
-  return normalizeParagraphWhitespace(
-    await convertInlineElements(Array.from(paragraphEl.children), ctx),
-  );
+  const nodes = await convertInlineElements(Array.from(paragraphEl.children), ctx);
+  return normalizeParagraphWhitespace(ctx.paper ? ctx.paper.placeCitations(nodes) : nodes);
 }
 
 async function convertInlineElements(
@@ -935,7 +1140,11 @@ async function convertInlineElements(
 
     if (localName === 'r' || localName === 'fldSimple') {
       const field = readField(children, index);
-      const node = field && fieldNode(field.instruction, ctx);
+      const node =
+        field &&
+        (fieldNode(field.instruction, ctx) ??
+          (await linkField(children, field, index, ctx)) ??
+          paperField(children, field, index, ctx));
       if (node) {
         result.push(node);
         index = field.end;
@@ -943,7 +1152,12 @@ async function convertInlineElements(
       }
     }
 
-    if (localName === 'r') {
+    const mark = ctx.trackedChanges === 'mark' ? CHANGE_TAGS[localName] : undefined;
+    if (mark) {
+      const { nodes, end } = await convertChange(children, index, mark, ctx);
+      result.push(...nodes);
+      index = end;
+    } else if (localName === 'r') {
       const inlines = await convertRun(child, ctx);
       result.push(...inlines);
     } else if (localName === 'hyperlink') {
@@ -972,11 +1186,103 @@ async function convertInlineElements(
       }
     } else if (localName === 'drawing' || localName === 'pict') {
       result.push(...(await convertDrawingContent(child, ctx)));
+    } else if (localName === 'oMath' || localName === 'oMathPara') {
+      const value = equationText(child);
+      if (value) result.push({ type: 'text', value } satisfies MarkdownText);
     }
     // Skip pPr, bookmarkStart, bookmarkEnd, etc.
   }
 
   return result;
+}
+
+/** What the field at `children[index]` shows: the elements after its `separate` mark. */
+function shownByField(children: Element[], { end }: { end: number }, index: number): Element[] {
+  if (children[index]!.localName === 'fldSimple') return Array.from(children[index]!.children);
+  let depth = 0;
+  for (let at = index; at <= end; at++) {
+    for (const el of findDescendants(children[at]!, 'fldChar')) {
+      const type = getAttr(el, 'fldCharType');
+      if (type === 'begin') depth++;
+      else if (type === 'end') depth--;
+      else if (depth === 1) return children.slice(at, end + 1);
+    }
+  }
+  return [];
+}
+
+/** A link that is written as a field. */
+async function linkField(
+  children: Element[],
+  field: { instruction: string; end: number },
+  index: number,
+  ctx: ImportContext,
+): Promise<MarkdownLink | null> {
+  if (ctx.headerFooterStory) return null;
+  const match = /^\s*HYPERLINK\b\s*(.*)$/is.exec(field.instruction);
+  if (!match) return null;
+  const address = /^"([^"]*)"/.exec(match[1]!)?.[1] ?? /^(?!\\)\S+/.exec(match[1]!)?.[0] ?? '';
+  const anchor = /\\l\s+"?([^"\s]+)/i.exec(match[1]!)?.[1];
+  const url = anchor && !address.includes('#') ? `${address}#${anchor}` : address;
+  const shown = await convertInlineElements(shownByField(children, field, index), ctx);
+  if (!url || shown.length === 0) return null;
+  const link: MarkdownLink = { type: 'link', url, children: mergeAdjacentText(shown) };
+  if (anchor && !address) ctx.paper?.link(link, anchor);
+  return link;
+}
+
+/** What only a paged document has a field for. */
+function paperField(
+  children: Element[],
+  field: { instruction: string; end: number },
+  index: number,
+  ctx: ImportContext,
+): MarkdownInlineNode | null {
+  if (!ctx.paper || ctx.headerFooterStory) return null;
+  const shown = shownByField(children, field, index).map(getElementTextContent).join('');
+  return ctx.paper.field(field.instruction, shown, children.slice(index, field.end + 1));
+}
+
+/** The tag that marks the words of each kind of tracked change. */
+const CHANGE_TAGS: Readonly<Record<string, 'ins' | 'del'>> = {
+  ins: 'ins',
+  moveTo: 'ins',
+  del: 'del',
+  moveFrom: 'del',
+};
+
+/**
+ * The tracked change at `children[index]` between tags of its own. Word cuts a
+ * change into pieces, so those by the same author that follow it join in.
+ */
+async function convertChange(
+  children: Element[],
+  index: number,
+  tag: 'ins' | 'del',
+  ctx: ImportContext,
+): Promise<{ nodes: MarkdownInlineNode[]; end: number }> {
+  const author = getAttr(children[index]!, 'author');
+  const nodes: MarkdownInlineNode[] = [];
+  let end = index;
+  for (let at = index; at < children.length; at++) {
+    const child = children[at]!;
+    if (/^(bookmark|comment|proofErr)/.test(child.localName)) continue;
+    if (CHANGE_TAGS[child.localName] !== tag || getAttr(child, 'author') !== author) break;
+    nodes.push(...(await convertInlineElements(Array.from(child.children), ctx)));
+    end = at;
+  }
+  if (nodes.length === 0) return { nodes, end };
+  const attribute = (name: string, value: string | null): string =>
+    value ? ` ${name}="${escapeXml(value)}"` : '';
+  const date = getAttr(children[index]!, 'date');
+  return {
+    nodes: [
+      htmlTag(`<${tag}${attribute('title', author)}${attribute('datetime', date)}>`),
+      ...mergeAdjacentText(nodes),
+      htmlTag(`</${tag}>`),
+    ],
+    end,
+  };
 }
 
 async function convertRun(runEl: Element, ctx: ImportContext): Promise<MarkdownInlineNode[]> {
@@ -986,14 +1292,14 @@ async function convertRun(runEl: Element, ctx: ImportContext): Promise<MarkdownI
 
   let text = '';
   const flushText = (): void => {
-    if (text) result.push(formattedText(text, format));
+    if (text) result.push(...formattedText(text, format));
     text = '';
   };
 
   for (const child of Array.from(runEl.children)) {
     const localName = child.localName;
 
-    if (localName === 't') {
+    if (localName === 't' || localName === 'delText') {
       text += child.textContent ?? '';
       continue;
     }
@@ -1035,8 +1341,8 @@ async function convertRun(runEl: Element, ctx: ImportContext): Promise<MarkdownI
 }
 
 /** A run's text wrapped in the run's formatting. */
-function formattedText(text: string, format: RunFormat): MarkdownInlineNode {
-  if (format.code) return { type: 'inlineCode', value: text } satisfies MarkdownInlineCode;
+function formattedText(text: string, format: RunFormat): MarkdownInlineNode[] {
+  if (format.code) return [{ type: 'inlineCode', value: text } satisfies MarkdownInlineCode];
 
   let node: MarkdownInlineNode = { type: 'text', value: text } satisfies MarkdownText;
   if (format.vertAlign) {
@@ -1054,7 +1360,12 @@ function formattedText(text: string, format: RunFormat): MarkdownInlineNode {
   if (format.bold) {
     node = { type: 'strong', children: [node] } satisfies MarkdownStrong;
   }
-  return node;
+  // Markdown has no mark of its own for underlining.
+  return format.underline ? [htmlTag('<u>'), node, htmlTag('</u>')] : [node];
+}
+
+function htmlTag(rawHtml: string): MarkdownInlineNode {
+  return { type: 'htmlInline', rawHtml, htmlChildren: [] };
 }
 
 async function convertDrawingContent(
@@ -1166,21 +1477,35 @@ interface RunFormat {
   italic: boolean;
   strike: boolean;
   code: boolean;
+  underline: boolean;
   /** `w:vertAlign`, when it names a real offset (`baseline` counts as none). */
   vertAlign: 'superscript' | 'subscript' | null;
 }
 
 function parseRunFormat(rPr: Element | null, ctx: ImportContext): RunFormat {
-  if (!rPr) return { bold: false, italic: false, strike: false, code: false, vertAlign: null };
-
-  const bold = hasChildElement(rPr, 'b') && !isFalseToggle(getFirstChildElement(rPr, 'b')!);
-  const italic = hasChildElement(rPr, 'i') && !isFalseToggle(getFirstChildElement(rPr, 'i')!);
-  const strike =
-    hasChildElement(rPr, 'strike') && !isFalseToggle(getFirstChildElement(rPr, 'strike')!);
+  if (!rPr) {
+    const plain = { bold: false, italic: false, strike: false, code: false };
+    return { ...plain, underline: false, vertAlign: null };
+  }
 
   // Check for inline code via character style
   const rStyle = getFirstChildElement(rPr, 'rStyle');
   const charStyleId = rStyle ? getAttr(rStyle, 'val') : null;
+
+  /** Null when the run says nothing about it, so that its paragraph's style decides. */
+  const toggle = (name: string, style: string): boolean | null => {
+    const own = getFirstChildElement(rPr, name);
+    if (own) return !isFalseToggle(own);
+    return charStyleId === style ? true : null;
+  };
+  const base = ctx.paper?.base;
+  const bold = (toggle('b', 'Strong') ?? false) && !base?.bold;
+  // Emphasis within italic text stands upright.
+  const italic = (toggle('i', 'Emphasis') ?? base?.italic ?? false) !== (base?.italic ?? false);
+  const strike = toggle('strike', '') ?? false;
+  const isLink = charStyleId === 'Hyperlink' || charStyleId === 'FollowedHyperlink';
+  const underline = Boolean(ctx.paper) && isUnderlined(rPr) && !isLink;
+
   const isCodeStyle = charStyleId ? ctx.inlineCodeStyles.has(charStyleId) : false;
 
   // Check for monospace font as a code indicator
@@ -1196,7 +1521,7 @@ function parseRunFormat(rPr: Element | null, ctx: ImportContext): RunFormat {
   const vertAlign =
     vertAlignVal === 'superscript' || vertAlignVal === 'subscript' ? vertAlignVal : null;
 
-  return { bold, italic, strike, code: isCodeStyle || isMonospace, vertAlign };
+  return { bold, italic, strike, code: isCodeStyle || isMonospace, underline, vertAlign };
 }
 
 function isFalseToggle(el: Element): boolean {
@@ -1225,11 +1550,13 @@ async function convertHyperlink(el: Element, ctx: ImportContext): Promise<Markdo
 
   if (inlines.length === 0) return null;
 
-  return {
-    type: 'link',
-    url,
-    children: mergeAdjacentText(inlines),
-  };
+  // A link is underlined as it is.
+  const words = inlines.filter(
+    (node) => node.type !== 'htmlInline' || !/^<\/?u>$/.test(node.rawHtml),
+  );
+  const link: MarkdownLink = { type: 'link', url, children: mergeAdjacentText(words) };
+  if (anchor && !rId) ctx.paper?.link(link, anchor);
+  return link;
 }
 
 // ============================================
@@ -1296,16 +1623,6 @@ async function extractImage(
     url: imagePath,
     alt: alt || 'Image',
   };
-}
-
-/** Recursively find every descendant element with the given local name. */
-function findDescendants(el: Element, localName: string): Element[] {
-  const results: Element[] = [];
-  for (const child of Array.from(el.children)) {
-    if (child.localName === localName) results.push(child);
-    results.push(...findDescendants(child, localName));
-  }
-  return results;
 }
 
 // ============================================
@@ -1561,11 +1878,13 @@ async function convertNotePartDefinitions(
     for (const [id, el] of notes) {
       const children = await convertBody(el, ctx);
       if (children.length > 0) {
-        results.push({
+        const note: MarkdownFootnoteDefinition = {
           type: 'footnoteDefinition',
           identifier: `${identifierPrefix}${id}`,
           children,
-        });
+        };
+        results.push(note);
+        ctx.places.note(el, note);
       }
     }
   } finally {
@@ -1577,102 +1896,8 @@ async function convertNotePartDefinitions(
 }
 
 // ============================================
-// XML Helper Utilities
+// Inline Node Utilities
 // ============================================
-
-/**
- * Get the first element child with a given local name.
- * Handles both namespaced and non-namespaced elements.
- */
-function getFirstChildElement(parent: Element | Document, localName: string): Element | null {
-  for (const child of Array.from(parent.children ?? [])) {
-    if (child.localName === localName) return child;
-  }
-  return null;
-}
-
-function getAllChildElements(parent: Element, localName: string): Element[] {
-  const result: Element[] = [];
-  for (const child of Array.from(parent.children)) {
-    if (child.localName === localName) result.push(child);
-  }
-  return result;
-}
-
-function getAllElements(doc: Document | Element, localName: string): Element[] {
-  // Try namespace-aware first
-  const nsEls =
-    'getElementsByTagNameNS' in doc ? doc.getElementsByTagNameNS(NS_WML, localName) : null;
-  if (nsEls && nsEls.length > 0) return Array.from(nsEls);
-
-  // Fallback: try with w: prefix
-  const prefixed = doc.getElementsByTagName(`w:${localName}`);
-  if (prefixed.length > 0) return Array.from(prefixed);
-
-  // Final fallback: bare name
-  return Array.from(doc.getElementsByTagName(localName));
-}
-
-/**
- * Get the first element with given local name in the document or subtree.
- */
-function getFirstElement(doc: Document | Element, localName: string): Element | null {
-  const els = getAllElements(doc, localName);
-  return els.length > 0 ? els[0] : null;
-}
-
-/**
- * Get a w:-prefixed attribute, trying namespace-aware first then fallback.
- */
-function getAttr(el: Element, localName: string): string | null {
-  return el.getAttributeNS(NS_WML, localName) || el.getAttribute(`w:${localName}`) || null;
-}
-
-/** The whole number a direct child's `w:val` holds, or null when it holds none. */
-function childInt(parent: Element, localName: string): number | null {
-  const child = getFirstChildElement(parent, localName);
-  const value = child ? parseInt(getAttr(child, 'val') ?? '', 10) : NaN;
-  return Number.isNaN(value) ? null : value;
-}
-
-function hasChildElement(parent: Element, localName: string): boolean {
-  return getFirstChildElement(parent, localName) !== null;
-}
-
-function getParagraphStyleId(pPr: Element | null): string | null {
-  if (!pPr) return null;
-  const pStyle = getFirstChildElement(pPr, 'pStyle');
-  if (!pStyle) return null;
-  return getAttr(pStyle, 'val');
-}
-
-/**
- * Get all text content from an element: its w:t descendants, with the line
- * breaks, tabs and hyphens Word keeps as elements between them.
- */
-function getElementTextContent(el: Element): string {
-  const parts: string[] = [];
-
-  function walk(node: Element): void {
-    // Properties hold tab stops, which share their name with a typed tab.
-    if (node.localName === 'pPr' || node.localName === 'rPr') return;
-    if (node.localName === 't') {
-      parts.push(node.textContent ?? '');
-    } else if (node.localName === 'br' || node.localName === 'cr') {
-      parts.push('\n');
-    } else if (node.localName === 'tab') {
-      parts.push('\t');
-    } else if (node.localName === 'noBreakHyphen') {
-      parts.push('-');
-    }
-    for (const child of Array.from(node.children)) {
-      walk(child);
-    }
-  }
-
-  walk(el);
-  return parts.join('');
-}
 
 /**
  * Merge adjacent MarkdownText nodes to reduce fragmentation.
@@ -1731,7 +1956,8 @@ function liftFormattedBoundaryWhitespace(nodes: MarkdownInlineNode[]): MarkdownI
   const result: MarkdownInlineNode[] = [];
 
   for (const node of nodes) {
-    if (!('children' in node)) {
+    // A mark without words still says something, and what it holds is its own.
+    if (!('children' in node) || node.type === 'textDirective') {
       result.push(node);
       continue;
     }
@@ -1741,7 +1967,8 @@ function liftFormattedBoundaryWhitespace(nodes: MarkdownInlineNode[]): MarkdownI
     const trailing = takeTrailingHorizontalWhitespace(children);
 
     if (leading) result.push({ type: 'text', value: leading } satisfies MarkdownText);
-    if (children.length > 0) result.push({ ...node, children });
+    // The node itself stays, since others may point at it.
+    if (children.length > 0) result.push(Object.assign(node, { children }));
     if (trailing) result.push({ type: 'text', value: trailing } satisfies MarkdownText);
   }
 

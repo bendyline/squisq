@@ -20,3 +20,8 @@ export function normalizeMalformedAssetUrl(src: string | null | undefined): stri
   if (!host.toLowerCase().endsWith('_files')) return null;
   return `${host}/${rest}`;
 }
+
+/** Whether an address leads out of the workspace, or holds the file itself. */
+export function isExternalUrl(url: string): boolean {
+  return !url || /^(?:data:|blob:|https?:\/\/|\/\/)/.test(url);
+}

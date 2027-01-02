@@ -11,6 +11,7 @@ import type {
   MarkdownInlineNode,
   MarkdownNode,
 } from '@bendyline/squisq/markdown';
+import { withoutPaperDirectives } from '@bendyline/squisq/doc';
 import { readAlert } from '@bendyline/squisq/markdown';
 
 type ContentNodeType = MarkdownBlockNode['type'] | MarkdownInlineNode['type'];
@@ -154,7 +155,8 @@ export function markdownFidelityWarnings(
     }
   };
 
-  for (const child of document.children) visit(child);
+  // Every exporter knows the directives of a paged document, or writes them as plain Markdown.
+  for (const child of withoutPaperDirectives(document).children) visit(child);
   if (omitted.size === 0) return [];
 
   const total = [...omitted.values()].reduce((sum, count) => sum + count, 0);

@@ -37,6 +37,7 @@ import {
   pageStyleDataAttributes,
   PAGE_BASE_CSS,
   resolveThemeForDoc,
+  withoutPaperDirectives,
 } from '@bendyline/squisq/doc';
 import type {
   MaterializeBlockLayersOptions,
@@ -190,7 +191,10 @@ export function LinearDocView({
 
   // Parse markdown into a Doc only when no explicit doc is supplied.
   const markdownDoc = useMemo(
-    () => (!doc && markdown !== undefined ? markdownToDoc(parseMarkdown(markdown)) : undefined),
+    () =>
+      !doc && markdown !== undefined
+        ? markdownToDoc(withoutPaperDirectives(parseMarkdown(markdown)))
+        : undefined,
     [doc, markdown],
   );
   const resolvedDoc = doc ?? markdownDoc;

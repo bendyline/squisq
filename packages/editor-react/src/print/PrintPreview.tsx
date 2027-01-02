@@ -1,6 +1,6 @@
 /** Printable renditions for every Use mode. */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
   BlockRenderer,
@@ -24,6 +24,10 @@ import type { ContentContainer } from '@bendyline/squisq/storage';
 import { documentTitleFromFileName } from '../buildPreviewDoc';
 import { useEditorContext } from '../EditorContext';
 import { frontmatterText } from '../frontmatterSettings';
+import type { PaperLayout } from '@bendyline/squisq-formats/layout';
+import { PaperPreview } from '../paper/PaperPreview';
+import type { PaperPreviewOptions } from '../paper/paperPages';
+import { printedSheets } from '../paper/printedSheets';
 import { PlainHtmlPreview } from '../PlainHtmlPreview';
 import { usePreviewSettings } from '../PreviewControls';
 import { usePrintMode } from './PrintMode';
@@ -43,6 +47,8 @@ export interface PrintPreviewProps {
   mediaRevision: number;
   /** The workspace holding the document's data files, for its data tables. */
   container?: ContentContainer | null;
+  /** Given for a document that has pages of its own, which are then what is printed. */
+  paper?: PaperPreviewOptions | null;
 }
 
 function chunk<T>(values: readonly T[], size: number): T[][] {
@@ -66,6 +72,7 @@ export function PrintPreview({
   transformStyle,
   mediaRevision,
   container,
+  paper,
 }: PrintPreviewProps) {
   const { slidesPerPage, registerPrintHandler } = usePrintMode();
   const { fileName, wikiLinks, fenceRenderers } = useEditorContext();
@@ -102,16 +109,36 @@ export function PrintPreview({
   }, [contentDoc, flashcardDoc]);
 
   const isTextDocument = displayMode === 'page' || displayMode === 'narrate';
+  const isPaged = isTextDocument && !!paper;
+  const [pages, setPages] = useState<PaperLayout | null>(null);
   useEffect(() => {
-    if (!isTextDocument) return registerPrintHandler(null);
+    // Pages are part of this window, and need no frame to keep their styles in.
+    if (!isTextDocument || isPaged) return registerPrintHandler(null);
     return registerPrintHandler(() => {
       const frameWindow = documentFrameRef.current?.contentWindow;
       if (!frameWindow) return;
       frameWindow.print();
     });
-  }, [isTextDocument, registerPrintHandler]);
+  }, [isPaged, isTextDocument, registerPrintHandler]);
 
   const title = frontmatterText(contentDoc?.frontmatter?.title) ?? contentDoc?.startBlock?.title;
+
+  if (isPaged) {
+    return (
+      <div className="squisq-print-preview squisq-print-preview--pages">
+        {pages && <style>{printedSheets(pages)}</style>}
+        <PaperPreview
+          {...paper}
+          markdown={documentMarkdown}
+          wikiLinks={wikiLinks}
+          mediaProvider={mediaProvider}
+          mediaRevision={mediaRevision}
+          container={container}
+          onPages={setPages}
+        />
+      </div>
+    );
+  }
 
   if (isTextDocument) {
     return (

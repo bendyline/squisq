@@ -156,7 +156,7 @@ export function FindToolbar({
     } else if (activeView === 'preview') {
       const root = inputRef.current
         ?.closest('.squisq-editor-shell')
-        ?.querySelector<HTMLElement>('[data-testid="preview-panel"]');
+        ?.querySelector<HTMLElement>('[data-testid="preview-panel"], [data-testid="host-view"]');
       if (root) {
         const result = applyPreviewHighlights(
           root,

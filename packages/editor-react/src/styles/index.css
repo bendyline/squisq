@@ -19,6 +19,7 @@
 @import './navigation-sheet.css';
 @import './wiki-links.css';
 @import './footnotes.css';
+@import './page-break.css';
 @import './document-tray.css';
 @import './accessory-blocks.css';
 @import './frontmatter-properties.css';
@@ -41,6 +42,7 @@
 @import './host-fence.css';
 @import './data-card.css';
 @import './video-embed.css';
+@import './paper-preview.css';
 /* Grid stylesheet from the grid package (bundled at build so editor hosts
  * get grid styling without a second stylesheet import). */
 @import '@bendyline/squisq-grid-react/styles';

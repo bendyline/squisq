@@ -24,6 +24,7 @@ import magazineJson from './magazine.json' with { type: 'json' };
 import cinematicJson from './cinematic.json' with { type: 'json' };
 import warmEarthJson from './warm-earth.json' with { type: 'json' };
 import gezelligJson from './gezellig.json' with { type: 'json' };
+import officialJson from './official.json' with { type: 'json' };
 
 export const standard: Theme = assertTheme(standardJson, 'standard.json');
 export const standardDark: Theme = assertTheme(standardDarkJson, 'standard-dark.json');
@@ -36,6 +37,7 @@ export const magazine: Theme = assertTheme(magazineJson, 'magazine.json');
 export const cinematic: Theme = assertTheme(cinematicJson, 'cinematic.json');
 export const warmEarth: Theme = assertTheme(warmEarthJson, 'warm-earth.json');
 export const gezellig: Theme = assertTheme(gezelligJson, 'gezellig.json');
+export const official: Theme = assertTheme(officialJson, 'official.json');
 
 /** All built-in themes, keyed by id. */
 export const BUILTIN_THEMES: Record<string, Theme> = {
@@ -50,4 +52,5 @@ export const BUILTIN_THEMES: Record<string, Theme> = {
   cinematic,
   'warm-earth': warmEarth,
   gezellig,
+  official,
 };

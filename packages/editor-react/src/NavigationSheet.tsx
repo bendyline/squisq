@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { MediaProvider } from '@bendyline/squisq/schemas';
 import { BlockPreviewList } from './BlockPreviewList';
+import { useEditorContext } from './EditorContext';
 import { Icon } from './Icon';
 import { OutlinePanel } from './OutlinePanel';
 import { useEscapeDismissal } from './useEscapeDismissal';
@@ -49,6 +50,7 @@ export function NavigationSheet({
   basePath,
   mediaProvider,
 }: NavigationSheetProps) {
+  const { allowBlockTools } = useEditorContext();
   const sheetRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const scrimRef = useRef<HTMLDivElement>(null);
@@ -56,7 +58,9 @@ export function NavigationSheet({
   // The panel a finger is pulling in before the release commits it.
   const [dragPanel, setDragPanel] = useState<NavigationSheetPanel | null>(null);
   const open = panel !== null;
-  const shown = panel ?? dragPanel;
+  // Without block tools there are no previews, whichever gesture or host asks.
+  const wanted = panel ?? dragPanel;
+  const shown = wanted && !allowBlockTools ? 'outline' : wanted;
   // The list stays mounted while the sheet slides away, then unmounts so the
   // previews stop re-rendering on every edit behind a closed sheet.
   const [lastShown, setLastShown] = useState(shown);
@@ -138,7 +142,7 @@ export function NavigationSheet({
           <>
             <div className="squisq-navigation-sheet-header">
               <div className="squisq-navigation-sheet-tabs" role="tablist">
-                {PANELS.map((option) => (
+                {(allowBlockTools ? PANELS : PANELS.slice(0, 1)).map((option) => (
                   <button
                     key={option}
                     type="button"

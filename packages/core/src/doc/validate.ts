@@ -15,6 +15,9 @@
  *   non-numeric drawing-shape geometry
  * - `connectsTo` / drawing `from`/`to` targets that don't resolve,
  *   duplicate block ids, unparseable data fences (reported by `markdownToDoc`)
+ * - page setup and paper styles that could not be understood, references to a
+ *   heading that isn't there, sources cited without a name, and colons left
+ *   over from a directive
  * - image, video and audio references missing from the provided asset set
  *   (.dbk contents)
  *
@@ -53,6 +56,7 @@ import {
   isFeatureBlockTemplate,
 } from './templates/templateNames.js';
 import { FEATURE_PRESENTATION_LAYOUT } from '../schemas/PresentationLayouts.js';
+import { checkPaperDocument } from './paper/index.js';
 import { nearestName } from './utils/nearest.js';
 import { isAccessoryBlock } from './accessoryBlocks.js';
 import { readStudyCards } from './flashcards/studyCards.js';
@@ -142,6 +146,7 @@ export function validateMarkdownDoc(
   checkIgnoredWords(markdownDoc, diagnostics);
   checkShadowedCustomTemplates(doc, diagnostics);
   checkStudyCards(doc, diagnostics);
+  diagnostics.push(...checkPaperDocument(markdownDoc));
 
   if (options?.assets) {
     const hasAsset = normalizeAssetCheck(options.assets);

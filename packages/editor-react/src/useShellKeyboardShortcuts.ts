@@ -20,6 +20,7 @@ export interface ShellKeyboardOptions {
   editorMode: EditorMode;
   hostMode: EditorHostMode;
   showPlayTab: boolean;
+  hasHostViews: boolean;
   showViewTabs: boolean;
   setActiveView: (view: EditorView) => void;
 }
@@ -28,6 +29,7 @@ export function useShellKeyboardShortcuts({
   editorMode,
   hostMode,
   showPlayTab,
+  hasHostViews,
   showViewTabs,
   setActiveView,
 }: ShellKeyboardOptions): ShellKeyboardHandlers {
@@ -46,13 +48,13 @@ export function useShellKeyboardShortcuts({
       if (!view) return;
       // The shortcuts reach the views the View menu offers, and nothing where
       // it offers none (hidden view button, a chat composer, code mode).
-      const views = viewChoices({ editorMode, hostMode, showPlayTab, showViewTabs });
+      const views = viewChoices({ editorMode, hostMode, showPlayTab, hasHostViews, showViewTabs });
       if (view === 'preview' ? !views.useViews : !views.editViews) return;
       e.preventDefault();
       e.stopPropagation();
       setActiveView(view);
     },
-    [editorMode, hostMode, setActiveView, showPlayTab, showViewTabs],
+    [editorMode, hasHostViews, hostMode, setActiveView, showPlayTab, showViewTabs],
   );
 
   // Tiptap prevents the default for a handled heading chord. Keep that

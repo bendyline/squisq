@@ -99,11 +99,19 @@ the Markdown's links resolve.
   tags aren't printed.
 - Diagrams, trees, timelines and Mermaid fences export as their text unless pictures are drawn for
   them, which the editor's **Export…** dialog does.
+- A [paged document](paged-documents.md) exports with its own page setup, styles, sections and contents
+  tables instead of the theme's look, and can start from a Word file of yours.
 
 **Import** reads headings, paragraph text with bold, italic, strikethrough and inline code, links,
 lists, tables, block quotes, code blocks, footnotes and endnotes (both as Markdown footnotes), and
 embedded images. An alert that Squisq exported comes back as an alert, and a Word online video as a
 link to the video page. A picture that was an SVG comes back as its PNG fallback.
+
+- Tracked changes are read as accepted. From the CLI, `--tracked-changes` can reject them or mark them.
+- Equations become a line of text, such as `(a+b)/2`.
+- Page setup, styles and sections are left out unless you ask for them with the CLI's `--keep-paper`.
+- The CLI lists what was left out or changed: comments, charts, text boxes, merged cells, underlining,
+  page breaks and the like.
 
 ### PowerPoint (PPTX)
 
@@ -159,6 +167,8 @@ Japanese and Korean. A few scripts, such as Thai, are replaced, with a warning.
   editor's **Export…** dialog draws all of them.
 - A line of code too long for the page continues on the next line, and a table row too tall for one
   page continues on the next page.
+- A [paged document](paged-documents.md) prints with its own page setup and type, footnotes at the foot
+  of the page, and an outline of its headings.
 
 **Import** is best-effort, because a PDF stores positioned text, not structure. Headings are guessed
 from font size, and tables, lists, code blocks, block quotes and links are detected heuristically.

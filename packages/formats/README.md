@@ -62,7 +62,26 @@ const imported = await docxToMarkdownDoc(docxBuffer, { extractImages: true });
 const container = await docxToContainer(docxBuffer);
 ```
 
-**Fidelity:** import covers headings, paragraphs, inline formatting (bold, italic, strikethrough, inline code), hyperlinks, lists, tables, blockquotes, code blocks, footnotes, and embedded images (opt-in via `extractImages`, otherwise `[Image: alt]` text; always on for `docxToContainer`). Export embeds images only when provided via `options.images`; otherwise they appear as placeholder text.
+**Fidelity:** import covers headings, paragraphs, inline formatting (bold, italic, strikethrough, inline code), hyperlinks, lists, tables, blockquotes, code blocks, footnotes, and embedded images (opt-in via `extractImages`, otherwise `[Image: alt]` text; always on for `docxToContainer`). Export embeds images only when provided via `options.images`; otherwise they appear as placeholder text. `readDocxDocument` also returns tracked changes, comments and a list of everything the document could not keep.
+
+### Paged documents
+
+A document with `squisq-page-setup`, `squisq-paper-styles` or `squisq-numbering` frontmatter says exactly how its pages look: margins, line spacing, numbered lines, notes at the foot of the page, contents tables and lists of sources. Its DOCX and its PDF then have the same pages.
+
+```ts
+import { measureDocument } from '@bendyline/squisq-formats/layout';
+import { markdownDocToDocx, readDocxPaper } from '@bendyline/squisq-formats/docx';
+import { markdownDocToPdf } from '@bendyline/squisq-formats/pdf';
+
+// Pages, lines and words, and the page of every heading
+const { pages, headings } = await measureDocument(markdownDoc);
+
+// Start from a Word file: its styles, headers and sections stay
+const docx = await markdownDocToDocx(markdownDoc, { template });
+const pdf = await markdownDocToPdf(markdownDoc, { paper: await readDocxPaper(template) });
+```
+
+See the [guide](https://github.com/bendyline/squisq/blob/main/docs/guide/paged-documents.md) for every setting. Word breaks its own pages, so take a page count that matters from the final PDF. That PDF is tagged for screen readers; it is not PDF/A.
 
 ### PDF
 
@@ -391,6 +410,7 @@ Also exported: `createRegistry` / `defaultRegistry` / `defaultFormats`, `BUILTIN
 | ---------------------------------------- | ------------------------------------------------------------------------------- |
 | `@bendyline/squisq-formats/docx`         | DOCX import/export (+ `docxToContainer`)                                        |
 | `@bendyline/squisq-formats/pdf`          | PDF import/export (+ `pdfToContainer`, `configurePdfWorker`)                    |
+| `@bendyline/squisq-formats/layout`       | `measureDocument`, `layoutPaper`: documents as pages                            |
 | `@bendyline/squisq-formats/html`         | Player HTML export, static plain-HTML export + bundles, HTML import             |
 | `@bendyline/squisq-formats/html-prepare` | `prepareMarkdownDocForPlainHtml`: data tables and pictures for plain-HTML pages |
 | `@bendyline/squisq-formats/html-icons`   | `plainHtmlIcons`: inline icons as SVG outlines for plain-HTML pages             |

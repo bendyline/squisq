@@ -52,6 +52,14 @@ export const AVAILABLE_FONT_STACKS: FontStack[] = [
     family: 'Consolas, "Courier New", monospace',
     kind: 'mono',
   },
+  {
+    // The face of letters, contracts and government forms. The two that stand
+    // in where it is missing have the same widths, so lines break alike.
+    id: 'times',
+    label: 'Times New Roman',
+    family: '"Times New Roman", Tinos, "Liberation Serif", Times, serif',
+    kind: 'serif',
+  },
   // Curated Google Fonts
   {
     id: 'inter',
@@ -298,8 +306,9 @@ const STACK_NAME_ALIASES: ReadonlyMap<string, string> = (() => {
     'crimson pro': 'crimson',
     cormorant: 'cormorant',
     georgia: 'system-serif',
-    'times new roman': 'system-serif',
-    times: 'system-serif',
+    times: 'times',
+    tinos: 'times',
+    'liberation serif': 'times',
     consolas: 'system-mono',
     'courier new': 'system-mono',
     courier: 'system-mono',

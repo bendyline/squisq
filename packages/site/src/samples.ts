@@ -9,6 +9,7 @@ import type {
   Layer,
 } from '@bendyline/squisq/schemas';
 import { DIAGRAM_GALLERY_SAMPLE } from './diagramGallerySample';
+import { PAGED_DOCUMENT_SAMPLE } from './pagedDocumentSample';
 
 /**
  * Content zip samples -- fetched at runtime, unpacked into a ContentContainer.
@@ -40,6 +41,7 @@ export const SAMPLE_LABELS: Record<string, string> = {
   'video-embeds': 'Video embeds (YouTube, Vimeo…)',
   'svg-islands': 'SVG islands',
   'flashcards-demo': 'Flashcards & quiz',
+  'paged-document': 'Paged document (Word & PDF)',
 };
 
 /** Return the human-readable dropdown label for an inline sample. */
@@ -89,6 +91,7 @@ export const SAMPLE_GROUPS: SampleGroup[] = [
       'dashboard-demo',
       'flashcards-demo',
       'study-cards',
+      'paged-document',
     ],
   },
   {
@@ -817,6 +820,7 @@ A box drawn around other boxes becomes a container -- it groups its children on 
 \`\`\`
 `,
   'diagram-gallery': DIAGRAM_GALLERY_SAMPLE,
+  'paged-document': PAGED_DOCUMENT_SAMPLE,
   // Chart-template showcase: every chart kind rendered from an ordinary
   // markdown table, plus column-role params, formatted-number parsing,
   // gap handling, showTable, and the no-table content fallback.

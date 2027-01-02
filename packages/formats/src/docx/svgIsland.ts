@@ -29,6 +29,8 @@ export interface WordSvgIslandParts {
   width: number;
   height: number;
   alt: string;
+  /** The size to draw it at, in EMU, where the page isn't the usual one. */
+  size?: { cx: number; cy: number };
 }
 
 /** The island as an inline picture run, at its intrinsic size (fitted to the page). */
@@ -36,8 +38,8 @@ export function buildWordSvgIslandRun(parts: WordSvgIslandParts): string {
   let cx = (parts.width / 96) * EMU_PER_INCH;
   let cy = (parts.height / 96) * EMU_PER_INCH;
   const scale = Math.min(1, MAX_WIDTH_EMU / cx, MAX_HEIGHT_EMU / cy);
-  cx = Math.max(1, Math.round(cx * scale));
-  cy = Math.max(1, Math.round(cy * scale));
+  cx = parts.size?.cx ?? Math.max(1, Math.round(cx * scale));
+  cy = parts.size?.cy ?? Math.max(1, Math.round(cy * scale));
   const alt = escapeXml(parts.alt);
   return (
     `<w:r><w:drawing>` +

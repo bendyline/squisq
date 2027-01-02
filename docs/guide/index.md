@@ -59,7 +59,7 @@ untouched. Leave tags off and a table, list, quote, or picture still gets a fitt
 ### Themes dress the whole document
 
 A **theme** sets the colors, fonts, motion, and page design for everything at once. Choose one of
-the eleven built-in themes, adjust it, or design your own and keep it inside the document. See
+the twelve built-in themes, adjust it, or design your own and keep it inside the document. See
 [Themes](themes.md).
 
 ### One document, every rendition
@@ -90,8 +90,8 @@ video, and images. See [Display modes](display-modes.md) and
 **Presenting**
 
 - [Display modes](display-modes.md), [Themes](themes.md), [Page view](page-mode.md),
-  [HTML page templates](page-templates.md), [Dashboards](dashboards.md), and
-  [Custom templates](custom-templates.md).
+  [HTML page templates](page-templates.md), [Dashboards](dashboards.md),
+  [Custom templates](custom-templates.md), and [Paged documents](paged-documents.md).
 
 **Rich content**
 

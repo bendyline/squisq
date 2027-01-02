@@ -69,9 +69,7 @@ export function detectAsciiTimeline(
 
   const nonBlank = lines.filter((line) => line.trim().length > 0);
   const pipeRows = nonBlank.filter((line) => /^\s*\|.*\|\s*$/.test(line)).length;
-  const hasGfmSeparator = nonBlank.some(
-    (line) => /^\s*\|?[\s:|-]+\|?\s*$/.test(line) && line.includes('-'),
-  );
+  const hasGfmSeparator = nonBlank.some((line) => /^[\s:|-]+$/.test(line) && line.includes('-'));
   if (pipeRows > nonBlank.length / 2 && hasGfmSeparator) {
     return { isTimeline: false, reasons: ['markdown-table'] };
   }

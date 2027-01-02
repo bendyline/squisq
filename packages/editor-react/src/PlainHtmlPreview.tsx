@@ -41,7 +41,8 @@ import type {
   PreparedPlainHtmlDocument,
 } from '@bendyline/squisq-formats/html-prepare';
 import { sanitizedSvgImageUrl, type CodeBlockCopyHandler } from '@bendyline/squisq-react';
-import { normalizeMalformedAssetUrl } from './utils/normalizeMalformedAssetUrl';
+import { useArrowKeyScroll } from './hooks/useArrowKeyScroll';
+import { isExternalUrl, normalizeMalformedAssetUrl } from './utils/normalizeMalformedAssetUrl';
 import { dataTableCacheFor } from './usePreviewProjection';
 import { resolveReadableWikiLinks } from './wikiLinkEditing';
 
@@ -246,7 +247,7 @@ export function PlainHtmlPreview({
         // recover the relative path so the workspace provider resolves
         // it, otherwise the iframe tries to fetch a nonsense hostname.
         const recovered = normalizeMalformedAssetUrl(ref);
-        if (!recovered && isExternal(ref)) return [ref, ref] as const;
+        if (!recovered && isExternalUrl(ref)) return [ref, ref] as const;
         const lookup = recovered ?? ref;
         try {
           const url = await mediaProvider.resolveUrl(lookup);
@@ -515,39 +516,15 @@ export function PlainHtmlPreview({
     return () => removeFrameCodeCopyControlsRef.current();
   }, [html, installFrameCodeCopyControls]);
 
-  useEffect(() => {
-    if (!globalKeyboardShortcuts) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
-      ) {
-        return;
-      }
-      const target = event.target instanceof Element ? event.target : null;
-      if (
-        target?.closest(
-          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="dialog"], [aria-modal="true"], .monaco-editor',
-        )
-      ) {
-        return;
-      }
-      const frameWindow = iframeRef.current?.contentWindow;
-      if (!frameWindow) return;
-      event.preventDefault();
-      const distance = Math.max(64, Math.round(iframeRef.current?.clientHeight ?? 0) * 0.12);
-      frameWindow.scrollBy({
-        top: event.key === 'ArrowDown' ? distance : -distance,
-        behavior: 'smooth',
-      });
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [globalKeyboardShortcuts]);
+  useArrowKeyScroll(
+    globalKeyboardShortcuts,
+    useCallback(() => {
+      const frame = iframeRef.current;
+      return frame?.contentWindow
+        ? { scroller: frame.contentWindow, height: frame.clientHeight }
+        : null;
+    }, []),
+  );
 
   return (
     <iframe
@@ -572,17 +549,6 @@ export function PlainHtmlPreview({
 }
 
 // ── Image collection ───────────────────────────────────────────────
-
-function isExternal(url: string): boolean {
-  return (
-    !url ||
-    url.startsWith('data:') ||
-    url.startsWith('blob:') ||
-    url.startsWith('http://') ||
-    url.startsWith('https://') ||
-    url.startsWith('//')
-  );
-}
 
 /**
  * Collect every image URL referenced anywhere in the doc — markdown

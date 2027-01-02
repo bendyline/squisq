@@ -127,6 +127,7 @@ import { ReviewExtension } from './review/ReviewExtension';
 import { DictationExtension } from './speech/DictationExtension';
 import { TrailingParagraphExtension, withoutTrailingParagraph } from './trailingParagraph';
 import { FootnoteSyntaxExtension } from './footnotes/FootnoteSyntaxExtension';
+import { PageBreakExtension } from './pageBreak/PageBreakExtension';
 import { syncAccessoryFileLinkPlaceholders } from './accessoryFileLinks';
 import { replaceDocumentMinimal } from './wysiwygMinimalSync';
 import { resetUndoHistory } from './tiptap/undoHistory';
@@ -571,6 +572,7 @@ export function WysiwygEditor({
       WikiLink.configure({ getSupport: () => wikiLinksRef.current }),
       // `[^note]` and `[^note]: …` read as footnotes; the Markdown is unchanged.
       FootnoteSyntaxExtension,
+      PageBreakExtension,
       FindHighlightExtension,
       ProofingExtension,
       ReviewExtension,

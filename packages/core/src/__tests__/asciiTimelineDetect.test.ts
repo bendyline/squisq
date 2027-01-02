@@ -157,4 +157,10 @@ describe('detectAsciiTimeline', () => {
       /^too-many-lines\(/,
     );
   });
+
+  // Took most of a minute when the check for a table's divider could split the spaces in many ways.
+  it('turns down a very long line of spaces at once', () => {
+    const art = `${' '.repeat(4_000)}x\n+--+`;
+    expect(detectAsciiTimeline(art, { explicit: true }).isTimeline).toBe(false);
+  });
 });

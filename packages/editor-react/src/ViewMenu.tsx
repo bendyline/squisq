@@ -10,11 +10,13 @@
  *   the Outline pane. Top to bottom follows the screen left to right: the
  *   host's panes sit outside the editor, beside its Outline.
  * - **Views** (middle) — every view, under **Edit** (Write, Source, Blocks,
- *   Timeline, Summaries, Study cards) and **Use** (Slideshow, Flashcards, …).
+ *   Timeline, Summaries, Study cards) and **Use** (Slideshow, Flashcards, …
+ *   and the host's own, from `hostViews`).
  *   Each group checks its own mode, the one Ctrl/Cmd+Shift+1/2/3 returns to; the
  *   view on screen is highlighted. Choosing one enters it and closes the menu.
  * - **Panes** (right) — Block previews and the status bar, when block tags
- *   show, and the spelling & grammar check.
+ *   show, and the spelling & grammar check. A host that allows neither block
+ *   tools nor the status bar toggle, and has no proofing, has no such column.
  *
  * Each column's first heading carries a small page-in-three-columns glyph with
  * the part of the screen that column governs outlined.
@@ -89,7 +91,8 @@ const USE_OPTION: ViewModeOption<'use'> = {
   view: 'preview',
 };
 
-type UseMenuKey = (typeof DISPLAY_MODE_OPTIONS)[number]['key'] | 'use';
+/** A host's view is marked, so that its key can never be taken for one of squisq's modes. */
+type UseMenuKey = (typeof DISPLAY_MODE_OPTIONS)[number]['key'] | 'use' | `host:${string}`;
 
 const BLOCK_TAG_OPTIONS: readonly { value: BlockTagVisibility; label: string }[] = [
   { value: 'none', label: 'No inline block tags' },
@@ -113,6 +116,8 @@ export function ViewMenu({
     layoutMode,
     setLayoutMode,
     allowNarrate,
+    allowBlockTools,
+    allowStatusBarToggle,
     outlineVisible,
     setOutlineVisible,
     inlinePreviewVisible,
@@ -137,21 +142,32 @@ export function ViewMenu({
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState<CSSProperties>(HIDDEN_STYLE);
 
-  const editOptions = showEditViews ? WRITE_MENU_OPTIONS : [];
-  const useOptions: ViewModeOption<UseMenuKey>[] = !showUseViews
+  const editOptions = !showEditViews
     ? []
-    : previewSettings
+    : allowBlockTools
+      ? WRITE_MENU_OPTIONS
+      : WRITE_MENU_OPTIONS.filter(({ key }) => key === 'document' || key === 'source');
+  const hostOptions: ViewModeOption<UseMenuKey>[] = (previewSettings?.hostViews ?? []).map(
+    ({ key, label, icon, summary }) => ({ key: `host:${key}`, label, icon, summary }),
+  );
+  const builtInOptions: ViewModeOption<UseMenuKey>[] = !previewSettings
+    ? [USE_OPTION]
+    : previewSettings.showBuiltInViews
       ? DISPLAY_MODE_OPTIONS.filter((option) => option.key !== 'narrate' || allowNarrate)
-      : [USE_OPTION];
+      : [];
+  const useOptions = showUseViews ? [...builtInOptions, ...hostOptions] : [];
   const editSelected: WriteMenuKey = editingView === 'raw' ? 'source' : layoutMode;
-  const useSelected: UseMenuKey = previewSettings?.activeDisplayMode ?? 'use';
+  const hostShown = previewSettings?.activeHostView ?? null;
+  const useSelected: UseMenuKey = hostShown
+    ? `host:${hostShown.key}`
+    : (previewSettings?.activeDisplayMode ?? 'use');
   const activeGroup = activeView === 'preview' ? 'use' : 'edit';
   const navigationItems = navigation ?? [];
 
   // What the view button shows: the view on screen.
   const editShown =
     WRITE_MENU_OPTIONS.find((option) => option.key === editSelected) ?? WRITE_MENU_OPTIONS[0]!;
-  const useShown = DISPLAY_MODE_OPTIONS.find((option) => option.key === useSelected);
+  const useShown = hostShown ?? DISPLAY_MODE_OPTIONS.find((option) => option.key === useSelected);
   const shown =
     activeGroup === 'use'
       ? {
@@ -274,7 +290,12 @@ export function ViewMenu({
   };
 
   const chooseUseView = (key: UseMenuKey, pickedByKeyboard: boolean) => {
-    if (key !== 'use') previewSettings?.setSelectedDisplayMode(key);
+    const host = previewSettings?.hostViews.find((view) => key === `host:${view.key}`);
+    if (host) previewSettings?.setActiveHostView(host.key);
+    else {
+      const mode = DISPLAY_MODE_OPTIONS.find((option) => option.key === key);
+      if (mode) previewSettings?.setSelectedDisplayMode(mode.key);
+    }
     setActiveView('preview');
     close(pickedByKeyboard || openedByKeyboardRef.current);
   };
@@ -398,6 +419,7 @@ export function ViewMenu({
     );
 
   const hasViews = editOptions.length > 0 || useOptions.length > 0;
+  const hasPaneToggles = allowBlockTools || allowStatusBarToggle;
 
   return (
     <>
@@ -458,7 +480,11 @@ export function ViewMenu({
                         key={option.key}
                         idPrefix={`${idPrefix}-use`}
                         option={{ ...option, view: 'preview' }}
-                        checked={option.key === useSelected}
+                        // A lone view is not a choice the group remembers.
+                        checked={
+                          option.key === useSelected &&
+                          (activeGroup === 'use' || useOptions.length > 1)
+                        }
                         current={activeGroup === 'use' && option.key === useSelected}
                         onSelect={(event) => chooseUseView(option.key, event.detail === 0)}
                       />
@@ -467,39 +493,53 @@ export function ViewMenu({
                 )}
               </MenuColumn>
             )}
-            <MenuColumn kind="panes">
-              <MenuSection id={`${idPrefix}-panes`} heading="Panes" region="panes">
-                <MenuToggle
-                  label="Block previews"
-                  checked={inlinePreviewVisible}
-                  onChange={() => setInlinePreviewVisible(!inlinePreviewVisible)}
-                />
-                <MenuToggle
-                  label="Status bar"
-                  checked={statusBarVisible}
-                  onChange={() => setStatusBarVisible(!statusBarVisible)}
-                />
-              </MenuSection>
-              <MenuSection id={`${idPrefix}-block-tags`} heading="Show block tags">
-                {BLOCK_TAG_OPTIONS.map((option) => (
-                  <MenuRadio
-                    key={option.value}
-                    label={option.label}
-                    checked={blockTagVisibility === option.value}
-                    onChange={() => setBlockTagVisibility(option.value)}
-                  />
-                ))}
-              </MenuSection>
-              {proofingState && (
-                <MenuSection id={`${idPrefix}-proofing`} heading="Proofing">
-                  <MenuToggle
-                    label="Check spelling & grammar"
-                    checked={proofingState.enabled}
-                    onChange={() => proofingState.setEnabled(!proofingState.enabled)}
-                  />
-                </MenuSection>
-              )}
-            </MenuColumn>
+            {(hasPaneToggles || proofingState) && (
+              <MenuColumn kind="panes">
+                {hasPaneToggles && (
+                  <MenuSection id={`${idPrefix}-panes`} heading="Panes" region="panes">
+                    {allowBlockTools && (
+                      <MenuToggle
+                        label="Block previews"
+                        checked={inlinePreviewVisible}
+                        onChange={() => setInlinePreviewVisible(!inlinePreviewVisible)}
+                      />
+                    )}
+                    {allowStatusBarToggle && (
+                      <MenuToggle
+                        label="Status bar"
+                        checked={statusBarVisible}
+                        onChange={() => setStatusBarVisible(!statusBarVisible)}
+                      />
+                    )}
+                  </MenuSection>
+                )}
+                {allowBlockTools && (
+                  <MenuSection id={`${idPrefix}-block-tags`} heading="Show block tags">
+                    {BLOCK_TAG_OPTIONS.map((option) => (
+                      <MenuRadio
+                        key={option.value}
+                        label={option.label}
+                        checked={blockTagVisibility === option.value}
+                        onChange={() => setBlockTagVisibility(option.value)}
+                      />
+                    ))}
+                  </MenuSection>
+                )}
+                {proofingState && (
+                  <MenuSection
+                    id={`${idPrefix}-proofing`}
+                    heading="Proofing"
+                    region={hasPaneToggles ? undefined : 'panes'}
+                  >
+                    <MenuToggle
+                      label="Check spelling & grammar"
+                      checked={proofingState.enabled}
+                      onChange={() => proofingState.setEnabled(!proofingState.enabled)}
+                    />
+                  </MenuSection>
+                )}
+              </MenuColumn>
+            )}
           </div>,
           triggerRef.current?.closest('[role="dialog"][aria-modal="true"]') ?? document.body,
         )}

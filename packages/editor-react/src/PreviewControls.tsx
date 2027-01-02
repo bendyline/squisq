@@ -74,6 +74,7 @@ import { useEditorContext } from './EditorContext';
 import { useAnchoredPopover } from './useAnchoredPopover';
 import { useEscapeDismissal } from './useEscapeDismissal';
 import { useCustomThemes, type ThemeSaveTarget, type ThemeSaveExtras } from './customThemes';
+import type { HostView } from './hostViews';
 import { Icon } from './Icon';
 import { ActiveSlideProvider } from './slideshow/ActiveSlide';
 import { SlideBlockTypeControl } from './slideshow/SlideBlockTypeControl';
@@ -104,6 +105,14 @@ export interface PreviewSettings {
   activeViewport: ViewportConfig;
   activeDisplayMode: DisplayMode;
   setSelectedDisplayMode: (mode: DisplayMode | null) => void;
+  /** Whether Use offers squisq's own views (slideshow, video, page…) beside the host's. */
+  showBuiltInViews: boolean;
+  /** The host's own Use views (`EditorShell`'s `hostViews`). */
+  hostViews: readonly HostView[];
+  /** The host view Use shows, or `null` while it shows one of squisq's. */
+  activeHostView: HostView | null;
+  /** Show a host view in Use. Choosing a display mode leaves it again. */
+  setActiveHostView: (key: string) => void;
   activeThemeId: string;
   /**
    * Choose the document theme. A theme id is persisted to `squisq-theme`
@@ -410,7 +419,13 @@ export interface PreviewSettingsProviderProps {
    * as `"<label> (<theme name>)"`. Defaults to `'Default'`.
    */
   defaultThemeLabel?: string;
+  /** The host's own Use views. */
+  hostViews?: readonly HostView[];
+  /** Whether squisq's own Use views are offered. Defaults to true. */
+  showBuiltInViews?: boolean;
 }
+
+const NO_HOST_VIEWS: readonly HostView[] = [];
 
 function readFrontmatterKey(
   fm: Record<string, unknown> | undefined,
@@ -472,6 +487,8 @@ export function PreviewSettingsProvider({
   themeOverride,
   defaultThemeId,
   defaultThemeLabel,
+  hostViews = NO_HOST_VIEWS,
+  showBuiltInViews = true,
 }: PreviewSettingsProviderProps) {
   const frontmatter = doc?.frontmatter;
   const { markdownSource, setMarkdownSource, allowNarrate, readOnly } = useEditorContext();
@@ -500,6 +517,17 @@ export function PreviewSettingsProvider({
   const requestedDisplayMode = selectedDisplayMode ?? fmMode ?? 'slideshow';
   const activeDisplayMode =
     requestedDisplayMode === 'narrate' && !allowNarrate ? 'video' : requestedDisplayMode;
+
+  // A host view, while one is chosen. It is also what Use shows when the host
+  // offers only its own.
+  const [chosenHostView, setActiveHostView] = useState<string | null>(null);
+  const activeHostView =
+    hostViews.find((view) => view.key === chosenHostView) ??
+    (showBuiltInViews ? null : (hostViews[0] ?? null));
+  const chooseDisplayMode = useCallback((mode: DisplayMode | null) => {
+    setActiveHostView(null);
+    setSelectedDisplayMode(mode);
+  }, []);
 
   // Viewport. The host default is deliberately limited to the fixed-canvas
   // slideshow/video modes; Page and Document keep their historical landscape
@@ -1089,7 +1117,11 @@ export function PreviewSettingsProvider({
       setSelectedPreset,
       activeViewport,
       activeDisplayMode,
-      setSelectedDisplayMode,
+      setSelectedDisplayMode: chooseDisplayMode,
+      showBuiltInViews,
+      hostViews,
+      activeHostView,
+      setActiveHostView,
       activeThemeId,
       setSelectedThemeId: handleSetThemeId,
       activeTheme,
@@ -1137,6 +1169,10 @@ export function PreviewSettingsProvider({
       activePreset,
       activeViewport,
       activeDisplayMode,
+      chooseDisplayMode,
+      showBuiltInViews,
+      hostViews,
+      activeHostView,
       activeThemeId,
       activeTheme,
       explicitThemeId,

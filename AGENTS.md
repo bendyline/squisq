@@ -32,15 +32,15 @@ source map and exports:
 This file holds only what applies everywhere. **Before editing a package, read its `AGENTS.md`**, and
 before working on one of these topics, read its file:
 
-| Topic                                                                      | File                                                                   |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Data sidecars, hosted videos, SVG islands, footnotes, headers and footers  | [`docs/agents/content.md`](docs/agents/content.md)                     |
-| Slides, pages, dashboards, automatic templates, annotations                | [`docs/agents/slides.md`](docs/agents/slides.md)                       |
-| ASCII diagrams, ASCII trees, Mermaid                                       | [`docs/agents/diagrams.md`](docs/agents/diagrams.md)                   |
-| Themes, custom themes, how templates use them, visual review with swatches | [`docs/agents/themes.md`](docs/agents/themes.md)                       |
-| Adding a block template                                                    | [`docs/agents/adding-a-template.md`](docs/agents/adding-a-template.md) |
-| JSON forms (`<JsonView>`, `<JsonEditor>`)                                  | [`docs/agents/json-forms.md`](docs/agents/json-forms.md)               |
-| Installing, adding or updating dependencies                                | [`docs/dependencies.md`](docs/dependencies.md)                         |
+| Topic                                                                                      | File                                                                   |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Data sidecars, hosted videos, SVG islands, footnotes, headers and footers, paged documents | [`docs/agents/content.md`](docs/agents/content.md)                     |
+| Slides, pages, dashboards, automatic templates, annotations                                | [`docs/agents/slides.md`](docs/agents/slides.md)                       |
+| ASCII diagrams, ASCII trees, Mermaid                                                       | [`docs/agents/diagrams.md`](docs/agents/diagrams.md)                   |
+| Themes, custom themes, how templates use them, visual review with swatches                 | [`docs/agents/themes.md`](docs/agents/themes.md)                       |
+| Adding a block template                                                                    | [`docs/agents/adding-a-template.md`](docs/agents/adding-a-template.md) |
+| JSON forms (`<JsonView>`, `<JsonEditor>`)                                                  | [`docs/agents/json-forms.md`](docs/agents/json-forms.md)               |
+| Installing, adding or updating dependencies                                                | [`docs/dependencies.md`](docs/dependencies.md)                         |
 
 **Keep these files current.** When you add or change an export, a source folder or a design rule,
 update the package or topic file that describes it. Add to this file only what every session needs.
