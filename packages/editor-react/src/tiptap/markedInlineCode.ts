@@ -33,6 +33,12 @@ export function outsideInlineCode<Rule extends InputRule | PasteRule>(rules: Rul
 }
 
 export const MarkedCodeStarterKit = StarterKit.extend({
+  // StarterKit declares no options of its own, and Tiptap gives an extended
+  // extension none at all in that case: `configure` then merges into nothing
+  // and returns nothing. `heading: false` was lost, so two headings loaded.
+  addOptions() {
+    return { ...this.parent?.() };
+  },
   addExtensions() {
     return (this.parent?.() ?? []).map((extension) => {
       if (extension.name === 'code') {
